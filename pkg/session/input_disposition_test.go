@@ -15,6 +15,7 @@ import (
 func TestInputDisposition_LabelsOnlyTheDiscardedEntryAndLeavesArchiveBytes(t *testing.T) {
 	store, err := NewUnifiedStore(t.TempDir())
 	require.NoError(t, err)
+	closeStoreAtCleanup(t, store)
 	meta, err := store.NewSession(SessionTypeChat, "webchat", "mia")
 	require.NoError(t, err)
 	for _, e := range []TranscriptEntry{

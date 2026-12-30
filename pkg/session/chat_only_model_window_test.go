@@ -18,6 +18,7 @@ import (
 func TestChatOnlyEntryNeverEntersTheModelWindow(t *testing.T) {
 	store, err := NewUnifiedStore(t.TempDir())
 	require.NoError(t, err)
+	closeStoreAtCleanup(t, store)
 	meta, err := store.NewSession(SessionTypeChat, "webchat", "mia")
 	require.NoError(t, err)
 	key := meta.ID

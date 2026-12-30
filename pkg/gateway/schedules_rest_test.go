@@ -355,6 +355,7 @@ func TestSchedulesAPI_RunNow(t *testing.T) {
 	// one; waking an agent does.
 	sessStore, err := session.NewUnifiedStore(t.TempDir())
 	require.NoError(t, err)
+	closeStoreAtCleanup(t, sessStore)
 	msgBus := bus.NewMessageBus()
 	go func() {
 		for range msgBus.OutboundChan() {

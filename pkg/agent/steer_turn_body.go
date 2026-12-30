@@ -205,6 +205,9 @@ func (al *AgentLoop) runExternalCLISteeredTurn(ctx context.Context, rec *session
 				result.finalContent = liveErr.Error()
 			}
 		}
+		if session.IsChatSaveRefused(runErr) {
+			ts.applySaveFailure(&result, &runErr, runErr)
+		}
 	}()
 	defer al.clearActiveTurn(ts)
 	ts.externalLiveOutput = true

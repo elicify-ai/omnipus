@@ -43,6 +43,7 @@ func TestRunRecap_WorthRemembering_ReachesLastSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	closeLoopAndStoreAtCleanup(t, al)
 	al.sharedSessionStore = store
 
 	agentCfg := &config.AgentConfig{ID: "wr-agent", Name: "WR"}

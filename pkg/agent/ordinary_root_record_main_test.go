@@ -19,6 +19,7 @@ func TestEnsureOrdinaryRootRecord_MainSessionEstablishesRoot(t *testing.T) {
 	home := t.TempDir()
 	sessions, err := session.NewUnifiedStore(home + "/sessions")
 	require.NoError(t, err)
+	closeLoopAndStoreAtCleanup(t, nil, sessions)
 	meta, err := sessions.GetOrCreateMainSession("ws-main-root", "ava")
 	require.NoError(t, err)
 	require.Equal(t, session.SessionTypeMain, meta.Type)
