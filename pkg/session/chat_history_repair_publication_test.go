@@ -16,6 +16,7 @@ func TestChatHistoryRepair_SharedPublicationCrashAndRepeat(t *testing.T) {
 		t.Run(point, func(t *testing.T) {
 			s, sid := newEffectsSession(t)
 			historyRows(t, s, sid, "base", 1)
+			settleChatPages(t, s, sid)
 			historyState(t, s, sid)
 			historyUnpublishedArchive(t, s, sid, 1)
 			checkpoint := filepath.Join(historyIndexDir(s, sid), "checkpoint.json")
