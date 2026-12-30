@@ -1,0 +1,270 @@
+package counttrace
+
+import (
+ "encoding/json"
+ "fmt"
+ "os"
+ "path/filepath"
+ "runtime"
+ "sort"
+ "strconv"
+ "strings"
+ "sync"
+ "time"
+)
+
+const prefix = "count-"
+var zero = time.Now()
+var active sync.Map
+var diskMu sync.Mutex
+var output *json.Encoder
+var retained *os.File
+var printMu sync.Mutex
+var clientMu sync.Mutex
+var clients = map[string]*clientTime{}
+
+type clientTime struct {
+ Key  string `json:"key"`
+ Sent int64  `json:"sent"`
+ Done int64  `json:"done"`
+}
+type event struct {
+ Kind string `json:"kind"`
+ Name string `json:"name"`
+ Start int64 `json:"start"`
+ End int64 `json:"end"`
+ File string `json:"file,omitempty"`
+ Site string `json:"site,omitempty"`
+ Owner string `json:"owner,omitempty"`
+ Address string `json:"address,omitempty"`
+ Bytes int64 `json:"bytes,omitempty"`
+ Failed bool `json:"failed,omitempty"`
+}
+type call struct {
+ ID string `json:"id"`
+ Tool string `json:"tool"`
+ Events []event `json:"events"`
+ held map[string]int64
+}
+
+func Configure(path string) error {
+ f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+ if err != nil { return err }
+ retained, output = f, json.NewEncoder(f)
+ return nil
+}
+
+func Close() error { return retained.Close() }
+
+func stamp() int64 { return time.Since(zero).Nanoseconds() }
+
+// Now returns a monotonic timestamp on the same base as the trace events.
+func Now() int64 { return stamp() }
+
+func goid() uint64 {
+ var buf [64]byte
+ n := runtime.Stack(buf[:], false)
+ b := buf[:n]
+ const header = "goroutine "
+ if !strings.HasPrefix(string(b), header) { panic("count: unknown stack header") }
+ var id uint64
+ for _, c := range b[len(header):] {
+  if c < '0' || c > '9' { break }; id = id*10 + uint64(c-'0')
+ }
+ if id == 0 { panic("count: missing goroutine identifier") }
+ return id
+}
+
+func current() *call {
+ x, ok := active.Load(goid()); if !ok { return nil }; return x.(*call)
+}
+
+func Begin(id,tool string) {
+ if output == nil { return }
+ End()
+ if !strings.HasPrefix(id,prefix) { return }
+ t:=stamp()
+ active.Store(goid(), &call{ID: id, Tool:tool, Events: []event{{Kind:"mark",Name:"begin",Start:t,End:t}}})
+}
+
+func End() {
+ if output == nil { return }
+ x, ok := active.LoadAndDelete(goid()); if !ok { return }
+ c := x.(*call)
+ t:=stamp(); c.Events=append(c.Events,event{Kind:"mark",Name:"end",Start:t,End:t})
+ // The evidence is buffered in memory until the fixture ends, not written on the measured path.
+ diskMu.Lock(); receipts=append(receipts,c); diskMu.Unlock()
+}
+
+var receipts []*call
+
+func Dump() error {
+ diskMu.Lock(); defer diskMu.Unlock()
+ for _, c := range receipts { if err := output.Encode(c); err!=nil {return err} }
+ clientMu.Lock()
+ keys:=make([]string,0,len(clients))
+ for k:=range clients { keys=append(keys,k) }
+ sort.Strings(keys)
+ records:=make([]*clientTime,0,len(keys))
+ for _,k:=range keys { x:=*clients[k]; records=append(records,&x) }
+ clientMu.Unlock()
+ for _, r := range records {
+  if err := output.Encode(struct{
+   Kind string `json:"kind"`
+   Key string `json:"key"`
+   Sent int64 `json:"sent"`
+   Done int64 `json:"done"`
+  }{Kind:"client", Key:r.Key, Sent:r.Sent, Done:r.Done}); err!=nil { return err }
+ }
+ return nil
+}
+
+func ClientSent(key string) {
+ t:=stamp()
+ clientMu.Lock(); c:=clients[key]; if c==nil { c=&clientTime{Key:key}; clients[key]=c }; c.Sent=t; clientMu.Unlock()
+}
+
+func ClientDone(key string) {
+ t:=stamp()
+ clientMu.Lock(); c:=clients[key]; if c==nil { c=&clientTime{Key:key}; clients[key]=c }; c.Done=t; clientMu.Unlock()
+}
+
+func Mark(name string) {
+ if c := current(); c != nil { t:=stamp(); c.Events=append(c.Events,event{Kind:"mark",Name:name,Start:t,End:t}) }
+}
+
+func Span(name string) func() {
+ c := current(); if c == nil { return func() {} }
+ before := stamp()
+ return func() { c.Events=append(c.Events,event{Kind:"span",Name:name,Start:before,End:stamp()}) }
+}
+
+func caller(skip int) string {
+ pc, path, _, ok := runtime.Caller(skip+1); if !ok { return "unknown" }
+ fn := runtime.FuncForPC(pc); if fn == nil { return filepath.Base(path) }
+ path = filepath.ToSlash(path)
+ if i := strings.LastIndex(path,"/pkg/"); i >= 0 { path = path[i+1:] } else { path=filepath.Base(path) }
+ name := fn.Name(); if i := strings.LastIndex(name,"/"); i >= 0 { name=name[i+1:] }; if i:=strings.Index(name,"."); i>=0 {name=name[i+1:]}
+ return path+"::"+name
+}
+
+func fileKind(path string) string {
+ base := filepath.Base(path)
+ if filepath.Base(filepath.Dir(path)) == ".chat-history" && strings.HasPrefix(base,"index-") { return "chat-history tree" }
+ if strings.Contains(base,".tmp") { return "atomic temp: "+strings.Split(base,".tmp")[0] }
+ return base
+}
+
+func isArchiveJSONL(path string) bool {
+ base:=filepath.Base(path)
+ if base=="transcript.jsonl" { return true }
+ if len(base)==16 && base[4]=='-' && base[7]=='-' && strings.HasSuffix(base,".jsonl") { return true }
+ return false
+}
+
+type syncer interface { Sync() error }
+
+func Sync(f syncer) error { return syncAs(f,"",2) }
+func FileSync(f *os.File) error { return syncAs(f,"",2) }
+func TempSync(f *os.File,path string) error { return syncAs(f,"temp for "+fileKind(path),2) }
+func DirSync(f *os.File) error { return syncAs(f,"directory: "+fileKind(f.Name()),2) }
+
+func syncAs(f syncer, kind string, skip int) error {
+ c := current(); if c == nil { return f.Sync() }
+ site, owner := caller(skip), caller(skip+1)
+ if kind=="" {if n,ok:=f.(interface{ Name() string });ok {kind=fileKind(n.Name())} else {kind="unnamed sync handle"}}
+ before := stamp(); err := f.Sync(); after := stamp()
+ c.Events=append(c.Events,event{Kind:"flush",Name:"os.File.Sync",File:kind,Site:site,Owner:owner,Start:before,End:after,Failed:err!=nil})
+ return err
+}
+
+func openEvent(name, path string, start, end int64, failed bool, site, owner string) {
+ c:=current(); if c==nil { return }
+ c.Events=append(c.Events,event{Kind:"open",Name:name,File:fileKind(path),Site:site,Owner:owner,Start:start,End:end,Failed:failed})
+}
+
+func Open(path string) (*os.File,error) {
+ c:=current(); site,owner:=caller(1),caller(2); before:=stamp(); f,err:=os.Open(path); after:=stamp()
+ if c!=nil { openEvent("os.Open",path,before,after,err!=nil,site,owner) }
+ return f,err
+}
+
+func OpenFile(name string, flag int, perm os.FileMode) (*os.File,error) {
+ c:=current(); site,owner:=caller(1),caller(2); before:=stamp(); f,err:=os.OpenFile(name,flag,perm); after:=stamp()
+ if c!=nil { openEvent("os.OpenFile",name,before,after,err!=nil,site,owner) }
+ return f,err
+}
+
+func ReadFile(path string) ([]byte,error) {
+ c:=current(); site,owner:=caller(1),caller(2); before:=stamp(); b,err:=os.ReadFile(path); after:=stamp()
+ if c!=nil {
+  openEvent("os.ReadFile",path,before,after,err!=nil,site,owner)
+  if err==nil && isArchiveJSONL(path) {
+   c.Events=append(c.Events,event{Kind:"bytes",Name:"archive-readfile",File:fileKind(path),Site:site,Owner:owner,Bytes:int64(len(b)),Start:before,End:after})
+  }
+ }
+ return b,err
+}
+
+func ReadBytes(name string, n int64) {
+ c:=current(); if c==nil || n<=0 { return }
+ t:=stamp(); c.Events=append(c.Events,event{Kind:"bytes",Name:name,Bytes:n,Start:t,End:t})
+}
+
+func lockAddress(mu locker) string { return fmt.Sprintf("%p",mu) }
+
+func FileOp(kind,name,path string) func() {
+ c:=current(); if c==nil { return func() {} }
+ site,owner := caller(1),caller(2)
+ f:=fileKind(path); before:=stamp()
+ return func(){c.Events=append(c.Events,event{Kind:kind,Name:name,File:f,Site:site,Owner:owner,Start:before,End:stamp()})}
+}
+
+type locker interface { Lock(); Unlock() }
+
+func Lock(name string, mu locker) {
+ c:=current(); if c==nil {mu.Lock();return}
+ site:=caller(1); address:=lockAddress(mu); before:=stamp(); mu.Lock(); after:=stamp()
+ c.Events=append(c.Events,event{Kind:"lock",Name:name,Address:address,Site:site,Start:before,End:after})
+ if name=="archiveBackend.mu" || name=="archiveBackend.chatGate" || name=="archiveBackend.registry" || name=="archiveBackend.chatSaver.mu" || name=="audit.Logger.mu" {
+  if c.held==nil {c.held=map[string]int64{}}
+  c.held[address]=after
+ }
+}
+
+func Unlock(name string,mu locker) {
+ c:=current(); if c==nil {mu.Unlock();return}
+ address:=lockAddress(mu); at:=stamp(); mu.Unlock()
+ if since,ok:=c.held[address];ok {
+  c.Events=append(c.Events,event{Kind:"hold",Name:name,Address:address,Site:caller(1),Start:since,End:at})
+  delete(c.held,address)
+ }
+}
+
+func ShardLock(shard uint32, mu *sync.Mutex, acquire func(uint32,*sync.Mutex)) {
+ c:=current(); if c==nil {acquire(shard,mu);return}
+ before:=stamp(); acquire(shard,mu); after:=stamp()
+ c.Events=append(c.Events,event{Kind:"lock",Name:"UnifiedStore.sessionLocks",Address:lockAddress(mu),File:strconv.FormatUint(uint64(shard),10),Site:caller(1),Start:before,End:after})
+}
+
+// Diag prints one diagnostic marker when COUNT_DIAG=1. It never changes waits.
+func Diag(stage, key, detail string) {
+ if os.Getenv("COUNT_DIAG")!="1" { return }
+ printMu.Lock()
+ fmt.Printf("COUNT MARK t=%dns stage=%s key=%s detail=%s goroutine=%d\n", stamp(), stage, key, detail, goid())
+ printMu.Unlock()
+}
+
+// Goroutines prints every goroutine stack at the moment it is called.
+func Goroutines(tag string) {
+ buf:=make([]byte, 1<<20)
+ for {
+  n:=runtime.Stack(buf, true)
+  if n < len(buf) { buf=buf[:n]; break }
+  if len(buf) >= 64<<20 { buf=buf[:n]; break }
+  buf=make([]byte, len(buf)*2)
+ }
+ printMu.Lock()
+ fmt.Printf("COUNT GOROUTINES tag=%s t=%dns\n%s\nCOUNT GOROUTINES_END tag=%s\n", tag, stamp(), buf, tag)
+ printMu.Unlock()
+}
