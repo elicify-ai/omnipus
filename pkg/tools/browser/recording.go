@@ -417,6 +417,9 @@ func recordAction(ctx context.Context, call browserCall, result *tools.ToolResul
 	if rec == nil || result != nil && result.Deferred != nil { // nothing was done
 		return
 	}
+	if call.switchedSet != "" {
+		call.scope.sid = call.switchedSet
+	}
 	rec.mu.Lock()
 	rec.shown = call.scope.sid
 	full := rec.pictures >= maxRecordedPictures
