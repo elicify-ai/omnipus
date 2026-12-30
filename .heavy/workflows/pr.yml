@@ -496,6 +496,9 @@ jobs:
         with:
           chrome-version: stable
 
+      - name: Install ffmpeg (two tests read the pictures of a recorded video with it)
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
       - name: Verify and pin the declared Chrome for measurement gates
         # One source of truth: setup-chrome's exact chrome-path output.
         # requireBrowserOrFail reads this pin before any PATH probe and fails

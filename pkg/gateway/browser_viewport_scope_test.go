@@ -11,10 +11,9 @@ import (
 )
 
 func TestViewportQueuedCommandCannotUseReplacementAttachment(t *testing.T) {
-	h, _ := newBrowserWSTestHandler(t, nil)
-	wc, state := newControlTestFixtures(t)
+	f := newHandlerContextFixture(t, false)
+	h, wc, state := f.handler, f.conn, f.state
 	mgr, session, panel := state.attachment()
-	require.True(t, mgr.Live().TakeControl(panel, "controller"))
 	entered, releaseJob := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	release := func() { once.Do(func() { close(releaseJob) }) }
@@ -25,7 +24,7 @@ func TestViewportQueuedCommandCannotUseReplacementAttachment(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("preceding queue work did not enter")
 	}
-	h.dispatchViewport(wc, state, "other-viewer", marshalViewportFrame(t, 900, 700))
+	h.dispatchViewport(wc, state, "fixture-viewer", oversizedViewportFrame2334(t))
 	epoch := state.beginAttach()
 	require.True(t, state.bindAttachment(epoch, mgr, session, panel))
 	release()
@@ -38,11 +37,10 @@ func TestViewportQueuedCommandCannotUseReplacementAttachment(t *testing.T) {
 }
 
 func TestViewportCurrentRefusalRetainsOperationScope(t *testing.T) {
-	h, _ := newBrowserWSTestHandler(t, nil)
-	wc, state := newControlTestFixtures(t)
+	f := newHandlerContextFixture(t, false)
+	h, wc, state := f.handler, f.conn, f.state
 	original := state.commandAttachment()
-	require.True(t, original.mgr.Live().TakeControl(original.panelSessionID, "controller"))
-	h.handleViewport(wc, state, "other-viewer", marshalViewportFrame(t, 900, 700))
+	h.handleViewport(wc, state, "fixture-viewer", oversizedViewportFrame2334(t))
 	select {
 	case queued := <-wc.sendCh:
 		var body map[string]any
