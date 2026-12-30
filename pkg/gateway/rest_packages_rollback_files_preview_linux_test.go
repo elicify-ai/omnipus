@@ -4,7 +4,6 @@ package gateway
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
-	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 	"github.com/elicify-ai/omnipus/tests/helpers/previewprocess"
 )
@@ -33,17 +31,14 @@ func TestPreviewDeletion_ImportUndoStopsPreviewDespiteLaterFileError(t *testing.
 		process, _ = f.Start("serve", "0", "", publishedID)
 		preview = registerPreviewForDelete(t, reg, publishedID, process, f.Port())
 		require.NotNil(t, reg.Lookup(preview.Token), "control: the published agent's preview resolves")
-		// A nonempty instructions directory blocks the late file removal,
-		// not the deletion of the agent's record.
-		instructions := filepath.Join(run.api.homePath, "agents", publishedID, omnpkg.AgentInstructionsNm)
-		if _, err := os.Stat(instructions); err == nil {
-			require.NoError(t, os.Rename(instructions, instructions+".original"))
-		} else {
-			require.True(t, errors.Is(err, os.ErrNotExist), "inspect imported instructions: %v", err)
-		}
-		require.NoError(t, os.Mkdir(instructions, 0o700))
-		blocker = filepath.Join(instructions, "keep.txt")
+		// A folder without write permission blocks the late file removal,
+		// not the deletion of the agent's record, which lives elsewhere.
+		require.NotZero(t, os.Getuid(), "control: permissions do not bind the superuser")
+		folder := filepath.Join(run.api.homePath, "agents", publishedID)
+		blocker = filepath.Join(folder, "keep.txt")
 		require.NoError(t, os.WriteFile(blocker, []byte(kept), 0o600))
+		require.NoError(t, os.Chmod(folder, 0o500))
+		t.Cleanup(func() { require.NoError(t, os.Chmod(folder, 0o700)) })
 	})
 	require.NotNil(t, preview, "control: the first agent was published")
 	require.Len(t, run.calls, 2, "control: the second publication triggered undo")
