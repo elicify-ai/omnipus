@@ -33,7 +33,6 @@ func (s b8ServiceTarget) InstalledSkill(slug string) bool {
 	return err == nil && st.IsDir()
 }
 func (b8ServiceTarget) KnownTool(string) bool                     { return true }
-func (b8ServiceTarget) AlwaysAskTool(string) bool                 { return false }
 func (b8ServiceTarget) ProviderConfigured(string) bool            { return true }
 func (b8ServiceTarget) GlobalMaxToolIterations() int              { return 0 }
 func (b8ServiceTarget) SeedToolPolicies(string) map[string]string { return nil }

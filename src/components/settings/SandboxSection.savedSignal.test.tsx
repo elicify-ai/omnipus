@@ -34,7 +34,7 @@ const LIMIT_OFF = 'Shell workspace limit: Any path on this machine'
 
 /** What GET /security/sandbox-config answers. */
 const readReply = (over: Partial<SandboxConfigResponse> = {}): SandboxConfigResponse => ({
-  mode: 'enforce', filesystem_model: 'confined', allow_network_outbound: true, allowed_paths: [],
+  mode: 'enforce', filesystem_model: 'confined', allowed_paths: [],
   ssrf_enabled: true, ssrf_allow_internal: [], applied_mode: 'enforce', auto_approve: false,
   god_mode: false, god_mode_available: true,
   workspace_path_guard: false, workspace_path_guard_env_override: false,
@@ -42,7 +42,7 @@ const readReply = (over: Partial<SandboxConfigResponse> = {}): SandboxConfigResp
 })
 /** What PUT answers: no filesystem model, no God Mode and no workspace limit. */
 const saveReply = (stored: SandboxConfigResponse, requiresRestart: boolean): SandboxConfigResponse => ({
-  saved: true, mode: stored.mode, allow_network_outbound: stored.allow_network_outbound,
+  saved: true, mode: stored.mode,
   allowed_paths: stored.allowed_paths, ssrf_enabled: stored.ssrf_enabled,
   ssrf_allow_internal: stored.ssrf_allow_internal, applied_mode: stored.applied_mode,
   auto_approve: stored.auto_approve, requires_restart: requiresRestart, ssrf: stored.ssrf,
