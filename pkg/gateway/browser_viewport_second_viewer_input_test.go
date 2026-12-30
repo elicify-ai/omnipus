@@ -4,7 +4,11 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -241,20 +245,51 @@ func TestRefusedViewportKeepsInputAimedAtTheShownPicture2334(t *testing.T) {
 func openViewportRefusalPage2334(t *testing.T, chrome string, size [2]int) (*gatewayInputClient, context.Context) {
 	t.Helper()
 	require.NotEmpty(t, chrome)
-	h, al := newBrowserWSTestHandler(t, func(cfg *config.Config) {
-		b := &cfg.Tools.Browser
-		b.ExecPath, b.ProfileDir, b.StartPageURL = chrome, t.TempDir(), "about:blank"
-		b.Headless, b.TrustPathChrome, b.WebRTCEnabled = true, true, true
-	})
-	agentID := primaryChatAgent(al.GetRegistry()).ID
-	mgr, outcome := al.BrowserManagerForAgent(context.Background(), agentID, "")
-	require.Equal(t, agent.BrowserResolveOK, outcome)
-	require.NotNil(t, mgr)
-	t.Cleanup(mgr.Shutdown)
+	var (
+		h       *BrowserWSHandler
+		al      *agent.AgentLoop
+		agentID string
+		mgr     *browser.BrowserManager
+	)
+	for attempt := range 2 {
+		h, al = newBrowserWSTestHandler(t, func(cfg *config.Config) {
+			b := &cfg.Tools.Browser
+			// Chrome's workspace profile is created beside this path.
+			b.ExecPath, b.ProfileDir, b.StartPageURL = chrome, filepath.Join(t.TempDir(), "profile"), "about:blank"
+			b.Headless, b.TrustPathChrome, b.WebRTCEnabled = true, true, true
+		})
+		agentID = primaryChatAgent(al.GetRegistry()).ID
+		var outcome agent.BrowserResolveOutcome
+		mgr, outcome = al.BrowserManagerForAgent(context.Background(), agentID, "")
+		require.Equal(t, agent.BrowserResolveOK, outcome)
+		require.NotNil(t, mgr)
+
+		// Let Chrome's own 20-second limit fire and the failed process finish
+		// shutting down before the test stops waiting for the startup error.
+		startup, cancelStartup := context.WithTimeout(context.Background(), 30*time.Second)
+		err := mgr.Live().AttachContext(startup, viewport2334Panel, viewport2334Other, nil, nil)
+		cancelStartup()
+		if attempt == 0 && errors.Is(err, context.DeadlineExceeded) {
+			mgr.Shutdown()
+			if pool := al.BrowserPool(); pool != nil {
+				pool.Shutdown()
+			}
+			t.Logf("Chrome did not start in time; trying once more: %v", err)
+			if os.Getenv("GITHUB_ACTIONS") == "true" {
+				_, writeErr := fmt.Printf("::warning::Chrome needed longer than 20 seconds to start, started a second time (%s)\n", t.Name())
+				require.NoError(t, writeErr)
+			}
+			continue
+		}
+		t.Cleanup(mgr.Shutdown)
+		require.NoError(t, err)
+		break
+	}
+
+	// Setting up and checking the page should not spend the startup budget.
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	t.Cleanup(cancel)
 	live := mgr.Live()
-	require.NoError(t, live.AttachContext(ctx, viewport2334Panel, viewport2334Other, nil, nil))
 	t.Cleanup(func() { live.Detach(viewport2334Panel, viewport2334Other) })
 	changed, err := live.SetViewportContext(ctx, viewport2334Panel, size[0], size[1], 1)
 	require.NoError(t, err, "establish the initial real viewport")

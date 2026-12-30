@@ -249,14 +249,14 @@ function expectNoLoss(stage: string) {
   expect(useUiStore.getState().toasts, `${stage}: no notification elsewhere`).toEqual([])
 }
 
-function expectOneLoss(panel: HTMLElement, stage: string) {
+function expectOneLoss(panel: HTMLElement, stage: string, expectedText = lostText) {
   const strips = within(panel).queryAllByTestId(noticeId)
   // Keep the no-send/no-replay assertions running on the unfixed build, too.
-  expect.soft(strips.map(node => node.textContent), `${stage}: one existing in-panel lost-input message`).toEqual([lostText])
+  expect.soft(strips.map(node => node.textContent), `${stage}: one existing in-panel lost-input message`).toEqual([expectedText])
   if (strips.length === 1) {
     expect(strips[0]).toBeVisible()
     expect(strips[0]).toHaveRole('status')
-    expect(screen.queryAllByText(lostText), 'no additional copy elsewhere').toEqual(strips)
+    expect(screen.queryAllByText(expectedText), 'no additional copy elsewhere').toEqual(strips)
   }
   expect(useUiStore.getState().toasts, `${stage}: no duplicate toast`).toEqual([])
 }
@@ -300,7 +300,7 @@ it('pins the exact visible in-panel message during the existing switching state'
   expect(s.panel).toHaveAttribute('data-input-blocked-by', 'input-state:switching')
   expectNoLoss('pending control without a press')
   gestures.press()
-  expectOneLoss(s.panel, 'press while switching')
+  expectOneLoss(s.panel, 'press while switching', "The new tab wasn't on screen yet, so your last click or key wasn't carried out. Try again.")
   expectNoTraffic(s.socket, 'switching')
 })
 
