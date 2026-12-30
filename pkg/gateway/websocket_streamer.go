@@ -758,13 +758,14 @@ type wsStreamerFinalize struct {
 	stopLimit    int
 	stopLimitSet bool
 	// beforeDone snapshots SetBeforeDone (#1524).
-	beforeDone func()
+	beforeDone       func()
+	chatSaveBoundary streamChatSaveBoundary
 	// pendingFinalContent is a new terminal outcome, not the already-saved narration.
 	pendingFinalContent string
 	systemNotice        *generated.ReplayMessageFrame
 }
 
-func (s *wsStreamer) Finalize(_ context.Context, finalContent string) error {
+func (s *wsStreamer) Finalize(ctx context.Context, finalContent string) error {
 	wsf := &wsStreamerFinalize{s: s, finalContent: finalContent}
 
 	wsf.prepareFinalize()
@@ -793,18 +794,15 @@ func (s *wsStreamer) Finalize(_ context.Context, finalContent string) error {
 	// §4.1): the failed save emits the existing could-not-save notice once,
 	// the done frame reports TurnFailed, and the error still returns to the
 	// caller.
-	persistErr := wsf.persistTranscript()
-	if persistErr != nil {
-		wsf.persistFailed = true
-		wsf.publishSaveFailureNotice()
-	}
+	persistErr := wsf.persistTranscript(wsf.chatSaveWriteContext(context.WithoutCancel(ctx)))
 	// #1524: records the turn must show at done (a stopped turn's
 	// turn_canceled record) are written after the answer and before done.
 	if wsf.beforeDone != nil {
 		wsf.beforeDone()
 	}
+	result := wsf.confirmChatSave(persistErr)
 	wsf.publishDone()
-	return persistErr
+	return result
 }
 
 // publishSaveFailureNotice shows the existing could-not-save notice exactly
@@ -812,7 +810,7 @@ func (s *wsStreamer) Finalize(_ context.Context, finalContent string) error {
 // the bound tab sees it live and a reconnecting tab reads it from the
 // retained journal. No new copy — agent.MessageNotSavedReply is the same
 // fixed text the turn loop shows for a refused save.
-func (wsf *wsStreamerFinalize) publishSaveFailureNotice() {
+func (wsf *wsStreamerFinalize) publishSaveFailureNotice(err error) {
 	if wsf.shadow {
 		return
 	}
@@ -820,10 +818,14 @@ func (wsf *wsStreamerFinalize) publishSaveFailureNotice() {
 	if h == nil || wsf.s.sessionID == "" {
 		return
 	}
+	message := agent.MessageNotSavedReply
+	if session.IsChatSaveRefused(err) {
+		message = session.ChatSaveRefusedReply
+	}
 	sid := wsf.s.sessionID
 	h.hubPublishFrame(wsf.s.sessionID, string(generated.WsFrameTypeError), generated.ErrorFrame{
 		Type:      string(generated.WsFrameTypeError),
-		Message:   agent.MessageNotSavedReply,
+		Message:   message,
 		SessionId: &sid,
 	}, nil)
 }
@@ -1029,6 +1031,7 @@ func (wsf *wsStreamerFinalize) prepareFinalize() {
 	wsf.stopLimit = wsf.s.stopLimit
 	wsf.stopLimitSet = wsf.s.stopLimitSet
 	wsf.beforeDone = wsf.s.beforeDone
+	wsf.chatSaveBoundary = wsf.s.chatSaveBoundary
 	wsf.s.statsMu.Unlock()
 
 	// The harness already persisted this system entry. Neither its prose
@@ -1070,7 +1073,7 @@ func (wsf *wsStreamerFinalize) cutToStopLimit(content string) string {
 }
 
 // persistTranscript records the final response without duplicating saved narration.
-func (wsf *wsStreamerFinalize) persistTranscript() error {
+func (wsf *wsStreamerFinalize) persistTranscript(ctx context.Context) error {
 	// A tool-call round may already have saved its narration. Keep that
 	// deduplication, but append a distinct terminal outcome after its tools.
 	if wsf.s.agentStore != nil && wsf.s.sessionID != "" &&
@@ -1188,7 +1191,7 @@ func (wsf *wsStreamerFinalize) persistTranscript() error {
 				session.SetEntryCallAccounting(&entry, session.TranscriptEntry{})
 				if len(wsf.callAccounting) > 0 {
 					for _, older := range wsf.callAccounting[:len(wsf.callAccounting)-1] {
-						if err := wsf.s.agentStore.AppendTranscriptStrict(wsf.s.sessionID, older); err != nil {
+						if _, err := wsf.s.agentStore.AppendTranscriptAddressedContext(ctx, wsf.s.sessionID, older); err != nil {
 							return err
 						}
 					}
@@ -1215,7 +1218,7 @@ func (wsf *wsStreamerFinalize) persistTranscript() error {
 			// transcript write is a failed save, never a false success. The
 			// counter and WARN stay as operator detail; Finalize turns the
 			// error into the could-not-save notice and a failed done frame.
-			if err := wsf.s.agentStore.AppendTranscriptStrict(wsf.s.sessionID, entry); err != nil {
+			if _, err := wsf.s.agentStore.AppendTranscriptAddressedContext(ctx, wsf.s.sessionID, entry); err != nil {
 				wsTranscriptWriteFailures.Add(1)
 				slog.Warn("ws: could not record streamed assistant message", "session_id", wsf.s.sessionID, "error", err)
 				return err
