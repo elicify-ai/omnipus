@@ -111,6 +111,10 @@ var ErrDevServerNotRegistered = errors.New("dev_servers: the dev server is no lo
 // together. A caller that waits for somebody else's stop waits as long.
 const devServerCloseWait = 6 * time.Second
 
+// Keep a small window for late token-only lookups. Active stops and callers
+// that already own the stop record never rely on this cache.
+const recentDevServerFailures = 32
+
 // GatewayCapError is returned by Register when the gateway-wide concurrency
 // cap (cfg.Sandbox.MaxConcurrentDevServers) is reached. The error message
 // uses the wording specified in spec v4.
@@ -153,11 +157,12 @@ type DevServerRegistry struct {
 	// stopping counts the stops in progress (a removed registration whose
 	// server is being ended). Close waits until it is 0.
 	stopping int
-	// stops holds, by token, the stops of removed registrations: those in
-	// progress, and those that ended with something still running. A caller
-	// that finds its registration gone waits for the stop that removed it and
-	// gets that stop's outcome; it sends no signal of its own.
-	stops map[string]*devServerStop
+	// stops holds active stops and the last recentDevServerFailures completed
+	// failures. Only completed failures enter the eviction ring: waiters own
+	// their stop pointer and still read its outcome if the ring wraps.
+	stops      map[string]*devServerStop
+	recent     [recentDevServerFailures]*devServerStop
+	recentNext int
 	// starting holds the reservations of ReserveStart whose start is still
 	// under way. Close waits until it is empty.
 	starting map[string]struct{}
@@ -177,6 +182,7 @@ type DevServerRegistry struct {
 // is over, and err, the stop's outcome for everybody who waits for it. err is
 // set before done is closed and read only afterwards.
 type devServerStop struct {
+	token   string
 	agentID string
 	done    chan struct{}
 	err     error
@@ -448,7 +454,7 @@ func (r *DevServerRegistry) confirm(token string, pid int, child *DevServerChild
 // first, however long it takes: nothing is signalled after the collection.
 func (r *DevServerRegistry) collectWhenEnded(token string, child *DevServerChild) {
 	<-child.Ended()
-	if _, err := r.stopToken(token, -1, true); err != nil {
+	if _, err := r.stopToken(token, -1, true, child); err != nil {
 		slog.Warn("dev_servers: the dev server's program ended, and something of it still runs",
 			"pid", child.PID(), "error", err)
 	}
@@ -602,7 +608,7 @@ func (r *DevServerRegistry) LookupByLabel(label string) *DevServerRegistration {
 // - The janitor (idle/hard-cap expiry).
 // - Operators via a future admin endpoint.
 func (r *DevServerRegistry) Unregister(token string) bool {
-	removed, err := r.stopToken(token, devServerCloseWait, false)
+	removed, err := r.stopToken(token, devServerCloseWait, false, nil)
 	if err != nil {
 		slog.Warn("dev_servers: the dev server's stop did not end it", "error", err)
 	}
@@ -613,11 +619,17 @@ func (r *DevServerRegistry) Unregister(token string) bool {
 // stop's outcome: nil when nothing of it runs any more (also when there was
 // nothing to stop), ErrDevServerStillRunning when something still runs after
 // the forced stop, ErrDevServerStopPending when another caller's stop had not
-// ended in time. Everybody who asks for the same stop gets the same outcome:
-// the caller that removes the registration runs the stop, the others wait for
-// it. The server's link is dead as soon as the first of them has started.
+// ended in time. The server's link is dead as soon as the stop starts. Late
+// token-only callers get the outcome while it is in the recent-failure window.
 func (r *DevServerRegistry) StopPreview(token string) error {
-	_, err := r.stopToken(token, devServerCloseWait, false)
+	_, err := r.stopToken(token, devServerCloseWait, false, nil)
+	return err
+}
+
+// StopStartedPreview is StopPreview for the tool that started child. Unlike a
+// token-only lookup, it can read its own outcome even after cache eviction.
+func (r *DevServerRegistry) StopStartedPreview(token string, child *DevServerChild) error {
+	_, err := r.stopToken(token, devServerCloseWait, false, child)
 	return err
 }
 
@@ -628,11 +640,16 @@ func (r *DevServerRegistry) StopPreview(token string) error {
 // the server because its program has ended by itself; when this call then
 // removes the registration, the program's owner is told so in the same step
 // (DevServerChild.EndedByItself).
-func (r *DevServerRegistry) stopToken(token string, wait time.Duration, byItself bool) (removed bool, err error) {
+func (r *DevServerRegistry) stopToken(token string, wait time.Duration, byItself bool, child *DevServerChild) (removed bool, err error) {
 	r.mu.Lock()
 	reg, ok := r.entries[token]
 	if !ok {
 		stop := r.stops[token]
+		if child != nil {
+			if owned := child.stop.Load(); owned != nil && owned.token == token {
+				stop = owned
+			}
+		}
 		r.mu.Unlock()
 		if stop == nil {
 			return false, nil
@@ -868,16 +885,17 @@ func (r *DevServerRegistry) earliestExpiryLocked() time.Time {
 // for callers that come while it runs. Caller MUST hold r.mu; runStop ends it.
 func (r *DevServerRegistry) beginStopLocked(token string, reg *DevServerRegistration) *devServerStop {
 	r.stopping++
-	stop := &devServerStop{agentID: reg.AgentID, done: make(chan struct{})}
+	stop := &devServerStop{token: token, agentID: reg.AgentID, done: make(chan struct{})}
 	r.stops[token] = stop
+	if reg.child != nil {
+		reg.child.stop.Store(stop)
+	}
 	return stop
 }
 
-// runStop runs a stop that beginStopLocked has counted. It stores the outcome
-// in the stop before it wakes those who wait for it, and returns it. A stop
-// that ended the server is forgotten; one after which something still runs
-// stays noted under its token, so a caller that comes later gets the same
-// outcome.
+// runStop publishes the outcome before waking waiters. Failed stops have a
+// bounded token cache; an owned child and any existing waiters keep the exact
+// outcome independently of the cache.
 func (r *DevServerRegistry) runStop(stop *devServerStop, reg *DevServerRegistration) error {
 	r.mu.Lock()
 	hooks := r.hooks
@@ -885,17 +903,23 @@ func (r *DevServerRegistry) runStop(stop *devServerStop, reg *DevServerRegistrat
 	err := stopDevServerProcess(reg.PID, reg.child, hooks)
 
 	r.mu.Lock()
-	r.stopping--
-	if err == nil {
-		for token, s := range r.stops {
-			if s == stop {
-				delete(r.stops, token)
-			}
-		}
-	}
-	r.mu.Unlock()
+	defer r.mu.Unlock()
 	stop.err = err
 	close(stop.done)
+	r.stopping--
+	if r.stops[stop.token] != stop {
+		return err // a later stop of this token is already tracked
+	}
+	if err == nil {
+		delete(r.stops, stop.token)
+		return nil
+	}
+	old := r.recent[r.recentNext]
+	if old != nil && r.stops[old.token] == old {
+		delete(r.stops, old.token)
+	}
+	r.recent[r.recentNext] = stop
+	r.recentNext = (r.recentNext + 1) % len(r.recent)
 	return err
 }
 

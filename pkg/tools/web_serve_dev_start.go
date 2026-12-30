@@ -183,7 +183,7 @@ func (t *WebServeTool) awaitDevStart(ctx context.Context, s devStarted) *ToolRes
 	case devStartStopped:
 		return t.devTurnStoppedResult(s)
 	default:
-		stopErr := t.devReg.StopPreview(s.token)
+		stopErr := t.devReg.StopStartedPreview(s.token, s.child)
 		s.awaitCollected(stopErr)
 		output, tail := s.out.text()
 		if stopErr != nil {
@@ -221,7 +221,7 @@ func (t *WebServeTool) awaitDevStart(ctx context.Context, s devStarted) *ToolRes
 		return t.devEndedResult(s, "right after")
 	}
 	// The reservation was taken away: whoever did that stops the server.
-	return s.revokedResult(t.devReg.StopPreview(s.token))
+	return s.revokedResult(t.devReg.StopStartedPreview(s.token, s.child))
 }
 
 // awaitCollected waits until the program has been collected and its output
@@ -244,7 +244,7 @@ func (s devStarted) awaitCollected(stopErr error) {
 func (t *WebServeTool) devEndedResult(s devStarted, when string) *ToolResult {
 	<-s.out.finished
 	// The stop is over; this only reads its outcome.
-	stopErr := t.devReg.StopPreview(s.token)
+	stopErr := t.devReg.StopStartedPreview(s.token, s.child)
 	if !s.child.EndedByItself() {
 		// It ended because its reservation was taken away first.
 		return s.revokedResult(stopErr)
@@ -260,7 +260,7 @@ func (t *WebServeTool) devEndedResult(s devStarted, when string) *ToolResult {
 }
 
 func (t *WebServeTool) devTurnStoppedResult(s devStarted) *ToolResult {
-	stopErr := t.devReg.StopPreview(s.token)
+	stopErr := t.devReg.StopStartedPreview(s.token, s.child)
 	_, tail := s.out.text()
 	if stopErr != nil {
 		return devErrorResult(devStartStoppedNotStoppedText(s.port, stopErr),

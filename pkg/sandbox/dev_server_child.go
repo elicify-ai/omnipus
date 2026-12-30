@@ -46,6 +46,11 @@ type DevServerChild struct {
 	// byItself is set by the DevServerRegistry, in the step that removes the
 	// program's registration, when that happens because the program ended.
 	byItself atomic.Bool
+
+	// The startup caller may still need this outcome after its token has
+	// fallen out of the registry's recent failures. It already holds this
+	// child, so the outcome does not lengthen the registry's retention.
+	stop atomic.Pointer[devServerStop]
 }
 
 // errDevServerChildCollected: the program has been collected, so nothing is
