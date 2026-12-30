@@ -29,26 +29,51 @@ func (us *UnifiedStore) SaveChatInput(sessionID, id, agentID, body string) (Arch
 	if id == "" || strings.TrimSpace(body) == "" {
 		return ArchiveAddress{}, fmt.Errorf("saved input requires an id and body")
 	}
-	h := us.lockSession(sessionID)
-	defer h.Unlock()
+	ctx := context.Background()
+	w, err := us.beginChatWrite(ctx, sessionID, true)
+	if err != nil {
+		return ArchiveAddress{}, err
+	}
+	saved, err := us.stageSavedChatInput(w, id, agentID, body)
+	if saved.existing && err == nil {
+		err = w.waitForExisting(ctx, id)
+	} else {
+		err = w.finish(ctx, err)
+	}
+	if err != nil {
+		return ArchiveAddress{}, err
+	}
+	if saved.pending {
+		if err := us.publishSavedInput(sessionID, id, saved); err != nil {
+			return ArchiveAddress{}, err
+		}
+	}
+	return saved.addr, nil
+}
+
+type stagedSavedInput struct {
+	addr              ArchiveAddress
+	fromOrdinal       int
+	existing, pending bool
+}
+
+func (us *UnifiedStore) stageSavedChatInput(w *chatWrite, id, agentID, body string) (stagedSavedInput, error) {
+	sessionID := w.store.sessionID
 	meta, err := us.readMetaLocked(sessionID)
 	if err != nil {
-		return ArchiveAddress{}, fmt.Errorf("saved input: recipient metadata: %w", err)
+		return stagedSavedInput{}, fmt.Errorf("saved input: recipient metadata: %w", err)
 	}
-	archive, err := us.archiveStore(sessionID)
-	if err != nil {
-		return ArchiveAddress{}, err
-	}
+	archive := w.store
 	idx, err := us.loadSavedInputIndexLocked(sessionID)
 	if err != nil {
-		return ArchiveAddress{}, err
+		return stagedSavedInput{}, err
 	}
 	var existing ArchiveAddress
 	var conflict, indexed, consumed bool
 	if entry, ok := idx[id]; ok {
 		rec, readErr := archive.ReadAt(entry.Address)
 		if readErr != nil {
-			return ArchiveAddress{}, fmt.Errorf("saved input %q: read indexed record: %w", id, readErr)
+			return stagedSavedInput{}, fmt.Errorf("saved input %q: read indexed record: %w", id, readErr)
 		}
 		existing, indexed = entry.Address, true
 		conflict = rec.ID != id || rec.ViewMembership != ViewMembershipChat || rec.ModelMessage == nil || rec.Content != body
@@ -68,52 +93,65 @@ func (us *UnifiedStore) SaveChatInput(sessionID, id, agentID, body string) (Arch
 		}
 		return true
 	}); err != nil {
-		return ArchiveAddress{}, err
+		return stagedSavedInput{}, err
 	}
 	if existing.EntryID != "" {
 		if conflict {
-			return ArchiveAddress{}, fmt.Errorf("saved input %q already exists with different content or membership", id)
+			return stagedSavedInput{}, fmt.Errorf("saved input %q already exists with different content or membership", id)
 		}
+		var fromOrdinal int
 		if !indexed && !consumed {
-			// R2-1: the archive append landed but the pending entry did not
-			// (a failed index write, or a stop between the two writes). The
-			// input is still unconsumed, so restore its pending entry before
-			// reporting the save as complete; otherwise no ordinary fence
-			// would ever find it again.
-			fromOrdinal, countErr := archive.OrdinalCount()
-			if countErr != nil {
-				return ArchiveAddress{}, countErr
-			}
-			idx[id] = savedInputIndexEntry{Address: existing, FromOrdinal: fromOrdinal, Seq: time.Now().UnixNano()}
-			if saveErr := us.saveSavedInputIndexLocked(sessionID, idx); saveErr != nil {
-				return ArchiveAddress{}, saveErr
+			fromOrdinal, err = archive.OrdinalCount()
+			if err != nil {
+				return stagedSavedInput{}, err
 			}
 		}
-		return existing, nil
+		return stagedSavedInput{addr: existing, fromOrdinal: fromOrdinal, existing: true, pending: !indexed && !consumed}, nil
 	}
 	payload, err := EncodeModelPayload(providers.Message{Role: "user", Content: body})
 	if err != nil {
-		return ArchiveAddress{}, err
+		return stagedSavedInput{}, err
 	}
 	fromOrdinal, err := archive.OrdinalCount()
 	if err != nil {
-		return ArchiveAddress{}, err
+		return stagedSavedInput{}, err
 	}
 	entry := TranscriptEntry{ID: id, Type: entryTypeSavedInput, Role: "user", Content: body, AgentID: agentID,
 		Timestamp: time.Now().UTC(), ViewMembership: ViewMembershipChat}
-	addr, err := archive.Append(ArchiveRecord{TranscriptEntry: entry, ModelMessage: &payload,
+	addr, err := w.appendRecord(ArchiveRecord{TranscriptEntry: entry, ModelMessage: &payload,
 		Source: &EntrySource{Kind: "agent"}})
 	if err != nil {
-		return ArchiveAddress{}, err
+		return stagedSavedInput{}, err
 	}
 	accumulateEntryStats(&meta.Stats, entry)
 	meta.UpdatedAt = entry.Timestamp
 	us.u6MarkStatsDirtyLocked(sessionID, meta)
-	idx[id] = savedInputIndexEntry{Address: addr, FromOrdinal: fromOrdinal, Seq: time.Now().UnixNano()}
-	if err := us.saveSavedInputIndexLocked(sessionID, idx); err != nil {
-		return ArchiveAddress{}, err
+	return stagedSavedInput{addr: addr, fromOrdinal: fromOrdinal, pending: true}, nil
+}
+
+func (us *UnifiedStore) publishSavedInput(sessionID, id string, saved stagedSavedInput) error {
+	h := us.lockSession(sessionID)
+	defer h.Unlock()
+	if _, err := us.readMetaLocked(sessionID); err != nil {
+		return err
 	}
-	return addr, nil
+	idx, err := us.loadSavedInputIndexLocked(sessionID)
+	if err != nil {
+		return err
+	}
+	if _, ok := idx[id]; ok {
+		return nil
+	}
+	archive, err := us.openArchiveForUse(sessionID)
+	if err != nil {
+		return err
+	}
+	placed, err := savedSourceAlreadyPlaced(archive, saved.addr, saved.fromOrdinal)
+	if err != nil || placed {
+		return err
+	}
+	idx[id] = savedInputIndexEntry{Address: saved.addr, FromOrdinal: saved.fromOrdinal, Seq: time.Now().UnixNano()}
+	return us.saveSavedInputIndexLocked(sessionID, idx)
 }
 
 // SecretResumeEntryPrefix starts the id of the message that tells an agent that
@@ -157,7 +195,7 @@ func (us *UnifiedStore) SavedChatInput(sessionID, id string) (ArchiveAddress, bo
 	if err != nil {
 		return ArchiveAddress{}, false, err
 	}
-	archive, err := us.archiveStore(sessionID)
+	archive, err := us.openArchiveForUse(sessionID)
 	if err != nil {
 		return ArchiveAddress{}, false, err
 	}
@@ -205,7 +243,7 @@ func (us *UnifiedStore) PendingChatInputs(ctx context.Context, sessionID string)
 	if err != nil || len(idx) == 0 {
 		return nil, err
 	}
-	archive, err := us.archiveStore(sessionID)
+	archive, err := us.openArchiveForUse(sessionID)
 	if err != nil {
 		return nil, err
 	}
