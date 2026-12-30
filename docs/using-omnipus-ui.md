@@ -308,7 +308,7 @@ While the full content loads, the preview stays visible. If loading fails for a 
 
 Full content you load is kept only while you stay in the chat. Leaving the chat releases it, and opening the item again reads it afresh. When the chat's history is refreshed or reloaded, an open item is read again so you always see the current saved version.
 
-If a result shows the label **Hidden** or the sentence **This text is hidden because Protection is set to High.**, loading did not fail and nothing needs a retry. With the **Defense level** at **High**, text from files, web pages and searches is hidden from you and from the agent. Opening the row does not bring it back. To read such text again, an admin chooses **Low** or **Medium** under **Settings → Protection** and clicks **Save changes**. The new level is in use as soon as the save is confirmed, without a restart. The agent then repeats the step to create a new result. Results that are already hidden stay hidden.
+If a result shows the label **Hidden** or the sentence **This text is hidden because Protection is set to High.**, loading did not fail and nothing needs a retry. At **High**, results from tools such as file reads, web searches and browser navigation are hidden from you and from the agent. Page snapshots and tab details stay visible; the agent receives them marked as text from outside the chat, just as at **Medium**. Opening the row does not bring it back. To read such text again, an admin chooses **Low** or **Medium** under **Settings → Protection** and clicks **Save changes**. The new level is in use as soon as the save is confirmed, without a restart. The agent then repeats the step to create a new result. Results that are already hidden stay hidden.
 
 ### Answering a question card
 
@@ -391,7 +391,7 @@ Chat follows the current gateway connection. Once a replacement connection opens
 
 When a native chat turn reaches its tool-step limit without a final answer, Omnipus shows one saved system notice explaining the limit. It is separate from any earlier narration and has no model attribution. The notice stays visible at the **Normal** detail level, including after reconnecting, reopening the conversation or reloading the page.
 
-**Open browser** at the top of the chat shows the agent's [live browser](browser.md) (not on a group page). Library is in the sidebar, and opens every workspace's files. When an agent builds something reviewable, like a small site, the chat links to it ([previews](previews.md)).
+**Open browser** at the top of the chat shows the agent's [live browser](browser.md) (not on a group page). The page fits the panel. Unless you see **Watch only**, you and the agent can use it at the same time. The speaker starts muted. Select **Unmute audio** to hear the tab shown in the panel. Library is in the sidebar, and opens every workspace's files. When an agent builds something reviewable, like a small site, the chat links to it ([previews](previews.md)).
 
 While a turn is running, the message box stays yours:
 
@@ -402,6 +402,12 @@ While a turn is running, the message box stays yours:
 | Activity pill | Below the message box: the **Agents** number counts helpers whose current state is running. The **Commands** pill first counts running background commands. With none running, it shows **N failed** while a command failure is retained. With neither present, it shows **N unknown** while unknown rows remain; otherwise it shows **N finished** for eligible recent commands listed as done or cancelled whose finish is less than five minutes old — counted from when this browser first saw a live finish, or from when the finishing result was saved for a finish loaded from saved history, so a result saved more than five minutes ago never shows the pill after a load; a saved finish whose record carries no readable time counts as long finished and never shows the pill. A command whose recorded result fails validation keeps its last readable status, or **unknown** when none is readable; an unknown row counts as neither running nor finished and keeps the pill available without a time window until a readable result replaces it. The list keeps at most eight recently finished items. Select either pill to open Activity; the pill that opened it remains available while the panel is open. **Running now** excludes stopped and finished helpers. Queued helpers and helpers waiting for an answer have their own sections. Stopped helpers with a recorded chat link remain inspectable with **Open**, without a growing elapsed timer or a failed-work label. A resumed helper returns to Running now when its state is running again. |
 
 A follow-up sent just as a native reply finishes stays in the same chat. If it arrives during the finishing turn's final cleanup, Omnipus continues with that instruction and shows and saves the next reply in that conversation. A reply cut off at the output limit stays in the saved conversation with its truncation mark before the follow-up's answer. If the running turn has used its hard step limit, follow-ups it has not yet processed stay queued for the next turn in the same chat. Reloading or reconnecting includes the saved replies in the chat's catch-up history; you do not need to resend a follow-up just because it arrived at the end of the previous reply.
+
+### While a reply is saving
+
+You can see a reply and its tool progress before the drive confirms the latest entries. The agent can keep working in its own turn, and you can switch to another chat while that save is pending. For a streamed web reply, the final reply or stopped status waits for the save; a slow save is not a failure. Stop asks the running work to stop before that final status is saved.
+
+Sending a message or deleting a chat still has its own save checks. Those actions can wait on storage even though you can request them while a reply is finishing. If a save is refused, see [A chat could not be saved](troubleshooting.md#a-chat-could-not-be-saved).
 
 ### If the gateway restarts during a reply
 
@@ -631,5 +637,5 @@ Each server page has a **4 MiB soft projected-size target**. Whole groups and th
 - [tasks](tasks.md) — the board, list, and graph views, and plans.
 - [tools](tools.md) — what agents can do, and the permissions that gate them.
 - [mail](mail.md) — read, compose, and manage drafts in the Mail panel.
-- [browser](browser.md) — watch or drive an agent's live browser in its panel.
+- [browser](browser.md) — watch the agent work or use the same page alongside it.
 - [settings](settings.md) — every settings tab in detail.

@@ -188,6 +188,12 @@ A billing or key error is never retried, because every attempt would be billed a
 
 If the agent reaches its tool-call limit before a final answer, chat keeps the narration and adds a separate limit notice that remains when you reopen the conversation. Closing the originating browser connection does not cancel the turn or redirect that notice to another conversation: terminal delivery retains the conversation's session ID. Conflicting tool names stop the turn with a notice that two tools have the same name, rather than silence; when one of them comes from a connected MCP server, the notice asks you to check the agent's tools and MCP servers.
 
+## A chat could not be saved
+
+If chat says to repair the storage and restart Omnipus, the drive did not confirm that chat's save. Repeated sends in the same chat will not retry the failed save. Check the drive holding Omnipus's data: make sure it is available, writable and has free space. After fixing the problem, restart Omnipus, reopen the chat, and check what is there before you send again. A tool can have acted even if its result was not saved.
+
+A reply that is still visible while it finishes is not by itself a save error. If Omnipus shuts down before the drive confirms the latest entries, the server log reports the save as **not confirmed**, rather than reporting a refusal. The latest unconfirmed entries might not be there when you reopen the chat.
+
 ## A helper finished but the open parent chat is blank
 
 Check the parent's current state first. Progress, checkpoints and shared artifacts do not start a parent reply. An intentionally stopped parent retains a helper's result until a legitimate continuation; a parent with an unanswered question card handles the report with your answer rather than starting a separate reply.
@@ -316,9 +322,9 @@ Look for these phrases in the browser tool's result. Messages about website logi
 | "… does not exist (name not found)" | No website has this address, often a typing error | Check the address |
 | "the name lookup for … failed" | The address could not be checked; it may still exist | Check the internet connection of the computer Omnipus runs on, then try again |
 | "… is refused by the address protection" | Omnipus does not open this address, for example one in your private network | An operator can allow it; see [security](security.md) |
-| "this page asks to prove that a person is there" | A captcha. The agent doesn't solve it | Take over if live control is available; otherwise ask for the page's address. Solve the check, then send a message |
+| "this page asks to prove that a person is there" | A captcha. The agent doesn't solve it | Solve it in the browser panel, then send a message. If you can't use the panel, ask for the page's address |
 | "… elements match …, nothing was done" | Several things fit, for example three **Delete** buttons | Ask the agent to check the list and identify the right one |
-| "a person is driving the browser" | You, or someone else in this workspace, took over the browser | Send the agent a message to hand it back |
+| "a person clicked or typed in this tab while this was running, so it stopped" | You, or someone else in this workspace, used the tab while the agent was in the middle of an action with several parts | Finish what you are doing. Check which parts ran, then ask the agent to look at the page and go on |
 | "video needs the live view" | A recording with video needs the live view, which is off or not available, for example on Windows | Start a new recording without video for steps and pictures |
 
 ## The provider rejects your model requests
