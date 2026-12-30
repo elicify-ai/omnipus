@@ -21,9 +21,12 @@ func TestLiveInputTabOperationWaitUsesCallerBudget(t *testing.T) {
 	defer release()
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	err = lv.dispatchInputContext(ctx, "viewer", LiveInput{Kind: "text", Text: "obsolete"})
-	if !errors.Is(err, context.DeadlineExceeded) || calls != 0 {
-		t.Fatalf("input bypassed in-flight tab operation: calls=%d err=%v", calls, err)
+	waited := false
+	err = lv.dispatchInputContext(ctx, "viewer", LiveInput{Kind: "reload", Timing: &LiveInputTimingObserver{Observe: func(stage string) {
+		waited = waited || stage == "tab_gate_wait"
+	}}})
+	if !waited || !errors.Is(err, context.DeadlineExceeded) || calls != 0 {
+		t.Fatalf("input must reach the busy tab gate and expire without dispatch: waited=%t calls=%d err=%v", waited, calls, err)
 	}
 }
 
@@ -46,16 +49,16 @@ func TestLiveInputCallerCancellationIdentitySurvivesRelay(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					calls := 0
 					lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { calls++; return nil })
+					in := LiveInput{Kind: "text", Text: "obsolete"}
 					if gateKind == "tab" {
+						in = LiveInput{Kind: "reload"}
 						release, err := lv.mgr.acquireLiveTabCommand(context.Background(), lv.sessionID)
 						if err != nil {
 							t.Fatal(err)
 						}
 						defer release()
 					} else {
-						lv.mu.Lock()
-						gate := lv.inputStateLocked().gate
-						lv.mu.Unlock()
+						gate := testViewerInputGate(lv, "viewer")
 						gate <- struct{}{}
 						defer func() { <-gate }()
 					}
@@ -64,9 +67,10 @@ func TestLiveInputCallerCancellationIdentitySurvivesRelay(t *testing.T) {
 					expected := context.DeadlineExceeded
 					if !deadline {
 						expected = context.Canceled
-						go func() { time.Sleep(10 * time.Millisecond); cancel() }()
+						manual := time.AfterFunc(10*time.Millisecond, cancel)
+						defer manual.Stop()
 					}
-					err := lv.dispatchInputContext(inputCallerWithoutDeadline{caller}, "viewer", LiveInput{Kind: "text", Text: "obsolete"})
+					err := lv.dispatchInputContext(inputCallerWithoutDeadline{caller}, "viewer", in)
 					if !errors.Is(err, expected) || calls != 0 {
 						t.Fatalf("caller %s lost at %s gate: calls=%d err=%v, want %v", mode, gateKind, calls, err, expected)
 					}

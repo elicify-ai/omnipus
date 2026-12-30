@@ -164,11 +164,17 @@ func newChangedTabTimingFixture(t *testing.T) handlerContextFixture {
 func TestBrowserInputTimingReachesLiveAdmission(t *testing.T) {
 	f := newChangedTabTimingFixture(t)
 	attachment := f.state.commandAttachment()
+	tabs, active, err := f.manager.ListTabs(attachment.panelSessionID)
+	require.NoError(t, err)
+	require.Len(t, tabs, 2)
+	require.Equal(t, 1, active)
+	require.NotEmpty(t, tabs[0].ID)
 	var seq atomic.Uint64
 	p := newBrowserInputTiming(true, &seq, generated.BrowserInputFrame{Kind: "mouse_down"}, time.Now())
 	// Another tab is active. Timing must reach the real live admission refusal
 	// and must never invent CDP success for it.
-	f.handler.handleInputContext(attachment.ctx, f.conn, f.state, attachment, "fixture-viewer", []byte(`{"type":"browser_input","kind":"mouse_down","button":"left","x":10,"y":10}`), p)
+	raw := inputWithTestTab2334(t, `{"type":"browser_input","kind":"mouse_down","button":"left","x":10,"y":10}`, tabs[0].ID)
+	f.handler.handleInputContext(attachment.ctx, f.conn, f.state, attachment, "fixture-viewer", raw, p)
 	require.Contains(t, p.offsets, "live_entry")
 	require.NotContains(t, p.offsets, "cdp_start")
 	require.Equal(t, "failed", p.outcome)
