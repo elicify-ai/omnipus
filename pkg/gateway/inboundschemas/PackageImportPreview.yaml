@@ -92,7 +92,7 @@ properties:
     type: array
     description: >
       Items the import changes or leaves out (for example skill_dropped,
-      mcp_binding_dropped, tool_policy_tightened, provider_not_configured,
+      mcp_binding_dropped, provider_not_configured,
       field_not_carried, unfinished_import_found).
     items:
       type: object
