@@ -983,7 +983,7 @@ func (rq *agentLoopRunTurnRequest) prepareToolSurface() agentLoopRunTurnRequestF
 			// the denial never reached the archive, so reporting it as a
 			// persisted denial would be a second false statement. Same
 			// messageNotSavedError wrap, markTurnFailed and existing exit.
-			if addErr := rq.ri.rf.rt.ts.agent.Sessions.AddFullMessage(rq.ri.rf.rt.ts.sessionKey, syntheticDenyMsg); addErr != nil {
+			if addErr := rq.ri.rf.rt.ts.addOwnTurnModelMessage(syntheticDenyMsg); addErr != nil {
 				notSaved := &messageNotSavedError{role: syntheticDenyMsg.Role, cause: addErr}
 				rq.ri.rf.rt.al.reportSessionSaveFailure(rq.ri.rf.rt.ts, notSaved)
 				rq.ri.turnStatus = TurnEndStatusError

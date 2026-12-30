@@ -49,6 +49,7 @@ func TestScheduleFailureEntry_MasksRegisteredSecrets(t *testing.T) {
 	// set and readable) decides the recipient — bob, never dana.
 	sessions, err := session.NewUnifiedStore(t.TempDir())
 	require.NoError(t, err)
+	closeStoreAtCleanup(t, sessions)
 	meta, err := sessions.NewSession(session.SessionTypeChat, "webchat", "mia")
 	require.NoError(t, err)
 	owner := "bob"
