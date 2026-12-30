@@ -18,6 +18,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/constants"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/media"
 	"github.com/elicify-ai/omnipus/pkg/providers"
@@ -88,14 +89,14 @@ type scheduledInputProvenanceKey struct{}
 // that input origin. The cron fire path sets it only for a schedule whose
 // origin it knows: a workspace heartbeat, which a person configured, is
 // independent. Without it the scheduled input stays unresolved (fail closed).
-func WithScheduledInputProvenance(ctx context.Context, p bus.Provenance) context.Context {
+func WithScheduledInputProvenance(ctx context.Context, p joborigin.Value) context.Context {
 	return context.WithValue(ctx, scheduledInputProvenanceKey{}, p)
 }
 
 // scheduledInputOrigin is the input origin WithScheduledInputProvenance put on
 // ctx; unresolved when none was set.
 func scheduledInputOrigin(ctx context.Context) inputOrigin {
-	p, _ := ctx.Value(scheduledInputProvenanceKey{}).(bus.Provenance)
+	p, _ := ctx.Value(scheduledInputProvenanceKey{}).(joborigin.Value)
 	return inputOrigin{provenance: p}
 }
 
@@ -1288,17 +1289,7 @@ func (al *AgentLoop) processSteeredSystemWakeOnce(ctx context.Context, msg bus.I
 		// silence; the turn still runs with every approval refused.
 		al.noteSecretIntoFinishedTaskChats(al.secretFinishedTaskCard(sessionID, secretID, msg.GatewayUserID), rec.AgentID)
 	}
-	if secretID != "" || strings.HasPrefix(msg.Sender.CanonicalID, parentWakeSenderPrefix) ||
-		msg.Sender.CanonicalID == goalLoopFollowUpSenderID {
-		// A secret-resume wake's input is the continuation of the turn that
-		// raised the card: dispatchSecretResume stamped msg.Provenance from
-		// the request's stored origin. A child-to-parent wake carries the
-		// reporting helper's saved origin (WakeParentAlways). The goal loop's
-		// own follow-up carries the goal's saved origin (goalWakeProvenance).
-		// Missing or empty stays unresolved. Every other wake keeps the
-		// reconstructed (unresolved) input.
-		ts.opts.InputOrigin = inputOrigin{provenance: msg.Provenance}
-	}
+	ts.opts.InputOrigin = inboundInputOrigin(msg)
 
 	// A wake is an ENTRY PATH, so it owes the same two checks
 	// steer_launcher.go::dispatchSteeredSessionWithReservation owes, in the

@@ -2125,7 +2125,7 @@ func (al *AgentLoop) handleBareGoalClaim(
 				Content:   goalStatusBareClaimSteer,
 				SessionID: sessionID, SessionKey: opts.SessionKey,
 				ContinuesChat: true,
-				Provenance:    tools.ToolTurnProvenance(ctx),
+				Provenance:    tools.ToolJobOrigin(ctx),
 			})
 		}
 		al.emitGoalStatusFrame(sessionID, rec.GoalID, rec.Prompt, rec.Round, rec.MaxRounds,
@@ -2207,7 +2207,7 @@ func (al *AgentLoop) handleBareGoalClaim(
 				rec.Prompt, newRound, maxRounds),
 			SessionID: sessionID, SessionKey: opts.SessionKey,
 			ContinuesChat: true,
-			Provenance:    tools.ToolTurnProvenance(ctx),
+			Provenance:    tools.ToolJobOrigin(ctx),
 		})
 	}
 	return true

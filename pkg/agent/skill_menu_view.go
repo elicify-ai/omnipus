@@ -34,7 +34,8 @@ func (cb *ContextBuilder) readSkillMenuView(workspaceID string) (tools.SkillMenu
 	if cb.loadedSandbox == nil {
 		return tools.ReadSkillMenuView(omnipusHome(), cb.agentID, workspaceID)
 	}
-	return tools.LoadedSkillMenuView(omnipusHome(), cb.agentID, workspaceID, cb.loadedSandbox)
+	return tools.LoadedSkillMenuView(omnipusHome(), cb.agentID, workspaceID, cb.loadedSandbox,
+		cb.loadedSandbox.GodMode && godModeAvailable.Load())
 }
 
 // skillMenuView reads this agent's skill levels and outcomes. An

@@ -18,7 +18,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/task"
 )
 
@@ -1033,7 +1033,7 @@ type CorrectionRequest struct {
 	// Provenance is the correcting turn's provenance (I-2): a correction
 	// changes the plan's instructions, so it is joined into the plan's
 	// stored provenance. Engine-internal, never persisted as such.
-	Provenance bus.Provenance `json:"-"`
+	Provenance joborigin.Value `json:"-"`
 }
 
 // CorrectionResult is the outcome of processing a correction. HonestExit
