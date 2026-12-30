@@ -66,6 +66,13 @@ type ArchiveDayStore struct {
 	onRead func(kind string, addr ArchiveAddress)
 	// Indexed model writers notify after the canonical fsync and after mu is released.
 	historyAccepted func(ArchiveAddress, ArchiveRecord)
+	// UnifiedStore reserves a new archive before repairing it. Closing this
+	// channel publishes the repair result without holding the registry lock.
+	opened      chan struct{}
+	openErr     error
+	rolling     chan struct{}       // protected by the chat gate
+	windowImage *archiveBackendMeta // protected by the chat gate
+	rowGap      error               // protected by the chat gate
 }
 
 // NewArchiveDayStore binds a store to one session directory. The session id must
@@ -101,7 +108,7 @@ func (s *ArchiveDayStore) Append(rec ArchiveRecord) (ArchiveAddress, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.appendLineLocked(rec.ID, line)
+	return s.appendLineLocked(rec.ID, line, nil)
 }
 
 // encodeArchiveLine validates and encodes one envelope; the bound is the whole
@@ -128,8 +135,15 @@ func encodeArchiveLine(rec ArchiveRecord) ([]byte, error) {
 // truncates the partition back to its pre-append size, so bytes that were never
 // published are not left behind (they are not retained bytes: no address was
 // returned for them).
-func (s *ArchiveDayStore) appendLineLocked(id string, line []byte) (ArchiveAddress, error) {
-	key, path, err := s.partitionForAppendLocked(s.now().UTC().Format(transcriptDayLayout))
+func (s *ArchiveDayStore) appendLineLocked(id string, line []byte, batch *chatSaveBatch) (ArchiveAddress, error) {
+	day := s.now().UTC().Format(transcriptDayLayout)
+	var key, path string
+	var err error
+	if batch == nil {
+		key, path, err = s.partitionForAppendLocked(day)
+	} else {
+		key, path, err = s.stageAppendPartition(day, batch)
+	}
 	if err != nil {
 		return ArchiveAddress{}, err
 	}
@@ -158,10 +172,21 @@ func (s *ArchiveDayStore) appendLineLocked(id string, line []byte) (ArchiveAddre
 	payload = append(payload, line...)
 	payload = append(payload, '\n')
 	if _, werr := f.Write(payload); werr != nil {
-		return ArchiveAddress{}, errors.Join(fmt.Errorf("archive: write %s: %w", path, werr), truncateBack(f, pre))
+		if batch == nil {
+			return ArchiveAddress{}, errors.Join(fmt.Errorf("archive: write %s: %w", path, werr), truncateBack(f, pre))
+		}
+		batch.archive, batch.start, batch.day = true, pre, key
+		batch.names = batch.names || pre == 0
+		return ArchiveAddress{}, errors.Join(fmt.Errorf("archive: write %s: %w", path, werr), f.Truncate(pre))
 	}
-	if serr := f.Sync(); serr != nil {
-		return ArchiveAddress{}, errors.Join(fmt.Errorf("archive: fsync %s: %w", path, serr), truncateBack(f, pre))
+	if batch != nil {
+		batch.archive, batch.start, batch.day = true, pre, key
+		batch.names = batch.names || pre == 0
+		if err := f.Close(); err != nil {
+			return ArchiveAddress{}, fmt.Errorf("archive: close %s: %w", path, err)
+		}
+	} else if serr := f.Sync(); serr != nil {
+		return ArchiveAddress{}, fmt.Errorf("archive: fsync %s: %w", path, serr)
 	}
 	return ArchiveAddress{PartitionKey: key, ByteOffset: offset, EntryID: id}, nil
 }
@@ -280,7 +305,11 @@ func (s *ArchiveDayStore) partitionPathForKeyLocked(key string) (string, error) 
 		return "", err
 	}
 	if key == mark {
-		return filepath.Join(dir, archiveCurrentFile), nil
+		current := filepath.Join(dir, archiveCurrentFile)
+		if _, err := os.Stat(current); err == nil || !errors.Is(err, os.ErrNotExist) {
+			return current, err
+		}
+		// Rollover may have renamed the old file before moving the day mark.
 	}
 	cand := filepath.Join(dir, key+".jsonl")
 	if _, err := os.Stat(cand); err == nil {

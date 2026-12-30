@@ -260,6 +260,7 @@ type UnifiedStore struct {
 	// the UTC day an append is written under.
 	archiveMu  sync.Mutex
 	archives   map[string]*ArchiveDayStore
+	saver      *chatSaver
 	archiveNow func() time.Time
 
 	// historyMu protects only owner lookup; no filesystem I/O is done under it.
@@ -494,6 +495,7 @@ func newUnifiedStore(baseDir, homePath string) (*UnifiedStore, error) {
 		homePath:      homePath,
 		backend:       backend,
 		archives:      make(map[string]*ArchiveDayStore),
+		saver:         newChatSaver(),
 		metaCache:     make(map[string]*UnifiedMeta),
 		parentIndex:   make(map[string]map[string]struct{}),
 		childToParent: make(map[string]string),
@@ -1110,18 +1112,24 @@ func readUnifiedMeta(sessionDir string) (*UnifiedMeta, error) {
 // use. Every append to the session directory's archive goes through it.
 func (us *UnifiedStore) archiveStore(sessionID string) (*ArchiveDayStore, error) {
 	us.archiveMu.Lock()
-	defer us.archiveMu.Unlock()
 	if s, ok := us.archives[sessionID]; ok {
-		return s, nil
+		us.archiveMu.Unlock()
+		<-s.opened
+		return s, s.openErr
 	}
 	s, err := NewArchiveDayStore(us.baseDir, sessionID)
 	if err != nil {
+		us.archiveMu.Unlock()
 		return nil, err
 	}
 	if us.archiveNow != nil {
 		s.now = us.archiveNow
 	}
 	s.historyAccepted = func(addr ArchiveAddress, rec ArchiveRecord) { us.historyAccepted(sessionID, addr, rec) }
+	s.opened = make(chan struct{})
 	us.archives[sessionID] = s
-	return s, nil
+	us.archiveMu.Unlock()
+	s.openErr = s.repairChatOnOpen()
+	close(s.opened)
+	return s, s.openErr
 }

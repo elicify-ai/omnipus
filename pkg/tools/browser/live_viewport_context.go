@@ -30,6 +30,126 @@ func (r *LiveViewRegistry) SetViewportContext(caller context.Context, sessionID 
 	return lv.applyViewportContext(caller, tabCtx, width, height, scale)
 }
 
+// viewerSize is the window size that a viewer asks for.
+type viewerSize struct {
+	width, height int
+	scale         float64
+}
+
+// SetViewerSizeContext fits the tab to a viewer's panel. When several people watch
+// the same tab, the size that changed last counts: a viewer who repeats the size
+// asked for before doesn't take it back from another one.
+func (r *LiveViewRegistry) SetViewerSizeContext(ctx context.Context, sessionID, viewerID string, width, height int, scale float64) (bool, error) {
+	change := &sizeChange{viewerID, viewerSize{width, height, scale}}
+	applied, err := r.SetViewportContext(context.WithValue(ctx, sizeChangeKey{}, change), sessionID, width, height, scale)
+	if errors.Is(err, errSizeRepeated) {
+		return false, nil
+	}
+	if err != nil && ctx.Err() == nil {
+		err = errors.Join(err, r.showPresentSize(ctx, r.resolveSessionID(sessionID)))
+	}
+	return applied, err
+}
+
+// KeepViewerSize remembers the size of a command that the next one has overtaken, maybe
+// before it began. The next tab gets it. It changes nothing in the browser.
+func (r *LiveViewRegistry) KeepViewerSize(sessionID, viewerID string, width, height int, scale float64) {
+	lv, ok := r.lookup(r.resolveSessionID(sessionID))
+	if !ok || validateViewport(width, height, scale) != nil {
+		return
+	}
+	if (&sizeChange{viewerID, viewerSize{width, height, scale}}).repeats(lv) {
+		return
+	}
+	lv.mu.Lock()
+	lv.lastRequestedW, lv.lastRequestedH, lv.lastRequestedScale = width, height, scale
+	lv.mu.Unlock()
+}
+
+// showPresentSize asks for a picture again after a resize that failed. The picture
+// before was given up when the resize began, and the panel would wait for the next.
+func (r *LiveViewRegistry) showPresentSize(ctx context.Context, sessionID string) error {
+	lv, ok := r.lookup(sessionID)
+	if !ok || lv.mgr == nil {
+		return nil
+	}
+	cs := lv.mgr.CaptureSessionForPanel(sessionID)
+	if cs == nil || cs.FrameState().Width > 0 {
+		return nil
+	}
+	return r.RefreshCaptureFrameContext(ctx, sessionID, cs)
+}
+
+// sizeChange is the wish of one viewer for a size. It travels with the resize, so that
+// whether it counts is decided in the same step in which the size changes.
+type sizeChange struct {
+	viewer string
+	size   viewerSize
+}
+
+type sizeChangeKey struct{}
+
+// errSizeRepeated ends a resize that only repeats what its viewer asked for before
+// another one changed the size.
+var errSizeRepeated = errors.New("browser live: this viewer asked for the same size before")
+
+// refused forgets the wish, so that the viewer can ask for their old size again.
+func (c *sizeChange) refused(lv *LiveView) {
+	lv.mu.Lock()
+	defer lv.mu.Unlock()
+	delete(lv.sizes, c.viewer)
+}
+
+// repeats reports whether another viewer changed the size since the same wish.
+func (c *sizeChange) repeats(lv *LiveView) bool {
+	lv.mu.Lock()
+	defer lv.mu.Unlock()
+	return lv.sizes[c.viewer] == c.size && lv.sizeFrom != c.viewer && lv.sizeFrom != ""
+}
+
+// done notes that the size of the tab is that of the viewer now.
+func (c *sizeChange) done(lv *LiveView) {
+	lv.mu.Lock()
+	defer lv.mu.Unlock()
+	if _, attached := lv.viewers[c.viewer]; !attached {
+		return
+	}
+	if lv.sizes == nil {
+		lv.sizes = make(map[string]viewerSize)
+	}
+	lv.sizes[c.viewer], lv.sizeFrom = c.size, c.viewer
+}
+
+// shownPageSize follows the changes of the page size. A click on a picture of the size
+// before would hit something else.
+type shownPageSize struct {
+	changing bool
+	since    time.Time
+}
+
+// beginSizeChange is called before Chrome gets the command.
+func (lv *LiveView) beginSizeChange() {
+	lv.mu.Lock()
+	defer lv.mu.Unlock()
+	lv.pageSize.changing = true
+}
+
+func (lv *LiveView) endSizeChange() {
+	lv.mu.Lock()
+	defer lv.mu.Unlock()
+	if lv.pageSize.changing {
+		lv.pageSize = shownPageSize{since: time.Now()}
+	}
+}
+
+// aimedAtOldSize reports whether the size is changing, or changed after the input
+// arrived. It never asks for a picture: a missing one doesn't stop input.
+func (lv *LiveView) aimedAtOldSize(in LiveInput) bool {
+	lv.mu.Lock()
+	defer lv.mu.Unlock()
+	return lv.pageSize.changing || !in.ReceivedAt.IsZero() && in.ReceivedAt.Before(lv.pageSize.since)
+}
+
 func viewportContextError(caller, operation context.Context) error {
 	if err := caller.Err(); err != nil {
 		return err
@@ -37,8 +157,8 @@ func viewportContextError(caller, operation context.Context) error {
 	return operation.Err()
 }
 
-// withViewportAdmission admits all viewport entry paths in the same order as
-// input: manager tab command, live input, then viewport mutex. Async target
+// withViewportAdmission admits all viewport entry paths in the same order: manager
+// tab command, then viewport mutex. A person's input goes on meanwhile. Async target
 // reapplication enters here after its source callback has released admission.
 func (lv *LiveView) withViewportAdmission(caller, tabCtx context.Context, work func(context.Context) (bool, error), after func(context.Context) error) (applied bool, err error) {
 	if callerErr := caller.Err(); callerErr != nil {
@@ -75,13 +195,6 @@ func (lv *LiveView) withViewportAdmission(caller, tabCtx context.Context, work f
 			}
 			defer release()
 		}
-		lv.mu.Lock()
-		state := lv.inputStateLocked()
-		lv.mu.Unlock()
-		if inputErr := acquireInputGate(operation, state.gate); inputErr != nil {
-			return false, fmt.Errorf("viewport input admission: %w", inputErr)
-		}
-		defer func() { <-state.gate }()
 		if operationErr := viewportContextError(caller, operation); operationErr != nil {
 			return false, operationErr
 		}
@@ -94,14 +207,29 @@ func (lv *LiveView) withViewportAdmission(caller, tabCtx context.Context, work f
 				return false, fmt.Errorf("browser live: viewport target changed before resize")
 			}
 		}
-		// Invalidate only once browser work is admitted, while both gates are
+		// Invalidate only once browser work is admitted, while the gate is
 		// still held. A canceled waiter must not erase another command's cache.
 		defer func() {
 			if viewportContextError(caller, operation) != nil {
 				lv.invalidateCSSViewportCache()
 			}
 		}()
-		return work(operation)
+		change, _ := caller.Value(sizeChangeKey{}).(*sizeChange)
+		if change != nil && change.repeats(lv) {
+			return false, errSizeRepeated
+		}
+		done, workErr := work(operation)
+		if workErr != nil && (done || errors.Is(workErr, context.DeadlineExceeded)) {
+			// The window may have another size now, so the next click asks the page.
+			lv.invalidateCSSViewportCache()
+		}
+		lv.endSizeChange()
+		if change != nil && workErr == nil {
+			change.done(lv)
+		} else if change != nil {
+			change.refused(lv)
+		}
+		return done, workErr
 	}
 	applied, err = apply()
 	if err == nil && after != nil {
