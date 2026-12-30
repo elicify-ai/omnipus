@@ -5,7 +5,7 @@
 //
 // Mounted once by OmnipusComposer (composer/OmnipusComposer.tsx), rendered BELOW the
 // composer card, bare on the shell background. Renders NOTHING when there is
-// nothing to show it for (see shouldMount below) — mirroring
+// no entry point and the sheet is closed — mirroring
 // RateLimitIndicator's own precedent of conditional mounting rather than
 // showing an empty/idle state (found via /visual-qa live inspection: an
 // always-visible, full-width "No active background work" bar reads as
@@ -25,9 +25,9 @@
 // cards were hidden from the thread by default (toolVisibility.ts) — a
 // failed background span or bash session can now be genuinely invisible
 // everywhere else at idle, so the panel is the designated failure-
-// transparency surface and must stay reachable for it. A purely-successful
-// idle history still disappears entirely, preserving the original "glance,
-// not a permanent history browser" intent for the common case.
+// transparency surface and must stay reachable for it. When neither pill
+// is visible, retained background work in the selected chat can instead
+// make the sheet reachable through the quiet Open Activity control.
 //
 // Delegation chat surface (D5): two pills, one panel. Agents mounts for an
 // open agent child (queued included) or a retained agent failure; its
@@ -47,15 +47,21 @@
 // background-commands section, or to the retained failed command when none
 // are still running.
 
-import { useState, type ReactNode } from 'react'
-import { ArrowsClockwise, CaretRight } from '@phosphor-icons/react'
+import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
+import { ArrowsClockwise, CaretRight, ClockCounterClockwise } from '@phosphor-icons/react'
 import { ActivityAvatar } from './ActivityAvatar'
 import { AvatarStack } from '@/components/ui/avatar-stack'
 import { ActivityPanel } from './ActivityPanel'
 import { Button } from '@/components/ui/button'
+import { IconButton } from '@/components/ui/icon-button'
 import { finishedObservedWithinRetention, useRunningActivity } from '@/hooks/useRunningActivity'
 import type { ActivityItem } from '@/hooks/useRunningActivity'
+import { workspaceEntryBlocksSend } from '@/lib/nav/workspaceEntry'
 import { statusDot } from '@/lib/toolStatusConfig'
+import { useAttachRefusalStore } from '@/store/attachRefusal'
+import { useChatStore } from '@/store/chat'
+import { useSessionStore } from '@/store/session'
+import { useWorkspacesStore } from '@/store/workspacesStore'
 
 const MAX_STACK_AVATARS = 4
 
@@ -105,7 +111,7 @@ function ActivityPill({
   spinning: boolean
   failed: boolean
   expanded: boolean
-  onClick: () => void
+  onClick: (event: MouseEvent<HTMLButtonElement>) => void
   leading?: ReactNode
 }) {
   return (
@@ -139,7 +145,34 @@ function ActivityPill({
   )
 }
 
-export function ActivityBar() {
+type ActivityBarProps = {
+  messageInputRef?: RefObject<HTMLTextAreaElement | null>
+  accessLost?: boolean
+}
+
+type ActivityOpening = { button: HTMLButtonElement; closing: boolean }
+
+export function ActivityBar({ messageInputRef, accessLost = false }: ActivityBarProps = {}) {
+  const sessionId = useSessionStore((s) => s.activeSessionId)
+  const workspaceId = useWorkspacesStore((s) => s.activeWorkspaceId)
+  const workspaceEntryBlocked = useSessionStore((s) => workspaceEntryBlocksSend(s, workspaceId))
+  const refused = useAttachRefusalStore((s) => s.refusal !== null && s.refusal.sessionId === sessionId)
+  if (refused) return null
+  const accessBlocked = accessLost || workspaceEntryBlocked
+  // Opening state belongs to this chat, not to the composer that hosts it.
+  return <ChatActivityBar
+    key={JSON.stringify([workspaceId, sessionId, accessBlocked])}
+    sessionId={sessionId}
+    workspaceId={workspaceId}
+    accessLost={accessBlocked}
+    messageInputRef={messageInputRef}
+  />
+}
+
+function ChatActivityBar({ sessionId, workspaceId, accessLost, messageInputRef }: ActivityBarProps & {
+  sessionId: string | null
+  workspaceId: string | null
+}) {
   // The Agents NUMBER is runningChildren (isRunningAgentChild: kind 'agent'
   // and lifecycleState 'running'). The mount gate is wider: any open agent
   // span, including queued — a queued launch emits subagent_start then
@@ -149,6 +182,21 @@ export function ActivityBar() {
   const [panelOpen, setPanelOpen] = useState(false)
   const [heldByPanel, setHeldByPanel] = useState<PillKind | null>(null)
   const [scrollRequest, setScrollRequest] = useState<{ section: 'commands'; nonce: number } | null>(null)
+  const scrollNonce = useRef(0)
+  const [opening, setOpening] = useState<ActivityOpening | null>(null)
+  const currentOpening = useRef<ActivityOpening | null>(null)
+  useLayoutEffect(() => () => {
+    // Key changes and access loss unmount this chat's sheet. Its close event
+    // can arrive afterwards, even if the same chat has since been reselected.
+    currentOpening.current = null
+  }, [])
+  const ownsForeground = useChatStore((s) => {
+    if (!sessionId || sessionId === '__pending') return false
+    const bucket = s.sessionsById[sessionId]
+    // The activity hook reads the flat mirror; prove it belongs to this chat.
+    return !!bucket && bucket.messagesById === s.messagesById && bucket.toolCalls === s.toolCalls &&
+      s.messages.every((message) => bucket.messagesById[message.id] === message)
+  })
 
   const agentOpen = running.some((item) => item.kind === 'agent') ||
     recentlyFinished.some((item) => item.kind === 'agent' && item.lifecycleState === 'stopped')
@@ -182,7 +230,13 @@ export function ActivityBar() {
     failedCommands.length > 0 ||
     recentFinishedCommands.length > 0 ||
     (panelOpen && heldByPanel === 'commands')
-  if (!showAgents && !showCommands) return null
+  const showIdle = !showAgents && !showCommands && ownsForeground && recentlyFinished.some(
+    (item) => item.kind === 'agent'
+      ? item.lifecycleState === 'completed' || item.lifecycleState === 'failed' || item.lifecycleState === 'stopped'
+      : item.kind === 'bash' && (item.status === 'success' || item.status === 'error' || item.status === 'cancelled'),
+  )
+  // Keep the idle-opened sheet mounted without displaying a stale projection.
+  const hideUnownedChatWork = panelOpen && heldByPanel === null && !ownsForeground
 
   const agentLabel = activityLabel(
     runningChildren,
@@ -209,21 +263,59 @@ export function ActivityBar() {
 
   const stackItems = runningChildItems.slice(0, MAX_STACK_AVATARS)
 
-  function openAgents() {
-    setHeldByPanel('agents')
-    setScrollRequest(null)
+  function openActivity(event: MouseEvent<HTMLButtonElement>, pill: PillKind | null) {
+    if (!currentOpening.current || currentOpening.current.closing) {
+      const nextOpening = { button: event.currentTarget, closing: false }
+      currentOpening.current = nextOpening
+      setOpening(nextOpening)
+    }
+    setHeldByPanel(pill)
+    setScrollRequest(pill === 'commands' ? { section: 'commands', nonce: ++scrollNonce.current } : null)
     setPanelOpen(true)
   }
 
-  function openCommands() {
-    setHeldByPanel('commands')
-    setScrollRequest((prev) => ({ section: 'commands', nonce: (prev?.nonce ?? 0) + 1 }))
-    setPanelOpen(true)
+  function changePanelOpen(open: boolean) {
+    if (!open && currentOpening.current) currentOpening.current.closing = true
+    setPanelOpen(open)
+  }
+
+  function restoreOpener(event: Event) {
+    event.preventDefault()
+    // Radix can deliver this after unmount, including after a newer opening.
+    if (!opening?.closing || currentOpening.current !== opening) return
+    currentOpening.current = null
+    const selection = useSessionStore.getState()
+    if (
+      !sessionId || sessionId === '__pending' || accessLost ||
+      selection.activeSessionId !== sessionId ||
+      useWorkspacesStore.getState().activeWorkspaceId !== workspaceId ||
+      useAttachRefusalStore.getState().refusal?.sessionId === sessionId ||
+      workspaceEntryBlocksSend(selection, workspaceId)
+    ) return
+
+    const { button } = opening
+    const owner = button.ownerDocument
+    const sheet = event.currentTarget
+    const focusIsUnclaimed = () => {
+      const active = owner.activeElement
+      return !active || active === owner.body || (sheet instanceof Node && sheet.contains(active))
+    }
+    if (!focusIsUnclaimed()) return
+
+    if (button.isConnected && !button.matches(':disabled') && button.getAttribute('aria-disabled') !== 'true') {
+      button.focus({ preventScroll: true })
+      if (!focusIsUnclaimed()) return
+    }
+    // Only the owning composer's live input is a fallback, never another pill.
+    const input = messageInputRef?.current
+    if (input?.isConnected && !input.matches(':disabled') && input.getAttribute('aria-disabled') !== 'true') {
+      input.focus({ preventScroll: true })
+    }
   }
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-[var(--space-2)]">
+      {(showAgents || showCommands || showIdle) && <div className="flex flex-wrap items-center gap-[var(--space-2)]">
         {showAgents && (
           <ActivityPill
             testId="activity-bar"
@@ -233,7 +325,7 @@ export function ActivityBar() {
             spinning={runningChildren > 0}
             failed={failedAgents.length > 0 && runningChildren === 0}
             expanded={panelOpen}
-            onClick={openAgents}
+            onClick={(event) => openActivity(event, 'agents')}
             leading={
               // #1449: the shared AvatarStack (design-system composite). The
               // pill's count label carries the true total; the stack shows
@@ -255,15 +347,28 @@ export function ActivityBar() {
             spinning={bashRunning > 0}
             failed={failedCommands.length > 0 && bashRunning === 0}
             expanded={panelOpen}
-            onClick={openCommands}
+            onClick={(event) => openActivity(event, 'commands')}
           />
         )}
-      </div>
+        {showIdle && (
+          <IconButton
+            type="button"
+            size="sm"
+            aria-label="Open Activity"
+            aria-haspopup="dialog"
+            aria-expanded={panelOpen}
+            onClick={(event) => openActivity(event, null)}
+          >
+            <ClockCounterClockwise size={16} className="text-[var(--color-muted)]" aria-hidden="true" />
+          </IconButton>
+        )}
+      </div>}
       <ActivityPanel
         open={panelOpen}
-        onOpenChange={setPanelOpen}
-        running={running}
-        recentlyFinished={recentlyFinished}
+        onOpenChange={changePanelOpen}
+        onCloseAutoFocus={restoreOpener}
+        running={hideUnownedChatWork ? running.filter((item) => item.kind === 'task') : running}
+        recentlyFinished={hideUnownedChatWork ? recentlyFinished.filter((item) => item.kind === 'judge') : recentlyFinished}
         scrollRequest={scrollRequest}
       />
     </>
