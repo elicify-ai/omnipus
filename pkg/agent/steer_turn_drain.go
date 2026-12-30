@@ -61,22 +61,25 @@ func (al *AgentLoop) drainSteeredTurn(
 				finalResult.finalContent = liveErr.Error()
 			}
 		}
-		// SFH-1: a transcript-save failure latched on any external-CLI turn of
-		// this drain (the original, or a continuation replaced since) is not
-		// lost when a later turn succeeds or is cancelled: it is announced on
-		// the turn it belongs to and carried in the result, not the error, so
-		// the callers' stop and drain-retry handling is unchanged. It does not
-		// change the turn's status or turnFailed (ruling R1-d): the outcome
-		// stays what it would be without it, and completion adds the warning.
+		// An ordinary external transcript write failure stays a warning for
+		// the parent. A confirmation refusal instead invalidates the result,
+		// even if cancellation or a later continuation supplied another error.
 		if saveErr := al.drainSaveFailures(initialResult.saveFailure, ranTurns); saveErr != nil {
-			finalResult.saveFailure = saveErr
+			if session.IsChatSaveRefused(saveErr) {
+				finalErr = errors.Join(finalErr, saveErr)
+			} else {
+				finalResult.saveFailure = saveErr
+			}
+		}
+		if session.IsChatSaveRefused(finalErr) {
+			finalTS.applySaveFailure(&finalResult, &finalErr, finalErr)
 		}
 	}()
 	lastTS, lastResult, lastErr := initialTS, initialResult, initialErr
 	// Founder Q2=A: this bounded drain is the original admitted job. Keep
 	// its selected immutable claim, even if the session now has a replacement.
 	claim := al.tsExecutionClaim(initialTS, "")
-	if snapshot == nil {
+	if snapshot == nil || session.IsChatSaveRefused(lastErr) {
 		return lastTS, lastResult, lastErr
 	}
 
@@ -107,6 +110,9 @@ func (al *AgentLoop) drainSteeredTurn(
 		if attempted.turnRan {
 			lastTS, lastResult, lastErr = attempted.ts, attempted.result, attempted.runErr
 			ranTurns = append(ranTurns, attempted.ts)
+		}
+		if session.IsChatSaveRefused(lastErr) {
+			return lastTS, lastResult, lastErr
 		}
 		if continueErr != nil {
 			switch {
