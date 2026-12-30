@@ -7371,6 +7371,10 @@
       "lane": 3
     },
     {
+      "source": "src/components/chat/tools/ChatToolStep.tsx",
+      "lane": 3
+    },
+    {
       "source": "src/components/chat/tools/ConnectChannelTool.tsx",
       "lane": 3
     },
