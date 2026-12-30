@@ -103,6 +103,9 @@ func (w *packageWorkspaceAccess) deleteWorkspace(ctx context.Context, a *restAPI
 		}
 	}
 	rd.releaseRuntimeResources()
+	if rd.previewStopWarning != "" && w.onDeleteWarning != nil {
+		w.onDeleteWarning("Workspace deleted, but " + rd.previewStopWarning)
+	}
 	removeManifestMailState(a, id, targets)
 	rd.removeBrowserAndStores()
 	if _, statErr := os.Lstat(workspace.WorkspaceDir(a.homePath, id)); statErr == nil {
