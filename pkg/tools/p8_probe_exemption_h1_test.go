@@ -3,12 +3,14 @@
 package tools
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
+	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/documentruntime"
 	"github.com/elicify-ai/omnipus/pkg/preview/component"
@@ -19,17 +21,17 @@ import (
 // Founder Q28 A and H1 ruling D: independent of the production argv builder.
 const p8H1ExactProbeCommand = "python -P -s -m omnipus_document_probe --format all"
 
-// CHECK H1 F1: ordinary Auto can also run a piped probe without approval.
-// Install an explicit Ask rule so observing a successful variant cannot hide
-// a broadened exemption. Only the human decision, mode source and Python
-// process are fixtures; Execute, rule evaluation and approval routing are real.
+// H1 F1: runnable variants still obey the operator Ask under Auto. The
+// independently forbidden suffix is refused before a card (FR-008/010).
+// The human decision, mode source and Python process are fixtures; Execute,
+// rule evaluation and approval routing are real.
 func TestP8DocumentProbeExemptionRequiresExactCommand(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
 		suffix         string
 		appendManifest bool
 	}{
-		{"protected_manifest_suffix_requires_approval", "; cat ", true},
+		{"protected_manifest_suffix_refused_without_approval", "; cat ", true},
 		{"extra_argument_requires_approval", " --format docx", false},
 		{"piped_probe_requires_approval", " 2>&1 | head -60", false},
 	} {
@@ -63,20 +65,53 @@ func TestP8DocumentProbeExemptionRequiresExactCommand(t *testing.T) {
 			require.Contains(t, exact.ForLLM, "args=-P -s -m omnipus_document_probe --format all\n")
 
 			variant := published + tc.suffix
+			var manifestBefore []byte
 			if tc.appendManifest {
+				manifestBefore, err = os.ReadFile(layout.Manifest)
+				require.NoError(t, err)
 				variant += strconv.Quote(layout.Manifest)
 			}
-			t.Logf("exact=%q; non-exempt variant=%q", published, variant)
+			require.True(t, VerdictHasGenuineAskRuleMatch(tool.evaluateCommandRules(variant)),
+				"the operator rule genuinely matches the changed command")
 			denied := tool.Execute(ctx, map[string]any{"command": variant})
-			require.Equal(t, 1, requester.callCount(), "H1 exact-match exemption: a suffixed probe must request ordinary rule approval")
-			require.Equal(t, map[string]any{"command": variant, "adr092_kind": "rule_ask"}, requester.lastArg,
-				"approval must identify the complete unchanged variant and its operator-rule cause")
-			require.True(t, denied.IsError, "a denied variant must not run: %+v", denied)
-			require.Contains(t, denied.ForLLM, "denied by test fixture", "the refusal must preserve the human decision")
+			require.NotNil(t, denied)
+			require.True(t, denied.IsError, "a denied variant must not run")
+			if tc.appendManifest {
+				require.Zero(t, requester.callCount(), "a permanent protected-file refusal precedes any card")
+				var refusal gen.PermissionDenied
+				require.NoError(t, json.Unmarshal([]byte(denied.ForLLM), &refusal))
+				require.Equal(t, "permission_denied", refusal.Error)
+				require.Equal(t, "bash", refusal.Tool)
+				require.NotNil(t, refusal.Code)
+				require.Equal(t, "protected_internal_file", *refusal.Code)
+				require.ErrorIs(t, denied.Err, ErrCarveOut)
+				require.True(t, refusal.Permanent)
+				require.Contains(t, refusal.Reason, "protected internal files")
+				manifestAfter, err := os.ReadFile(layout.Manifest)
+				require.NoError(t, err)
+				require.Equal(t, manifestBefore, manifestAfter, "the protected fixture manifest is untouched")
+			} else {
+				require.Equal(t, 1, requester.callCount(), "a runnable non-exempt variant must request ordinary rule approval")
+				require.Equal(t, map[string]any{"command": variant, "adr092_kind": "rule_ask"}, requester.lastArg,
+					"approval must identify the complete unchanged variant and its operator-rule cause")
+				require.Contains(t, denied.ForLLM, "denied by test fixture", "the refusal must preserve the human decision")
+			}
 			require.Nil(t, denied.ExitCode, "refusal must occur before spawning the variant")
 			require.Empty(t, tool.approvalGrants.AllPathGrants(), "neither exemption nor denial creates a path grant")
 			require.False(t, tool.approvalGrants.IsAllowed("session-1", "agent-1", "bash", map[string]any{"command": variant}),
 				"a denied variant must not acquire a reusable command grant")
+
+			if tc.name == "extra_argument_requires_approval" {
+				// Prove this Ask control is runnable: only the person's answer
+				// changes, and the same variant reaches the fixture interpreter.
+				requester.approve = true
+				accepted := tool.Execute(WithToolCallID(ctx, "p8-h1-approved-variant"), map[string]any{"command": variant})
+				require.Equal(t, 2, requester.callCount(), "the second attempt asks exactly once again")
+				require.False(t, accepted.IsError)
+				require.NotNil(t, accepted.ExitCode)
+				require.Equal(t, 0, *accepted.ExitCode)
+				require.Contains(t, accepted.ForLLM, "args=-P -s -m omnipus_document_probe --format all --format docx\n")
+			}
 		})
 	}
 }
