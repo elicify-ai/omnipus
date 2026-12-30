@@ -188,6 +188,14 @@ A billing or key error is never retried, because every attempt would be billed a
 
 If the agent reaches its tool-call limit before a final answer, chat keeps the narration and adds a separate limit notice that remains when you reopen the conversation. Closing the originating browser connection does not cancel the turn or redirect that notice to another conversation: terminal delivery retains the conversation's session ID. Conflicting tool names stop the turn with a notice that two tools have the same name, rather than silence; when one of them comes from a connected MCP server, the notice asks you to check the agent's tools and MCP servers.
 
+## A chat could not be saved
+
+If chat says to repair the storage and restart Omnipus, the drive did not confirm that chat's save. Repeated sends in the same chat will not retry the failed save. Check the drive holding Omnipus's data: make sure it is available, writable and has free space. After fixing the problem, restart Omnipus, reopen the chat, and check what is there before you send again. A tool can have acted even if its result was not saved.
+
+A reply that is still visible while it finishes is not by itself a save error. If Omnipus shuts down before the drive confirms the latest entries, the server log reports the save as **not confirmed**, rather than reporting a refusal. The latest unconfirmed entries might not be there when you reopen the chat.
+
+A sudden power cut or crash is different: the log has no such line, and the last entries of a chat can be missing when you reopen it: the newest part of a reply, recent tool steps, or the record that a tool started. That tool may already have acted.
+
 ## A helper finished but the open parent chat is blank
 
 Check the parent's current state first. Progress, checkpoints and shared artifacts do not start a parent reply. An intentionally stopped parent retains a helper's result until a legitimate continuation; a parent with an unanswered question card handles the report with your answer rather than starting a separate reply.
@@ -357,9 +365,9 @@ This is an internal retry notice, not a data-loss event: relief changes the mode
 
 A storage or projection error is different. If Omnipus cannot save the window change, it stops with that genuine error instead of sending a request that disagrees with the saved state. See [memory](memory.md#how-long-conversations-stay-in-view) for what can leave the live window and what an aborted turn rolls back.
 
-If the final streamed reply cannot be saved, the live chat shows **"Sorry, I couldn't save your message — please try again later."** and reports a failed turn rather than a successful answer. This failure is visible at every detail level; **Verbose** and **Debug** add technical details. Other conversation-storage failures also stop the affected operation, but their wording depends on the failing path.
+If the final streamed reply cannot be saved, the chat shows a save-error notice and reports a failed turn rather than a successful answer. When the drive refuses to confirm the save, the notice says **"Sorry, I couldn't save this chat. Repair the storage and restart Omnipus, then send your message again."**; a plain write failure shows **"Sorry, I couldn't save your message — please try again later."** This failure is visible at every detail level; **Verbose** and **Debug** add technical details. After a refusal, follow [A chat could not be saved](#a-chat-could-not-be-saved): repeated sends in that chat do not retry the save until Omnipus restarts. Other conversation-storage failures also stop the affected operation, but their wording depends on the failing path.
 
-A failed write does not prove that the reply or its error notice was saved. The current connection's retained event history can carry the notice, and active-turn handling attempts to record it, but failing storage can prevent that record too. After a reload or restart, inspect the saved history and gateway log rather than assuming the notice must return. Fix disk space, permissions or the path problem before retrying. Work already done outside the conversation is not undone.
+A failed write does not prove that the reply or its error notice was saved. The current connection's retained event history can carry the notice, and active-turn handling attempts to record it, but failing storage can prevent that record too. After a reload or restart, inspect the saved history and gateway log rather than assuming the notice must return. Fix disk space, permissions or the path problem before retrying. If the save was refused, restart Omnipus before sending again (see [A chat could not be saved](#a-chat-could-not-be-saved)). Work already done outside the conversation is not undone.
 
 The **context-window compression/retry notice** described above — not a failed-save notice — shows at every detail level while the reply it belongs to is still running. Once that reply has ended, and after a reload, it shows only at the **Verbose** or **Debug** detail level (**Profile → Chat display → Detail level**) and is hidden at **Normal**. Live chat, reopened history and conversation replay use that same display setting.
 
