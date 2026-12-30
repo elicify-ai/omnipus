@@ -45,22 +45,6 @@ const gatherTimeout = 10 * time.Second
 // capture_session.go for why THAT retry needed its own alignment fix too).
 const waitForTracksTimeout = 15 * time.Second
 
-// audioGraceTimeout bounds how much LONGER waitForTracks keeps waiting for
-// the audio track once video is already present. The viewer PeerConnection
-// has no renegotiation path — whatever tracks exist at answer time are ALL
-// that viewer will ever receive — and the encoder's tabCapture always
-// requests audio (captureext/embedded/encoder.js: audio is mandatory), so on
-// a cold capture start the audio track reliably arrives within milliseconds
-// of video (Chrome's Opus encoder sends packets continuously, silence
-// included). Without this grace the FIRST viewer — the one whose offer
-// triggered the capture start — routinely won its race against the audio
-// track's OnTrack and was answered video-only forever (UAT: "video works,
-// no audio"). Kept short so a hypothetical genuinely audio-less ingest only
-// delays that first answer, never blocks it (video-only remains tolerated,
-// per the W1-C requirement). A var (not const) purely as a test seam,
-// mirroring browser.captureGracePeriod.
-var audioGraceTimeout = 2 * time.Second
-
 // HandleIngestOffer is the signaling entry point for the ENCODER leg: the
 // headless-Chrome tabCapture page (or, in tests, a fake Pion "encoder")
 // offers its captured video (+ optional audio) track here. Non-trickle: this
@@ -284,8 +268,7 @@ func (s *Session) HandleIngestOfferForGeneration(sdp string, generation uint64, 
 // ingestDisconnectGracePeriod bounds how long the INSTALLED ingest connection
 // may sit in the Disconnected state before this package gives up on it and
 // asks the owner for a fresh capture. A var (not const) purely as a test seam,
-// mirroring disconnectGracePeriod (the viewer leg's equivalent, viewer.go) and
-// audioGraceTimeout.
+// mirroring disconnectGracePeriod (the viewer leg's equivalent, viewer.go).
 //
 // Why a grace exists at all, when Failed/Closed are still handled instantly:
 //
@@ -562,6 +545,12 @@ func (s *Session) endFeed(prefix string, kind webrtc.RTPCodecType, feedID int64)
 func (s *Session) attachIngestTrack(prefix string, pc *webrtc.PeerConnection, remote *webrtc.TrackRemote, receiver *webrtc.RTPReceiver, generation uint64, targetID string) {
 	codec := remote.Codec()
 	kind := remote.Kind()
+	// Every viewer was promised Opus before this feed existed. Another codec
+	// under that name would play as noise, so it is refused.
+	if kind == webrtc.RTPCodecTypeAudio && !strings.EqualFold(codec.MimeType, webrtc.MimeTypeOpus) {
+		s.logf("%s refusing the sound feed: the encoder sends %s, viewers expect %s", prefix, codec.MimeType, webrtc.MimeTypeOpus)
+		return
+	}
 	// Minted before any lock is taken so the token is unique even if two
 	// OnTrack callbacks for the same kind race (ingest replacement).
 	feedID := s.feedSeq.Add(1)
@@ -578,19 +567,15 @@ func (s *Session) attachIngestTrack(prefix string, pc *webrtc.PeerConnection, re
 		local = s.audioTrack
 	}
 	if local == nil {
+		// Only the picture can get here: the sound track exists from the start.
 		var err error
-		local, err = webrtc.NewTrackLocalStaticRTP(codec.RTPCodecCapability, kind.String(), "omnipus-browser")
+		local, err = webrtc.NewTrackLocalStaticRTP(codec.RTPCodecCapability, kind.String(), mediaStreamID)
 		if err != nil {
 			release()
 			s.logf("%s attachIngestTrack: NewTrackLocalStaticRTP(%s) failed: %v", prefix, kind, err)
 			return
 		}
-		switch kind {
-		case webrtc.RTPCodecTypeVideo:
-			s.videoTrack = local
-		case webrtc.RTPCodecTypeAudio:
-			s.audioTrack = local
-		}
+		s.videoTrack = local
 	}
 	if kind == webrtc.RTPCodecTypeVideo {
 		forward.beginWithReceiptLocked(feedID, codec.ClockRate, VideoReceipt{
@@ -618,6 +603,7 @@ func (s *Session) attachIngestTrack(prefix string, pc *webrtc.PeerConnection, re
 		forward.audioTiming = newAudioTiming(func(summary audioTimingSummary) {
 			logAudioTiming(feedID, codec.ClockRate, summary)
 		})
+		forward.admit = func() bool { return s.sound.open(targetID) }
 	}
 	release()
 	// From here on this goroutine OWNS the feed token, so every exit path must
@@ -643,38 +629,7 @@ func (s *Session) attachIngestTrack(prefix string, pc *webrtc.PeerConnection, re
 		s.flushDeferredPLI(prefix)
 	}
 
-	// Drain RTCP on the receiver so its buffer never blocks (standard Pion
-	// requirement for any track we only ever read from) -- and, fix-wave
-	// finding 2, inspect every packet for a Sender Report to forward to
-	// every attached viewer (see forwardSenderReport's doc comment for why:
-	// UAT symptom "audio slightly delayed vs video"). Every other RTCP
-	// packet type on this stream (receiver reports, NACKs the interceptor
-	// stack already handles, etc) is simply drained/discarded, exactly as
-	// before.
-	go func() {
-		buf := make([]byte, 1500)
-		for {
-			n, _, err := receiver.Read(buf)
-			if err != nil {
-				return
-			}
-			pkts, unmarshalErr := rtcp.Unmarshal(buf[:n])
-			if unmarshalErr != nil {
-				continue
-			}
-			for _, pkt := range pkts {
-				sr, ok := pkt.(*rtcp.SenderReport)
-				// A compound RTCP datagram can carry reports for both media
-				// kinds. Only this receiver's source clock belongs to its feed.
-				if !ok || sr.SSRC != uint32(remote.SSRC()) {
-					continue
-				}
-				forward.senderReport(feedID, sr, func(report *rtcp.SenderReport) {
-					s.forwardSenderReport(prefix, kind, report)
-				})
-			}
-		}
-	}()
+	go s.drainIngestRTCP(prefix, kind, remote, receiver, forward, feedID)
 
 	pktCounter := &s.videoPktCount
 	if kind == webrtc.RTPCodecTypeAudio {
@@ -704,6 +659,9 @@ func (s *Session) attachIngestTrack(prefix string, pc *webrtc.PeerConnection, re
 		if !accepted {
 			return
 		}
+		if errors.Is(err, errWithheld) {
+			continue
+		}
 		if err != nil {
 			// ErrClosedPipe just means no viewer is bound to this local
 			// track yet -- not worth logging per-packet.
@@ -729,25 +687,49 @@ func (s *Session) attachIngestTrack(prefix string, pc *webrtc.PeerConnection, re
 	}
 }
 
-// waitForTracks polls for the shared local tracks to exist, up to timeout.
-// Video is mandatory (returns ok=false if it never arrives); audio is
-// expected but ultimately optional -- per the W1-C requirement ("one video +
-// one audio track expected but tolerate video-only"). Because the viewer leg
-// has no renegotiation (tracks attached at answer time are final for that
-// viewer), video alone is NOT immediately good enough: once video is
-// present, this keeps waiting up to audioGraceTimeout longer for audio (the
-// two OnTrack firings are normally milliseconds apart -- the grace only
-// actually elapses for a genuinely audio-less ingest) and only then answers
-// video-only. This mirrors the WV1 spike's waitForTracks, which waited for
-// BOTH tracks -- relaxing it to video-only-immediately is what introduced
-// the first-viewer no-audio race (UAT 2026-07-18).
+// Drain RTCP on the receiver so its buffer never blocks (standard Pion
+// requirement for any track we only ever read from) -- and, fix-wave
+// finding 2, inspect every packet for a Sender Report to forward to
+// every attached viewer (see forwardSenderReport's doc comment for why:
+// UAT symptom "audio slightly delayed vs video"). Every other RTCP
+// packet type on this stream (receiver reports, NACKs the interceptor
+// stack already handles, etc) is simply drained/discarded, exactly as
+// before.
+func (s *Session) drainIngestRTCP(prefix string, kind webrtc.RTPCodecType, remote *webrtc.TrackRemote, receiver *webrtc.RTPReceiver, forward *mediaForwarder, feedID int64) {
+	buf := make([]byte, 1500)
+	for {
+		n, _, err := receiver.Read(buf)
+		if err != nil {
+			return
+		}
+		pkts, unmarshalErr := rtcp.Unmarshal(buf[:n])
+		if unmarshalErr != nil {
+			continue
+		}
+		for _, pkt := range pkts {
+			sr, ok := pkt.(*rtcp.SenderReport)
+			// A compound RTCP datagram can carry reports for both media
+			// kinds. Only this receiver's source clock belongs to its feed.
+			if !ok || sr.SSRC != uint32(remote.SSRC()) {
+				continue
+			}
+			forward.senderReport(feedID, sr, func(report *rtcp.SenderReport) {
+				s.forwardSenderReport(prefix, kind, report)
+			})
+		}
+	}
+}
+
+// waitForTracks waits up to timeout for a live picture feed, and gives both
+// shared tracks back. Only the picture is waited for: the sound track exists
+// from the start (see newAudioTrack), and a feed that arrives later, or never,
+// changes nothing for a viewer that is already answered.
 func (s *Session) waitForTracks(timeout time.Duration) (video, audio *webrtc.TrackLocalStaticRTP, ok bool) {
 	return s.waitForTracksContext(context.Background(), timeout)
 }
 
 func (s *Session) waitForTracksContext(ctx context.Context, timeout time.Duration) (video, audio *webrtc.TrackLocalStaticRTP, ok bool) {
 	deadline := time.Now().Add(timeout)
-	var audioDeadline time.Time // armed once video is first observed
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -756,32 +738,19 @@ func (s *Session) waitForTracksContext(ctx context.Context, timeout time.Duratio
 		}
 		s.mu.Lock()
 		v, a := s.videoTrack, s.audioTrack
-		// Issue #674: a track with no live feed is treated exactly as an
-		// ABSENT track, so the existing video-mandatory / audio-grace policy
-		// below is unchanged in every respect except that it now asks a
-		// question with a true answer. Before this, the first successful
-		// ingest made `videoTrack != nil` permanently true and every later
-		// viewer offer was answered against whatever was left of it.
+		// Issue #674: a picture track with no live feed is treated exactly as
+		// an ABSENT one. Before this, the first successful ingest made
+		// `videoTrack != nil` permanently true and every later viewer offer
+		// was answered against whatever was left of it.
 		if s.videoFeedID == 0 {
 			v = nil
 		}
-		if s.audioFeedID == 0 {
-			a = nil
-		}
 		s.mu.Unlock()
-		if v != nil && a != nil {
+		if v != nil {
 			return v, a, true
 		}
-		now := time.Now()
-		if v != nil {
-			if audioDeadline.IsZero() {
-				audioDeadline = now.Add(audioGraceTimeout)
-			}
-			if now.After(audioDeadline) {
-				return v, a, true // audio never arrived within the grace -- answer video-only
-			}
-		} else if now.After(deadline) {
-			return v, a, false
+		if time.Now().After(deadline) {
+			return nil, a, false
 		}
 		select {
 		case <-ctx.Done():
