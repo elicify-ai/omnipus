@@ -4,6 +4,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
@@ -80,4 +81,21 @@ func (ex *agentLoopRunTurnToolsExecute) executeOrPreRefused(execCtx context.Cont
 		execCtx = tools.WithScratchpadTurnCanceled(execCtx, rt.ts.cancelFired.Load)
 	}
 	return rt.ts.agent.Tools.ExecuteWithContext(execCtx, ex.toolName, ex.toolArgs, rt.ts.channel, rt.ts.chatID, ex.asyncCallback)
+}
+
+// measuredToolReturn reports whether the original dispatch result provides a
+// terminal execution endpoint for the admitted start. Check it before hooks
+// can replace the result or change its meaning.
+func (ex *agentLoopRunTurnToolsExecute) measuredToolReturn(execCtx context.Context) bool {
+	result := ex.toolResult
+	if ex.started == nil || ex.preApprovalRefusal != nil || !result.WasInvoked() {
+		return false
+	}
+	if result.Async || result.AcknowledgementOnly || result.Deferred != nil || result.ParksTurn ||
+		result.Interrupted || result.DisplayCancelled || ex.started.ts.cancelFired.Load() || execCtx.Err() != nil ||
+		errors.Is(result.Err, context.Canceled) || errors.Is(result.Err, tools.ErrUnattendedAskRefused) {
+		return false
+	}
+	var stopped *tools.DelegateAdmissionStoppedError
+	return !errors.As(result.Err, &stopped)
 }

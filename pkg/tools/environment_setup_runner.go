@@ -603,9 +603,10 @@ func (t *EnvironmentSetupTool) startSession(ctx context.Context, plan startPlan)
 			"verify the installed capability in your own runtime before resuming.",
 		plan.area.Prefix(), plan.scope, targetLine, session.ID)
 	return &ToolResult{
-		ForLLM:  string(data) + notice,
-		ForUser: fmt.Sprintf("Installation session %s started", session.ID),
-		IsError: marshalErr != nil,
+		ForLLM:              string(data) + notice,
+		ForUser:             fmt.Sprintf("Installation session %s started", session.ID),
+		IsError:             marshalErr != nil,
+		AcknowledgementOnly: true,
 	}
 }
 

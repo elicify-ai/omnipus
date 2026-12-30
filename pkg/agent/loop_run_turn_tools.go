@@ -89,6 +89,7 @@ type agentLoopRunTurnToolsExecute struct {
 	toolResult        *tools.ToolResult
 	pictureKeptInMain bool // set and read within deliverToolOutput (create_image_result.go)
 	toolDuration      time.Duration
+	durationMeasured  bool
 	contentForLLM     string
 	recallDecision    recallInjectionDecision
 	admitted          admittedToolResult
@@ -1746,6 +1747,7 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 	}
 	ex.toolResult = ex.executeOrPreRefused(execCtx)
 	ex.toolDuration = time.Since(toolStart)
+	ex.durationMeasured = ex.measuredToolReturn(execCtx)
 	noteGoalExecutedTool(ex.rx.rr.rq.ri.rf.rt.ts, ex.toolName, ex.toolResult)
 
 	if ex.turnEndedInStep {
@@ -2338,6 +2340,7 @@ func (ex *agentLoopRunTurnToolsExecute) recordToolResult(tc providers.ToolCall) 
 		Tool:             ex.toolName,
 		Status:           tcStatus,
 		DurationMS:       ex.toolDuration.Milliseconds(),
+		DurationMeasured: ex.durationMeasured,
 		Parameters:       cloneEventArguments(ex.recordArgs),
 		ParentToolCallID: session.ToolCallID(ex.rx.rr.rq.ri.rf.rt.ts.parentSpawnCallID),
 	}

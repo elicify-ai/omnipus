@@ -490,6 +490,9 @@ type ToolExecEndPayload struct {
 	ForLLMLen  int
 	ForUserLen int
 	IsError    bool
+	// DurationMeasured attests that Duration ends at the authoritative return
+	// of the admitted synchronous invocation, not a refusal or launch receipt.
+	DurationMeasured bool
 	// Cancelled is a terminal display outcome for this call, not a turn Stop.
 	Cancelled bool
 	Async     bool

@@ -25,6 +25,7 @@ func (ex *agentLoopRunTurnToolsExecute) emitAdmittedToolResult() {
 			SessionID:         endSID,
 			Tool:              ex.toolName,
 			Duration:          ex.toolDuration,
+			DurationMeasured:  ex.tcRecord.DurationMeasured,
 			ForLLMLen:         len(ex.contentForLLM),
 			ForUserLen:        len(ex.toolResult.ForUser),
 			IsError:           ex.toolResult.IsError,

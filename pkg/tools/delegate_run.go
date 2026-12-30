@@ -381,13 +381,15 @@ func (dt *delegateToolExecuteRun) launchAndDispatch(_ AsyncCallback) *ToolResult
 	}
 	payload, err := json.Marshal(response)
 	if err != nil {
-		return ErrorResult(fmt.Sprintf("delegate: encode launch response: %v", err)).WithError(err)
+		result := ErrorResult(fmt.Sprintf("delegate: encode launch response: %v", err)).WithError(err)
+		result.AcknowledgementOnly = true // Dispatch already accepted the child.
+		return result
 	}
 	result := string(payload)
 	if dispatch.State == steer.DispatchQueued {
 		result += "\n" + delegateQueuedNotice(dispatch)
 	}
-	return NewToolResult(result)
+	return &ToolResult{ForLLM: result, AcknowledgementOnly: true}
 }
 
 // delegateAdmissionStoppedResult reports an isolated child whose admission
