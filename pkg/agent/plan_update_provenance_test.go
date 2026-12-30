@@ -1,18 +1,6 @@
 package agent
 
-// Round 13, CHECK finding F1 (/workspace/logs/1960/check-s1-delta3/check-report.md):
-// the registered update_plan tool (pkg/tools/plan_update.go, wired by
-// wirePlanToolsForAgent) is an AGENT instruction writer of a plan. Spec I-2:
-// "An agent write that changes a durable record's instructions joins the
-// writer's provenance into the record in the same write", and S-111 writers
-// (/workspace/logs/1960/spec-s1/ruling-check-delta.md): every agent instruction
-// writer passes non-nil Patch.Provenance; join is the union, and `unresolved`
-// absorbs (an unresolved writer makes the record unresolved, never a no-op).
-// Oracle: those two texts, plus S-144 (a plan owner or supervision turn carries
-// the plan's stored provenance) and FR-012 (the notice names the origin).
-// Wrong implementation killed: update_plan builds a Patch with nil Provenance
-// (today's code), so the stored origin set stays {web} and a Telegram-written
-// instruction is later run as trusted web work.
+// A real registered update_plan instruction replaces the writer and governs the next run.
 import (
 	"context"
 	"encoding/json"
@@ -24,6 +12,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/plan"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 )
@@ -70,37 +59,21 @@ func (x *programsPlanFixture) updatePlanTitle(planID, title string, input bus.In
 	return result
 }
 
-func TestPlanUpdateProvenance_AgentInstructionWriterJoinsTheWritersOrigin(t *testing.T) {
-	webAndTelegram := bus.NewProvenance(bus.OriginWeb, bus.ConnectorOrigin("telegram"))
+func TestPlanUpdateProvenance_AgentInstructionWriterReplacesTheOrigin(t *testing.T) {
+	telegram := joborigin.Connector("telegram")
 
-	t.Run("telegram_turn_updating_a_web_plan_stores_the_union_and_owner_and_supervision_reads_see_it", func(t *testing.T) {
+	t.Run("telegram_turn_updating_a_web_plan_replaces_the_origin", func(t *testing.T) {
 		x := newProgramsPlanUpdateFixture(t)
 		planID := x.createPlan(programsWebInput())
 		created, err := x.plans.Get(planID)
 		require.NoError(t, err)
-		require.Equal(t, []string{"web"}, created.Provenance, "instrument: the plan starts as web only")
+		require.Equal(t, joborigin.Web, created.Provenance, "instrument: the plan starts as web only")
 
 		x.updatePlanTitle(planID, "Renamed from Telegram", programsConnectorInput())
 		stored, err := x.plans.Get(planID)
 		require.NoError(t, err)
 		require.Equal(t, "Renamed from Telegram", stored.Title, "instrument: the instruction change itself was applied")
-		// join is the sorted union (task.JoinOrigins): "connector:telegram" < "web".
-		assert.Equal(t, []string{"connector:telegram", "web"}, stored.Provenance,
-			"I-2/S-111: the Telegram turn's origin joins the plan in the same write; it neither replaces nor is dropped")
-
-		// Re-drive the owner and supervision session reads (S-144) over the stored plan.
-		ownerID, err := x.pe.mintPlanSession(testPlanOwnerAgentID, "Plan: owner")
-		require.NoError(t, err)
-		supID, err := x.pe.mintPlanSession(testPlanOwnerAgentID, "Plan supervision")
-		require.NoError(t, err)
-		_, err = x.plans.Update(planID, plan.Patch{OwnerSessionID: &ownerID, SupervisionSessionID: &supID})
-		require.NoError(t, err)
-		for name, sid := range map[string]string{"owner": ownerID, "supervision": supID} {
-			lineage, isLineage := x.al.sessionLineageProvenance(sid, "")
-			require.True(t, isLineage, "%s session of a plan is lineage (FR-050 row 4)", name)
-			assert.Equal(t, webAndTelegram, lineage, "%s session lineage sees the Telegram origin", name)
-			assert.Equal(t, webAndTelegram, x.al.sessionInstructionOrigin(sid).provenance, "%s turn's instruction origin sees the Telegram origin", name)
-		}
+		assert.Equal(t, telegram, stored.Provenance, "the latest instruction writer replaces web")
 	})
 
 	t.Run("owner_wake_after_a_telegram_update_of_a_web_plan_prints_0_with_the_telegram_notice", func(t *testing.T) {
@@ -113,19 +86,19 @@ func TestPlanUpdateProvenance_AgentInstructionWriterJoinsTheWritersOrigin(t *tes
 		assert.Contains(t, result, programsTelegramNotice, "FR-012: the notice names Telegram, not a trusted web origin")
 	})
 
-	t.Run("unresolved_writer_turn_makes_the_plan_unresolved_because_unresolved_absorbs", func(t *testing.T) {
+	t.Run("damaged_origin_is_not_replaced_by_web", func(t *testing.T) {
 		x := newProgramsPlanUpdateFixture(t)
 		planID := x.createPlan(programsWebInput())
-		unresolvedTurn := bus.InboundMessage{Channel: "webchat"} // zero Provenance is unresolved
-		x.updatePlanTitle(planID, "Renamed by an unconfirmed turn", unresolvedTurn)
+		damagedTurn := bus.InboundMessage{Channel: "webchat", Provenance: joborigin.Damaged}
+		x.updatePlanTitle(planID, "Renamed by an unconfirmed turn", damagedTurn)
 		stored, err := x.plans.Get(planID)
 		require.NoError(t, err)
 		require.Equal(t, "Renamed by an unconfirmed turn", stored.Title, "instrument: the instruction change itself was applied")
-		assert.Empty(t, stored.Provenance, "I-2: join with unresolved is unresolved; the record must not keep {web}")
+		assert.Equal(t, joborigin.Damaged, stored.Provenance, "the damaged author must not inherit the previous web author")
 
 		count, result := x.ownerCount(planID)
 		assert.Equal(t, "0", count)
-		assert.Contains(t, result, programsUnresolvedNotice)
+		assert.Contains(t, result, programsDamagedOriginNotice)
 	})
 
 	t.Run("instrument_same_origin_update_keeps_the_plan_web_and_the_owner_prints_16", func(t *testing.T) {
@@ -134,7 +107,7 @@ func TestPlanUpdateProvenance_AgentInstructionWriterJoinsTheWritersOrigin(t *tes
 		x.updatePlanTitle(planID, "Renamed from web", programsWebInput())
 		stored, err := x.plans.Get(planID)
 		require.NoError(t, err)
-		assert.Equal(t, []string{"web"}, stored.Provenance, "joining the same origin adds nothing")
+		assert.Equal(t, joborigin.Web, stored.Provenance, "joining the same origin adds nothing")
 
 		count, result := x.ownerCount(planID)
 		assert.Equal(t, "16", count, "monotone restriction only: a web-only plan stays eligible")

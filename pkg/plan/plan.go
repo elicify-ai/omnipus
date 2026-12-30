@@ -18,7 +18,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/task"
 )
 
@@ -722,13 +722,8 @@ type Plan struct { //nolint:revive // exported name matches package purpose
 	// data (greenfield: no migration); AuthoredByAgent falls back to the old
 	// registry heuristic for exactly that case.
 	CreatedByKind string `json:"created_by_kind,omitempty"`
-	// Provenance is where the work this plan carries came from
-	// (connected-programs I-2, FR-041): the creating agent turn's origins, or
-	// "independent" for a plan a person created, joined with every agent
-	// turn that later changed its instructions (Patch.Provenance). Empty is
-	// unresolved (fail closed). A person's later edit leaves it unchanged.
-	// Server-set only; not on the wire (toWirePlan never maps it).
-	Provenance []string `json:"provenance,omitempty"`
+	// Provenance is the job origin of the instruction writer.
+	Provenance joborigin.Value `json:"provenance,omitempty"`
 
 	CreatedAt   string `json:"created_at"`
 	UpdatedAt   string `json:"updated_at"`
@@ -1030,10 +1025,8 @@ type CorrectionRequest struct {
 	SupersededMemberID  string       `json:"superseded_member_id,omitempty"`
 	RetriedMemberID     string       `json:"retried_member_id,omitempty"`
 	Reason              string       `json:"reason,omitempty"`
-	// Provenance is the correcting turn's provenance (I-2): a correction
-	// changes the plan's instructions, so it is joined into the plan's
-	// stored provenance. Engine-internal, never persisted as such.
-	Provenance bus.Provenance `json:"-"`
+	// Provenance is the origin of the correcting turn.
+	Provenance joborigin.Value `json:"-"`
 }
 
 // CorrectionResult is the outcome of processing a correction. HonestExit
