@@ -261,6 +261,8 @@ To your firewall, connections made by commands can look like connections made by
 
 Omnipus keeps a guard on git commands where it stores git evidence for a work folder. For a plain git command, the guard allows `cd <project> && git …` when it allows `git -C <project> …`, except `git init`.
 
+If a push from the protected work folder is refused, set `cwd` to the project folder that has its own Git history. Pushes to the protected repository are still refused.
+
 If you write your own command rules: a rule for `git -C` doesn't cover `cd … && git …`; to forbid it, name both.
 
 Omnipus doesn't pass `CDPATH` on to agent commands.
