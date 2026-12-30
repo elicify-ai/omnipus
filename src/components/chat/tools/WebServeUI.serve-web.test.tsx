@@ -343,6 +343,7 @@ function expectPreviewCardWithMode1Link(label: string): void {
   expect(links[0]).toHaveAttribute('href', ISOLATED_URL)
   // The generic raw-JSON badge is NOT the renderer for this call.
   expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+  expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
 }
 
 // ── LIVE surface ─────────────────────────────────────────────────────────────

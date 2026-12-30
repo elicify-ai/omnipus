@@ -3,19 +3,22 @@
 // Copyright (c) 2026 Omnipus contributors
 
 // fallback_note_test.go — provider-messages spec §11 row 33 (fallback-note
-// edges) plus the D17 multi-turn ruling. Oracles (read from the spec before
+// edges) plus the multi-turn rule. Oracles (read from the spec before
 // the implementation, per elicify-test-writing oracle independence):
 //
 //   - §6 note template: "Answered by the Fallback model ({X}) because {Y}
 //     was unavailable." — the D12 hint ("Pick a new model in the agent's
 //     settings.") appears ONLY when unavailable_code is model_retired.
-//   - §7.4 (D17): the once-per-pair cap is scoped per CHAT: within one turn
-//     a later same-pair iteration re-frames but does not re-note; a NEW turn
-//     in the same chat for the SAME pair does not re-note either. Only a
-//     pair CHANGE produces a new note.
+//   - Notifications spec §11.4 item 3, S-107 and FR-051: the note quotes why
+//     the first model failed — `because {Y} was unavailable: "{words}".` —
+//     with the words taken as §13.3 says (a plain-text body: its first line).
+//   - Notifications spec §11.4 item 5 and S-107 replace the older §7.4 (D17)
+//     once-per-pair-per-chat cap: the note is saved once per (turn,
+//     unavailable model, answering model). Within one turn a later same-pair
+//     iteration re-frames but does not re-note; a NEW turn saves its own note.
 //   - §10 Set FB: FB-2 (note AFTER the assistant answer entry in the
-//     persisted transcript), FB-4 (once per pair until the pair changes;
-//     transcript-derived so it survives a restart).
+//     persisted transcript), FB-4 (the saved fact is derived from the
+//     transcript, so it survives a restart).
 //   - MIN-102 (within-turn note rate), MIN-103 ({unavailable_model} names
 //     the PRIMARY — first candidate — in a multi-hop chain).
 //
@@ -71,10 +74,15 @@ func (p *fbNoteScriptedProvider) Chat(ctx context.Context, messages []providers.
 	if model != fbNoteFinal {
 		// Every candidate except the final fallback fails: primary-y and
 		// (for the multi-hop test) mid-x1 both hit the unavailable path.
-		// No C-24 retirement phrase → rate_limited, no D12 hint.
+		// No C-24 retirement phrase → rate_limited, no D12 hint. mid-x1 says
+		// something else, so a note quoting the wrong attempt is caught.
+		body := "rate limit exceeded for tenant"
+		if model == fbNoteMid {
+			body = "the middle candidate said no"
+		}
 		return nil, &common.ProviderError{
 			Status:            429,
-			Body:              "rate limit exceeded for tenant",
+			Body:              body,
 			RetryAfterSeconds: 3600,
 		}
 	}
@@ -172,7 +180,7 @@ func TestFallbackNote_ThreeIterationsOneTurn_SingleNote_MIN102(t *testing.T) {
 	notes := fbNoteEntries(t, store, sid)
 	require.Len(t, notes, 1,
 		"3 iterations hitting the same pair must produce exactly ONE note (MIN-102/row 33(a)); got %d", len(notes))
-	require.Equal(t, "Answered by the Fallback model (final-x2) because primary-y was unavailable.",
+	require.Equal(t, `Answered by the Fallback model (final-x2) because primary-y was unavailable: "rate limit exceeded for tenant".`,
 		notes[0].Content, "the note text is the §6 template with the FB-1 pair substituted")
 	require.Equal(t, fbNotePrimary, notes[0].UnavailableModel, "the note must name the unavailable primary")
 	require.Equal(t, fbNoteFinal, notes[0].Model, "the note must name the answering fallback")
@@ -234,7 +242,7 @@ func TestFallbackNote_NoteAfterAssistantEntry_FB2(t *testing.T) {
 	}
 	require.Greater(t, noteIdx, answerIdx,
 		"the note entry (index %d) must sit AFTER the assistant answer entry (index %d) in the persisted transcript (FB-2/MIN-103)", noteIdx, answerIdx)
-	require.Equal(t, "Answered by the Fallback model (final-x2) because primary-y was unavailable.",
+	require.Equal(t, `Answered by the Fallback model (final-x2) because primary-y was unavailable: "rate limit exceeded for tenant".`,
 		entries[noteIdx].Content, "the persisted note is the §6 sentence")
 }
 
@@ -262,24 +270,58 @@ func TestFallbackNote_MultiHopChain_NamesPrimary_MIN103(t *testing.T) {
 
 	notes := fbNoteEntries(t, store, sid)
 	require.Len(t, notes, 1)
-	require.Equal(t, "Answered by the Fallback model (final-x2) because primary-y was unavailable.",
+	require.Equal(t, `Answered by the Fallback model (final-x2) because primary-y was unavailable: "rate limit exceeded for tenant".`,
 		notes[0].Content,
-		"the note must name the PRIMARY (first candidate), not the immediately-preceding failure mid-x1 (MIN-103/§6)")
+		"the note must name the PRIMARY (first candidate) and quote its words, not the immediately-preceding failure mid-x1 (MIN-103/§6, S-107)")
 	require.Equal(t, fbNotePrimary, notes[0].UnavailableModel, "the persisted pair fact is the primary")
 	require.Equal(t, fbNoteFinal, notes[0].Model, "the persisted pair fact is the answering fallback")
 	require.NotContains(t, notes[0].Content, fbNoteMid,
 		"the intermediate candidate must not appear anywhere in the note")
 }
 
-// ── Row 33(d) / FB-4/MIN-103: once-per-pair survives a restart ────────────
+// ── S-107 control: no provider words, the plain sentence ──────────────────
+//
+// Notifications spec §11.4 item 3: the note quotes the provider's own words
+// only when the first model's answer carried some. A 429 with an empty body
+// carries none, so the sentence ends at "was unavailable." with no quote.
+func TestFallbackNote_NoProviderWords_PlainSentence(t *testing.T) {
+	store, sid := fbNoteStore(t)
+	ts := fbNoteTurnState(store, sid, "turn-fb-no-words")
+
+	candidates := []providers.FallbackCandidate{
+		{Provider: "prov", Model: fbNotePrimary},
+		{Provider: "prov", Model: fbNoteFinal},
+	}
+	chain := providers.NewFallbackChain(providers.NewCooldownTracker())
+	fbResult, err := chain.Execute(context.Background(), candidates, func(_ context.Context, _, model string) (*providers.LLMResponse, error) {
+		if model == fbNotePrimary {
+			return nil, &common.ProviderError{Status: 429, RetryAfterSeconds: 3600}
+		}
+		return &providers.LLMResponse{Content: "answered by " + model, FinishReason: "stop"}, nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, fbNoteFinal, fbResult.Model, "the chain must answer from the fallback")
+
+	ts.queueProviderFallbackNote(fbResult.Model, fbResult.Attempts)
+	ts.writePendingFallbackNotes()
+
+	notes := fbNoteEntries(t, store, sid)
+	require.Len(t, notes, 1)
+	require.Equal(t, "Answered by the Fallback model (final-x2) because primary-y was unavailable.", notes[0].Content)
+	require.Equal(t, fbNotePrimary, notes[0].UnavailableModel)
+	require.Equal(t, "rate_limited", notes[0].UnavailableCode)
+}
+
+// ── Row 33(d) / FB-4/MIN-103: once per turn and pair survives a restart ───
 //
 // Turn 1 persists the (primary-y, final-x2) note. The store is then closed
 // and RE-OPENED over the same data directory (a real restart: fresh
-// in-memory state, transcript re-read from disk), a fresh turnState runs
-// the same pair again — and must not re-note: the once-per-pair fact is
-// derived from the persisted transcript (MIN-103), not from any in-memory
-// state a restart would clear.
-func TestFallbackNote_OncePerPairSurvivesRestart_TranscriptDerived(t *testing.T) {
+// in-memory state, transcript re-read from disk). The same turn running the
+// pair again must not re-note: the fact is derived from the persisted
+// transcript (MIN-103), not from in-memory state a restart would clear. A
+// later turn saves its own note: notifications spec §11.4 item 5 saves once
+// per (turn, unavailable model, answering model), replacing once-per-pair.
+func TestFallbackNote_OncePerTurnAndPairSurvivesRestart_TranscriptDerived(t *testing.T) {
 	baseDir := t.TempDir() + "/sessions"
 	store1, err := session.NewUnifiedStore(baseDir)
 	require.NoError(t, err)
@@ -303,7 +345,18 @@ func TestFallbackNote_OncePerPairSurvivesRestart_TranscriptDerived(t *testing.T)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store2.Close() })
 
-	// Turn 2 (post-restart, fresh in-memory state): same pair again.
+	// The same turn after the restart: its note is already saved.
+	resumed := fbNoteTurnState(store2, sid, "turn-fb-d-1")
+	again, _ := runFallbackChain(t, []providers.FallbackCandidate{
+		{Provider: "prov", Model: fbNotePrimary},
+		{Provider: "prov", Model: fbNoteFinal},
+	})
+	resumed.queueProviderFallbackNote(again.Model, again.Attempts)
+	resumed.writePendingFallbackNotes()
+	require.Len(t, fbNoteEntries(t, store2, sid), 1,
+		"a restart must not lose the saved note of a turn: the transcript is the authority (FB-4/MIN-103)")
+
+	// A later turn (post-restart, fresh in-memory state): same pair again.
 	ts2 := fbNoteTurnState(store2, sid, "turn-fb-d-2")
 	fbResult2, _ := runFallbackChain(t, []providers.FallbackCandidate{
 		{Provider: "prov", Model: fbNotePrimary},
@@ -313,19 +366,20 @@ func TestFallbackNote_OncePerPairSurvivesRestart_TranscriptDerived(t *testing.T)
 	ts2.writePendingFallbackNotes()
 
 	notes := fbNoteEntries(t, store2, sid)
-	require.Len(t, notes, 1,
-		"a restart must not lose the once-per-pair fact: the transcript is the authority (FB-4/MIN-103); got %d notes", len(notes))
-	require.Equal(t, "Answered by the Fallback model (final-x2) because primary-y was unavailable.",
-		notes[0].Content)
+	require.Len(t, notes, 2, "a later turn saves its own note; got %d notes", len(notes))
+	for _, note := range notes {
+		require.Equal(t, `Answered by the Fallback model (final-x2) because primary-y was unavailable: "rate limit exceeded for tenant".`,
+			note.Content)
+	}
 }
 
-// ── D17 / row 33(e): a NEW turn, same chat, same pair → no re-note ────────
+// ── Row 33(e): a NEW turn, same chat, same pair → its own note ────────────
 //
-// The exact case the deleted contradictory clause got wrong: C-17/C-18 and
-// FB-4 rule "at most once per pair until the pair changes" — regardless of
-// turns. Two SEPARATE turns (fresh turnState each — a new turn is a fresh
-// turnState in production), one store, no restart: exactly one note total.
-func TestFallbackNote_NewTurnSamePair_NoSecondNote_D17(t *testing.T) {
+// Notifications spec §11.4 item 5 and S-107 replace the older rule of at most
+// once per pair regardless of turns (D17). Two SEPARATE turns (fresh
+// turnState each — a new turn is a fresh turnState in production), one store,
+// no restart: one note per turn.
+func TestFallbackNote_NewTurnSamePair_SavesItsOwnNote(t *testing.T) {
 	store, sid := fbNoteStore(t)
 
 	// Turn 1.
@@ -348,10 +402,12 @@ func TestFallbackNote_NewTurnSamePair_NoSecondNote_D17(t *testing.T) {
 	ts2.writePendingFallbackNotes()
 
 	notes := fbNoteEntries(t, store, sid)
-	require.Len(t, notes, 1,
-		"a NEW turn in the same chat for the SAME pair must not re-note (D17/C-17/C-18/FB-4); got %d notes", len(notes))
-	require.Equal(t, "Answered by the Fallback model (final-x2) because primary-y was unavailable.",
-		notes[0].Content, "the single note names the original pair")
+	require.Len(t, notes, 2, "a NEW turn saves its own note (§11.4 item 5); got %d notes", len(notes))
+	for i, turnID := range []string{"turn-fb-e-1", "turn-fb-e-2"} {
+		require.Equal(t, turnID, notes[i].TurnID)
+		require.Equal(t, `Answered by the Fallback model (final-x2) because primary-y was unavailable: "rate limit exceeded for tenant".`,
+			notes[i].Content, "each note names the pair")
+	}
 }
 
 // ── Gate finding F6 ─────────────────────────────────────────────────────────

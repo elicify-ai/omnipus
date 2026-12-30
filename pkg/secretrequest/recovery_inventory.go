@@ -115,7 +115,9 @@ func (r *Registry) pruneOrphanReceiptsLocked() error {
 	}
 	keep := make(map[string]string, len(r.entries))
 	for id, rec := range r.entries {
-		keep[id] = rec.Card.SessionId
+		if !rec.ModelNoteOnly {
+			keep[id] = rec.Card.SessionId
+		}
 	}
 	return store.PruneOrphanCardReceipts(keep)
 }
@@ -124,6 +126,8 @@ func (r *Registry) pruneOrphanReceiptsLocked() error {
 // the store that its kind needs.
 func savedCardIsWhole(rec Record) bool {
 	switch {
+	case rec.ModelNoteOnly:
+		return unreadModelEnding(rec) && rec.Card.ActingAgentId != ""
 	case IsSignInStep(rec): // at most a code, which is never stored
 		return len(rec.Recipients) == 0 && len(rec.Card.Fields) <= 1
 	case isWebsiteLogin(rec): // user name and password are one login

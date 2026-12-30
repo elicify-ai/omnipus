@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { randomInt } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { browserLivePanel, browserLiveVideo, selectAgent } from '../e2e/fixtures/selectors';
-import { installPixels, instrumentRoutes, point, routeEvidence, stateIs, type InputState } from './input-connection-probe';
+import { inputSocketWindows, installPixels, instrumentV2Routes, isV2InputRoute, point, routeEvidence, stateIs, type InputState } from './input-connection-probe';
 const fixture = fs.readFileSync(fileURLToPath(new URL('./keyboard-layout-fixture.html', import.meta.url)), 'utf8');
 const target = new URL(JSON.parse(fs.readFileSync(process.env.BROWSER_INPUT_FIXTURE_CONFIG!, 'utf8')).url);
 if (target.origin !== 'https://uat-omnipus.fly.dev' || !target.pathname.startsWith('/preview/') || target.search || target.hash || target.username || target.password) throw Error('Exact approved fixture URL required');
@@ -13,7 +13,8 @@ test('focused game chat preserves Space, A, arrows and logical German Mac at-sig
   let state: InputState = { nonce, clicks: 0, downs: 0, ups: 0, held: 0, scroll: 0, drags: 0, errors: 0, text: '' };
   const errors: string[] = [], marks: Array<{ label: string; at: string }> = [];
   page.on('pageerror', error => errors.push(error.message));
-  await instrumentRoutes(page);
+  await instrumentV2Routes(page);
+  const socketInput = inputSocketWindows(page);
   const ready = async () => {
     await expect(page.locator('[data-input-mode="dedicated"]')).toHaveAttribute('data-input-state', 'ready');
     await expect(browserLivePanel(page).getByRole('status').filter({ hasText: /Waiting for the current page|Pointer input is unavailable|Browser input is unavailable|Reconnecting video to restore browser input/ })).toHaveCount(0);
@@ -27,6 +28,7 @@ test('focused game chat preserves Space, A, arrows and logical German Mac at-sig
     const url = new URL(target); url.searchParams.set('nonce', String(nonce));
     const address = page.getByRole('textbox', { name: 'Address bar' }); await address.fill(url.href); await address.press('Enter');
     await installPixels(page); await stateIs(page, state); await ready();
+    await socketInput.start('native game keys and layout');
     const chat = await point(page, .25, .68); await page.mouse.click(chat.x, chat.y);
     // The remote textarea is focused, while game handlers listen on document.
     await page.keyboard.down('Space'); state = { ...state, clicks: 1, downs: 1, held: 1 }; await stateIs(page, state);
@@ -46,10 +48,11 @@ test('focused game chat preserves Space, A, arrows and logical German Mac at-sig
       await page.keyboard.up('Alt'); state = { ...state, ups: 5, held: 0 }; await stateIs(page, state);
     } finally { await cdp.detach(); }
     await ready(); marks.push({ label: 'exact-game-keys-and-layout-complete', at: new Date().toISOString() });
+    await socketInput.end();
     const routes = (await routeEvidence(page)).routes;
-    expect(routes.filter(row => row.route === 'websocket')).toEqual([]);
+    expect([...routes.filter(row => row.route === 'websocket'), ...socketInput.unexpectedSends()], 'no browser WebSocket sends in input windows').toEqual([]);
     expect(routes.length).toBeGreaterThan(0);
-    expect(routes.every(row => row.encoding === 'binary-v1')).toBe(true);
+    expect(routes.every(isV2InputRoute), 'native input packets use the v2 layout').toBe(true);
     expect(errors).toEqual([]);
   } finally {
     const final = await page.evaluate(() => (window as unknown as { __inputSmoke?: { sample(): { state: InputState } | null } }).__inputSmoke?.sample()?.state).catch(() => null);

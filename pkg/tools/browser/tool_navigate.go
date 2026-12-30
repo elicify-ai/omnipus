@@ -366,7 +366,11 @@ func (t *NavigateTool) openPage(
 	hops := watchRedirectHops(tabCtx)
 	began := time.Now()
 
-	next, err := loadPage(ctx, tabCtx, hops, load)
+	next, err := loadPage(ctx, tabCtx, hops, func(tab context.Context) error {
+		// An explicit address, history move or reload starts a different visit.
+		forgetConfirmedSignIn(tab)
+		return load(tab)
+	})
 	if dialog := hops.leaveQuestion(); dialog != nil && ctx.Err() == nil {
 		return tools.ErrorResult(dialogBlockedError(t.Name(), dialog).Error())
 	}

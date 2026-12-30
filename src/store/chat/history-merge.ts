@@ -3,11 +3,12 @@ import type { SessionHistoryPage, SessionHistoryEntry } from '@/lib/api/history-
 import type { ChatMessage, SessionChatState } from './types'
 import { historyMetadata, historyRowsPatch, mergeHistoryEntry, retainedPending } from './history-state'
 import { isClearContextMarker } from '@/lib/clearMarker'
+import { mediaRefURL } from '@/lib/library-attachment'
 import { mergeRecordedSessionTokens } from './session-usage'
 import { applySpanFrame } from './slices/span-frames'
 import { emptySessionState } from './session'
 import type { HistorySpanFrame } from '@/lib/api/sessions'
-import { fallbackPairKey } from './slices/provider-frames'
+import { fallbackNoteKey } from './slices/provider-frames'
 import { compatibleSource, currentCallOffsets, joinParts, localHistoryKey, partTexts, recordPartAnchors, rowSourceIds, singlePart, stampPartAnchors } from './history-parts'
 import { reportDuplicateMessageId } from './messages'
 import { boundDisplaySlots, foldTurnSegments, rekeyBucketIndexes, rekeyToolOwners } from './history-fold'
@@ -386,7 +387,14 @@ export function bindHistoryEntries(bucket: SessionChatState, entries: readonly S
     // the record contributes only its saved position and never relabels or
     // replaces it. Identity is exact (the entry id is unique), so only the
     // same event ever matches; with no live row the normal path below applies.
-    const errorOwner = entry.role === 'system' && entry.status === 'error'
+    //
+    // The role is not part of that identity. A history page carries a failed
+    // reply's record without a role and without its failure code, so the page
+    // reader files it as an assistant row; the row already drawn for it (from
+    // the live frame or the reopened chat) is the only holder of the code and
+    // with it of the line's action. Binding by role alone let a later page
+    // read put a code-less copy in its place.
+    const errorOwner = entry.status === 'error' && entry.role !== 'user'
       ? [...work.values(), ...Object.values(bucket.messagesById)].find(row => row.errorEntryId === entry.id)
       : undefined
     if (errorOwner) {
@@ -398,12 +406,13 @@ export function bindHistoryEntries(bucket: SessionChatState, entries: readonly S
       : (bySource.get(entry.id) ?? []).flatMap(id => value(id) ? [value(id)] : []).filter(row => compatibleSource(row, entry))
     const merged = owners.length === 1 ? bindToRow(owners[0], entry, bucket.messagesById[owners[0].id], baseline[owners[0].id], live) : undefined
     if (merged) { work.set(merged.id, merged); return merged }
-    let row: ChatMessage = entry
+    const saved = withSentDetails(entry, bucket)
+    let row = saved
     // S3: two claimants of one occurrence both stay, diagnosed, nothing dropped.
     const occupied = !!value(entry.id)
     if (occupied || owners.length > 1) reportDuplicateMessageId(entry.id)
     if (occupied) {
-      row = { ...entry, id: localHistoryKey(entry.historyPosition), historyParts: singlePart(entry.id, entry.historyPosition) }
+      row = { ...saved, id: localHistoryKey(entry.historyPosition), historyParts: singlePart(entry.id, entry.historyPosition) }
     }
     work.set(row.id, row)
     index(row)
@@ -412,6 +421,28 @@ export function bindHistoryEntries(bucket: SessionChatState, entries: readonly S
   // A combined row bound at several positions shows its final value at each.
   const final = rows.map(row => row.historyParts ? { ...work.get(row.id)!, historyPosition: row.historyPosition } : row)
   return keepLiveSettlements(final, bucket)
+}
+
+/**
+ * The saved copy of a message this tab sent has a new id, and an answer without
+ * its files is not a removal (see mergeHistoryEntry). It takes them from the
+ * tab's own row of the same client message, which it replaces. A saved list
+ * stays the list that counts, but a media reference in it has no file name: the
+ * sent items it names by that exact reference come along to name them. A file
+ * saved under a path is never paired by its name, which two files can share.
+ * The model and the file references the message was sent with aren't saved
+ * either; Generate again needs them.
+ */
+function withSentDetails(entry: SessionHistoryEntry, bucket: SessionChatState): ChatMessage {
+  if (entry.role !== 'user' || !entry.clientMessageId) return entry
+  const sent = Object.values(bucket.messagesById).find(row => row.role === 'user' && (row.clientMessageId ?? row.id) === entry.clientMessageId)
+  if (sent?.role !== 'user') return entry
+  const saved: ChatMessage = { ...entry, ...(sent.sentModel ? { sentModel: sent.sentModel } : {}), ...(sent.mediaRefs ? { mediaRefs: sent.mediaRefs } : {}) }
+  if (saved.media?.length || !(sent.attachments?.length || sent.media?.length)) return saved
+  if (!saved.attachments?.length) return { ...saved, attachments: sent.attachments, media: sent.media }
+  const savedRefs = new Set(saved.attachments.filter(file => file.path.startsWith('media://')).map(file => mediaRefURL(file.path)))
+  const named = sent.media?.filter(item => savedRefs.has(item.url))
+  return named?.length ? { ...saved, media: named } : saved
 }
 
 type SavedToolCall = NonNullable<ChatMessage['tool_calls']>[number] // not-wire-format: alias of the SPA tool-call shape
@@ -552,11 +583,12 @@ export function applyHistoryPageToBucket(bucket: SessionChatState, page: Session
   patch.historySourceAliases = Object.fromEntries(rows.flatMap(row => row.historyPosition && patch.messagesById?.[row.id] ? [[row.historyPosition, row.id]] : []))
   const hasEarlier = action === 'older' || action === 'latest' ? page.has_earlier : (trimmed || history.hasEarlier === true)
   const hasLater = action === 'newer' || action === 'latest' ? page.has_later : (trimmed || history.hasLater === true)
-  // PF=A / seams Q4: a REST-loaded fallback note seeds the existing D17
-  // once-per-chat pair guard, exactly as its replay carrier does, but only
-  // when BOTH recorded models are known. Never inferred from the note text.
-  const knownPairs = incoming.flatMap(row => row.providerFallbackNote?.answeredModel && row.providerFallbackNote.unavailableModel
-    ? [fallbackPairKey(row.providerFallbackNote.unavailableModel, row.providerFallbackNote.answeredModel)] : [])
+  // PF=A / seams Q4: a REST-loaded fallback note seeds the once-per-turn-and-
+  // pair guard (§11.4 item 5, S-107), exactly as its replay carrier does, but
+  // only when its turn and BOTH recorded models are known. Never inferred
+  // from the note text; a note without a turn seeds nothing.
+  const knownPairs = incoming.flatMap(row => row.turnId && row.providerFallbackNote?.answeredModel && row.providerFallbackNote.unavailableModel
+    ? [fallbackNoteKey(row.turnId, row.providerFallbackNote.unavailableModel, row.providerFallbackNote.answeredModel)] : [])
   return {
     ...patch, historyNotice: undefined, historyNeedsSnapshot: false, hasEarlierMessages: hasEarlier,
     ...(knownPairs.length ? { providerFallbackPairsSeen: new Set([...(bucket.providerFallbackPairsSeen ?? []), ...knownPairs]) } : {}),

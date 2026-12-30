@@ -27,7 +27,7 @@ class TestPeer {
   localDescription: RTCSessionDescriptionInit | null = null
   addTransceiver() {}
   createDataChannel() { return { close() {} } }
-  async createOffer() { return { type: 'offer', sdp: 'test-offer' } }
+  async createOffer() { return { type: 'offer', sdp: 'v=0\r\na=candidate:1 1 udp 2122260223 192.0.2.1 5000 typ host\r\n' } }
   async setLocalDescription(description: RTCSessionDescriptionInit) { this.localDescription = description }
   async setRemoteDescription() {}
   close() {}
@@ -64,17 +64,19 @@ describe('browser recovery through the real signaling session', () => {
     act(() => socket.onopen?.())
     await receive(socket, { type: 'browser_webrtc_state', available: true })
     expect(offers(socket)).toHaveLength(1)
-    for (let retry = 0; retry < 5; retry++) {
+    // #2334 connection retry schedule (T16): these are relative delays.
+    const retryDelays = [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 64_000, 128_000, 256_000]
+    for (const [retry, delay] of retryDelays.entries()) {
       await receive(socket, { type: 'browser_webrtc_state', available: true, reason: 'error' })
       expect(offers(socket)).toHaveLength(retry + 1)
-      await act(async () => { await vi.advanceTimersByTimeAsync(15_000 * 2 ** retry - 1) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(delay - 1) })
       expect(offers(socket)).toHaveLength(retry + 1)
       await act(async () => { await vi.advanceTimersByTimeAsync(1) })
       expect(offers(socket)).toHaveLength(retry + 2)
     }
     await receive(socket, { type: 'browser_webrtc_state', available: true, reason: 'error' })
-    await act(async () => { await vi.advanceTimersByTimeAsync(480_000) })
-    expect(offers(socket)).toHaveLength(6)
+    await act(async () => { await vi.advanceTimersByTimeAsync(512_001) })
+    expect(offers(socket)).toHaveLength(10)
   })
 
   it('retries attachment after an initial attach refusal before offering video', async () => {
@@ -96,18 +98,37 @@ describe('browser recovery through the real signaling session', () => {
     expect(screen.queryByText(/low on memory/i)).toBeNull()
   })
 
-  it('retries only media when the browser attachment is established', async () => {
+  it('Retry starts a new opening and offers both media and input on the fresh attachment', async () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" />)
     const socket = TestSocket.instances[0]!
     act(() => socket.onopen?.())
     await receive(socket, { type: 'browser_status', state: 'attached' })
     await receive(socket, { type: 'browser_webrtc_state', available: true })
-    await receive(socket, { type: 'browser_webrtc_state', available: true, reason: 'error' })
+    expect(offers(socket)).toHaveLength(1)
     await receive(socket, { type: 'error', message: 'The video request could not be completed.' })
-    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
-    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-    expect(TestSocket.instances).toHaveLength(1)
-    expect(offers(socket)).toHaveLength(2)
-    expect(screen.queryByText('The video request could not be completed.')).toBeNull()
+    await act(async () => { await vi.advanceTimersByTimeAsync(14_999) })
+    expect(screen.queryAllByRole('button', { name: 'Retry' })).toEqual([])
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(screen.getAllByText("The live view isn't connected.")).toHaveLength(1)
+    expect(socket.readyState).toBe(TestSocket.OPEN)
+    expect(socket.sent.filter(frame => frame.type === 'browser_input_offer')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(screen.getAllByText('Connecting to the live browser…')).toHaveLength(1)
+    expect(screen.queryByText('The video request could not be completed.')).not.toBeInTheDocument()
+    // #2334 P3, §2 Retry; architect 22:13Z: one new attachment, then
+    // both fresh offers travel on that new connection, not the retired one.
+    expect(TestSocket.instances).toHaveLength(2)
+    expect(socket.readyState, 'Retry closes the previously open socket').toBe(3)
+    const fresh = TestSocket.instances[1]!
+    expect(fresh).not.toBe(socket)
+    expect(fresh.sent).toEqual([])
+    act(() => fresh.onopen?.())
+    expect(fresh.sent).toEqual([{ type: 'browser_attach', session_id: 's1', agent_id: 'a1', input_mode: 'dedicated' }])
+    await receive(fresh, { type: 'browser_status', state: 'attached' })
+    await receive(fresh, { type: 'browser_webrtc_state', available: true })
+    expect(offers(fresh)).toHaveLength(1)
+    expect(fresh.sent.filter(frame => frame.type === 'browser_input_offer')).toHaveLength(1)
+    expect(offers(socket)).toHaveLength(1)
+    expect(socket.sent.filter(frame => frame.type === 'browser_input_offer')).toHaveLength(1)
   })
 })

@@ -1548,7 +1548,14 @@ func (h *BrowserWSHandler) handleAttach(
 	chatSessionID := frame.SessionId // context/logging + wire echo ONLY — see doc comment above.
 	// Issue #671: resolved ONCE, here, and used for every live-view call this
 	// connection makes from now on (pinned via bindAttachment below).
-	panelSessionID := mgr.PanelTabSetID(chatSessionID)
+	// A tab the chat's agent is just opening counts, and the view waits for it.
+	panelSessionID, opened, err := mgr.ClaimPanelTabSet(workCtx, chatSessionID)
+	if err != nil {
+		sendFailure(sessionErrorStatus(chatSessionID, browserAttachFailureMessage(err)),
+			dropContext(chatSessionID, viewerID, "attach-failed"))
+		return
+	}
+	defer opened()
 	onStatus, onControl, onTabs := browserAttachCallbacks(wc, request.ctx, chatSessionID, viewerID)
 	controlledByOther, err := mgr.Live().AttachContext(workCtx, panelSessionID, viewerID, onStatus, onControl, onTabs)
 	if err != nil {
@@ -1809,7 +1816,7 @@ func (h *BrowserWSHandler) handleTabActionContext(ctx context.Context, wc *brows
 			if commandWasSuperseded(ctx, attachment) {
 				return
 			}
-			sendResult(operationErrorStatus(chatSessionID, fmt.Sprintf("browser_tab_action: %s", err)),
+			sendResult(operationErrorStatus(chatSessionID, browserTabActionFailureMessage(frame.Action, err)),
 				dropContext(chatSessionID, viewerID, "tab-switch-failed"))
 		} else {
 			markBrowserInputControlSuccess(ctx)
@@ -1824,7 +1831,7 @@ func (h *BrowserWSHandler) handleTabActionContext(ctx context.Context, wc *brows
 			if commandWasSuperseded(ctx, attachment) {
 				return
 			}
-			sendResult(operationErrorStatus(chatSessionID, fmt.Sprintf("browser_tab_action: %s", err)),
+			sendResult(operationErrorStatus(chatSessionID, browserTabActionFailureMessage(frame.Action, err)),
 				dropContext(chatSessionID, viewerID, "tab-close-failed"))
 		} else {
 			markBrowserInputControlSuccess(ctx)
@@ -1834,7 +1841,7 @@ func (h *BrowserWSHandler) handleTabActionContext(ctx context.Context, wc *brows
 			if commandWasSuperseded(ctx, attachment) {
 				return
 			}
-			sendResult(operationErrorStatus(chatSessionID, fmt.Sprintf("browser_tab_action: %s", err)),
+			sendResult(operationErrorStatus(chatSessionID, browserTabActionFailureMessage(frame.Action, err)),
 				dropContext(chatSessionID, viewerID, "tab-open-failed"))
 		} else {
 			markBrowserInputControlSuccess(ctx)
@@ -2240,6 +2247,20 @@ func sendBrowserOffRefusal(wc *browserWSConn, state *browserConnState, request b
 		dropCtx, request.ctx)
 }
 
+const browserMemoryRefusalMessage = "The browser can't continue because this machine is low on memory; close a browser tab you don't need, then retry."
+
+func isBrowserMemoryRefusal(err error) bool {
+	return errors.Is(err, browser.ErrBrowserMemoryRefused) || errors.Is(err, browser.ErrBrowserTabMemoryRefused)
+}
+
+func browserTabActionFailureMessage(action string, err error) string {
+	if isBrowserMemoryRefusal(err) {
+		slog.Error("browser: tab action failed", "action", action, "error", err)
+		return browserMemoryRefusalMessage
+	}
+	return fmt.Sprintf("browser_tab_action: %s", err)
+}
+
 // browserAttachFailureMessage is the fixed, classified browser_status text for
 // a failed attach. The cause (a profile or launch-lock path, an OS error) goes
 // to the log only. The typed off refusal is recognised FIRST and returned
@@ -2250,10 +2271,16 @@ func browserAttachFailureMessage(err error) string {
 		return browser.ErrBrowsingDisabled.Error()
 	}
 	slog.Error("browser: attach failed", "error", err)
-	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "timed out") {
-		return "browser_attach failed: the browser did not respond in time. Try again; details are in the server log."
+	if isBrowserMemoryRefusal(err) {
+		return browserMemoryRefusalMessage
 	}
-	return "browser_attach failed: the browser could not be started or attached. " +
+	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "timed out") {
+		return "The browser did not respond in time. Try again; details are in the server log."
+	}
+	if errors.Is(err, browser.ErrBrowserRestarting) {
+		return "The browser was restarting. Try again; details are in the server log."
+	}
+	return "The browser could not be started or attached. " +
 		"Check disk space and permissions; details are in the server log."
 }
 
@@ -2319,8 +2346,13 @@ func (h *BrowserWSHandler) handleViewportContext(ctx context.Context, wc *browse
 		wc.sendCriticalScopedGen(operationErrorStatus(sessionID, message), dropContext(sessionID, viewerID, reason), attachment.ctx, nil)
 	}
 	if controller := mgr.Live().Controller(panelSessionID); controller != "" && controller != viewerID {
-		const message = "another viewer is driving this browser, so the shared tab keeps their window size — " +
-			"your clicks and typing still work, and the picture will fit your panel once they release control"
+		const message = "Another viewer is driving this browser, so the shared tab keeps their window size. " +
+			"The picture will fit your panel once they release control."
+		// Only the window size is refused, so the input connection must stay
+		// open (#2334). Today the control lock still drops this viewer's
+		// clicks and typing; ADR-085 says it should not. The message must not
+		// promise that they work.
+		markBrowserInputControlSuccess(ctx)
 		if state.shouldSendViewportRefusal(message, time.Now()) {
 			sendFailure(message, "viewport-not-controller")
 		}

@@ -91,6 +91,34 @@ type writeLeaseTable struct {
 	// a real hollow test in this package, found by the branch review. The
 	// durable count is the only observation that discriminates.
 	takenEver map[string]int
+
+	// answered counts the answers to dialogs. They act on the page without the lease.
+	answered map[string]int
+}
+
+// dialogAnswered counts the answer to a dialog in the tabs of lk.
+func (t *writeLeaseTable) dialogAnswered(lk string) {
+	t.tableMu.Lock()
+	defer t.tableMu.Unlock()
+	if t.answered == nil {
+		t.answered = make(map[string]int, 2)
+	}
+	t.answered[lk]++
+}
+
+// noDialogAnswered takes the answer back: the browser says that there was no dialog.
+func (t *writeLeaseTable) noDialogAnswered(lk string) {
+	t.tableMu.Lock()
+	defer t.tableMu.Unlock()
+	t.answered[lk]--
+}
+
+// actions is how many calls have acted in the tabs of lk so far, with the lease or by
+// answering a dialog.
+func (t *writeLeaseTable) actions(lk string) int {
+	t.tableMu.Lock()
+	defer t.tableMu.Unlock()
+	return t.takenEver[lk] + t.answered[lk]
 }
 
 // leaseHolderUnknown is what a deferral reports when the holder registered no
@@ -224,6 +252,8 @@ func (t *writeLeaseTable) timesTaken(lk string) int {
 	return t.takenEver[lk]
 }
 
+const browserWriteLeaseDeferralGate = "browser_write_lease"
+
 // leaseWrite is the convenience wrapper every action tool actually calls.
 //
 //	deferred, release := leaseWrite(ctx, mgr, key, owner, agentID, "browser_click")
@@ -264,5 +294,7 @@ func leaseWrite(
 	if err != nil {
 		body = []byte(fmt.Sprintf(`{"deferred":true,"reason":%q}`, reason))
 	}
-	return tools.NewToolResult(fmt.Sprintf("%s: %s", toolName, string(body))), rel
+	result := tools.NewToolResult(fmt.Sprintf("%s: %s", toolName, string(body)))
+	result.Deferred = &tools.ToolDeferral{Gate: browserWriteLeaseDeferralGate, Reason: reason}
+	return result, rel
 }

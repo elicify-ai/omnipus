@@ -63,6 +63,10 @@ Feishu (international name: Lark) is a ByteDance enterprise collaboration platfo
 
 **Token cache invalidation.** The channel detects Feishu error code `99991663` (invalid tenant token) and invalidates the SDK token cache immediately, avoiding the default ~2-hour stale-token window.
 
+## Pictures an agent creates
+
+On a 32-bit system Feishu does not get a picture an agent makes with `create_image`. The picture is always saved in the folder `images` of the agent's working folder, and the agent is told that it may not have arrived. See [Connectors](../connectors.md#pictures-an-agent-creates).
+
 ## Starting messages
 
 Starting messages is not supported yet on this platform; the agent only answers. See [Starting messages](../connectors.md#starting-messages).

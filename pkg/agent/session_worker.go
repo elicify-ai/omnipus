@@ -834,7 +834,7 @@ func (w *sessionWorker) processTurn(ctx context.Context, msg bus.InboundMessage)
 		// Settle this turn's already-delivered stream before another turn can
 		// replace it. A notice-only stream must not suppress a later plain
 		// continuation answer through the channel's next-Send flag.
-		if finalResponse != "" && !published && al.bus.SettleStreamedResponse(target.Channel, target.ChatID) {
+		if finalResponse != "" && !published && al.bus.SettleStreamedResponse(target.Channel, target.ChatID, ordinaryReplyTurnID(ctx), false) {
 			published = true
 		}
 

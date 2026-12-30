@@ -366,6 +366,7 @@ func recaptureMeasured(operation context.Context, cs *CaptureSession, ready Capt
 		logger.InfoCF("browser", "live view: the picture of the new size waits for the capture to reconnect", map[string]any{"width": ready.Width, "height": ready.Height})
 		return nil
 	}
+	cs.repeatRefusedPicture(ready)
 	return fmt.Errorf("browser live: measured recapture was not admitted")
 }
 
@@ -379,6 +380,13 @@ func (r *LiveViewRegistry) RefreshCaptureFrameContext(caller context.Context, se
 	if !ok || expected == nil || lv.mgr == nil {
 		return fmt.Errorf("browser live: capture panel unavailable")
 	}
+	// A page watch that gave up cannot mark the picture of a feed built after it.
+	lv.mu.Lock()
+	if w := lv.documentWatch; w != nil && w.failed.Load() && lv.isActiveLocked() {
+		w.cancel()
+		lv.installDocumentWatchLocked(lv.listenCtx, lv.tabCtx, true)
+	}
+	lv.mu.Unlock()
 	tabCtx, _, err := lv.mgr.activeTargetSnapshot(sessionID)
 	if err != nil {
 		return err
@@ -411,6 +419,10 @@ func (r *LiveViewRegistry) RefreshCaptureFrameContext(caller context.Context, se
 		ready, snapshotErr = expected.BeginFrameTransition(measured.TargetID, measured.Width, measured.Height, measured.Scale)
 		return true, snapshotErr
 	}, func(operation context.Context) error {
+		if ready.Generation == 0 { // the size is the same
+			expected.askAgainAfterGivingUp(operation)
+			return nil
+		}
 		return recaptureMeasured(operation, expected, ready)
 	})
 	return err

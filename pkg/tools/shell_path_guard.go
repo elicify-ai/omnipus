@@ -358,6 +358,8 @@ func (t *ExecTool) guardCommandClassified(ctx context.Context, command, cwd stri
 	// full name (shell_folder_words.go); the scan resumes after the folder's
 	// own name, so every later path in the text is still a candidate.
 	folders := newFolderWords(cmd, turnPolicy, config.OmnipusHomeDir())
+	_, named := fspolicy.GrantedRootOf(cwdPath, []string{folders.work})
+	folders.startsInWork = named == len(cwdPath)
 	resumeAt := 0
 	// partialNameRefusal is the refusal of a candidate that stops inside a
 	// known folder's name. It is returned only when no later path is refused:
@@ -469,7 +471,7 @@ func (t *ExecTool) guardCommandClassified(ctx context.Context, command, cwd stri
 				}
 				continue
 			}
-			return msg, false
+			return msg + folders.connectedHint(start), false
 		}
 	}
 
@@ -529,6 +531,12 @@ func (t *ExecTool) guardProtectedOperands(ctx context.Context, command string) (
 				}
 				raw = filepath.Join(prefix, raw)
 			}
+		}
+		// A path through the workspace name of a connected folder is judged
+		// by its full name, in addition to the part the scan read.
+		if full, named := connectedNamePath(ctx, cmd, end, raw, home); named &&
+			t.operandIsProtected(full, turnPolicy, policyOK, home) {
+			return ProtectedInternalFileMessage(full), true
 		}
 		p, err := filepath.Abs(raw)
 		if err != nil {
@@ -771,8 +779,16 @@ func (t *ExecTool) checkPathSegment(raw, cwdPath string, mountRoots []string, tu
 		// its lexical form alone — i.e. exactly the pre-ADR-068 behaviour — and
 		// never aborts the command. This can only ADD a mount match, never
 		// remove one, because the lexical match above has already been tried.
-		if resolved, rerr := resolvePathAgainstExistingAncestor(p); rerr == nil && resolved != p {
+		//
+		// GrantedRootOf compares the folder itself, not its text: resolving
+		// links keeps the caller's spelling of an accent or of upper and lower
+		// case, which macOS accepts for the same folder. The resolved path has
+		// no links left, so an ancestor that is the mount means it lies inside.
+		if resolved, rerr := resolvePathAgainstExistingAncestor(p); rerr == nil {
 			if _, ok := matchedAllowedRoot(resolved, mountRoots); ok {
+				return ""
+			}
+			if _, named := fspolicy.GrantedRootOf(resolved, mountRoots); named > 0 {
 				return ""
 			}
 		}

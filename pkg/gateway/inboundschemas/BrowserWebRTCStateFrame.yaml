@@ -44,9 +44,10 @@ properties:
       - error
       - multi_agent_capture_denied
       - ingest_timeout
+      - offer_superseded
     description: >-
-      Present when available=false (or when active unexpectedly drops to
-      false): disabled = tools.browser.webrtc_enabled is off; not_capable =
+      Present when available=false, when active unexpectedly drops to false, or
+      with available=true for offer_superseded: disabled = tools.browser.webrtc_enabled is off; not_capable =
       platform/managed-Chrome capability classification is below WebRTC
       eligibility (ADR-047 D5, e.g. chrome-headless-shell only, no full
       Chrome); lite_build = binary built with -tags lite (Pion compiled
@@ -59,12 +60,24 @@ properties:
       error because the cause sits UPSTREAM of ICE, the encoder page never
       delivered frames, so retrying the viewer connection is usually futile
       while restarting capture is not.
+      offer_superseded = the server discarded the viewer offer named by
+      offer_id before it became a connection; WebRTC stays available
+      (available=true) and the client offers again at once. It never names an
+      offer that is already the live connection.
+  offer_id:
+    type: integer
+    minimum: 1
+    maximum: 9007199254740991
+    description: >-
+      The browser_webrtc_offer this frame is about. Always sent with reason
+      offer_superseded; absent on frames about the connection as a whole. A
+      client ignores a frame that names an offer it has already replaced.
   reason_detail:
     type: string
     maxLength: 512
     description: >-
       Optional free-text cause that accompanies `reason`, for the operator to
-      read and act on. `reason` is a CLOSED enum and four of its six values
+      read and act on. `reason` is a CLOSED enum and four of its seven values
       collapse wildly different causes into one token, so on its own it
       cannot say WHY video failed — an operator saw "capture session: create
       encoder target: browser: timed out after 20s waiting for the browser to

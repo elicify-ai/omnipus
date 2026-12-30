@@ -78,7 +78,7 @@ const screenshotExpect = { toHaveScreenshot: { maxDiffPixels: 50, maxDiffPixelRa
 
 export default defineConfig({
   testDir: './tests/design-system',
-  testMatch: ['browser.spec.ts', 'screenshot.spec.ts'],
+  testMatch: ['browser.spec.ts', 'system-line-layout.browser.spec.ts', 'screenshot.spec.ts'],
   outputDir: 'test-results/design-system-browser-artifacts',
   timeout: 30_000,
   // Whole-run budget under CI. A run that overruns stops here with

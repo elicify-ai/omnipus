@@ -28,6 +28,7 @@ import { CalendarBlank, Warning } from '@phosphor-icons/react'
 import type { MessagePartStatus } from '@assistant-ui/react'
 import { makeAssistantToolUI, resolvedToolPartError } from '@/lib/assistant-tool-status'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { showsDetailRow } from '@/lib/detail-level'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import { activeWorkspacesQueryOptions } from '@/lib/workspaceQueries'
 import { shouldRenderToolCall } from '@/lib/toolVisibility'
@@ -558,7 +559,7 @@ export function TaskToolCardBlock({
  * other registered tool UI, then the card renders.
  */
 function TaskToolLive(props: TaskToolCardBlockProps & { args: Record<string, unknown> }) {
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
   if (!shouldRenderToolCall(props.toolName, props.args, verboseChatEnabled, !!props.isError)) return null
   return <TaskToolCardBlock {...props} />
 }

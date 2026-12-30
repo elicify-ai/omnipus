@@ -343,6 +343,10 @@ var u19RoutingSessionIDScanFiles = []string{
 	// stamps in loop_run_turn.go, whose prepare stage calls it. The directory
 	// re-derivation caught the omission on the train-1 cut CI run.
 	"effort_pair_switch.go",
+	// secret_card_model_note.go joined the list with the login-card note (#2306):
+	// completeSecretCardNote stamps the session_save error's ErrorPayload.SessionID
+	// like turn_exit.go. It does not decide who gets the note.
+	"secret_card_model_note.go",
 	// The remaining four mention routingSessionID in prose only (verified
 	// 2026-09-24: zero AST reads). Scanning them and finding nothing is
 	// itself the closure proof this list exists to make — a read that ever
@@ -546,6 +550,14 @@ func u19ClassifyRoutingSessionIDRead(t *testing.T, r u19RoutingSessionIDRead) u1
 		if r.funcName == "emitProviderStatus" {
 			return u19BucketWSStamping
 		}
+	case "secret_card_model_note.go":
+		// Added 2026-12-28 (#2306): completeSecretCardNote's ONLY routingSessionID
+		// read is the ErrorPayload.SessionID stamp on the session_save error frame
+		// - a WS frame payload stamp like turn_exit.go's. A second funcName
+		// reading the field here falls through and fails closed below.
+		if r.funcName == "completeSecretCardNote" {
+			return u19BucketWSStamping
+		}
 	case "browser_deferral.go":
 		// ADR-085 BROWSER-FR-022 (B123): browserRootChatSessionID is
 		// browser_deferral.go's ONLY routingSessionID read, and it exists
@@ -605,7 +617,7 @@ func u19CountClassAInWS5Artefact(t *testing.T) int {
 // (binding Rule 4 — proving the search is live) BEFORE asserting closure,
 // then asserts every read classifies into one of the five named buckets
 // with the exact expected per-bucket count, and finally asserts the grand
-// total is exactly 32 (7 role-B + 2 pre-arm + 22 WS-stamping + 0
+// total is exactly 33 (7 role-B + 2 pre-arm + 23 WS-stamping + 0
 // inheritance-copy + 1 browser control-gate — including #1895's 2026-11-19
 // retirement of three external-CLI root-session stamps; see each
 // assertion's own comment, for how this moved from the pre-ADR-091 total of
@@ -671,8 +683,8 @@ func TestRoutingSessionID_ConsumerSetIsClosed(t *testing.T) {
 			"steered-child reconstruction path (steer_reconstruct.go) does not build or read a pre-arm "+
 			"key from a live turnState at all)", got)
 	}
-	if got := counts[u19BucketWSStamping]; got != 22 {
-		t.Errorf("WS-payload-stamping reads = %d, want 22 (#1895 own-session addressing, 2026-11-19: retire external_dispatch.go::reportWorkspaceRefusal, external_dispatch.go::emitExternalCLIErrorEvent and external_run_program.go::reportProgramRefusal, so 25 - 3 = 22). Historical 25: 24 + effort_pair_switch.go::refuseUnresolvedPair's model_switch ErrorPayload.SessionID stamp, effort levels S-15, 2026-11-09 amendment; 23 + external_run_program.go::reportProgramRefusal ErrorPayload.SessionID stamp, r17 area 4, 2026-11-02 amendment; 22 + provider_status.go::emitProviderStatus's ProviderStatusPayload.SessionID stamp, d1e265543, 2026-10-31 amendment; provider_retry_plan.go::providerRetryObserver is the relocated callProviderOnce provider_retry stamp, not an addition. Before that 22: previously 23; fallback_note.go::queueProviderFallbackNote now addresses the producing transcriptSessionID, not routingSessionID. The historical derivation includes loop_empty_tool_envelope.go::handleEmptyToolEnvelope, #1278, 2026-10-12, and turn_exit.go::reportSessionSaveFailure, #1178, 2026-10-14. The eighteen pre-2026-09-24 sites were "+
+	if got := counts[u19BucketWSStamping]; got != 23 {
+		t.Errorf("WS-payload-stamping reads = %d, want 23 (22 + secret_card_model_note.go::completeSecretCardNote's session_save ErrorPayload.SessionID stamp, #2306, 2026-12-28 amendment. Before that 22: #1895 own-session addressing, 2026-11-19: retire external_dispatch.go::reportWorkspaceRefusal, external_dispatch.go::emitExternalCLIErrorEvent and external_run_program.go::reportProgramRefusal, so 25 - 3 = 22). Historical 25: 24 + effort_pair_switch.go::refuseUnresolvedPair's model_switch ErrorPayload.SessionID stamp, effort levels S-15, 2026-11-09 amendment; 23 + external_run_program.go::reportProgramRefusal ErrorPayload.SessionID stamp, r17 area 4, 2026-11-02 amendment; 22 + provider_status.go::emitProviderStatus's ProviderStatusPayload.SessionID stamp, d1e265543, 2026-10-31 amendment; provider_retry_plan.go::providerRetryObserver is the relocated callProviderOnce provider_retry stamp, not an addition. Before that 22: previously 23; fallback_note.go::queueProviderFallbackNote now addresses the producing transcriptSessionID, not routingSessionID. The historical derivation includes loop_empty_tool_envelope.go::handleEmptyToolEnvelope, #1278, 2026-10-12, and turn_exit.go::reportSessionSaveFailure, #1178, 2026-10-14. The eighteen pre-2026-09-24 sites were "+
 			"loop.go x5, its four loop_run_turn*.go siblings x11, and external_dispatch.go x2 "+
 			"(the classifier's own comment on this bucket has the per-site breakdown). Three verified "+
 			"additions since, each re-read site-by-site in the 2026-10-02 QA repair: the nineteenth is "+
@@ -792,7 +804,10 @@ func TestRoutingSessionID_ConsumerSetIsClosed(t *testing.T) {
 	// (reportWorkspaceRefusal, emitExternalCLIErrorEvent, reportProgramRefusal).
 	// WS-stamping 25 - 3 = 22; total 35 - 3 = 32. Both external files stay
 	// scanned at zero permitted reads. All unrelated counts remain unchanged.
-	const wantTotal = 32 // 7 role-B + 2 pre-arm + 22 WS-stamping + 0 inheritance + 1 browser gate
+	// 2026-12-28 login-card note amendment (#2306): secret_card_model_note.go::
+	// completeSecretCardNote adds one session_save ErrorPayload.SessionID stamp:
+	// WS-stamping 22 -> 23, total 32 -> 33.
+	const wantTotal = 33 // 7 role-B + 2 pre-arm + 23 WS-stamping + 0 inheritance + 1 browser gate
 	if len(all) != wantTotal {
 		t.Fatalf("total routingSessionID reads = %d, want exactly %d (the closed consumer set) — "+
 			"either a new read was added outside the named buckets, or one of the buckets "+
