@@ -31,8 +31,19 @@ export function toItemRowData(row: PackageItemRow, tense: ItemTense): ItemRowDat
   return out
 }
 
+/**
+ * The rows in arrival order. An agent's memory whose agent is not among the
+ * rows belongs to a built-in agent: the server lets no other memory travel
+ * without its owner.
+ */
 export function toItemRows(rows: PackageItemRow[] | undefined, tense: ItemTense): ItemRowData[] {
-  return (rows ?? []).map((row) => toItemRowData(row, tense))
+  const all = rows ?? []
+  const refs = new Set(all.map((row) => row.ref))
+  return all.map((row) => {
+    const out = toItemRowData(row, tense)
+    if (row.kind === 'agent_memory' && row.owner?.startsWith('agent:') && !refs.has(row.owner)) out.ownerBuiltIn = true
+    return out
+  })
 }
 
 /** The message with its own items named in the same line, so no named item is hidden. */

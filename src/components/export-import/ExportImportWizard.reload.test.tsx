@@ -15,10 +15,11 @@
 // (CHECK F04 round 2).
 import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, act, fireEvent } from '@testing-library/react'
+import { render, screen, act, fireEvent, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { shouldRetryMutation, mutationRetryDelay } from '@/lib/queryClient'
-import { PackageImportPreviewSchema, type PackageImportPreview } from '@/lib/api/packages'
+import { PackageImportPreviewSchema, type PackageImportPreview, type PackageImportResult } from '@/lib/api/packages'
+import { makeAgent } from '@/test/factories'
 
 const RECORD_KEY = 'omnipus.exportImport.import'
 
@@ -131,6 +132,8 @@ interface Row {
   // #1094 B8R-16: the GET /packages/import/S read-back of a lost Import answer.
   // Unset, it answers 404 staging_not_found (nothing definite to show).
   readback?: () => Response | Promise<Response>
+  replan?: () => Response
+  get?: (url: string) => Response
 }
 
 // LIVE counters (CHECK F01): the fetch double mutates this object; assertions
@@ -159,6 +162,9 @@ function installFetch(row: Row): { counts: Counters; applyDispatched: Promise<vo
       return jsonResponse(200, { onboarding_complete: true, dev_mode_bypass: false })
     }
     if (u.includes('/packages/')) {
+      if (u.endsWith('/api/v1/packages/import/S/preview') && method === 'POST' && row.replan) {
+        return row.replan()
+      }
       if (u.endsWith('/api/v1/packages/import') && method === 'POST') {
         counts.upload += 1
         if (!row.upload) throw new Error('an upload request must never be sent on a reload row')
@@ -186,6 +192,7 @@ function installFetch(row: Row): { counts: Counters; applyDispatched: Promise<vo
       counts.other += 1
       throw new Error(`unexpected package call in test: ${method} ${u}`)
     }
+    if (method === 'GET' && row.get) return row.get(u)
     throw new Error(`unexpected fetch in test: ${u}`)
   })
   return { counts, applyDispatched }
@@ -660,6 +667,66 @@ describe('Expired upload at confirm returns to File (US-5.4/D4-5 — route-level
     expect(counts.apply, 'no second apply').toBe(1)
     expect(readRecord(), 'a rolled-back import clears the record').toBeNull()
   })
+
+  it.each([1, 50])('a rolled-back import lists %i kept files and reports any additional files', async (listed) => {
+    const paths = Array.from({ length: listed }, (_, i) => `memories/observatory-${i + 1}.md`)
+    const { counts } = await driveToConfirm({
+      upload: () => jsonResponse(200, validPreviewBody()),
+      apply: () => jsonResponse(500, {
+        code: 'import_rolled_back',
+        details: {
+          staging_id: 'S',
+          removed_with_work: [],
+          leftovers: paths.map((path) => `unverified_addition:memory:agent:mia/${path}`),
+          leftover_count: listed === 1 ? 1 : 52,
+        },
+      }),
+    })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Import' }))
+    })
+    expect(await screen.findByRole('button', { name: 'Start over' })).toBeInTheDocument()
+    const warning = listed === 1
+      ? `This file was kept too: ${paths[0]}. Check it, and delete it yourself if you don't need it.`
+      : `These files were kept too: ${paths.join(', ')} and 2 more. Check them, and delete the ones you don't need yourself.`
+    expect(screen.getByText(warning, { exact: true })).toBeInTheDocument()
+    expect(screen.getByText('The import failed and was undone.', { exact: true })).toBeInTheDocument()
+    expect(screen.queryByText('Nothing was added.', { exact: false })).not.toBeInTheDocument()
+    expect(counts.apply).toBe(1)
+    expect(readRecord()).toBeNull()
+  })
+
+  it('a rolled-back import names kept files using removed_items display names when available', async () => {
+    const { counts } = await driveToConfirm({
+      upload: () => jsonResponse(200, validPreviewBody()),
+      apply: () => jsonResponse(500, {
+        code: 'import_rolled_back',
+        details: {
+          staging_id: 'S',
+          removed_with_work: [],
+          leftovers: [
+            'unverified_addition:skill:pdf/notes/plan.md',
+            'unverified_addition:agent:w/notes/writer.md',
+          ],
+          leftover_count: 2,
+          removed_items: [
+            { ref: 'skill:pdf', kind: 'skill', kind_label: 'Skills', source_id: 'pdf', name: 'PDF Reader', action: 'removed' },
+            { ref: 'agent:w', kind: 'agent', kind_label: 'Agents', source_id: 'w', name: 'Writer', action: 'restore' },
+          ],
+        },
+      }),
+    })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Import' }))
+    })
+    expect(await screen.findByRole('button', { name: 'Start over' })).toBeInTheDocument()
+    expect(screen.getByText(
+      `These files were kept too: notes/plan.md (PDF Reader), notes/writer.md (Writer). Check them, and delete the ones you don't need yourself.`,
+      { exact: true },
+    )).toBeInTheDocument()
+    expect(counts.apply).toBe(1)
+    expect(readRecord()).toBeNull()
+  })
 })
 
 // ── GREEN CHECK P01: what a cancel answer proves, for the explicit Cancel ──
@@ -814,4 +881,119 @@ describe('Browser Back after a lost apply answer (US-5, FR-024a, GREEN CHECK P02
     expect(counts.apply, 'still exactly one apply after Back and Forward').toBe(1)
     expect(counts.cancel, 'still zero DELETE after Back and Forward').toBe(0)
   })
+})
+
+const restoredWorkspace = 'ws-restored'
+const resultAddress = { wizard: 'import', step: 'result', staging_id: 'S' }
+const restoredName = 'Cedarwatch Observatory'
+const writer = { type: 'agent', source_id: 'a-writer', new_id: 'new-writer', name: 'Writer', workspace_id: restoredWorkspace }
+const reviewer = { type: 'agent', source_id: 'a-reviewer', new_id: 'new-reviewer', name: 'Reviewer', workspace_id: restoredWorkspace }
+
+function importResult(created: PackageImportResult['created'], mode: PackageImportResult['mode'] = 'new'): PackageImportResult {
+  return { mode, created, warnings: [], needs_secrets: [], activation: 'active' }
+}
+
+function placementDetails(url: string): Response {
+  if (url.endsWith('/agents/new-writer')) return jsonResponse(200, makeAgent({ id: 'new-writer', name: 'Writer' }))
+  if (url.endsWith(`/workspaces/${restoredWorkspace}`)) {
+    const date = '2026-12-30T00:00:00Z'
+    return jsonResponse(200, {
+      id: restoredWorkspace, name: restoredName, revision: '0'.repeat(64), status: 'active', pinned: false,
+      pin_order: 0, task_count: 0, created_at: date, updated_at: date,
+      member_configs: { 'new-writer': { main_session_id: 'restored-chat' } },
+    })
+  }
+  if (url.endsWith('/workspaces/ws-missing')) return jsonResponse(404, { code: 'not_found' })
+  throw new Error(`unexpected placement request: ${url}`)
+}
+
+async function applyWithPlacement(result: PackageImportResult, loseAnswer = false) {
+  const changed = {
+    ref: 'agent:a-editor', kind: 'agent', kind_label: 'Agents', source_id: 'a-editor', name: 'Editor',
+    action: result.mode, target_name: 'Existing editor', target_id: 'local-editor',
+  } as const
+  const mode = result.mode
+  const reply = mode === 'new' ? result : { ...result, items: [changed] }
+  const flow = await driveToConfirm({
+    upload: () => jsonResponse(200, validPreviewBody()),
+    apply: () => loseAnswer ? Promise.reject(new TypeError('connection closed')) : jsonResponse(200, reply),
+    readback: () => jsonResponse(200, { state: 'committed', result: reply }),
+    replan: () => jsonResponse(200, { ...validPreviewBody(), mode, items: [changed] }),
+    get: placementDetails,
+  })
+  if (mode !== 'new') fireEvent.click(await screen.findByRole('radio', { name: mode === 'replace' ? /Replace/ : /Merge/ }))
+  const button = await screen.findByRole('button', { name: mode === 'replace' ? 'Replace 1' : 'Import' })
+  await waitFor(() => expect(button).toBeEnabled())
+  fireEvent.click(button)
+  expect(await screen.findByRole('heading', { name: 'Result' })).toBeVisible()
+  return flow
+}
+
+const placements = [
+  { label: 'the bundled workspace', created: [writer], sentence: 'Writer was added to Cedarwatch Observatory.' },
+  { label: 'one workspace shared by several agents', created: [writer, reviewer], sentence: '2 agents were added to Cedarwatch Observatory.' },
+  { label: 'distinct workspaces', created: [writer, { ...reviewer, workspace_id: 'ws-general' }], sentence: '2 agents were added to 2 workspaces.' },
+  { label: 'an unavailable workspace name', created: [{ ...writer, workspace_id: 'ws-missing' }], sentence: 'Writer was added.' },
+]
+
+describe.each(['Result', 'Import finished'])('Added agent placement on %s', (heading) => {
+  it.each(placements)('reports $label, not the Confirm default', async ({ created, sentence }) => {
+    const { view, counts } = await applyWithPlacement(importResult(created))
+    if (heading === 'Import finished') {
+      view.unmount()
+      renderAt(resultAddress)
+    }
+    expect(await screen.findByRole('heading', { name: heading })).toBeVisible()
+    expect(await screen.findByText(sentence)).toBeVisible()
+    expect(screen.queryByText(/was added to General|were added to General|was added to ws-missing/)).toBeNull()
+    expect(counts.apply).toBe(1)
+    if (created.length > 1) expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Open Team' }))
+    expect(navigateSpy).toHaveBeenLastCalledWith({
+      to: '/workspaces/$workspaceId/chat', params: { workspaceId: created[0]?.workspace_id }, search: { panel: 'team' },
+    })
+  })
+
+  it.each(['replace', 'merge'] as const)('reports only added agents in a mixed %s', async (mode) => {
+    const { view } = await applyWithPlacement(importResult([writer], mode))
+    if (heading === 'Import finished') {
+      view.unmount()
+      renderAt(resultAddress)
+    }
+    expect(await screen.findByRole('heading', { name: heading })).toBeVisible()
+    expect(await screen.findByText('Writer was added to Cedarwatch Observatory.')).toBeVisible()
+    expect(screen.queryByText(/Editor was added|2 agents were added/)).toBeNull()
+  })
+})
+
+it('takes Open chat to the added agent’s chat in the bundled workspace', async () => {
+  await applyWithPlacement(importResult([writer]))
+  fireEvent.click(await screen.findByRole('button', { name: 'Open chat' }))
+  await waitFor(() => expect(navigateSpy).toHaveBeenLastCalledWith({
+    to: '/workspaces/$workspaceId/chat', params: { workspaceId: restoredWorkspace }, search: { open: 'restored-chat' },
+  }))
+})
+
+it('uses actual placement when Confirm reads back a lost answer', async () => {
+  const { counts } = await applyWithPlacement(importResult([writer]), true)
+  expect(await screen.findByText('Writer was added to Cedarwatch Observatory.')).toBeVisible()
+  expect(counts.apply).toBe(1)
+  expect(counts.readback).toBe(1)
+})
+
+it('uses actual placement when the same tab reloads before reading the lost answer', async () => {
+  const { counts } = installFetch({
+    readback: () => jsonResponse(200, { state: 'committed', result: importResult([writer]) }),
+    get: placementDetails,
+  })
+  seedRecord(applySentRecord)
+  const view = renderAt({ wizard: 'import', step: 'confirm', staging_id: 'S' })
+  expect(await screen.findByRole('heading', { name: 'Result' })).toBeVisible()
+  expect(await screen.findByText('Writer was added to Cedarwatch Observatory.')).toBeVisible()
+  view.unmount()
+  renderAt(resultAddress)
+  expect(await screen.findByRole('heading', { name: 'Import finished' })).toBeVisible()
+  expect(await screen.findByText('Writer was added to Cedarwatch Observatory.')).toBeVisible()
+  expect(counts.apply).toBe(0)
+  expect(counts.readback).toBe(1)
 })

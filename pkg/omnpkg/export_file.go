@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -30,6 +31,11 @@ const LeftOutReasonExcludedByUser = "excluded_by_user"
 
 // leftOutMsgExcludedByUser is the plain text of an excluded_by_user row.
 const leftOutMsgExcludedByUser = "Left out because you chose not to include it."
+
+// leftOutMsgMemoryNotIncluded is the sentence of an excluded memory that
+// could have been exported. The screen also excludes a memory by itself, so
+// the request does not say who chose; this sentence is true either way.
+const leftOutMsgMemoryNotIncluded = "Not included in this file."
 
 // ExportOptions are the per-request inputs of ExportToFile.
 type ExportOptions struct {
@@ -113,10 +119,15 @@ func ExportToFile(ctx context.Context, h Host, src ExportSource, sel Selection, 
 	if now.IsZero() {
 		now = time.Now()
 	}
+	excluded := make(map[string]bool, len(sel.Exclude))
+	for _, x := range sel.Exclude {
+		excluded[refText(x)] = true
+	}
 	header := bundleHeader{
 		scope:     rs.Scope,
 		selection: manifestSelection(rs, sel, c.agentIDs),
 		leftOut:   c.leftOut,
+		excluded:  excluded,
 		needs:     c.needs,
 		createdAt: now.UTC().Truncate(time.Second),
 	}
@@ -360,7 +371,7 @@ type exportCapture struct {
 // core_agent_not_exportable in selection order) and each
 // registered kind's items through its Collect, then puts the elements in
 // the resolved order, applies R5 (requires keep only included refs; each
-// excluded item is one excluded_by_user row) and refuses an item no
+// excluded item is one left_out row) and refuses an item no
 // registered kind captures.
 func collectExport(ctx context.Context, h Host, src ExportSource, rs *ResolvedSelection, types []string) (*exportCapture, error) {
 	agents, err := captureAgents(ctx, h, src, rs.AgentIDs)
@@ -370,6 +381,12 @@ func collectExport(ctx context.Context, h Host, src ExportSource, rs *ResolvedSe
 	c := &exportCapture{agentKinds: make(map[string]string, len(agents))}
 	if len(agents) > 0 {
 		c.leftOut = bundleWideLeftOut(len(agents), types)
+	} else if slices.ContainsFunc(rs.Items, func(it ResolvedItem) bool { return it.Ref.Type == ElementTypeWorkspace }) {
+		// A workspace without agents has the owned parts, but the agent
+		// texts (session, team) are not about it.
+		for _, o := range includeOptionRows {
+			c.leftOut = append(c.leftOut, ownedTypeRows(o.option, o.rowType, o.label, types)...)
+		}
 	}
 	for _, a := range agents {
 		c.elements = append(c.elements, a.element)
@@ -410,7 +427,9 @@ func collectExport(ctx context.Context, h Host, src ExportSource, rs *ResolvedSe
 	}
 	fillAgentRequires(c, rs.Items)
 	orderElements(c.elements, rs.Items)
-	applyExclusions(c, rs.Excluded)
+	if exclErr := applyExclusions(h, src, c, rs.Excluded); exclErr != nil {
+		return nil, exclErr
+	}
 	return c, nil
 }
 
@@ -475,11 +494,11 @@ func orderElements(elements []BundleElement, items []ResolvedItem) {
 
 // applyExclusions applies base R5: an element's requires keeps only refs
 // that are not excluded, and every excluded item is one left_out row
-// (excluded_by_user, its ref). A required ref that is neither included nor
-// excluded is left in place for the writer's ref check to refuse.
-func applyExclusions(c *exportCapture, excluded []ElementRef) {
+// (excludedRow). A required ref that is neither included nor excluded is
+// left in place for the writer's ref check to refuse.
+func applyExclusions(h Host, src ExportSource, c *exportCapture, excluded []ElementRef) error {
 	if len(excluded) == 0 {
-		return
+		return nil
 	}
 	out := make(map[string]bool, len(excluded))
 	for _, e := range excluded {
@@ -493,26 +512,122 @@ func applyExclusions(c *exportCapture, excluded []ElementRef) {
 		row := &c.rows[i]
 		row.Requires = slices.DeleteFunc(slices.Clone(row.Requires), func(r string) bool { return out[r] })
 	}
+	listed := map[string]map[string]CatalogItem{} // kind → ref → its catalog row
 	for _, e := range excluded {
-		c.leftOut = append(c.leftOut, LeftOutItem{
-			Type: e.Type, Reason: LeftOutReasonExcludedByUser, Message: leftOutMsgExcludedByUser,
-			SourceID: e.ID, Ref: refText(e),
-		})
+		if _, done := listed[e.Type]; !done {
+			rows, err := catalogRowsByRef(h, e.Type)
+			if err != nil {
+				return err
+			}
+			listed[e.Type] = rows
+		}
+		c.leftOut = append(c.leftOut, excludedRow(h, src, e, listed[e.Type][refText(e)]))
 	}
+	return nil
+}
+
+// catalogRowsByRef is what kind typ lists, by ref (nothing for agents: their
+// kind lists none, see catalogAgents).
+func catalogRowsByRef(h Host, typ string) (map[string]CatalogItem, error) {
+	rows := map[string]CatalogItem{}
+	k, ok := KindOf(typ)
+	if !ok {
+		return rows, nil
+	}
+	items, err := k.Catalog(h)
+	if err != nil {
+		return nil, fmt.Errorf("omnpkg: left out: %s catalog: %w", typ, err)
+	}
+	for _, it := range items {
+		rows[it.Ref] = it
+	}
+	return rows, nil
+}
+
+// excludedRow is the left_out row of excluded item e with its name in Items:
+// excluded_by_user, or the real reason when the item could not have been
+// exported (the screen excludes those by itself). The answer comes from the
+// check that marks the item in the catalog: the export's own agent check, or
+// row, the item's catalog row.
+func excludedRow(h Host, src ExportSource, e ElementRef, row CatalogItem) LeftOutItem {
+	out := LeftOutItem{
+		Type: e.Type, Reason: LeftOutReasonExcludedByUser, Message: leftOutMsgExcludedByUser,
+		SourceID: e.ID, Ref: refText(e),
+	}
+	name := row.Name
+	switch e.Type {
+	case ElementTypeAgent:
+		name = ownerDisplayName(h, e)
+		if _, err := collectAgentFiles(src, e.ID); err != nil {
+			out.Reason, out.Message = agentLeftOutReason(err), agentUnlistedReason(err)
+		}
+	default:
+		if e.Type == ElementTypeAgentMemory {
+			out.Message = leftOutMsgMemoryNotIncluded
+		}
+		if owner, ok := splitOwnerRef(e.ID); ok && e.Type == ElementTypeAgentMemory {
+			if builtIn, isBuiltIn := builtInMemoryName(owner); isBuiltIn {
+				name = builtInMemoryLabel(builtIn)
+			} else {
+				name = ownerDisplayName(h, owner) // the row's own name is the same for every owner
+			}
+		}
+		if row.Reason != "" && !row.Exportable {
+			out.Reason, out.Message = LeftOutReasonNotCarried, row.Reason
+			// Another owned part is only refused when it can't be read. A
+			// memory that can't be read now is not_carried; one that can be
+			// is excluded_by_user, whatever an earlier list showed.
+			if row.Owner != "" && e.Type != ElementTypeAgentMemory {
+				out.Reason = CheckUnreadable
+			}
+		}
+	}
+	if name != "" {
+		out.Items = []string{name}
+	}
+	return out
+}
+
+// agentLeftOutReason is the left_out reason of an agent the export refuses:
+// not_carried when something is missing in it, else unreadable.
+func agentLeftOutReason(err error) string {
+	var pe *PackageError
+	if errors.As(err, &pe) && (pe.Code == CodeAgentPromptMissing || pe.Code == CodeElementNotCreatable) {
+		return LeftOutReasonNotCarried
+	}
+	return CheckUnreadable
+}
+
+// ownerDisplayName names an agent or workspace in a left_out row. An agent
+// whose record can't be read has the name the running config knows, else its
+// ID: naming what is left out must not fail the export.
+func ownerDisplayName(h Host, owner ElementRef) string {
+	if name, err := memoryOwnerName(h, owner); err == nil {
+		return name
+	}
+	for _, a := range customAgents(h) {
+		if a.ID == owner.ID && strings.TrimSpace(a.Name) != "" {
+			return strings.TrimSpace(a.Name)
+		}
+	}
+	return owner.ID
 }
 
 // manifestSelection is the manifest's selection block: scope, the exported
-// agents, and the request's roots, exclude and include options as refs.
+// agents, and the request's roots and include options as refs. What the
+// request excluded is not written: the file does not name what is not in it.
+// That holds for a root too: an item chosen by itself and also excluded is
+// left out of the file (the exclusion wins), so it is no root here.
 func manifestSelection(rs *ResolvedSelection, sel Selection, agentIDs []string) *ManifestSelection {
 	ms := &ManifestSelection{Scope: rs.Scope, AgentIDs: agentIDs, Types: sel.Types}
 	if ms.AgentIDs == nil {
 		ms.AgentIDs = []string{}
 	}
 	for _, r := range sel.Roots {
+		if slices.Contains(sel.Exclude, r) {
+			continue
+		}
 		ms.Roots = append(ms.Roots, refText(r))
-	}
-	for _, e := range sel.Exclude {
-		ms.Exclude = append(ms.Exclude, refText(e))
 	}
 	return ms
 }

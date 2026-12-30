@@ -365,7 +365,7 @@ A person who picks the wrong file, waits too long, reloads, or collides with ano
 
 1. **Given** a file that is not a bundle, **When** the person chooses it, **Then** the message says it is not an Omnipus bundle and they stay on the file step.
 2. **Given** a bundle made by a newer Omnipus, **When** the person chooses it, **Then** the message says to update this install first.
-3. **Given** a file over 64 MB, **When** the person chooses it, **Then** it is refused before uploading, with the limit named.
+3. **Given** a file over the upload limit (8 GB since the large-files spec), **When** the person chooses it, **Then** it is refused before uploading, with the limit named.
 4. **Given** the upload has expired, **When** the person selects **Import**, **Then** they return to the file step with a notice to choose the file again, and nothing was added.
 5. **Given** another import is running, **When** the person selects **Import**, **Then** a message says so and offers **Try again**, and they stay on the confirm step.
 6. **Given** the page is reloaded on the preview or confirm step **while no import is in flight for it** (Import not yet selected, or selected and refused with a known answer that returned the record to `previewed`), **When** it opens again, **Then** the earlier upload is cancelled, the file step shows a notice to choose the file again, and that upload no longer counts against the upload limit.
@@ -527,7 +527,7 @@ Error flows:
 Boundary conditions:
 - When the person has no agents of their own, the system shows an empty state and no review is possible.
 - When no agent is chosen, the system does not allow a review.
-- When a file is larger than 64 MB, the system refuses it before uploading.
+- When a file is larger than the upload limit (8 GB since the large-files spec), the system refuses it before uploading.
 - When the install has no default workspace, the system pre-chooses no workspace.
 - When the edition is desktop or hosted, the system shows no entry, no Quick Export button, and the page says it is unavailable.
 
@@ -544,7 +544,7 @@ Boundary conditions:
 - Imported agent's type lookup fails → result kept, "Open it from the Team." (MAJ-005).
 - Agent edited between Review and Download → the download holds the content at download time; the Download step shows the actual size (may differ from "About N KB"). Accepted for B1 (ADR D-E3.2: content inside reviewed elements is taken as of capture).
   > **Update 23 Dec 2026 (#1975):** The Download step shows the review's file name and size estimate; the browser handles saving the downloaded file.
-- Huge bundle: on export, the prompt and instructions are bounded at 1 MiB each (a larger file is `agent_file_unreadable` / too large); the agent's settings record is **not** bounded by the export (inherited S1a limitation: the store reads it whole). B1 does not change this; DOC-001 states it. On import, > 64 MiB is refused in the browser, and 413 from the server if sent anyway; the server's 256 MiB unpacked limit stays.
+- Huge bundle: on export, the prompt and instructions are bounded at 1 MiB each (a larger file is `agent_file_unreadable` / too large); the agent's settings record is **not** bounded by the export (inherited S1a limitation: the store reads it whole). B1 does not change this; DOC-001 states it. On import, > 8 GiB (8 GB since the large-files spec) is refused in the browser, and 413 from the server if sent anyway; the server's unpacked limit is 32 GiB.
 - Wrong file (text, zip, empty) → `not_a_package` text.
 - Duplicate name → preview shows the suffixed name; 99 suffixes taken → `name_suffix_exhausted` text on Confirm.
 - Expired upload → File step notice (US-5.4).
@@ -608,7 +608,7 @@ Boundary conditions:
 | `not_a_package` | "This file is not an Omnipus bundle." |
 | `package_too_new` | "This bundle was made by a newer Omnipus. Update this install to import it." |
 | `element_schema_too_new` | "Part of this bundle was made by a newer Omnipus. Update this install to import it." |
-| `package_too_large` | "This bundle is too large for this version (most is 64 MB, 256 MB unpacked)." |
+| `package_too_large` | "This bundle is too large for this version (most is 8 GB, 32 GB unpacked)." (8 GB since the large-files spec) |
 | `checksum_mismatch`, `manifest_mismatch` | "This bundle is damaged: a file does not match its record. Export it again." |
 | `unsafe_path`, `unsafe_entry_type` | "This bundle contains something unsafe and was refused." |
 | `no_supported_element`, `element_type_not_supported` | "This bundle contains nothing this version can import." |
@@ -642,7 +642,7 @@ Boundary conditions:
 
 **Performance Bounds**: a review of the benchmark fixture agent (prompt and instructions of 1 MiB each, a settings record of about 1 MiB; a fixture, not a maximum) MUST answer within 5 s in the handler test on CI hardware; the review MUST hold no bundle bytes after it answers (plan store holds only the response).
 
-**Scope Boundaries**: the plan store MUST hold at most 32 plans; plan TTL MUST be exactly 30 minutes from `created_at` (held while now < `expires_at`); the browser MUST refuse files whose size is > 67,108,864 bytes before upload; exactly 67,108,864 bytes is sent.
+**Scope Boundaries**: the plan store MUST hold at most 32 plans; plan TTL MUST be exactly 30 minutes from `created_at` (held while now < `expires_at`); the browser MUST refuse files whose size is > 8,589,934,592 bytes (8 GB since the large-files spec) before upload; exactly 8,589,934,592 bytes is sent.
 
 ## Integration Boundaries
 
@@ -994,10 +994,12 @@ Stated limit: the review re-read and the export are two requests, and the export
 - **When** the person chooses a file of `<bytes>` bytes
 - **Then** the upload is `<sent>`
 
+The upload limit is 8,589,934,592 bytes (8 GB since the large-files spec).
+
 | bytes | sent |
 |---|---|
-| 67,108,864 | sent |
-| 67,108,865 | not sent; text "This bundle is too large for this version (most is 64 MB, 256 MB unpacked)." |
+| 8,589,934,592 | sent |
+| 8,589,934,593 | not sent; text "This bundle is too large for this version (most is 8 GB, 32 GB unpacked)." |
 
 #### Scenario: Expired upload at confirm
 **Traces to**: User Story 5, Acceptance Scenario 4
@@ -1491,8 +1493,8 @@ Before each push also: the design-system gates from `.claude/skills/omnipus-desi
 | 7 | bundle, one byte changed in SOUL.md | damaged | checksum_mismatch text | Upload refusals | |
 | 8 | bundle with two agents | max+1 | too_many_agents text | Upload refusals | |
 | 9 | bundle with agent + unknown element type `skill` (v1) | forward compat | Preview lists it under "Skipped" | Preview warnings and secrets | S1b |
-| 10 | file of 67,108,864 bytes (random) | boundary max | sent; server answers not_a_package | Size check before upload | |
-| 11 | file of 67,108,865 bytes | boundary max+1 | not sent; size text | Size check before upload | |
+| 10 | file of 8,589,934,592 bytes (random) | boundary max | sent; server answers not_a_package | Size check before upload | |
+| 11 | file of 8,589,934,593 bytes | boundary max+1 | not sent; size text | Size check before upload | |
 | 12 | sixth upload with five kept | capacity | too_many_staged_imports text | Upload refusals | |
 | 13 | bundle of D1-4 | secrets | Preview "Enter again" API_TOKEN, REGION; warning runtime_settings_removed | Preview warnings and secrets | |
 | 14 | valid bundle; upload connection cut after the server accepted it | lost answer | one upload request; "did not confirm the upload" text; slot count rises by at most 1 | Unknown upload answer is not resent | |
@@ -1609,7 +1611,7 @@ Before each push also: the design-system gates from `.claude/skills/omnipus-desi
 - **FR-017**: `preselect=agent:<id>` MUST choose that agent when listed; otherwise nothing is chosen and the notice from the preselect table is shown.
 - **FR-018**: Export Review MUST display only server-provided review content (files with plain labels and sizes, "About" size, left-out messages and items, secrets, the free-text notice) plus the fixed "Never included" text; it MUST re-read the review by `plan_id` on reload and go to Choose with the expired notice on 404 or when `expires_at` has passed.
 - **FR-019**: Download MUST first re-read the review from the server (404 → Choose with the expired notice, no export request), then call the existing export for the reviewed agent once, without automatic retry, save the response under its `Content-Disposition` file name, and show the saved name and actual byte size; errors MUST use the UI text table.
-- **FR-020**: Import File MUST refuse files over 67,108,864 bytes without sending them, upload others unchanged with all replay layers switched off (at most one upload request per file choice: one normally, zero when the client refuses with `csrf_missing`), announce the busy state, map refusals to the UI text table, and show the unknown-upload text for an unknown answer.
+- **FR-020**: Import File MUST refuse files over 8,589,934,592 bytes (8 GB since the large-files spec) without sending them, upload others unchanged with all replay layers switched off (at most one upload request per file choice: one normally, zero when the client refuses with `csrf_missing`), announce the busy state, map refusals to the UI text table, and show the unknown-upload text for an unknown answer.
 - **FR-021**: Import Preview MUST show will-add with final names and rename explanation, skipped elements, warnings (server message and items), secrets and the local expiry time, with Cancel and Continue.
 - **FR-022**: Import Confirm MUST show "Added as new. Existing agents are never changed.", a workspace choice of active workspaces with the default pre-chosen (none when there is no default), and MUST send `mode: "new"` with an explicit `workspace_id`.
 - **FR-023**: Import Result MUST show the final name and workspace, activation state (message when pending), warnings and secrets, Open Team and Import another at once; it MUST look up `created[0].new_id` with the existing agent lookup when activation is `active`, and show Open chat only when that lookup returns type `Main`; while loading it shows a placeholder; on lookup failure it keeps the result and shows "Open it from the Team."; it MUST NOT infer the kind from activation text; it MUST call the existing `invalidateAfterAgentCreate` once per Result effect (an additional refresh from the `agent_created` frame is allowed).
