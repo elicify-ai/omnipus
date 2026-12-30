@@ -111,8 +111,9 @@ func verifyPlacementAfterRestart(t *testing.T, dir string) {
 		var started map[string]any
 		require.NoError(t, json.Unmarshal([]byte(raw), &started), "the new run_task must succeed: %s", raw)
 		require.Equal(t, before.TaskID, started["task_id"])
-		require.IsType(t, "", started["session_id"], "the new run_task receipt must name a chat: %s", raw)
-		fromTool = started["session_id"].(string)
+		var ok bool
+		fromTool, ok = started["session_id"].(string)
+		require.True(t, ok, "the new run_task receipt must name a chat: %s", raw)
 		require.NotEmpty(t, fromTool)
 		require.NotEqual(t, before.RunChat, fromTool, "run_task must not reuse the stopped chat")
 		shown = before.HelperChat

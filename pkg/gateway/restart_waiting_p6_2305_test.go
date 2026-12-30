@@ -82,9 +82,14 @@ func p62305RestartCases(t *testing.T, rows []string, liveCard bool) {
 }
 
 // not-wire-format: private subprocess receipt, not a gateway response.
+// Keep the existing keys explicit for the writers and reader of ready.json.
 type p62305Receipt struct {
-	PID, Attempts                         int
-	RunID, SessionID, TaskDir, ApprovalID string
+	PID        int    `json:"PID"`
+	Attempts   int    `json:"Attempts"`
+	RunID      string `json:"RunID"`
+	SessionID  string `json:"SessionID"`
+	TaskDir    string `json:"TaskDir"`
+	ApprovalID string `json:"ApprovalID"`
 }
 
 func p62305Boot(t *testing.T, dir string, provider providers.LLMProvider) (*agent.AgentLoop, *services) {
