@@ -62,13 +62,10 @@ package agent
 //
 // E5 and the ask_pending rows. This test takes the allow, deny, trust-deny and
 // not-granted rows of E5 (the delegate tool's own contract: "a hard request, not
-// a hint"). The four ask_pending rows (D1#3, #6, #9, #10) are
-// TestSkillPolicyResolution_DelegationAskPending in
-// skill_delegation_ask_pending_red_test.go (Part M, team-lead's order of
-// 2026-11-27); its header says what the spec fixes there and what it leaves
-// open. The same section says E5 gives "the instructions, in the child"; no
-// mechanism is named, so delivery of the instructions to the child is not
-// asserted here either.
+// a hint"). TestSkillPolicyResolution_DelegationAskPending covers D1#3 and
+// D1#6; the allowed-instructions delegation test also covers D1#9 and D1#10
+// with God Mode in force. Delivery of instructions inside the child is
+// asserted in that allowed-instructions test, not here.
 
 import (
 	"context"
@@ -129,8 +126,8 @@ var epRows = []epRow{
 	{name: "D1#6 allow, none, trust ask, unverified", granted: true, global: "allow", trust: "ask", want: "ask_pending", trustOpen: true},
 	{name: "D1#7 allow, none, trust allow, unverified", granted: true, global: "allow", trust: "allow", want: "allow"},
 	{name: "D1#8 global ask, none, trust allow, unverified, God Mode", granted: true, global: "ask", trust: "allow", godMode: true, want: "allow"},
-	{name: "D1#9 allow, none, trust ask, unverified, God Mode", granted: true, global: "allow", trust: "ask", godMode: true, want: "ask_pending", trustOpen: true},
-	{name: "D1#10 allow, agent ask, trust ask, verified, God Mode", granted: true, global: "allow", agentValue: "ask", trust: "ask", verified: true, godMode: true, want: "ask_pending"},
+	{name: "D1#9 allow, none, trust ask, unverified, God Mode", granted: true, global: "allow", trust: "ask", godMode: true, want: "allow"},
+	{name: "D1#10 allow, agent ask, trust ask, verified, God Mode", granted: true, global: "allow", agentValue: "ask", trust: "ask", verified: true, godMode: true, want: "allow"},
 	{name: "D1#11 allow, none, trust deny, built-in verified", granted: true, global: "allow", trust: "deny", verified: true, want: "allow"},
 	{name: "D1#12 global deny, agent allow, trust allow, verified, God Mode", granted: true, global: "deny", agentValue: "allow", trust: "allow", verified: true, godMode: true, want: "allow"},
 	{name: "D1#14 allow, none, trust ask, verified, not granted", granted: false, global: "allow", trust: "ask", verified: true, want: "deny", reason: "not_granted"},
@@ -494,11 +491,11 @@ func epCheckE1Approved(t *testing.T, row epRow) {
 	require.Contains(t, result, epSentinel, "E1: approving the permission check loads the skill")
 }
 
-// epCheckE1Unattended: E1, the same call in a real task run, which never asks.
+// epCheckE1Unattended: E1 outcomes unchanged in a real checked task run.
 func epCheckE1Unattended(t *testing.T, row epRow) {
 	t.Helper()
 	w := newEPWorld(t, row, epOptions{skillCall: true, unattended: true})
-	sessionID := runRealUnattendedTask(t, w.al, epAgent, "Load "+w.slug+".")
+	sessionID := runRealUnattendedTask(t, w.al, epAgent, "Load "+w.slug+".", true)
 	require.Empty(t, w.approver.requests(), "an unattended run never asks (C-12)")
 
 	requests := w.provider.AllRequests()
@@ -711,9 +708,12 @@ func TestSkillPolicyResolution_EveryEntryPointUsesTheOneOutcome(t *testing.T) {
 		{"E1 Skill load, attended: the outcome decides between the instructions, a card and a refusal", epCheckE1Attended, nil},
 		{"E1 Skill load, approved: approving a permission-only Ask loads the skill", epCheckE1Approved,
 			func(r epRow) bool { return r.want == "ask_pending" && !r.trustOpen }},
+		{"E1 Skill load in a checked task run", func(t *testing.T, row epRow) {
+			taskSkillAnswers2305(t, func(t *testing.T, yes bool) { checkTaskSkillLoad2305(t, row, yes) })
+		}, func(r epRow) bool { return strings.HasPrefix(r.name, "D1#3 ") || strings.HasPrefix(r.name, "D1#6 ") }},
 		{"E1 Skill load, unattended task run: Ask is refused with C-12's sentence and nothing is asked", epCheckE1Unattended,
 			func(r epRow) bool {
-				return strings.HasPrefix(r.name, "D1#1 ") || strings.HasPrefix(r.name, "D1#2 ") || strings.HasPrefix(r.name, "D1#3 ") || strings.HasPrefix(r.name, "D1#5 ") || strings.HasPrefix(r.name, "D1#6 ") || strings.HasPrefix(r.name, "D1#14 ")
+				return strings.HasPrefix(r.name, "D1#1 ") || strings.HasPrefix(r.name, "D1#2 ") || strings.HasPrefix(r.name, "D1#5 ") || strings.HasPrefix(r.name, "D1#9 ") || strings.HasPrefix(r.name, "D1#10 ") || strings.HasPrefix(r.name, "D1#14 ")
 			}},
 		{"E2 skill menu: listed exactly when the outcome is not deny", epCheckE2, nil},
 		{"E3 Skill search: found exactly when the outcome is not deny", epCheckE3, nil},
