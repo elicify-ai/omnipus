@@ -9,6 +9,7 @@ import (
 	"time"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/task"
 )
 
@@ -150,13 +151,8 @@ type Goal struct {
 	RouteChannel string `json:"route_channel,omitempty"`
 	RouteChatID  string `json:"route_chat_id,omitempty"`
 
-	// Provenance is where this goal's instructions came from
-	// (connected-programs I-2, FR-041, S-109): the origins of the agent turn
-	// that registered its definition, joined with every later agent turn
-	// that changed it. Empty means no origin was recorded; a goal wake then
-	// carries only its session's stored lineage (unresolved for a root, fail
-	// closed). Server-set only.
-	Provenance []string `json:"provenance,omitempty"`
+	// Provenance is the job origin of the instruction writer.
+	Provenance joborigin.Value `json:"provenance,omitempty"`
 }
 
 // New constructs a fresh Goal in the defining phase (D2): it exists, is

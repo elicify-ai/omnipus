@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"os"
 	"path/filepath"
 	"strings"
@@ -142,7 +143,7 @@ func TestProgramProvenance_ActualPlanOwnerSession(t *testing.T) {
 		planID := x.createPlan(programsConnectorInput())
 		stored, err := x.plans.Get(planID)
 		require.NoError(t, err)
-		assert.Equal(t, []string{"connector:telegram"}, stored.Provenance, "handoff table: the plan record stores its creating turn's provenance at creation")
+		assert.Equal(t, joborigin.Connector("telegram"), stored.Provenance, "handoff table: the plan record stores its creating turn's provenance at creation")
 
 		count, result := x.ownerCount(planID)
 		assert.Equal(t, "0", count, "S144: the plan owner session of a Telegram-created plan prints 0")
@@ -154,7 +155,7 @@ func TestProgramProvenance_ActualPlanOwnerSession(t *testing.T) {
 		planID := x.createPlan(programsWebInput())
 		stored, err := x.plans.Get(planID)
 		require.NoError(t, err)
-		require.Equal(t, []string{"web"}, stored.Provenance, "handoff table: the plan record stores its creating turn's provenance at creation")
+		require.Equal(t, joborigin.Web, stored.Provenance, "handoff table: the plan record stores its creating turn's provenance at creation")
 
 		count, result := x.ownerCount(planID)
 		assert.Equal(t, "16", count, "I-2: the owner of a plan created from a trusted web turn joins that web origin, and web chat is on")
