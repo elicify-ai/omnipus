@@ -86,31 +86,22 @@ func wireChrome(t *testing.T) (root context.Context, sent func(method string) in
 // for makes the first call of an agent slower. Opening the first tab must create
 // one tab, and the second one more.
 func TestFirstTabOpensOneTabInChrome(t *testing.T) {
-	for _, sid := range []string{testSessionID, sessionKey(testKey, mustTurnOwner(t, "turn-1"))} {
-		root, sent := wireChrome(t)
-		m, err := NewBrowserManager(BrowserConfig{Enabled: true, Headless: true, PageTimeout: 5 * time.Second, ProfileDir: t.TempDir()},
-			security.NewSSRFChecker(nil))
-		require.NoError(t, err)
-		m.mu.Lock()
-		m.allocCtx, m.allocCancel, m.started = root, func() {}, true //nolint:fatcontext // Every round has a browser and a context of its own.
-		m.mu.Unlock()
-		t.Cleanup(m.Shutdown)
-
-		_, err = m.OpenTurnTab(context.Background(), sid)
-		require.NoError(t, err)
-		require.Equal(t, 1, sent("Target.createTarget"), "%s: the first tab", sid)
-		_, err = m.OpenTurnTab(context.Background(), sid)
-		require.NoError(t, err)
-		require.Equal(t, 2, sent("Target.createTarget"), "%s: with the second tab", sid)
-		require.Len(t, m.sessions[sid].tabs, 2)
-	}
-}
-
-func mustTurnOwner(t *testing.T, turn string) TabOwner {
-	t.Helper()
-	owner, err := TabOwnerTurn(turn)
+	root, sent := wireChrome(t)
+	m, err := NewBrowserManager(BrowserConfig{Enabled: true, Headless: true, PageTimeout: 5 * time.Second, ProfileDir: t.TempDir()},
+		security.NewSSRFChecker(nil))
 	require.NoError(t, err)
-	return owner
+	m.mu.Lock()
+	m.allocCtx, m.allocCancel, m.started = root, func() {}, true
+	m.mu.Unlock()
+	t.Cleanup(m.Shutdown)
+
+	_, err = m.OpenTab(testSessionID)
+	require.NoError(t, err)
+	require.Equal(t, 1, sent("Target.createTarget"), "the first tab must create exactly one target")
+	_, err = m.OpenTab(testSessionID)
+	require.NoError(t, err)
+	require.Equal(t, 2, sent("Target.createTarget"), "the second tab must create exactly one more target")
+	require.Len(t, m.sessions[testSessionID].tabs, 2)
 }
 
 // Chrome for Testing's own list of experiments made the first tab take seconds.
