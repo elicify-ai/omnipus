@@ -67,6 +67,9 @@ type JournalFile struct {
 	// a committed result back after the package itself is gone. Written by
 	// the apply with new_agent_ids; absent on journals written before it.
 	AgentSources map[string]string `json:"agent_source_ids,omitempty"`
+	// AgentWorkspaces records the workspace each new agent joined for result readback.
+	// Earlier journals only have the selected WorkspaceID.
+	AgentWorkspaces map[string]string `json:"agent_workspace_ids,omitempty"`
 	// AgentBaselines (CA ruling 125) holds every agent's undo baseline (U2g
 	// for the agents), written after the commit and the imported main chats
 	// for every import; part names and hashes only, never content. An agent

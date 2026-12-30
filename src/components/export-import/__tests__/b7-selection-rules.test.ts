@@ -108,6 +108,13 @@ function start(address: { scope?: string; preselect?: string } = {}): ExportSele
 const ticked = (sel: ExportSelection, ref: string) => rowState(CATALOG, sel, ref).ticked
 const tickedSet = (sel: ExportSelection) => CATALOG.items.filter((i) => ticked(sel, i.ref)).map((i) => i.ref)
 
+// PackageExportPlanRequest gives exclusions no order; compare every entry.
+function requestWithSortedExclusions(sel: ExportSelection) {
+  const request = toRequest(CATALOG, sel)
+  if (!request.exclude) return request
+  return { ...request, exclude: [...request.exclude].sort((a, b) => a.type.localeCompare(b.type) || a.id.localeCompare(b.id)) }
+}
+
 describe('the fixture is a real catalog', () => {
   it('parses with the generated PackageCatalog schema', () => {
     expect(Schemas.PackageCatalog.safeParse(CATALOG).success).toBe(true)
@@ -168,7 +175,8 @@ describe('start states (B7U-03, CA rulings 30, 53 and 54, Q4 B)', () => {
     expect(ticked(sel, 'agent:omnipus')).toBe(false)
     expect(ticked(sel, 'agent:unavailable')).toBe(false)
     expect(canExport(CATALOG, sel)).toBe(true)
-    expect(toRequest(CATALOG, sel)).toEqual({ scope: 'everything', agent_ids: [], exclude: [] })
+    // Name the unavailable own agent in exclude.
+    expect(toRequest(CATALOG, sel)).toEqual({ scope: 'everything', agent_ids: [], exclude: [{ type: 'agent', id: 'unavailable' }] })
   })
 
   it('a preselect the catalog does not hold, or cannot export, is reported and ticks nothing', () => {
@@ -201,9 +209,12 @@ describe('owned child rows (CA ruling 54)', () => {
     sel = untickRow(CATALOG, sel, 'agent_memory:agent:writer')
     expect(ticked(sel, 'agent:writer')).toBe(true)
     expect(ticked(sel, 'agent_memory:agent:writer')).toBe(false)
-    expect(toRequest(CATALOG, sel)).toEqual({ scope: 'pick', agent_ids: ['writer'], roots: [], exclude: [], types: [] })
+    expect(toRequest(CATALOG, sel)).toEqual({
+      scope: 'pick', agent_ids: ['writer'], roots: [],
+      exclude: [{ type: 'agent_memory', id: 'agent:writer' }], types: [],
+    })
     sel = tickRow(CATALOG, sel, 'agent_memory:agent:writer')
-    expect(toRequest(CATALOG, sel).types).toEqual(['memory'])
+    expect(toRequest(CATALOG, sel)).toEqual({ scope: 'pick', agent_ids: ['writer'], roots: [], exclude: [], types: ['memory'] })
   })
 
   it('a Knowledge row ticked by hand sends knowledge', () => {
@@ -237,38 +248,48 @@ describe('tick events, Everything (B7U-11 table)', () => {
   it('root-eligible: untick adds it to exclude, retick removes it, never a root', () => {
     let sel = untickRow(CATALOG, start({ scope: 'everything' }), 'skill:pdf')
     expect(ticked(sel, 'skill:pdf')).toBe(false)
-    expect(toRequest(CATALOG, sel)).toEqual({ scope: 'everything', agent_ids: [], exclude: [{ type: 'skill', id: 'pdf' }] })
+    // The unavailable agent is excluded alongside the skill.
+    expect(requestWithSortedExclusions(sel)).toEqual({
+      scope: 'everything', agent_ids: [], exclude: [{ type: 'agent', id: 'unavailable' }, { type: 'skill', id: 'pdf' }],
+    })
     sel = tickRow(CATALOG, sel, 'skill:pdf')
-    expect(toRequest(CATALOG, sel)).toEqual({ scope: 'everything', agent_ids: [], exclude: [] })
+    // Adding the skill back does not restore the unavailable agent.
+    expect(toRequest(CATALOG, sel)).toEqual({ scope: 'everything', agent_ids: [], exclude: [{ type: 'agent', id: 'unavailable' }] })
   })
 
   it('a row another row requires is still excluded when unticked', () => {
     const sel = untickRow(CATALOG, start({ scope: 'everything' }), 'mcp_server:files')
     expect(ticked(sel, 'mcp_server:files')).toBe(false)
-    expect(toRequest(CATALOG, sel).exclude).toEqual([{ type: 'mcp_server', id: 'files' }])
+    // Keep the unavailable agent and the explicitly excluded dependency.
+    expect(requestWithSortedExclusions(sel).exclude).toEqual([{ type: 'agent', id: 'unavailable' }, { type: 'mcp_server', id: 'files' }])
   })
 
   it('an owned row unticked is excluded, with the owned parts given explicitly', () => {
     const sel = untickRow(CATALOG, start({ scope: 'everything' }), 'agent_memory:agent:writer')
     expect(ticked(sel, 'agent_memory:agent:writer')).toBe(false)
-    expect(toRequest(CATALOG, sel)).toEqual({
+    expect(requestWithSortedExclusions(sel)).toEqual({
       scope: 'everything',
       agent_ids: [],
-      exclude: [{ type: 'agent_memory', id: 'agent:writer' }],
+      // Exclude the unavailable agent as well as this memory.
+      exclude: [{ type: 'agent', id: 'unavailable' }, { type: 'agent_memory', id: 'agent:writer' }],
       types: ['memory', 'knowledge', 'files'],
     })
   })
 
   it('every Knowledge row unticked: knowledge is not sent at all', () => {
     const sel = untickRow(CATALOG, start({ scope: 'everything' }), 'knowledge:workspace:ws1')
-    expect(toRequest(CATALOG, sel)).toEqual({ scope: 'everything', agent_ids: [], exclude: [], types: ['memory', 'files'] })
+    // Removing a kind does not restore the unavailable agent.
+    expect(toRequest(CATALOG, sel)).toEqual({ scope: 'everything', agent_ids: [], exclude: [{ type: 'agent', id: 'unavailable' }], types: ['memory', 'files'] })
   })
 
   it('owner excluded: its owned rows are unticked and disabled, their choices dropped', () => {
     let sel = untickRow(CATALOG, start({ scope: 'everything' }), 'agent_memory:agent:writer')
     sel = untickRow(CATALOG, sel, 'agent:writer')
     expect(rowState(CATALOG, sel, 'agent_memory:agent:writer')).toEqual({ ticked: false, disabled: true, derived: false })
-    expect(toRequest(CATALOG, sel)).toEqual({ scope: 'everything', agent_ids: [], exclude: [{ type: 'agent', id: 'writer' }] })
+    // Both agents are excluded, but no redundant child exclusion remains.
+    expect(requestWithSortedExclusions(sel)).toEqual({
+      scope: 'everything', agent_ids: [], exclude: [{ type: 'agent', id: 'unavailable' }, { type: 'agent', id: 'writer' }],
+    })
   })
 
   it('everything unticked: Export is off', () => {
@@ -483,7 +504,7 @@ describe('memory rows the catalog does not list (CA ruling 56, BE1 review)', () 
     let sel = startSelection(cat, { scope: 'everything' }).selection
     sel = untickRow(cat, sel, 'agent_memory:agent:helper')
     sel = untickRow(cat, sel, 'agent:helper')
-    expect(toRequest(cat, sel).exclude).toEqual([{ type: 'agent', id: 'helper' }])
+    expect(toRequest(cat, sel).exclude).toEqual([{ type: 'agent', id: 'helper' }, { type: 'agent', id: 'unavailable' }])
   })
 })
 

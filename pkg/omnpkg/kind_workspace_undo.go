@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 )
 
 // Footprint parts of an existing workspace (Replace/Merge): its delete
@@ -17,6 +18,25 @@ const (
 	workspacePartRecord       = "ws:record"
 	workspacePartInstructions = "ws:instructions"
 )
+
+// WorkspaceMemoryFolderPart names the full .omnipus tree in one workspace's
+// delete footprint. The workspace ID keeps an Undo mark local to that room.
+func WorkspaceMemoryFolderPart(id string) string { return "file:" + id + "/" + memoryRoomDir }
+
+// scopeWorkspaceMemoryFolder carries forward the same hash from older local
+// journals. Never carry forward an unscoped mark: it has no workspace ID.
+func scopeWorkspaceMemoryFolder(parts UndoParts, id string) UndoParts {
+	const legacy = "file:" + memoryRoomDir
+	if hash, ok := parts[legacy]; ok {
+		parts = maps.Clone(parts)
+		key := WorkspaceMemoryFolderPart(id)
+		if _, present := parts[key]; !present {
+			parts[key] = hash
+			delete(parts, legacy)
+		}
+	}
+	return parts
+}
 
 // Changed implements ChangeChecker (I30) for the workspace kind. The three
 // phase items of a new workspace share one footprint: the whole delete
