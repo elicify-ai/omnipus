@@ -24,10 +24,9 @@ properties:
       tool card it covers the whole tool; on a bash card the exact command
       or command family per `scope`; on a pre-flight card the path or
       addresses the card named; on a skill permission card the skill's
-      permission part. Never offered for an always-ask tool (today exactly
-      set_channel_outbound; answered with 400, checked first) or for an
-      exact-action tool (environment_setup, request_mount, send_email,
-      browser_evaluate, set_config; answered with 409).
+      permission part. Never offered for an exact-action tool
+      (environment_setup, request_mount, send_email, browser_evaluate,
+      set_config, set_channel_outbound; answered with 409).
       cancel — dismiss this approval without approving the invocation;
       distinct from deny, stores nothing.
       approve_version — store a trust approval of the card's skill revision
