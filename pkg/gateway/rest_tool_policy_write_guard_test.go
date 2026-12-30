@@ -52,11 +52,6 @@ func fullBuiltinPolicyMap(policy string) map[string]string {
 	out := make(map[string]string, len(known))
 	for name := range known {
 		out[name] = policy
-		// Channels FR-037: this always-ask tool cannot store Allow. Keep
-		// the fixture valid except for each test's deliberate coverage gap.
-		if name == "set_channel_outbound" && policy == "allow" {
-			out[name] = "ask"
-		}
 	}
 	return out
 }
