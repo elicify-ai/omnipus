@@ -92,6 +92,8 @@ An agent heartbeat is separate from scheduled task work and does not appear on t
 
 A scheduled task that finishes or fails notifies you and pops up by default. A manual **Run now** of a Calendar task counts as an ordinary task result (task finished or task failed), not as a scheduled one. Change this in **Profile → Notifications**; see [notifications](notifications.md).
 
+When a failed scheduled run sends a notice to an agent's chat, the notice says it comes from Omnipus, not from you, and includes the task name and its recorded reason. It asks the agent to report the failure without retrying unless you ask. It does not change the schedule or the stop message in the run's own chat.
+
 ## Limits and things to watch
 
 - **A scheduled run has no time limit.** It runs until the agent finishes or someone stops it. Older versions stopped a run after five minutes (`schedules.run_timeout_seconds`, or a per-schedule timeout); those settings are now ignored. Runs recorded with the status **timeout** by an older version keep that status in the history.

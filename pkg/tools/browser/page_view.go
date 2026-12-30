@@ -114,20 +114,19 @@ func addView(result map[string]any, tab context.Context, asked *viewRequest) {
 }
 
 // heldView is the view of one tab. It holds until it is switched off, the tab
-// closes or the turn ends. While a person drives, it is lifted, not forgotten.
+// closes or the turn ends.
 type heldView struct {
 	mgr *BrowserManager
 	sid string
 	tab context.Context
 
-	// View changes are serialized so that the end of a
-	// turn and a person's take-over cannot overtake each other.
+	// View changes are serialized so that a change and the end of the turn cannot
+	// overtake each other.
 	gate chan struct{}
 
-	mu     sync.Mutex
-	view   pageView
-	lifted bool
-	ended  bool
+	mu    sync.Mutex
+	view  pageView
+	ended bool
 	// release drops the step that ends the view with the turn.
 	release func()
 }
@@ -152,7 +151,7 @@ func shownView(tab context.Context) (pageView, bool) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.view, !h.lifted && !h.ended
+	return h.view, !h.ended
 }
 
 // setView gives the tab a view, in place of the one that it may have.
@@ -223,14 +222,6 @@ func (h *heldView) end(ctx context.Context) error {
 	return nil
 }
 
-// lift takes the view off while a person drives, or puts it back.
-func (h *heldView) lift(ctx context.Context, lifted bool) error {
-	h.mu.Lock()
-	h.lifted = lifted
-	h.mu.Unlock()
-	return h.show(ctx)
-}
-
 // show brings the tab to the state that the fields ask for.
 func (h *heldView) show(ctx context.Context) error {
 	select {
@@ -268,7 +259,7 @@ func (m *BrowserManager) showView(ctx context.Context, sid string, tab context.C
 	if !shown {
 		return lv.removePageView(ctx, tab)
 	}
-	if _, err := lv.applyPageView(ctx, tab); err != nil && !errors.Is(err, errViewChanged) {
+	if _, err := lv.applyPageView(ctx, tab, nil); err != nil && !errors.Is(err, errViewChanged) {
 		return err
 	}
 	return nil // or it ended meanwhile, and whoever ended it takes it off
@@ -325,37 +316,24 @@ func tapAt(x, y float64, modifiers int64) tabAction {
 	})
 }
 
-var _ = watchWheel(wheelWatcher{name: "phone view", changed: func(
-	ctx context.Context, m *BrowserManager, tabSet string, held bool,
-) error {
-	heldViews.mu.Lock()
-	var views []*heldView
-	for _, h := range heldViews.byTab {
-		if h.mgr == m && h.sid == tabSet {
-			views = append(views, h)
-		}
-	}
-	heldViews.mu.Unlock()
-	errs := make([]error, 0, len(views))
-	for _, h := range views {
-		errs = append(errs, h.lift(ctx, held))
-	}
-	return errors.Join(errs...)
-}})
-
 // errViewChanged says that a view began or ended while a size change waited for
 // its turn, so that the change no longer fits.
 var errViewChanged = errors.New("browser live: the view of the page changed meanwhile")
 
 // applyPageView shows the tab in its view and lets the live picture follow. The
 // window keeps its size: the view is smaller than some windows can be.
-func (lv *LiveView) applyPageView(caller, tabCtx context.Context) (bool, error) {
+func (lv *LiveView) applyPageView(caller, tabCtx context.Context, window *viewerSize) (bool, error) {
 	var cs *CaptureSession
 	var ready CaptureFrameState
 	return lv.withViewportAdmission(caller, tabCtx, func(operation context.Context) (applied bool, err error) {
 		view, shown := shownView(tabCtx)
 		if !shown {
 			return false, errViewChanged
+		}
+		if window != nil {
+			lv.mu.Lock()
+			lv.lastRequestedW, lv.lastRequestedH, lv.lastRequestedScale = window.width, window.height, window.scale
+			lv.mu.Unlock()
 		}
 		width, height, scale := lv.sizeInView(view)
 		cs, err = lv.changeView(operation, viewCommands(view, true, scale), scale)
@@ -436,6 +414,7 @@ func (lv *LiveView) changeView(operation context.Context, commands []tabAction, 
 			return nil, err
 		}
 	}
+	lv.beginSizeChange()
 	lv.invalidateCSSViewportCache()
 	return cs, lv.runCDP(operation, viewportSetTimeout, commands...)
 }

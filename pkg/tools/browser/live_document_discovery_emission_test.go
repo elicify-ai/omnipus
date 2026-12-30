@@ -100,7 +100,6 @@ func TestLiveDocumentDiscoveryErrorOnCurrentWatchIsLoggedNotSent(t *testing.T) {
 		// This fixture opens fake tabs; host memory is outside its routing contract.
 		m.memoryPressureFn = func(int) (bool, bool) { return false, true }
 		reg := newLiveViewRegistry(m)
-		t.Cleanup(reg.Shutdown)
 
 		// reg is this test's second registry (newLiveViewRegistry overwrote the
 		// fixture's tabs-changed callback), so the stub must go on the view the
@@ -119,9 +118,8 @@ func TestLiveDocumentDiscoveryErrorOnCurrentWatchIsLoggedNotSent(t *testing.T) {
 		require.NoError(t, err)
 
 		statuses := make(chan string, 4)
-		controlledByOther, err := reg.Attach(testSessionID, "viewer1", func(message string) { statuses <- message }, nil, nil)
+		err = reg.Attach(testSessionID, "viewer1", func(message string) { statuses <- message }, nil)
 		require.NoError(t, err)
-		require.False(t, controlledByOther)
 		t.Cleanup(func() { reg.Detach(testSessionID, "viewer1") })
 
 		// Sanity: attach bound the view to the active tab — the stubbed instance
@@ -205,7 +203,6 @@ func TestLiveDocumentDiscoveryErrorOnAttachEpochIsLoggedNotSent(t *testing.T) {
 		// Same fixture contract as the rebind-epoch test: fake tabs, no host memory claim.
 		m.memoryPressureFn = func(int) (bool, bool) { return false, true }
 		reg := newLiveViewRegistry(m)
-		t.Cleanup(reg.Shutdown)
 
 		// Second-registry trap (audited pattern, live_deadlock_test.go): pre-create
 		// the view, bind the stub on ITS seam, then Attach reuses the same view.
@@ -218,9 +215,8 @@ func TestLiveDocumentDiscoveryErrorOnAttachEpochIsLoggedNotSent(t *testing.T) {
 		require.NoError(t, err)
 
 		statuses := make(chan string, 4)
-		controlledByOther, err := reg.Attach(testSessionID, "viewer1", func(message string) { statuses <- message }, nil, nil)
+		err = reg.Attach(testSessionID, "viewer1", func(message string) { statuses <- message }, nil)
 		require.NoError(t, err)
-		require.False(t, controlledByOther)
 		t.Cleanup(func() { reg.Detach(testSessionID, "viewer1") })
 
 		synctest.Wait()
