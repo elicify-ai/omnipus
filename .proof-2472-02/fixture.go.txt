@@ -1,0 +1,277 @@
+// Scratch-only package-session test, compiled beside the oldest release's writers.
+package session
+
+import (
+ "bufio"
+ "bytes"
+ "context"
+ "encoding/json"
+ "fmt"
+ "image"
+ "image/color"
+ "image/png"
+ "io/fs"
+ "os"
+ "path/filepath"
+ "strings"
+ "testing"
+ "time"
+
+ "github.com/elicify-ai/omnipus/pkg/agentstore"
+ gen "github.com/elicify-ai/omnipus/pkg/api/generated"
+ "github.com/elicify-ai/omnipus/pkg/audit"
+ "github.com/elicify-ai/omnipus/pkg/config"
+ "github.com/elicify-ai/omnipus/pkg/credentials"
+ "github.com/elicify-ai/omnipus/pkg/media/library"
+ "github.com/elicify-ai/omnipus/pkg/notifications"
+ "github.com/elicify-ai/omnipus/pkg/task"
+ "github.com/elicify-ai/omnipus/pkg/workspace"
+)
+
+func benchCheck(t *testing.T, e error) { t.Helper(); if e != nil { t.Fatal(e) } }
+func benchWrite(t *testing.T, path string, body []byte) {
+ t.Helper(); benchCheck(t, os.MkdirAll(filepath.Dir(path),0700)); benchCheck(t, os.WriteFile(path,body,0600))
+}
+func benchStr(s string) *string { return &s }
+func benchRepeat(n int) string {
+ const p = "The field team confirmed the delivery date and checked the inventory before sending its weekly project update. "
+ return strings.Repeat(p,n/len(p)+1)[:n]
+}
+type benchChat struct { ID, Title, End, Prefix string; Messages, Steps, Days, Lines, Bytes, Attachments, Helpers, LargestResult int; IndexBytes int64 }
+type benchDataset struct { Data, Axis string; Workspaces []string; Chats []benchChat; Agents, AgentSoulBytes, InstalledSkills, WorkspaceFiles, StoredChats, Tasks, AuditFiles, AuditBytes, AuditLines, AuditSkillLoads, Notifications int }
+
+func TestChatOpenSpeedFixture(t *testing.T) {
+ home, data := os.Getenv("BENCH_HOME"), os.Getenv("BENCH_DATA")
+ if home == "" || (data != "L" && data != "S") { t.Fatal("BENCH_HOME and BENCH_DATA=L|S required") }
+ totalChats, totalAgents, totalSkills, numWS, shade := 5, 2, 4, 1, 0
+ if data == "L" { totalChats, totalAgents, totalSkills, numWS, shade = 740, 102, 72, 4, 8500 }
+ axis:=os.Getenv("BENCH_GROWTH_AXIS")
+ fileCount:=145000
+ switch axis {
+ case "", "audit", "many-small", "few-big":
+ case "agents": totalAgents=2
+ case "chats": totalChats=10
+ case "files": fileCount=12
+ default: t.Fatalf("unsupported growth axis %q",axis)
+ }
+ if axis!=""&&data!="L" { t.Fatal("single-factor reductions require L") }
+ ws, e := workspace.ListWorkspaceIDs(home); benchCheck(t,e)
+ if len(ws) != 1 { t.Fatalf("expected exactly one native seeded workspace, got %v",ws) }
+ agents := agentstore.New(home)
+ roster, skipped, e := agents.List(); benchCheck(t,e)
+ if len(skipped) != 0 { t.Fatalf("invalid agent records: %v",skipped) }
+ // S retains the built-in roster if it already exceeds two; never delete built-ins.
+ for i := len(roster); i < totalAgents; i++ {
+  id := fmt.Sprintf("bench-agent-%03d",i)
+  _, e := agents.CreateState(id,&config.AgentConfig{ID:id, Name:fmt.Sprintf("Bench Agent %03d",i),Description:"Synthetic benchmark agent assigned to the operations team"},"# Field agent\n\n"+benchRepeat(shade)); benchCheck(t,e)
+ }
+ roster, skipped, e = agents.List(); benchCheck(t,e)
+ if len(skipped) != 0 { t.Fatalf("invalid agent records after seeding: %v",skipped) }
+ info := benchDataset{Data:data, Axis:axis, Agents:len(roster), AgentSoulBytes:shade}
+ for i:=1; i<numWS; i++ {
+  id := fmt.Sprintf("bench-work-%d",i)
+  rec := workspace.Workspace{ID:id, Name:fmt.Sprintf("Bench Workspace %d",i), Status:"active", Owner:"bench", CoreTeam:[]string{"mia"}}
+  for j,a := range roster { if strings.HasPrefix(a.ID,"bench-agent-") && j%(numWS-1)==i-1 { rec.CoreTeam=append(rec.CoreTeam,a.ID) } }
+  benchCheck(t,workspace.SaveRecord(home,rec)); ws=append(ws,id)
+ }
+ info.Workspaces=ws
+ skills := filepath.Join(home,"skills")
+ entries, e := os.ReadDir(skills); benchCheck(t,e)
+ for _,ent:=range entries { if ent.IsDir() { if _,e:=os.Stat(filepath.Join(skills,ent.Name(),"SKILL.md")); e==nil { info.InstalledSkills++ } } }
+ for n:=info.InstalledSkills; n<totalSkills; n++ {
+  slug:=fmt.Sprintf("bench-workflow-%03d",n)
+  benchWrite(t,filepath.Join(skills,slug,"SKILL.md"),[]byte("---\nname: "+slug+"\ndescription: "+benchRepeat(460)+"\n---\n\n# Project checklist\n\n"+benchRepeat(1400)+"\n"))
+  info.InstalledSkills++
+ }
+ if data=="L" {
+  for i,id:=range ws {
+   wdir,e:=workspace.EnsureWorkDir(home,id); benchCheck(t,e)
+   dir:=filepath.Join(wdir,"bench-docs")
+   created:=make(map[int]bool)
+   for n:=i; n<fileCount; n+=len(ws) {
+    bucket:=n%211
+    sub:=filepath.Join(dir,fmt.Sprintf("box-%03d",bucket)); if !created[bucket] { benchCheck(t,os.MkdirAll(sub,0700)); created[bucket]=true }
+    benchCheck(t,os.WriteFile(filepath.Join(sub,fmt.Sprintf("note-%06d.txt",n)),[]byte(benchRepeat(512+n%512)),0600)); info.WorkspaceFiles++
+   }
+   if i>0 {
+    mount:=filepath.Join(filepath.Dir(home),fmt.Sprintf("shared-bench-%d",i)); benchCheck(t,os.MkdirAll(mount,0700))
+    benchWrite(t,filepath.Join(mount,"README.txt"),[]byte("Synthetic connected folder\n"))
+    _,_,e=workspace.CreateMount(home,id,"bench-share",mount); benchCheck(t,e)
+   }
+  }
+  tasks:=task.New(filepath.Join(home,"tasks"))
+  for i:=0;i<806;i++ { benchCheck(t,tasks.Create(&task.Task{Title:fmt.Sprintf("Synthetic board card %04d",i),Description:benchRepeat(256+i%700),WorkspaceID:ws[i%len(ws)]})); info.Tasks++ }
+  ns:=notifications.NewStore(filepath.Join(home,"notifications"))
+  for i:=0;i<320;i++ {
+   // The baseline writer retains at most 50 per recipient. Keep hundreds on disk,
+   // and report the active person's 50 separately rather than defeating that cap.
+   recipient:="bench"; if i>=50 { recipient=fmt.Sprintf("bench-recipient-%d",i/50) }
+   _,e:=ns.Create(notifications.Notification{Recipient:recipient,Type:notifications.TypeGoalPaused,Title:fmt.Sprintf("Synthetic project update %03d",i),Body:benchRepeat(90+i%120),Severity:notifications.SeverityInfo}); benchCheck(t,e)
+  }
+  info.Notifications=320
+  benchAudit(t,home,&info)
+ }
+ lib,e:=library.New(home,ws[0]); benchCheck(t,e)
+ pic:=image.NewRGBA(image.Rect(0,0,320,180))
+ for y:=0;y<180;y++ { for x:=0;x<320;x++ { pic.Set(x,y,color.RGBA{uint8(x),uint8(y*2),uint8(x/2+y),255}) } }
+ var pngData bytes.Buffer; benchCheck(t,png.Encode(&pngData,pic))
+ var attachments []Attachment
+ for i:=0;i<40;i++ {
+  ref,_,e:=lib.Upload(fmt.Sprintf("field-photo-%02d.png",i),gen.MediaLibraryEntrySourceUserUpload,bytes.NewReader(pngData.Bytes())); benchCheck(t,e)
+  attachments=append(attachments,Attachment{Type:"image",Path:ref,MIMEType:"image/png",Size:int64(pngData.Len())})
+ }
+ if data=="L" { for i:=0;i<240;i++ { _,_,e:=lib.Upload(fmt.Sprintf("library-report-%03d.txt",i),gen.MediaLibraryEntrySourceUserUpload,strings.NewReader(benchRepeat(900+i))); benchCheck(t,e) } }
+ store,e:=NewUnifiedStoreWithHome(filepath.Join(home,"sessions"),home); benchCheck(t,e)
+ defer func(){benchCheck(t,store.Close())}()
+ // A short conversation written through the actual online path is also the format witness.
+ short:=benchChat{Title:"Bench Short Chat",Prefix:"BENCH-SHORT-ROW",Messages:10,Days:1,Lines:10}
+ info.Chats=append(info.Chats,benchSeedChat(t,store,ws[0],short,190,0,nil,true))
+ long:=benchChat{Title:"Bench Long Chat",Prefix:"BENCH-LONG-ROW",Messages:800,Steps:1500,Days:10,Lines:3050,Helpers:15}
+ if data=="L" { long.Messages,long.Steps,long.Days,long.Lines,long.Helpers=9629,6965,31,17462,50 }
+ longResult:=3650; if data=="L" { longResult=4600 }
+ longMessage:=2400
+ if axis=="many-small" { longMessage,longResult,long.LargestResult=112,36,230 }
+ if axis=="few-big" { long.Messages,long.Steps,long.Lines,long.Helpers=315,125,360,5; longMessage,longResult,long.LargestResult=2400,500000,600000 }
+ info.Chats=append(info.Chats,benchSeedChat(t,store,ws[0],long,longMessage,longResult,attachments,false))
+ n:=2
+ if os.Getenv("BENCH_TURN_FIXTURE")=="1" {
+  shortMia:=benchChat{Title:"Bench Short Matched Mia Chat",Prefix:"BENCH-TURN-SHORT-ROW",Messages:10,Days:1,Lines:10}
+  info.Chats=append(info.Chats,benchSeedChat(t,store,ws[0],shortMia,190,0,nil,true)); n++
+ }
+ if data=="L" {
+  medium:=benchChat{Title:"Bench Second Long Chat",Prefix:"BENCH-SECOND-ROW",Messages:1550,Steps:1380,Days:12,Lines:3391,Helpers:42,LargestResult:3199500}
+  third:=benchChat{Title:"Bench Third Long Chat",Prefix:"BENCH-THIRD-ROW",Messages:1320,Steps:1197,Days:12,Lines:2642,Helpers:56}
+  fourth:=benchChat{Title:"Bench Fourth Long Chat",Prefix:"BENCH-FOURTH-ROW",Messages:1590,Steps:1209,Days:12,Lines:3173,Helpers:43}
+  info.Chats=append(info.Chats,benchSeedChat(t,store,ws[0],medium,1000,18200,attachments,false)); n++
+  info.Chats=append(info.Chats,benchSeedChat(t,store,ws[0],third,1000,9350,attachments,false)); n++
+  info.Chats=append(info.Chats,benchSeedChat(t,store,ws[0],fourth,700,6800,attachments,false)); n++
+ }
+ for i:=n;i<totalChats;i++ {
+  count:=8+i%39; if i%29==0 { count+=144 }; if data=="S" { count=6+i }
+  extra:=benchChat{Title:fmt.Sprintf("Bench Background Chat %04d",i),Prefix:fmt.Sprintf("BENCH-BACK-%04d",i),Messages:count,Days:1,Lines:count}
+  which:=i%len(ws); if i%11==0 { which=0 }
+  benchSeedChat(t,store,ws[which],extra,350+i%300,0,nil,false)
+ }
+ sessions,e:=store.ListSessions(); benchCheck(t,e)
+ for _,m:=range sessions { if m.Type==SessionTypeChat || m.Type==SessionTypeMain { info.StoredChats++ } }
+ if info.StoredChats<totalChats { t.Fatalf("stored chats: got %d (fewer than %d written)",info.StoredChats,totalChats) }
+ out,e:=json.MarshalIndent(info,"","  "); benchCheck(t,e)
+ benchWrite(t,filepath.Join(home,"bench-fixture.json"),out)
+ fmt.Printf("FIXTURE %s\n",out)
+}
+
+func benchAudit(t *testing.T, home string, info *benchDataset) {
+ st:=credentials.NewStore(filepath.Join(home,"credentials.json")); benchCheck(t,credentials.Unlock(st))
+ subkey,e:=st.DeriveSubkey(audit.AuditChainKeyInfo); benchCheck(t,e)
+ dir:=filepath.Join(home,"system")
+ lg,e:=audit.NewLogger(audit.LoggerConfig{Dir:dir,MaxSizeBytes:790000,RetentionDays:90,AuditLogRequested:true,HMACKey:subkey}); benchCheck(t,e)
+ targetBytes := int64(37300000) // about 37 MB, including the 48th file at 790 KB/rotation
+ if info.Axis=="audit" { targetBytes=15000 }
+ reached:=false
+ for i:=0;i<110000;i++ {
+  if os.Getenv("BENCH_SKILL_AUDIT")=="1" && i%43==0 {
+   slug:=fmt.Sprintf("bench-workflow-%03d",63+(i/43)%9)
+   outcome,decision:=audit.SkillCallOutcomeLoaded,audit.DecisionAllow
+   if i%2==0{outcome,decision=audit.SkillCallOutcomeDenied,audit.DecisionDeny}
+   benchCheck(t,lg.Log(&audit.Entry{Timestamp:time.Now().UTC(),Event:audit.EventSkillCall,Decision:decision,AgentID:"mia",Details:map[string]any{"slug":slug,"mode":string(audit.SkillCallModeLoad),"outcome":string(outcome),"shelf":"project","workspace_id":info.Workspaces[0]}}));info.AuditSkillLoads++
+  }
+  e:=lg.Log(&audit.Entry{Timestamp:time.Now().UTC(),Event:audit.EventToolCall,Decision:"allow",AgentID:"mia",User:"bench",Tool:"list_directory",Parameters:map[string]any{"path":fmt.Sprintf("bench-docs/box-%03d",i%211),"purpose":benchRepeat(215+i%43)},PolicyRule:"Tool accepted by the fixture policy"}); benchCheck(t,e)
+  if i%100==99 {
+   size:=int64(0); files,e:=filepath.Glob(filepath.Join(dir,"audit*.jsonl")); benchCheck(t,e)
+   for _,name:=range files { st,e:=os.Stat(name); benchCheck(t,e); size+=st.Size() }
+   if size>=targetBytes { reached=true; break }
+  }
+ }
+ benchCheck(t,lg.Close()); if !reached { t.Fatal("native audit writer did not reach requested byte volume") }
+ matches,e:=filepath.Glob(filepath.Join(dir,"audit*.jsonl")); benchCheck(t,e)
+ for _,name:=range matches { b,e:=os.ReadFile(name); benchCheck(t,e); info.AuditBytes+=len(b); info.AuditLines+=bytes.Count(b,[]byte{'\n'}); info.AuditFiles++ }
+}
+
+func benchSeedChat(t *testing.T, store *UnifiedStore, ws string, c benchChat, msgLen, resultLen int, attachments []Attachment, viaOnline bool) benchChat {
+ t.Helper()
+ agentID := "mia"
+ var m *UnifiedMeta
+ var e error
+ switch c.Prefix {
+ case "BENCH-SHORT-ROW":
+  agentID = "jim"
+  m,e=store.GetOrCreateMainSessionOwned(ws,agentID,"bench")
+ case "BENCH-LONG-ROW":
+  m,e=store.GetOrCreateMainSessionOwned(ws,agentID,"bench")
+ default:
+  m,e=store.NewSession(SessionTypeChat,"web",agentID)
+ }
+ benchCheck(t,e)
+ c.ID=m.ID; c.End=c.Prefix+"-LAST-READABLE"; c.Attachments=len(attachments)
+ benchCheck(t,store.SetMeta(c.ID,MetaPatch{Title:&c.Title,Owner:benchStr("bench"),WorkspaceID:&ws}))
+ dir:=filepath.Join(store.BaseDir(),c.ID)
+ origin:=time.Now().UTC().Truncate(24*time.Hour).AddDate(0,0,-c.Days+1)
+ cursor, tc, helper, media, modelN := 0,0,0,0,0
+ largeResult:=c.LargestResult; if largeResult==0 { largeResult=600000 }; c.LargestResult=0
+ // Reserve companion records for complete delegate spans; the rest are private model-view records.
+ pad:=c.Lines-c.Messages-c.Helpers*2
+ for d:=0;d<c.Days;d++ {
+  today:=origin.AddDate(0,0,d); day:=today.Format("2006-01-02")
+  var b bytes.Buffer; bw:=bufio.NewWriter(&b)
+  emit:=func(r ArchiveRecord) {
+   cbytes,e:=encodeArchiveLine(r); benchCheck(t,e)
+   if viaOnline { benchCheck(t,store.AppendTranscript(c.ID,r.TranscriptEntry)); return }
+   _,e=bw.Write(cbytes); benchCheck(t,e); benchCheck(t,bw.WriteByte('\n'))
+  }
+  for j:=0;j<c.Messages*(d+1)/c.Days-cursor; {
+   cursor++; now:=today.Add(time.Duration(cursor)*time.Second)
+   id:=fmt.Sprintf("fixture-%05d",cursor)
+   role:="assistant"; if cursor%4==1 && cursor!=c.Messages { role="user" }
+   content:=fmt.Sprintf("%s-%05d\n\n",c.Prefix,cursor)+benchRepeat(msgLen)
+   if cursor%4==0 { content+= "\n\n| Region | Ready |\n|---|---:|\n| North | 12 |\n| West | 7 |\n\n```text\nStatus: checked\nNext: review\n```" }
+   if cursor==c.Messages { content=c.End+"\n\n| Region | Ready |\n|---|---:|\n| North | 12 |\n\n```text\nStatus: checked\n```" }
+   entry:=TranscriptEntry{ID:id,Type:EntryTypeMessage,Role:role,Content:content,Timestamp:now,AgentID:agentID,ViewMembership:ViewMembershipChat}
+   for media<len(attachments) && cursor>=c.Messages-(len(attachments)-media)*2 && cursor<c.Messages { entry.Attachments=append(entry.Attachments,attachments[media]); media++ }
+   var spanCall string
+   if role=="assistant" && cursor<c.Messages {
+    target:=int(float64(c.Steps)*float64(cursor)/float64(c.Messages-2)); if target>c.Steps { target=c.Steps }
+    for tc<target {
+     tc++; callID:=fmt.Sprintf("bench-call-%05d",tc); tool:="list_directory"
+     if helper<c.Helpers && tc>=((helper+1)*c.Steps)/(c.Helpers+1) && spanCall=="" { tool="delegate"; spanCall=callID; helper++ }
+     size:=resultLen; if tc==c.Steps-8 { size=largeResult }
+     if size>c.LargestResult { c.LargestResult=size }
+     entry.ToolCalls=append(entry.ToolCalls,ToolCall{ID:ToolCallID(callID),Tool:tool,Status:"success",DurationMS:45+int64(tc%700),Parameters:map[string]any{"path":"bench-docs"},Result:map[string]any{"content":benchRepeat(size)}})
+    }
+   }
+   emit(ArchiveRecord{TranscriptEntry:entry})
+   if spanCall!="" {
+    span:= "span_"+spanCall
+    // Persist the same start/end event shapes as the real parent-session writer.
+    start:=TranscriptEntry{ID:id+"-start",Type:EntryTypeSystem,Timestamp:now,AgentID:agentID,ViewMembership:ViewMembershipChat,SystemSubtype:SystemSubtypeSubagentStart,SubagentStart:&gen.SubagentStartFrame{Type:"subagent_start",SessionId:c.ID,SpanId:span,ParentCallId:spanCall,TaskLabel:"Check the field notes"}}
+    end:=TranscriptEntry{ID:id+"-end",Type:EntryTypeSystem,Timestamp:now,AgentID:agentID,ViewMembership:ViewMembershipChat,SystemSubtype:SystemSubtypeSubagentEnd,SubagentEnd:&gen.SubagentEndFrame{Type:"subagent_end",SessionId:c.ID,SpanId:span,ParentCallId:&spanCall,Status:"success"}}
+    emit(ArchiveRecord{TranscriptEntry:start}); emit(ArchiveRecord{TranscriptEntry:end})
+   }
+   for !viaOnline && cursor<c.Messages && modelN<pad*cursor/(c.Messages-1) {
+    modelN++; payload:=ModelPayload{Role:"assistant",Content:benchRepeat(250+modelN%235)}
+    emit(ArchiveRecord{TranscriptEntry:TranscriptEntry{ID:fmt.Sprintf("fixture-model-%05d",modelN),Timestamp:now,AgentID:agentID,ViewMembership:ViewMembershipModel},ModelMessage:&payload})
+   }
+  }
+  benchCheck(t,bw.Flush())
+  if !viaOnline {
+   name:=day+".jsonl"; if d==c.Days-1 { name=archiveCurrentFile }
+   benchWrite(t,filepath.Join(dir,name),b.Bytes()); c.Bytes+=b.Len()
+   if d==c.Days-1 { a,e:=store.archiveStore(c.ID); benchCheck(t,e); benchCheck(t,a.writeDayMarkLocked(day)) }
+  }
+ }
+ if tc!=c.Steps || helper!=c.Helpers || media!=len(attachments) { t.Fatalf("fixture distribution: %+v; actual steps=%d helpers=%d attachments=%d",c,tc,helper,media) }
+ if viaOnline {
+  raw,e:=os.ReadFile(filepath.Join(dir,archiveCurrentFile)); benchCheck(t,e)
+  c.Bytes=len(raw)
+  lines:=bytes.Split(bytes.TrimSpace(raw),[]byte{'\n'}); if len(lines)!=c.Lines || !bytes.Contains(lines[len(lines)-1],[]byte(c.End)) { t.Fatal("native short-session witness has wrong line count or last message") }
+  var row map[string]any; benchCheck(t,json.Unmarshal(lines[len(lines)-1],&row)); for k:=range row { if k=="view_membership" && row[k]!="chat" { t.Fatalf("native archive membership: %v",row[k]) } }
+  fmt.Printf("NATIVE_WITNESS lines=%d bytes=%d final=%s\n",len(lines),c.Bytes,c.End)
+ } else {
+  build,e:=PrepareChatHistoryIndex(context.Background(),dir,ChatHistoryIndexBuildOptions{}); benchCheck(t,e)
+  summary:=build.Summary(); if int(summary.ArchiveRecordCount)!=c.Lines || summary.PartitionCount!=c.Days { t.Fatalf("native index inventory %+v, expected %+v",summary,c) }
+  benchCheck(t,build.Publish(context.Background())); benchCheck(t,build.Close())
+ }
+ benchCheck(t, filepath.WalkDir(filepath.Join(dir,ChatHistoryIndexDirectory),func(_ string,d fs.DirEntry, err error)error{
+  if err!=nil{return err}; if !d.Type().IsRegular(){return nil}; i,e:=d.Info(); if e==nil {c.IndexBytes+=i.Size()}; return e
+ }))
+ return c
+}
