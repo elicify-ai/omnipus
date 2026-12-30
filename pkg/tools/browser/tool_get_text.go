@@ -142,14 +142,11 @@ func (t *GetTextTool) Execute(ctx context.Context, args map[string]any) *tools.T
 	if refused != nil {
 		return refused
 	}
-	mgr, key, _, owner, sid, failure := resolveTurn(ctx, t.res, &t.browserAudit, t.Name())
+	scope, failure := resolveTurnScope(ctx, t.res, &t.browserAudit, t.Name())
 	if failure != nil {
 		return failure
 	}
-	// Check human control before reading a page a person may be driving.
-	if result := controlledResult(ctx, mgr, key, owner, t.Name(), &t.browserAudit); result != nil {
-		return result
-	}
+	mgr, sid := scope.mgr, scope.sid
 	// Keep the browser in use until this call returns so the pool cannot close it.
 	defer mgr.EnterCall()()
 
@@ -167,14 +164,9 @@ func (t *GetTextTool) Execute(ctx context.Context, args map[string]any) *tools.T
 	defer cancel()
 
 	result, err := t.read(ctx, c, o)
-	// A person may have taken the browser meanwhile, and what they type is not
-	// for the agent.
-	if taken := controlledResult(ctx, mgr, key, owner, t.Name(), &t.browserAudit); taken != nil {
-		return taken
-	}
 	if err != nil {
 		if o.source != sourcePage {
-			if gone := tabGone(ctx, t.Name(), sid, c.tab); gone != nil {
+			if gone := tabGone(ctx, t.Name(), c.tab); gone != nil {
 				return gone
 			}
 			return tools.ErrorResult(c.pageError(sid, t.Name(), err))

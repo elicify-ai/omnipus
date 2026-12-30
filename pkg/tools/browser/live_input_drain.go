@@ -7,7 +7,6 @@ import (
 
 // ReleaseInputSourceContext joins cleanup for an already-canceled input source.
 // Callers must cancel the source and stop its dispatcher before calling this.
-// A successful return permits the subsequent control change; failure does not.
 func (r *LiveViewRegistry) ReleaseInputSourceContext(ctx context.Context, sessionID string, source context.Context) error {
 	if !inputSourceEnded(source) {
 		return errors.New("browser live: input source must be canceled before draining")
@@ -21,32 +20,32 @@ func (r *LiveViewRegistry) ReleaseInputSourceContext(ctx context.Context, sessio
 	}
 	ctx, cancel := context.WithTimeout(ctx, interactiveInputTimeout)
 	defer cancel()
-	// Match dispatch's tab-then-input order. This also waits for an admitted
-	// operation to leave its command gate before we acknowledge cleanup.
-	if lv.mgr != nil {
-		release, err := lv.mgr.acquireLiveTabCommand(ctx, lv.sessionID)
-		if err != nil {
-			return err
-		}
-		defer release()
+	// This also waits for a press that is on its way, because it is noted before it goes
+	// out. The callback of the source does the same; either may win.
+	return lv.releaseSource(ctx, source)
+}
+
+// ReleaseViewerInputContext lets go of the keys and mouse buttons that the viewer
+// holds down. What another viewer or an agent holds stays held.
+func (r *LiveViewRegistry) ReleaseViewerInputContext(ctx context.Context, sessionID, viewerID string) error {
+	lv, ok := r.lookup(r.resolveSessionID(sessionID))
+	if !ok {
+		return nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, interactiveInputTimeout)
+	defer cancel()
+	leave, err := lv.enterInput(ctx, viewerID)
+	if err != nil {
+		return err
+	}
+	defer leave()
 	lv.mu.Lock()
 	state := lv.inputStateLocked()
+	for id := range state.held {
+		if id.viewer == viewerID {
+			state.pendingRelease[id] = true
+		}
+	}
 	lv.mu.Unlock()
-	if err := acquireInputGate(ctx, state.gate); err != nil {
-		return err
-	}
-	defer func() { <-state.gate }()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	// The asynchronous source callback uses the same input gate; either path
-	// may win, and completed releases are removed by flushPendingInput.
-	if err := lv.flushPendingInput(ctx); err != nil {
-		return err
-	}
-	lv.mu.Lock()
-	delete(state.sources, source)
-	lv.mu.Unlock()
-	return nil
+	return lv.flushPendingInput(ctx, viewerID)
 }
