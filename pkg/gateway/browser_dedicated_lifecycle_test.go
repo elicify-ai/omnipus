@@ -18,7 +18,7 @@ func admittedDedicatedRelease(t *testing.T, f handlerContextFixture) browserComm
 	f.state.commands.mu.Lock()
 	f.state.commands.running = true
 	f.state.commands.mu.Unlock()
-	f.handler.dispatchDedicatedControl(f.conn, f.state, "fixture-viewer", "user", []byte(`{"type":"browser_control","action":"release","input_epoch":0,"control_epoch":1}`), "browser_control", f.cfg)
+	f.handler.dispatchDedicatedControl(f.conn, f.state, "fixture-viewer", []byte(`{"type":"browser_control","action":"release","input_epoch":0,"control_epoch":1}`), "browser_control")
 	f.state.commands.mu.Lock()
 	jobs := f.state.commands.jobs
 	f.state.commands.jobs = nil

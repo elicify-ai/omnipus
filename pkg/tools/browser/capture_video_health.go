@@ -201,6 +201,7 @@ func (cs *CaptureSession) reportIngestLossClaim(sample *CaptureHealthObservation
 		cs.mu.Unlock()
 		return false
 	}
+	cs.documentPictureFloor = nil
 	cs.ingestVideoLive = false
 	if cs.ingestRecoveryGaveUp {
 		// Already reported unrecoverable. Retrying now would be the unbounded

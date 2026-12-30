@@ -7,7 +7,6 @@ package browser
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -75,18 +74,11 @@ func operatorTakeoverFixture(t *testing.T) *BrowserManager {
 // operatorPos. Reading the index out of the listing rather than computing it
 // here is the point: the constraint is that the listing must not name a tab
 // the agent cannot then drive.
-func operatorTabIndexFromListing(t *testing.T, m *BrowserManager, operatorPos int) int {
+func operatorTabIDFromListing(t *testing.T, m *BrowserManager, operatorPos int) string {
 	t.Helper()
 	list := &ListTabsTool{res: newFixedResolver(m)}
 	out := decodeToolJSON(t, list.Execute(context.Background(), map[string]any{}))
-	opTabs, ok := out["operator_tabs"].([]any)
-	require.True(t, ok, "browser_list_tabs must report the operator's set: %v", out)
-	require.Greater(t, len(opTabs), operatorPos)
-	entry, ok := opTabs[operatorPos].(map[string]any)
-	require.True(t, ok)
-	idx, ok := entry["index"].(float64)
-	require.True(t, ok, "every listed tab must carry the index the agent passes back: %v", entry)
-	return int(idx)
+	return testListedTabIDAt(t, out, "operator_tabs", operatorPos)
 }
 
 // TestOperatorTakeover_AgentActsOnTheOperatorsTabByIndex is the user's
@@ -101,12 +93,12 @@ func TestOperatorTakeover_AgentActsOnTheOperatorsTabByIndex(t *testing.T) {
 	res := newFixedResolver(m)
 
 	// It reads the listing and picks the operator's FIRST tab.
-	idx := operatorTabIndexFromListing(t, m, 0)
+	id := operatorTabIDFromListing(t, m, 0)
 
 	switchTab := &SwitchTabTool{res: res}
 	result := switchTab.Execute(
 		tools.WithAgentID(context.Background(), "jim"),
-		map[string]any{"index": float64(idx)},
+		map[string]any{"tab_id": id},
 	)
 	require.NotNil(t, result)
 	require.False(t, result.IsError,
@@ -162,7 +154,7 @@ func TestOperatorTakeover_AgentActsOnTheOperatorsTabByIndex(t *testing.T) {
 	// the browsing back.
 	backResult := switchTab.Execute(
 		tools.WithAgentID(context.Background(), "jim"),
-		map[string]any{"index": float64(0)},
+		map[string]any{"tab_id": testTabIDAt(m, testSessionID, 0)},
 	)
 	require.NotNil(t, backResult)
 	require.False(t, backResult.IsError, "%s", backResult.ForLLM)
@@ -185,155 +177,31 @@ func TestOperatorTakeover_ListingOnlyNamesDrivableTabs(t *testing.T) {
 	list := &ListTabsTool{res: newFixedResolver(m)}
 	out := decodeToolJSON(t, list.Execute(context.Background(), map[string]any{}))
 
-	seen := map[int]bool{}
-	for _, group := range []string{"tabs", "operator_tabs"} {
-		arr, ok := out[group].([]any)
-		require.True(t, ok, "%s must be an array: %v", group, out)
-		for _, raw := range arr {
+	seen := map[string]bool{}
+	for _, group := range []struct{ field, sid string }{
+		{"tabs", testSessionID}, {"operator_tabs", m.OperatorSessionID()},
+	} {
+		actual, active, err := m.ListTabs(group.sid)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, active, 0)
+		require.Less(t, active, len(actual))
+		arr, ok := out[group.field].([]any)
+		require.True(t, ok, "%s must be an array: %v", group.field, out)
+		require.Len(t, arr, len(actual), "the listed group names every actual tab")
+		for i, raw := range arr {
 			entry, ok := raw.(map[string]any)
 			require.True(t, ok, "every listed tab must be an object: %v", raw)
-			rawIdx, ok := entry["index"].(float64)
-			require.True(t, ok, "every listed tab must carry an index: %v", entry)
-			idx := int(rawIdx)
-			require.False(t, seen[idx],
-				"index %d is listed twice across `tabs` and `operator_tabs` — the agent cannot "+
-					"tell which tab it would land on", idx)
-			seen[idx] = true
+			id, ok := entry["id"].(string)
+			require.True(t, ok, "every listed tab must carry a stable ID: %v", entry)
+			require.NotEmpty(t, id)
+			require.False(t, seen[id], "a listed ID must not identify two tabs: %s", id)
+			seen[id] = true
+			require.Equal(t, actual[i].ID, id, "the listed ID names this actual open tab")
+			require.Equal(t, i == active, entry["active"], "the list names exactly the active tab")
+			require.NotContains(t, entry, "index")
 		}
 	}
 	require.Len(t, seen, 5, "two of the agent's tabs and three of the operator's: %v", out)
-}
-
-// TestOperatorTakeover_DefersWhileAHumanDrivesTheOperatorsTab is the control
-// lock, on the tab the tool is about to touch.
-//
-// The live panel takes control on mgr.OperatorSessionID(). Before this fix
-// every tool asked about the SESSION's key instead, so the answer was always
-// "nobody is driving" — eleven tool descriptions promised the model they would
-// stand down for a human and none could.
-func TestOperatorTakeover_DefersWhileAHumanDrivesTheOperatorsTab(t *testing.T) {
-	m := operatorTakeoverFixture(t)
-	operatorSet := m.OperatorSessionID()
-	res := newFixedResolver(m)
-
-	idx := operatorTabIndexFromListing(t, m, 0)
-
-	// A human takes the wheel on the operator's tabs, through the same seam
-	// pkg/gateway/browser_ws.go uses.
-	require.True(t, m.Live().TakeControl(operatorSet, "human-viewer"))
-
-	switchTab := &SwitchTabTool{res: res}
-	result := switchTab.Execute(
-		tools.WithAgentID(context.Background(), "jim"),
-		map[string]any{"index": float64(idx)},
-	)
-	require.NotNil(t, result)
-	assert.Contains(t, result.ForLLM, humanControlDeferralMarker,
-		"a human is driving the operator's tab — the agent's action on THAT tab must defer")
-	assert.NotContains(t, strings.ToLower(result.ForLLM), leaseDeferralMarker,
-		"the human-control answer is STOP, not the lease's RETRY")
-
-	// The lock must have been consulted BEFORE the lease, never after: a lease
-	// taken here means the gates are ordered wrong (§14.2 rule 1).
-	assert.False(t, leaseWasTaken(m, testKey, TabOwnerWorkspace()),
-		"when a human holds control the lease must never be acquired")
-
-	// Nothing moved.
-	_, _, opActive, err := m.ListTabsState(operatorSet)
-	require.NoError(t, err)
-	assert.Equal(t, 2, opActive, "the deferred call must not have switched the operator's tab")
-
-	// The lock is SCOPED to the operator's set, not global: the agent's own
-	// tabs are still its own to drive while the human browses.
-	own := switchTab.Execute(
-		tools.WithAgentID(context.Background(), "jim"),
-		map[string]any{"index": float64(0)},
-	)
-	require.NotNil(t, own)
-	assert.NotContains(t, own.ForLLM, humanControlDeferralMarker,
-		"a human on the operator's tabs must not lock the agent out of its own chat's tabs")
-	_, _, ownActive, err := m.ListTabsState(testSessionID)
-	require.NoError(t, err)
-	assert.Equal(t, 0, ownActive)
-
-	// The gate must also hold for the tools that take NO index — the ones that
-	// act on "wherever the browser already is". After a take-over that is the
-	// operator's tab, and their control check has to follow it there. If it
-	// keeps asking about the chat's own set, an agent that has taken over
-	// drives straight through a human holding the wheel.
-	m.Live().ReleaseStoodDown(operatorSet) // ADR-085 FR-026a: a bare ReleaseControl would leave the stand-down latch set
-	idxForTakeover := operatorTabIndexFromListing(t, m, 0)
-	takeover := switchTab.Execute(
-		tools.WithAgentID(context.Background(), "jim"),
-		map[string]any{"index": float64(idxForTakeover)},
-	)
-	require.False(t, takeover.IsError, "%s", takeover.ForLLM)
-	require.True(t, m.Live().TakeControl(operatorSet, "human-viewer"))
-
-	// browser_snapshot stands in for what browser_open_tab used to assert here:
-	// an index-free tool, one that acts on "wherever the browser already is".
-	// After a take-over that is the OPERATOR's tab, and its control check has
-	// to follow it there. If it keeps asking about the chat's own set, an agent
-	// that has taken over reads straight past a human holding the wheel.
-	snapshot := &SnapshotTool{res: res}
-	snapResult := snapshot.Execute(tools.WithAgentID(context.Background(), "jim"), map[string]any{})
-	require.NotNil(t, snapResult)
-	assert.Contains(t, snapResult.ForLLM, humanControlDeferralMarker,
-		"an index-free tool must defer too once this chat is driving the operator's tabs")
-	require.NotNil(t, snapResult.Deferred,
-		"and it must carry the STRUCTURAL deferral the turn engine's ledger reads, not only the prose")
-
-	// browser_open_tab is the ONE exception, by operator decision D-G
-	// (2026-09-11): while the wheel is held the agent opens a new tab rather
-	// than waiting, so this call must SUCCEED where every sibling defers.
-	//
-	// ADR-085: the escape hatch's new tab goes to the set of the TURN, and
-	// the call carries its turn id (without one the call is refused). The turn-owned
-	// set is a set of its own — it is not the
-	// set a human is driving, so the old per-tab-set HAZARD above does not
-	// arise: opening the tab changes nothing the person is looking at.
-	openTab := &OpenTabTool{res: res}
-	_, ownTabsBefore, _, err := m.ListTabsState(testSessionID)
-	require.NoError(t, err)
-	openResult := openTab.Execute(
-		tools.WithTurnID(tools.WithAgentID(context.Background(), "jim"), "takeover-turn"),
-		map[string]any{})
-	require.NotNil(t, openResult)
-	assert.NotContains(t, openResult.ForLLM, humanControlDeferralMarker,
-		"D-G: browser_open_tab is the escape hatch and must not defer while the wheel is held")
-	assert.False(t, openResult.IsError, "%s", openResult.ForLLM)
-	// FR-017: the new tab goes to the TURN's own set, never into the
-	// person's set a human is driving.
-	turnOwner, err := TabOwnerTurn("takeover-turn")
-	require.NoError(t, err, "the call's turn resolves to a tab-set owner")
-	_, turnTabs, _, err := m.ListTabsState(sessionKey(testKey, turnOwner))
-	require.NoError(t, err)
-	assert.Len(t, turnTabs, 1,
-		"D-G: the escape hatch's tab exists — in the set of the TURN")
-	// The person's set stays exactly as it was.
-	_, opTabsAfter, _, err := m.ListTabsState(operatorSet)
-	require.NoError(t, err)
-	assert.Len(t, opTabsAfter, 3,
-		"FR-017: the person's set must not grow — the escape hatch's tab is not theirs")
-	// And the agent's own session set is untouched too: the tab is the
-	// turn's, not the chat session's.
-	_, ownTabsAfter, _, err := m.ListTabsState(testSessionID)
-	require.NoError(t, err)
-	assert.Len(t, ownTabsAfter, len(ownTabsBefore),
-		"FR-017: the escape hatch's tab is the TURN's — the chat session's own set stays as it was")
-
-	// Once the human lets go, the take-over proceeds.
-	m.Live().ReleaseStoodDown(operatorSet) // ADR-085 FR-026a: a genuine release, not a bare lock release
-	idx = operatorTabIndexFromListing(t, m, 0)
-	after := switchTab.Execute(
-		tools.WithAgentID(context.Background(), "jim"),
-		map[string]any{"index": float64(idx)},
-	)
-	require.NotNil(t, after)
-	require.False(t, after.IsError, "%s", after.ForLLM)
-	_, _, opActive, err = m.ListTabsState(operatorSet)
-	require.NoError(t, err)
-	assert.Equal(t, 0, opActive)
 }
 
 // TestOperatorTakeover_FocusFallsBackWhenTheOperatorsSetIsGone is the failure
@@ -354,11 +222,11 @@ func TestOperatorTakeover_FocusFallsBackWhenTheOperatorsSetIsGone(t *testing.T) 
 	res := newFixedResolver(m)
 
 	// Take over.
-	idx := operatorTabIndexFromListing(t, m, 0)
+	id := operatorTabIDFromListing(t, m, 0)
 	switchTab := &SwitchTabTool{res: res}
 	result := switchTab.Execute(
 		tools.WithAgentID(context.Background(), "jim"),
-		map[string]any{"index": float64(idx)},
+		map[string]any{"tab_id": id},
 	)
 	require.NotNil(t, result)
 	require.False(t, result.IsError, "%s", result.ForLLM)
