@@ -1,0 +1,1 @@
+{"v":1,"job":"20261230T072834Z-f523bf","team":"b","root":"/workspace/team-d/omnipus-parallel","cwd":"","argv":["go","test","-tags","goolm,stdjson","-run","^$","./pkg/agent"],"timeout_s":7200}
