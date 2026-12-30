@@ -30,7 +30,6 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/email"
-	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/mailattachment"
 )
 
@@ -408,19 +407,6 @@ func (t *DownloadEmailAttachmentTool) Parameters() map[string]any {
 		},
 		"required": []string{"folder", "message_ref", "part_index"},
 	}
-}
-
-// AutoApproveVerdict classifies the save under the EXISTING workspace-path
-// conditional class (founder Q4=A — no exception, no attachment-specific
-// mechanism): the destination is ALWAYS the workspace mail hierarchy, so
-// the evaluated path is that fixed hierarchy root inside the turn's work
-// dir. It never refuses the call itself — an unevaluable case asks.
-func (t *DownloadEmailAttachmentTool) AutoApproveVerdict(ctx context.Context, args map[string]any) AutoVerdict {
-	if t.service == nil && t.serviceFactory == nil {
-		return autoAsks(t.Name() + " save destination is not configured")
-	}
-	return autoWorkspaceVerdict(ctx, t.agentHome, t.restrict, t.Name(), FSOpWrite,
-		"mail/", nil, fspolicy.PathGrantAccessWrite)
 }
 
 func (t *DownloadEmailAttachmentTool) Execute(ctx context.Context, args map[string]any) *ToolResult {

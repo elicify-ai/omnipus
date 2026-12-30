@@ -1,0 +1,56 @@
+name: heavy
+on:
+  push:
+    branches: ['heavy/**']
+
+permissions:
+  contents: read
+
+jobs:
+  heavy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare workspace
+        run: sudo install -d -o "$(id -u)" -g "$(id -g)" /workspace
+      - name: Read which keys the job asks for
+        id: want
+        shell: bash
+        run: |
+          python3 -I -c 'import json; print("openrouter=" + str("OPENROUTER_API_KEY" in json.load(open(".heavy/job.json")).get("secrets", [])).lower())' >> "$GITHUB_OUTPUT"
+      - name: Run heavy command
+        id: heavy
+        shell: bash
+        env:
+          OPENROUTER_API_KEY: ${{ steps.want.outputs.openrouter == 'true' && secrets.OPENROUTER_API_KEY_CI || '' }}
+        run: |
+          job=${GITHUB_REF_NAME##*/}
+          [[ $job =~ ^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$ ]]
+          printf 'job=%s\n' "$job" >> "$GITHUB_OUTPUT"
+
+          # Treat the command's stdout and stderr as logs, not Actions commands.
+          read -r marker < /proc/sys/kernel/random/uuid
+          printf '::stop-commands::%s\n' "$marker"
+          trap 'printf "\n::%s::\n" "$marker"' EXIT
+          bash .heavy/run.sh
+      - name: Upload heavy result
+        if: ${{ !cancelled() && steps.heavy.outputs.job != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: heavy-result-${{ steps.heavy.outputs.job }}
+          path: |
+            ${{ runner.temp }}/heavy-result/result.json
+            ${{ runner.temp }}/heavy-result/output.log
+            ${{ runner.temp }}/heavy-result/changed.tar.gz
+          if-no-files-found: error
+          retention-days: 1
