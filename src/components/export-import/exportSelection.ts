@@ -78,9 +78,9 @@ export interface TreeNode { // not-wire-format: page state
 export type GroupState = 'checked' | 'mixed' | 'unchecked' // not-wire-format: page state
 
 type Item = PackageCatalog['items'][number]
-type IncludeType = 'memory' | 'knowledge' | 'files'
+export type IncludeType = 'memory' | 'knowledge' | 'files'
 
-const INCLUDE_TYPES: readonly IncludeType[] = ['memory', 'knowledge', 'files']
+export const INCLUDE_TYPES: readonly IncludeType[] = ['memory', 'knowledge', 'files']
 // The kinds the founder's grouping names (v2.2 feedback; ruling 53 names them too).
 const AGENT = 'agent'
 const WORKSPACE = 'workspace'
@@ -97,9 +97,19 @@ function rootEligible(catalog: PackageCatalog, it: Item): boolean {
   return it.owner === undefined && catalog.kinds.some((k) => k.kind === it.kind && k.root_eligible === true)
 }
 
-function includeOptionOf(catalog: PackageCatalog, it: Item): IncludeType | undefined {
-  const option = catalog.kinds.find((k) => k.kind === it.kind)?.include_option
+/** The include option a kind belongs to (memory, knowledge, files), or undefined for an item of its own. */
+export function includeTypeOf(catalog: PackageCatalog, kind: string): IncludeType | undefined {
+  const option = catalog.kinds.find((k) => k.kind === kind)?.include_option
   return INCLUDE_TYPES.find((t) => t === option)
+}
+
+function includeOptionOf(catalog: PackageCatalog, it: Item): IncludeType | undefined {
+  return includeTypeOf(catalog, it.kind)
+}
+
+/** The catalog defaults for Everything when the request names no parts. */
+function everythingTypes(catalog: PackageCatalog): readonly string[] {
+  return catalog.scopes.find((s) => s.scope === 'everything')?.default_types ?? []
 }
 
 function optionAvailable(catalog: PackageCatalog, type: IncludeType | undefined): boolean {
@@ -126,6 +136,15 @@ function pickClosure(catalog: PackageCatalog, sel: ExportSelection): { closure: 
   return { closure, derived }
 }
 
+/**
+ * A part whose owner the catalog does not list: the memory of a built-in
+ * agent. The agent itself never goes into a file, so only a full backup takes
+ * the part along, and the normal choice has no row for it.
+ */
+export function ownerUnlisted(catalog: PackageCatalog, it: Item): boolean {
+  return it.owner !== undefined && itemOf(catalog, it.owner) === undefined
+}
+
 /** Whether a root-eligible row is ticked (an owner for owned rows). */
 function travels(catalog: PackageCatalog, sel: ExportSelection, ref: string, closure?: Set<string>): boolean {
   const it = itemOf(catalog, ref)
@@ -137,14 +156,22 @@ function travels(catalog: PackageCatalog, sel: ExportSelection, ref: string, clo
 /** An owned row's tick when the person has not chosen (see the file comment). */
 function ownedDefault(catalog: PackageCatalog, sel: ExportSelection, it: Item, type: IncludeType): boolean {
   if (sel.scope === 'everything') {
-    return (catalog.scopes.find((s) => s.scope === 'everything')?.default_types ?? []).includes(type)
+    return everythingTypes(catalog).includes(type)
   }
   return itemOf(catalog, it.owner as string)?.kind === AGENT
 }
 
+/** Whether the owner of an owned row goes along; an unlisted owner counts in a full backup only. */
+function ownerGoes(catalog: PackageCatalog, sel: ExportSelection, it: Item, closure?: Set<string>): boolean {
+  // A part only a full backup carries is no choice anywhere else.
+  if (it.everything_only === true && sel.scope !== 'everything') return false
+  if (ownerUnlisted(catalog, it)) return sel.scope === 'everything'
+  return travels(catalog, sel, it.owner as string, closure)
+}
+
 function ownedTicked(catalog: PackageCatalog, sel: ExportSelection, it: Item, closure?: Set<string>): { ticked: boolean; enabled: boolean } {
   const type = includeOptionOf(catalog, it)
-  const enabled = optionAvailable(catalog, type) && travels(catalog, sel, it.owner as string, closure)
+  const enabled = optionAvailable(catalog, type) && ownerGoes(catalog, sel, it, closure)
   if (!enabled) return { ticked: false, enabled }
   return { ticked: sel.owned[it.ref] ?? ownedDefault(catalog, sel, it, type as IncludeType), enabled }
 }
@@ -168,7 +195,7 @@ export function startSelection(
   const owned: Record<string, boolean> = {}
   // Opened from a workspace's page: its own parts come too (ruling 53 R2).
   if (it.kind === WORKSPACE) {
-    for (const part of catalog.items) if (part.owner === it.ref) owned[part.ref] = true
+    for (const part of catalog.items) if (part.owner === it.ref && part.everything_only !== true) owned[part.ref] = true
   }
   return { selection: { scope: 'pick', roots: [it.ref], exclude: [], owned }, preselectMissing: false }
 }
@@ -195,7 +222,7 @@ function dropOrphanChoices(catalog: PackageCatalog, sel: ExportSelection): Expor
   const owned: Record<string, boolean> = {}
   for (const [ref, on] of Object.entries(sel.owned)) {
     const it = itemOf(catalog, ref)
-    if (it?.owner !== undefined && travels(catalog, sel, it.owner, closure)) owned[ref] = on
+    if (it?.owner !== undefined && ownerGoes(catalog, sel, it, closure)) owned[ref] = on
   }
   return { ...sel, owned }
 }
@@ -223,7 +250,9 @@ export function untickRow(catalog: PackageCatalog, sel: ExportSelection, ref: st
 
 export function canExport(catalog: PackageCatalog, sel: ExportSelection): boolean {
   const closure = sel.scope === 'pick' ? pickClosure(catalog, sel).closure : undefined
-  return catalog.items.some((i) => travels(catalog, sel, i.ref, closure))
+  if (catalog.items.some((i) => travels(catalog, sel, i.ref, closure))) return true
+  // A full backup of an install without own items still holds the built-in agents' memories.
+  return catalog.items.some((i) => ownerUnlisted(catalog, i) && rowState(catalog, sel, i.ref).ticked)
 }
 
 function toElementRef(it: Item): { type: string; id: string } {
@@ -236,6 +265,33 @@ function requiredByClosure(catalog: PackageCatalog, closure: Set<string>, ref: s
   return false
 }
 
+/**
+ * The rows that cannot be exported and that the server would take along
+ * unless the request leaves them out: one such row refuses the whole export
+ * (spec export-memory-and-full-backup FR-9, FR-11).
+ * - an agent: Everything takes every own agent; in Pick a workspace brings its members;
+ * - a part of an owner that goes along, whether or not the export takes its
+ *   type: the server then names it with its real reason, and it stays out
+ *   even if it can be read again by the time of the export. The owner of a
+ *   built-in agent's memory is not in the list; it goes along in a full backup.
+ * Not here, because the server has them in no selection and refuses their
+ * exclusion: any other kind under Everything (it skips them itself).
+ */
+function refusedRows(catalog: PackageCatalog, sel: ExportSelection, closure: Set<string> | undefined): Item[] {
+  return catalog.items.filter((it) => {
+    if (it.exportable) return false
+    if (it.owner !== undefined) return includeOptionOf(catalog, it) !== undefined && ownerGoes(catalog, sel, it, closure)
+    if (closure === undefined) return it.kind === AGENT
+    return requiredByClosure(catalog, closure, it.ref)
+  })
+}
+
+/** Whether something that can own a part of this type goes along. */
+function ownerOfTypeGoes(catalog: PackageCatalog, sel: ExportSelection, type: IncludeType): boolean {
+  const kinds = catalog.options.find((o) => o.type === type)?.owner_kinds ?? []
+  return catalog.items.some((it) => kinds.includes(it.kind) && travels(catalog, sel, it.ref))
+}
+
 export function toRequest(catalog: PackageCatalog, sel: ExportSelection): PackageExportPlanRequest {
   const closure = sel.scope === 'pick' ? pickClosure(catalog, sel).closure : undefined
   // Owned rows: the parts sent are the options with a ticked row; a row of a
@@ -244,16 +300,29 @@ export function toRequest(catalog: PackageCatalog, sel: ExportSelection): Packag
     .filter((i) => i.owner !== undefined && i.exportable)
     .map((i) => ({ it: i, type: includeOptionOf(catalog, i), ...ownedTicked(catalog, sel, i, closure) }))
     .filter((r) => r.enabled)
-  const types = INCLUDE_TYPES.filter((t) => ownedRows.some((r) => r.type === t && r.ticked))
-  const ownedExclude = ownedRows.filter((r) => !r.ticked && r.type !== undefined && types.includes(r.type)).map((r) => r.it)
+  // A full backup takes each of its parts unless the person left it out. A
+  // part without a row in this list still goes along: the file can hold more
+  // of it than the list shows, so its absence here is not a choice.
+  const types = INCLUDE_TYPES.filter((t) => {
+    const rows = ownedRows.filter((r) => r.type === t)
+    if (rows.length > 0) return rows.some((r) => r.ticked)
+    return sel.scope === 'everything' && everythingTypes(catalog).includes(t) && optionAvailable(catalog, t) && ownerOfTypeGoes(catalog, sel, t)
+  })
+  // An unticked memory is excluded by name even when no memory is sent, so
+  // the download step can say whose memory is not in the file.
+  const ownedExclude = ownedRows
+    .filter((r) => !r.ticked && r.type !== undefined && (types.includes(r.type) || (sel.scope === 'pick' && r.type === 'memory')))
+    .map((r) => r.it)
   const rowExclude = sel.exclude
     .map((ref) => itemOf(catalog, ref))
     .filter((it): it is Item => it !== undefined && rootEligible(catalog, it))
     .filter((it) => sel.scope === 'everything' || (closure !== undefined && requiredByClosure(catalog, closure, it.ref)))
-  const exclude = [...rowExclude, ...ownedExclude].map(toElementRef)
+  // Everything names its parts only after a change; until then the server's default applies.
+  const chosen = Object.keys(sel.owned).length > 0
+  const refused = refusedRows(catalog, sel, closure).filter((it) => !rowExclude.includes(it))
+  const exclude = [...rowExclude, ...ownedExclude, ...refused].map(toElementRef)
 
   if (sel.scope === 'everything') {
-    const chosen = Object.keys(sel.owned).length > 0
     return { scope: 'everything', agent_ids: [], exclude, ...(chosen ? { types } : {}) }
   }
   const agentIds: string[] = []
@@ -280,7 +349,7 @@ function kindLabel(catalog: PackageCatalog, kind: string): string | undefined {
 /** An owner's parts; a part whose name is not its kind carries the kind (BE1 review: work-root knowledge vs Work files). */
 function ownedNodes(catalog: PackageCatalog, ownerRef: string): TreeNode[] {
   return catalog.items
-    .filter((i) => i.owner === ownerRef)
+    .filter((i) => i.owner === ownerRef && i.everything_only !== true)
     .map((i) => {
       const tag = kindLabel(catalog, i.kind)
       return { ...itemNode(i, []), ...(tag !== undefined && tag !== i.name ? { tag } : {}) }

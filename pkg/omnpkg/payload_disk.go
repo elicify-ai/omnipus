@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"time"
 )
 
 // DiskPayloadSource is the PayloadSource over an extracted payload folder
@@ -124,6 +125,20 @@ func (d *DiskPayloadSource) Close() error { return d.root.Close() }
 
 // Paths lists the manifest's files in sorted order.
 func (d *DiskPayloadSource) Paths() []string { return append([]string(nil), d.paths...) }
+
+// EntryTime is the time the archive entry of path carried, kept on the
+// staged file by the upload; false when the entry had none that can be right.
+func (d *DiskPayloadSource) EntryTime(path string) (time.Time, bool) {
+	if _, ok := d.files[path]; !ok {
+		return time.Time{}, false
+	}
+	st, err := d.root.Lstat(filepath.FromSlash(path))
+	if err != nil || !st.Mode().IsRegular() {
+		return time.Time{}, false // Open reports a staged file that is gone or changed
+	}
+	t := st.ModTime()
+	return t, entryTimePossible(t, time.Now())
+}
 
 // Size is the listed size of path.
 func (d *DiskPayloadSource) Size(path string) (int64, bool) {

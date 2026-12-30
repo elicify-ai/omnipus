@@ -6,7 +6,8 @@
 // Message placement (GB-12): left-out rows always in Left out, skipped
 // elements in Skipped, a warning under its row, a warning or owned row whose
 // ref matches nothing in Notes (named by the ID), other messages in the
-// bundle-wide section.
+// bundle-wide section. The memory of a built-in agent has no owner row by
+// design: it is a row of its own group and shows no ID.
 //
 // Application component, not published to the UI kit. Props are plain view
 // data; a thin adapter maps the generated PackageItemRow onto them.
@@ -39,6 +40,8 @@ export interface ItemRowData { // not-wire-format: view data for ItemRows, mappe
   action: ItemAction
   /** Ref of the owning row; the row is shown under it. */
   owner?: string
+  /** The owner is a built-in agent of this install, never a row: the row stands in its own group, under its own name. */
+  ownerBuiltIn?: boolean
   agentKind?: AgentKind
   /** The name the item gets when it is renamed. */
   renamedTo?: string
@@ -94,7 +97,7 @@ export function placeItemMessages(rows: ItemRowData[], messages: ItemMessage[]):
   const notes: PlacedNote[] = []
   for (const row of rows) {
     const placed = byRef.get(row.ref) as PlacedRow
-    if (row.owner !== undefined) {
+    if (row.owner !== undefined && !row.ownerBuiltIn) {
       const owner = byRef.get(row.owner)
       if (owner) owner.children.push(placed)
       else notes.push({ kind: 'row', id: refId(row.owner), row: placed })
