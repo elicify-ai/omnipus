@@ -333,7 +333,7 @@ func TestDialog_AcceptRefusedWhenNoApprover(t *testing.T) {
 	restore := swapDialogSeam(t, func(context.Context, bool, string, bool) error { calls++; return nil })
 	defer restore()
 
-	ctx := tools.WithAutoDenyAsk(context.Background(), true)
+	ctx := withScheduledDialogContext2305(t, context.Background())
 	tool := newDialogToolForTest(t, newFixedResolver(mgr))
 	result := tool.Execute(ctx, map[string]any{"accept": true})
 
@@ -367,7 +367,7 @@ func TestDialog_DismissAlwaysAllowed(t *testing.T) {
 	})
 	defer restore()
 
-	ctx := tools.WithAutoDenyAsk(context.Background(), true)
+	ctx := withScheduledDialogContext2305(t, context.Background())
 	tool := newDialogToolForTest(t, newFixedResolver(mgr))
 	result := tool.Execute(ctx, map[string]any{"accept": false})
 
@@ -377,6 +377,12 @@ func TestDialog_DismissAlwaysAllowed(t *testing.T) {
 	if calls != 1 || acceptSeen {
 		t.Fatalf("want exactly one dismiss (accept=false); calls=%d accept=%v", calls, acceptSeen)
 	}
+}
+
+// Bind to the production context writer when FR-018's signal exists.
+func withScheduledDialogContext2305(t *testing.T, ctx context.Context) context.Context {
+	t.Helper()
+	return tools.WithScheduledRun(ctx, true)
 }
 
 // TestDialog_AcceptDefaultsToDismiss — `accept` omitted means DISMISS.
