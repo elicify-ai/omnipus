@@ -2,22 +2,22 @@
 
 package agent
 
-// S-134 (#817 item 1, a rider of #1963): a skill change made through
-// set_agent_permissions asks a person, also with Auto-approve on.
+// S-134 (#817 item 1, a rider of #1963) as changed by #2305 §1: a skill change
+// made through set_agent_permissions is saved without a card under Auto-approve
+// on; with Auto-approve off it still asks a person.
 //
-// Spec scenario S-134, the lines this test follows:
+// The Auto-on rows follow #2305 FR-001 (set_agent_permissions runs under Auto,
+// so the skill change is stored with no card). The Auto-off rows keep S-134's
+// original Given/When/Then as the control:
 //
-//	Given global plan at Ask, Mia with no override, and the session's Auto-approve on
+//	Given global plan at Ask, Mia with no override, and the session's Auto-approve off
 //	When Omnipus calls set_agent_permissions for Mia with skill_policy_changes: {set: {plan: allow}}
 //	Then an approval card for a person is raised before anything is stored
 //	And until the person approves, Mia's record has no plan override
-//	And the same holds with Auto-approve off (control)
 //
-// The Chief Architect's riders ruling makes this a test only, with no new rule. The rule it
-// guards already ships: the spec traces the scenario to FR-054 as an existing rule,
-// "set_agent_permissions asks a person and Auto-approve never settles it", which
-// pkg/tools/auto_approve.go holds as class AutoAsks. So this test can be green on arrival,
-// and then it is a conformance guard, not a fail-first proof.
+// #2305 §1 puts set_agent_permissions on the runs class, so the Auto-on rows
+// prove no card and a stored change; the Auto-off rows prove the card and the
+// refusal path.
 //
 // How it drives the product. One real native turn: Omnipus (the caller) loads and calls the
 // real set_agent_permissions tool through the real loop (same wiring as the T8 permission
@@ -164,8 +164,8 @@ func TestSetAgentPermissions_SkillChangeAsksAPerson(t *testing.T) {
 		autoApprove bool
 		approve     bool
 	}{
-		{"Auto-approve on, the person refuses", true, false},
-		{"Auto-approve on, the person approves", true, true},
+		{"Auto-approve on, a refusal at the answer seam must not be used", true, false},
+		{"Auto-approve on, an approval at the answer seam must not be used", true, true},
 		{"Auto-approve off (control), the person refuses", false, false},
 		{"Auto-approve off (control), the person approves", false, true},
 	} {
@@ -175,6 +175,11 @@ func TestSetAgentPermissions_SkillChangeAsksAPerson(t *testing.T) {
 
 			// Then: until the person approves, Mia's record has no plan override. Once approved, it has.
 			stored := agentrecord.Policies(t, run.home, s134Target, agentrecord.Skills)
+			if tc.autoApprove {
+				require.Empty(t, run.cards, "#2305 FR-001: no card when Auto is on")
+				require.Equal(t, map[string]any{s134Skill: "allow"}, stored, "the skill change is actually saved")
+				return
+			}
 			if tc.approve {
 				assert.Equal(t, map[string]any{s134Skill: "allow"}, stored,
 					"instrument: the same call stores the override once the person approves")
