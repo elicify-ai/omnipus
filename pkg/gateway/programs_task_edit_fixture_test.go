@@ -17,6 +17,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/task"
@@ -33,18 +34,16 @@ func programsReadTaskDocument(t *testing.T, x *programsTaskFixture, id string) [
 	return raw
 }
 
-func programsAssertTaskDocument(t *testing.T, raw []byte, prompt string, origins []string, boundary string) {
+func programsAssertTaskDocument(t *testing.T, raw []byte, prompt string, origin joborigin.Value, boundary string) {
 	t.Helper()
 	var document map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(raw, &document), "instrument: real persisted task JSON")
 	var actualPrompt string
 	require.NoError(t, json.Unmarshal(document["prompt"], &actualPrompt))
 	assert.Equal(t, prompt, actualPrompt, "%s: real instruction write landed", boundary)
-	var actualOrigins []string
-	if provenance, present := document["provenance"]; present {
-		assert.NoError(t, json.Unmarshal(provenance, &actualOrigins), "%s: persisted provenance must be an origin set", boundary)
-	}
-	assert.ElementsMatch(t, origins, actualOrigins, "%s: I-2 exact saved origin set, not missing/unresolved, overwritten or a later write", boundary)
+	var actualOrigin string
+	require.NoError(t, json.Unmarshal(document["provenance"], &actualOrigin), "%s: persisted origin must be a scalar string", boundary)
+	assert.Equal(t, string(origin), actualOrigin, "%s: exact saved origin at the write boundary", boundary)
 }
 
 // Read the actual persisted bytes synchronously while the writer still holds its
@@ -79,7 +78,7 @@ func programsAgentEditTask(t *testing.T, x *programsTaskFixture, id, call, promp
 		{ToolCalls: []providers.ToolCall{{ID: call, Type: "function", Name: "update_task", Arguments: map[string]any{"task_id": id, "prompt": prompt}}}},
 		wu5StopGW("task prompt edited"),
 	})
-	input := bus.InboundMessage{Channel: "telegram", InstanceID: "telegram", SessionID: x.dev, ChatID: x.dev, Content: "edit the task prompt for Ops", Sender: bus.SenderInfo{CanonicalID: "telegram:s1", DisplayName: "S1 person"}, Metadata: map[string]string{"workspace_id": "sales", "agent_id": "dev"}, Provenance: bus.NewProvenance(bus.ConnectorOrigin("telegram"))}
+	input := bus.InboundMessage{Channel: "telegram", InstanceID: "telegram", SessionID: x.dev, ChatID: x.dev, Content: "edit the task prompt for Ops", Sender: bus.SenderInfo{CanonicalID: "telegram:s1", DisplayName: "S1 person"}, Metadata: map[string]string{"workspace_id": "sales", "agent_id": "dev"}, Provenance: joborigin.Connector("telegram")}
 	require.NoError(t, x.bus.PublishInbound(context.Background(), input))
 	x.waitEnds(t, x.dev)
 	var result map[string]json.RawMessage
@@ -112,7 +111,7 @@ func programsRestartTaskRuntime(t *testing.T, x *programsTaskFixture) {
 	cfg, err := config.LoadConfigWithStore(configPath, store)
 	require.NoError(t, err)
 	require.NoError(t, populateAgentsListFromEntityStoreStrict(cfg, old.home))
-	provider := &programsPeerProvider{wu5GatewayProvider: newWU5GatewayProvider(), origins: map[string][]bus.Provenance{}}
+	provider := &programsPeerProvider{wu5GatewayProvider: newWU5GatewayProvider(), origins: map[string][]joborigin.Value{}}
 	b := bus.NewMessageBus()
 	t.Cleanup(b.Close)
 	al, err := agent.NewAgentLoop(cfg, b, provider)

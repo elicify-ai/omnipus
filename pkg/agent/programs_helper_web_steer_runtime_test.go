@@ -22,7 +22,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -36,21 +36,21 @@ import (
 type programsOriginProvider struct {
 	*programsHelperProvider
 	omu     sync.Mutex
-	origins map[string][]bus.Provenance
+	origins map[string][]joborigin.Value
 }
 
 func (p *programsOriginProvider) Chat(ctx context.Context, messages []providers.Message, definitions []providers.ToolDefinition, model string, options map[string]any) (*providers.LLMResponse, error) {
 	sid := tools.ToolTranscriptSessionID(ctx)
 	p.omu.Lock()
-	p.origins[sid] = append(p.origins[sid], tools.ToolTurnProvenance(ctx))
+	p.origins[sid] = append(p.origins[sid], tools.ToolJobOrigin(ctx))
 	p.omu.Unlock()
 	return p.programsHelperProvider.Chat(ctx, messages, definitions, model, options)
 }
 
-func (p *programsOriginProvider) observed(sid string) []bus.Provenance {
+func (p *programsOriginProvider) observed(sid string) []joborigin.Value {
 	p.omu.Lock()
 	defer p.omu.Unlock()
-	return append([]bus.Provenance(nil), p.origins[sid]...)
+	return append([]joborigin.Value(nil), p.origins[sid]...)
 }
 
 // programsRecordOrigins wraps the delegate fixture's provider for agent id.
@@ -60,7 +60,7 @@ func programsRecordOrigins(t *testing.T, f *wu5Fixture, id string) *programsOrig
 	require.True(t, ok)
 	helper, ok := inst.Provider.(*programsHelperProvider)
 	require.True(t, ok, "instrument: the delegate fixture's helper provider is the one being wrapped")
-	recorder := &programsOriginProvider{programsHelperProvider: helper, origins: map[string][]bus.Provenance{}}
+	recorder := &programsOriginProvider{programsHelperProvider: helper, origins: map[string][]joborigin.Value{}}
 	inst.Provider = recorder
 	return recorder
 }
@@ -76,8 +76,7 @@ func programsTelegramHelper(t *testing.T, f *wu5Fixture, parent, work, label str
 	child := programsDelegateFromInput(t, f, parent, label+"-telegram-launch", programsConnectorInput())
 	record, err := f.al.GetSessionLifecycleStore().Load(child)
 	require.NoError(t, err)
-	require.Equal(t, session.ProvenanceModeLineage, record.ProvenanceMode, "Given: the real helper record is lineage")
-	require.Equal(t, []string{"connector:telegram"}, record.Provenance, "Given: the real delegate producer stored {connector:telegram}")
+	require.Equal(t, joborigin.Connector("telegram"), record.Provenance, "Given: the real delegate producer stored {connector:telegram}")
 	launched, err := os.ReadFile(filepath.Join(work, child+"-count"))
 	require.NoError(t, err)
 	return child, strings.TrimSpace(string(launched))
@@ -99,8 +98,7 @@ func programsLegacyTwinOf(t *testing.T, f *wu5Fixture, parent string, producer *
 		SessionID: meta.ID, Generation: 1, State: session.LifecycleRunning,
 		OwnerScopeKind: producer.OwnerScopeKind, OwnerScopeID: producer.OwnerScopeID,
 		WorkspaceID: producer.WorkspaceID, AgentID: producer.AgentID, ParentAgentID: producer.ParentAgentID,
-		Origin:         &session.Origin{Kind: session.OriginKindDelegate},
-		ProvenanceMode: session.ProvenanceModeLineage,
+		Origin: &session.Origin{Kind: session.OriginKindDelegate},
 	}
 	if producer.SteeredBy != nil {
 		edge := *producer.SteeredBy
@@ -111,7 +109,7 @@ func programsLegacyTwinOf(t *testing.T, f *wu5Fixture, parent string, producer *
 }
 
 func TestProgramProvenance_ActualHelperWebSteer(t *testing.T) {
-	both := []bus.Origin{bus.OriginWeb, bus.ConnectorOrigin("telegram")}
+	telegram := joborigin.Connector("telegram")
 
 	t.Run("S138_telegram_helper_steered_from_the_web_through_its_parent_stays_withheld", func(t *testing.T) {
 		f, parent, work := programsDelegateFixture(t)
@@ -139,14 +137,13 @@ func TestProgramProvenance_ActualHelperWebSteer(t *testing.T) {
 		require.NoError(t, err)
 		after, err := f.al.GetSessionLifecycleStore().Load(child)
 		require.NoError(t, err)
-		assert.Equal(t, session.ProvenanceModeLineage, after.ProvenanceMode)
-		assert.ElementsMatch(t, []string{"web", "connector:telegram"}, after.Provenance, "S138: the web steer joins its origin; the steered helper is {connector:telegram, web}")
+		assert.Equal(t, telegram, after.Provenance, "the web steer does not replace the copy from launch")
 		assert.Equal(t, "0", strings.TrimSpace(string(count)), "S138: the steered helper prints 0")
 		assert.Contains(t, result, programsTelegramNotice, "S138: the Telegram-off notice, not unresolved")
 		steered := recorder.observed(child)[before:]
 		require.GreaterOrEqual(t, len(steered), 2, "instrument: the steered turn requested the command and consumed its real result")
 		for _, actual := range steered[:2] {
-			assert.ElementsMatch(t, both, actual.Origins(), "S138: the steered helper's turn is {connector:telegram, web}")
+			assert.Equal(t, telegram, actual, "the steered helper keeps the Telegram origin")
 		}
 	})
 
@@ -162,7 +159,7 @@ func TestProgramProvenance_ActualHelperWebSteer(t *testing.T) {
 		turn := recorder.observed(child)[before:]
 		require.GreaterOrEqual(t, len(turn), 2, "instrument: the re-entry requested the command and consumed its real result")
 		for _, actual := range turn[:2] {
-			assert.ElementsMatch(t, both, actual.Origins(), "S138: the web re-entry turn is {connector:telegram, web}")
+			assert.Equal(t, telegram, actual, "the helper keeps the launch origin after the web message")
 		}
 	})
 
@@ -175,9 +172,8 @@ func TestProgramProvenance_ActualHelperWebSteer(t *testing.T) {
 		stored, err := f.al.GetSessionLifecycleStore().Load(twin)
 		require.NoError(t, err)
 		require.Empty(t, stored.Provenance, "instrument: the twin stores no origin set")
-		require.Equal(t, session.ProvenanceModeLineage, stored.ProvenanceMode, "instrument: same shape, still a lineage helper")
 		count, result := programsCountInput(t, f, twin, "s138-no-provenance", programsWebInput())
 		assert.Equal(t, "0", count, "S138: a helper record without stored provenance prints 0 when woken")
-		assert.Contains(t, result, programsUnresolvedNotice, "S138: unresolved, never a permissive fallback")
+		assert.NotContains(t, result, programsDamagedOriginNotice, "the missing field is not damaged storage")
 	})
 }

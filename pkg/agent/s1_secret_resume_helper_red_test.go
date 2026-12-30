@@ -19,6 +19,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/secretrequest"
 	"github.com/elicify-ai/omnipus/pkg/steer"
@@ -41,7 +42,7 @@ type s1HelperRun struct {
 // s1HelperRaise launches a real helper whose lineage is `lineage`, lets it
 // raise the program card through request_secret, parks, and submits the card.
 // The continuation wake is returned unprocessed.
-func s1HelperRaise(t *testing.T, lineage bus.Provenance) *s1HelperRun {
+func s1HelperRaise(t *testing.T, lineage joborigin.Value) *s1HelperRun {
 	t.Helper()
 	stubMemory(t, false, true)
 	f := newProgramsTurnFixtureFor(t, func(cfg *config.Config) {
@@ -64,7 +65,7 @@ func s1HelperRaise(t *testing.T, lineage bus.Provenance) *s1HelperRun {
 	run := &s1HelperRun{f: f, root: root, countPath: filepath.Join(work, "helper-resume-count")}
 
 	origin := tools.NewTurnOrigin()
-	origin.AddProvenance(lineage)
+	origin.SetProgramOrigin(lineage)
 	child, err := NewSteerLauncher(f.al).Launch(tools.WithTurnOrigin(context.Background(), origin), steer.LaunchRequest{
 		SteeringSessionID: root, TargetAgentID: "dev", Task: "connect GitHub", Label: "connect GitHub",
 		Origin: steer.Origin{Kind: steer.OriginKindDelegate, CallID: "s1-helper-launch"},
@@ -121,8 +122,8 @@ func s1HelperRunWake(t *testing.T, run *s1HelperRun, wake bus.InboundMessage) (s
 // Fails today for the stated reason: the wake's input origin is zero, so the
 // first resumed helper command gets no token and the unresolved notice.
 func TestS1ResumeProvenance_HelperRaisedWebCardGetsTokenAfterSubmit(t *testing.T) {
-	run := s1HelperRaise(t, bus.NewProvenance(bus.OriginWeb))
-	require.Equal(t, []string{"web"}, s1ResumeRaisedFrom(t, run.submitted), "instrument: the helper's card stored the web origin of its raising turn")
+	run := s1HelperRaise(t, joborigin.Web)
+	require.Equal(t, joborigin.Web, run.submitted.RaisedFromOrigin, "instrument: the helper's card stored the web origin of its raising turn")
 	count, result := s1HelperRunWake(t, run, run.wake)
 	require.NotContains(t, result, programsUnresolvedNotice, "the helper's web-origin continuation is not withheld as unconfirmed")
 	require.Equal(t, "16", count, "the resumed helper's first bash command gets the program token the person just saved")
@@ -132,14 +133,14 @@ func TestS1ResumeProvenance_HelperRaisedWebCardGetsTokenAfterSubmit(t *testing.T
 // continuation stays unresolved even though the helper lineage is web chat.
 // Passes today and must keep passing: nothing is widened.
 func TestS1ResumeProvenance_HelperRaisedCardWithoutStoredOriginStaysUnresolved(t *testing.T) {
-	run := s1HelperRaise(t, bus.NewProvenance(bus.OriginWeb))
+	run := s1HelperRaise(t, joborigin.Web)
 	planted := s1ResumeClearRaisedFrom(t, run.submitted)
 	require.NoError(t, run.f.al.dispatchSecretResume(planted))
 	wake := run.f.takeWake(run.submitted.Card.RequestId)
 	require.Equal(t, "system", wake.Channel)
 	count, result := s1HelperRunWake(t, run, wake)
 	require.Equal(t, "0", count, "fail closed: no stored origin, no program")
-	require.Contains(t, result, programsUnresolvedNotice)
+	require.NotContains(t, result, programsDamagedOriginNotice, "missing is not damaged storage")
 }
 
 // A helper whose lineage is the telegram connection (programs off there)
@@ -148,8 +149,8 @@ func TestS1ResumeProvenance_HelperRaisedCardWithoutStoredOriginStaysUnresolved(t
 // on in this fixture, so any widening would give the token). RED only for the
 // notice: today the count is already 0.
 func TestS1ResumeProvenance_HelperRaisedConnectionCardStaysWithheldWithConnectionNotice(t *testing.T) {
-	run := s1HelperRaise(t, bus.NewProvenance(bus.ConnectorOrigin("telegram")))
-	require.Equal(t, []string{"connector:telegram"}, s1ResumeRaisedFrom(t, run.submitted), "instrument: the card stored the connection origin")
+	run := s1HelperRaise(t, joborigin.Connector("telegram"))
+	require.Equal(t, joborigin.Connector("telegram"), run.submitted.RaisedFromOrigin, "instrument: the card stored the connection origin")
 	count, result := s1HelperRunWake(t, run, run.wake)
 	require.Equal(t, "0", count, "no widening to the web-chat rule")
 	require.Contains(t, result, programsTelegramNotice, "withheld with the origin's own notice")

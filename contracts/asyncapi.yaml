@@ -7493,7 +7493,6 @@ components:
       - agent_id
       - session_id
       - turn_id
-      - expires_in_ms
       - offered_actions
       - allow_durations
       additionalProperties: false
@@ -7560,6 +7559,9 @@ components:
           type: integer
           minimum: 0
           maximum: 86400000
+          description: >
+            Relative expiry in milliseconds from receipt. Absent means the
+            request has no time limit; 0 means it has expired.
         workspace_id:
           type: string
           minLength: 1
@@ -7902,7 +7904,6 @@ components:
       - session_id
       - tool_name
       - agent_id
-      - expires_in_ms
       - tool_call_id
       - turn_id
       - args
@@ -7980,6 +7981,9 @@ components:
           type: integer
           minimum: 0
           maximum: 86400000
+          description: >
+            Relative expiry in milliseconds from receipt. Absent means the
+            request has no time limit; 0 means it has expired.
         workspace_id:
           type: string
           minLength: 1
@@ -8171,6 +8175,9 @@ components:
             SessionModeUpdateFrame.auto_approve. The modifier lives in
             server memory only: after a gateway restart it is gone and
             this field reads null/absent, so the UI follows the server.
+            The chat of a task run, or of a helper of one, does not follow
+            the global default: there this field is always sent with the
+            value that counts, true unless Auto-approve is off for that chat.
             Keep in sync by hand with components/schemas/SessionStateFrame.yaml.
         active_turn:
           $ref: '#/components/schemas/SessionStateActiveTurn'
@@ -8514,7 +8521,9 @@ components:
             for this chat (tightens, same as every other scope). null —
             clear this session's modifier; the chat reverts to whatever the
             global default currently resolves to, and will track
-            future changes to that default rather than staying pinned.
+            future changes to that default rather than staying pinned. If the
+            chat belongs to a task run, itself or through the helpers above
+            it, Auto-approve is on after that instead.
     SessionModeUpdatedFrame:
       title: SessionModeUpdatedFrame
       description: >

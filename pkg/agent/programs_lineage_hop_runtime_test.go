@@ -1,13 +1,11 @@
 package agent
 
-// Spec rev8 S79/D5 row13/FR-041: actual helper-chain edges, with the Programs
-// limit's 15/16/17 boundaries independent of the configured delegation ceiling.
+// Rules 1–3: the real 15/16/17-hop helper chain retains the copied job origin.
 import (
 	"fmt"
 	"testing"
 
-	"github.com/elicify-ai/omnipus/pkg/bus"
-	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -30,8 +28,7 @@ func TestProgramProvenance_ActualHelperHopBound(t *testing.T) {
 			record, err := f.al.GetSessionLifecycleStore().Load(child)
 			require.NoError(t, err)
 			require.Equal(t, parent, record.SteeringSessionID(), "actual launch at depth%d has the real parent edge", depth)
-			require.Equal(t, session.ProvenanceModeLineage, record.ProvenanceMode)
-			require.Equal(t, []string{"web"}, record.Provenance, "the actual delegate producer wrote this child's web lineage")
+			require.Equal(t, joborigin.Web, record.Provenance, "actual delegate stores the web job origin")
 			parent = child
 			if depth < 15 {
 				continue
@@ -55,22 +52,14 @@ func TestProgramProvenance_ActualHelperHopBound(t *testing.T) {
 			count, result := programsCountInput(t, f, child, fmt.Sprintf("s79-hops-%d", depth), programsWebInput())
 			joinGoalFixtureRuns(t, f.al)
 			inst.Provider = delegateProvider
-			want := "16" // FR-041: only MORE THAN sixteen hops is unresolved.
-			if depth == 17 {
-				want = "0"
+			assert.Equal(t, "16", count, "actual %d-hop command byte count", depth)
+			assert.NotContains(t, result, "Connected programs were not used for this command:", "readable %d-hop work remains eligible", depth)
+			origins := observer.observed()
+			require.GreaterOrEqual(t, len(origins), 2)
+			for _, actual := range origins[:2] {
+				assert.Equal(t, joborigin.Web, actual, "the real %d-hop command uses the launch copy", depth)
 			}
-			assert.Equal(t, want, count, "S79/D5: actual %d-hop command byte count", depth)
-			if depth == 17 {
-				assert.Contains(t, result, programsUnresolvedNotice, "S79/D5: exact hop-bound unresolved notice")
-				origins := observer.observed()
-				require.GreaterOrEqual(t, len(origins), 2)
-				for _, actual := range origins[:2] {
-					assert.Equal(t, bus.UnresolvedProvenance(), actual, "S79/D5: the real seventeen-hop receiving context is unresolved")
-				}
-			} else {
-				assert.NotContains(t, result, "Connected programs were not used for this command:", "S79 boundary: readable %d-hop work is still eligible", depth)
-			}
-			t.Logf("actual persisted helper hops=%d command_ran=true count=%s expected=%s", depth, count, want)
+			t.Logf("actual persisted helper hops=%d command_ran=true count=%s", depth, count)
 		}
 	})
 }

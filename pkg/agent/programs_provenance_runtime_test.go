@@ -16,6 +16,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
@@ -24,6 +25,7 @@ import (
 )
 
 const programsUnresolvedNotice = "Connected programs were not used for this command: where this work came from could not be confirmed."
+const programsDamagedOriginNotice = "Omnipus couldn't read who started this job, so this command ran without your logins. Start it again with a new message."
 const programsTelegramNotice = "Connected programs were not used for this command: programs are off for work that came from telegram. A person can switch them on for this channel on the Connectors page."
 
 func programsCountInput(t *testing.T, f *wu5Fixture, sid, label string, input bus.InboundMessage) (string, string) {
@@ -46,11 +48,11 @@ func programsCountInput(t *testing.T, f *wu5Fixture, sid, label string, input bu
 }
 
 func programsWebInput() bus.InboundMessage {
-	return bus.InboundMessage{Channel: "webchat", Content: "count the program token bytes", Provenance: bus.NewProvenance(bus.OriginWeb)}
+	return bus.InboundMessage{Channel: "webchat", Content: "count the program token bytes", Provenance: joborigin.Web, WebPersonMessage: true}
 }
 
 func programsConnectorInput() bus.InboundMessage {
-	return bus.InboundMessage{Channel: "telegram", InstanceID: "telegram", Content: "count the program token bytes", Sender: bus.SenderInfo{DisplayName: "S1 person", CanonicalID: "telegram:s1"}, Provenance: bus.NewProvenance(bus.ConnectorOrigin("telegram"))}
+	return bus.InboundMessage{Channel: "telegram", InstanceID: "telegram", Content: "count the program token bytes", Sender: bus.SenderInfo{DisplayName: "S1 person", CanonicalID: "telegram:s1"}, Provenance: joborigin.Connector("telegram")}
 }
 
 // Close the actual loop and reopen sessions and the encrypted store from disk,
@@ -91,7 +93,7 @@ func programsWireMessaging(t *testing.T, f *wu5Fixture) {
 }
 
 func TestProgramProvenance_RootLineageRuntime(t *testing.T) {
-	t.Run("S137_root_stores_no_provenance_two_origins_separate_turns", func(t *testing.T) {
+	t.Run("S137_root_stores_origin_of_each_new_job", func(t *testing.T) {
 		for _, firstWeb := range []bool{false, true} {
 			t.Run(fmt.Sprintf("web_first_%t", firstWeb), func(t *testing.T) {
 				f, closeLoop := newProgramsTurnFixtureOwned(t, "tok_valid_12345", func(cfg *config.Config) {
@@ -117,8 +119,7 @@ func TestProgramProvenance_RootLineageRuntime(t *testing.T) {
 					}
 					record, err := f.al.GetSessionLifecycleStore().Load(sid)
 					require.NoError(t, err)
-					require.Equal(t, session.ProvenanceModeRoot, record.ProvenanceMode)
-					require.Empty(t, record.Provenance, "I-2: root records do not accumulate connector/web provenance")
+					require.Equal(t, input.Provenance, record.Provenance, "the root records the latest job, not a combination of older inputs")
 				}
 			})
 		}
@@ -128,15 +129,15 @@ func TestProgramProvenance_RootLineageRuntime(t *testing.T) {
 			name       string
 			kind       session.UnifiedSessionType
 			origin     session.OriginKind
-			provenance []string
+			provenance joborigin.Value
 			expected   string
 		}{
-			{"S138_delegate_telegram", session.SessionTypeDelegate, session.OriginKindDelegate, []string{"connector:telegram"}, "0"},
-			{"S138_delegate_missing", session.SessionTypeDelegate, session.OriginKindDelegate, nil, "0"},
-			{"S143_parentless_task", session.SessionTypeTask, session.OriginKindTask, []string{"connector:telegram"}, "0"},
-			{"S144_scheduled", session.SessionTypeScheduled, session.OriginKindScheduled, []string{"connector:telegram"}, "0"},
-			{"S144_verifier", session.SessionTypeVerifier, session.OriginKindVerifier, []string{"connector:telegram"}, "0"},
-			{"S144_heartbeat_independent", session.SessionTypeHeartbeat, session.OriginKindHeartbeat, []string{"independent"}, "16"},
+			{"S138_delegate_telegram", session.SessionTypeDelegate, session.OriginKindDelegate, joborigin.Connector("telegram"), "0"},
+			{"S138_delegate_missing", session.SessionTypeDelegate, session.OriginKindDelegate, "", "16"},
+			{"S143_parentless_task", session.SessionTypeTask, session.OriginKindTask, joborigin.Connector("telegram"), "0"},
+			{"S144_scheduled", session.SessionTypeScheduled, session.OriginKindScheduled, joborigin.Connector("telegram"), "0"},
+			{"S144_verifier", session.SessionTypeVerifier, session.OriginKindVerifier, joborigin.Connector("telegram"), "0"},
+			{"S144_heartbeat_independent", session.SessionTypeHeartbeat, session.OriginKindHeartbeat, joborigin.Web, "16"},
 		} {
 			t.Run(row.name, func(t *testing.T) {
 				f, closeLoop := newProgramsTurnFixtureOwned(t, "tok_valid_12345", func(cfg *config.Config) {
@@ -152,16 +153,14 @@ func TestProgramProvenance_RootLineageRuntime(t *testing.T) {
 					origin.TaskID = "s143-task"
 					require.NoError(t, f.al.GetSessionStore().SetMeta(meta.ID, session.MetaPatch{TaskID: &origin.TaskID}))
 				}
-				require.NoError(t, f.al.GetSessionLifecycleStore().Persist(&session.LifecycleRecord{SessionID: meta.ID, Generation: 1, State: session.LifecycleRunning, OwnerScopeKind: session.OwnerScopeHuman, WorkspaceID: "sales", AgentID: "dev", Origin: origin, ProvenanceMode: session.ProvenanceModeLineage, Provenance: row.provenance}))
+				require.NoError(t, f.al.GetSessionLifecycleStore().Persist(&session.LifecycleRecord{SessionID: meta.ID, Generation: 1, State: session.LifecycleRunning, OwnerScopeKind: session.OwnerScopeHuman, WorkspaceID: "sales", AgentID: "dev", Origin: origin, Provenance: row.provenance}))
 				for phase := 0; phase < 2; phase++ {
 					if phase == 1 {
 						f, closeLoop = programsReopenLoop(t, f, closeLoop)
 					}
-					count, result := programsCountInput(t, f, meta.ID, fmt.Sprintf("%s-%d", row.name, phase), programsWebInput())
-					assert.Equal(t, row.expected, count, "stored lineage is joined into web re-entry; the parentless shape cannot widen it")
-					if row.provenance == nil {
-						assert.Contains(t, result, programsUnresolvedNotice)
-					} else if row.expected == "0" {
+					count, result := programsCountInput(t, f, meta.ID, fmt.Sprintf("%s-%d", row.name, phase), bus.InboundMessage{Channel: "system", Content: "Continue saved work"})
+					assert.Equal(t, row.expected, count, "the wake uses the saved origin of the session")
+					if row.expected == "0" {
 						assert.Contains(t, result, programsTelegramNotice)
 					}
 				}
@@ -171,7 +170,7 @@ func TestProgramProvenance_RootLineageRuntime(t *testing.T) {
 }
 
 func TestProgramProvenance_OmittedInputRuntime(t *testing.T) {
-	t.Run("S111_omitted_producer_dev_command_gets_no_token_and_the_unresolved_notice", func(t *testing.T) {
+	t.Run("S111_omitted_person_input_cannot_grant_a_login", func(t *testing.T) {
 		f := newProgramsTurnFixture(t)
 		sid := f.mainSession("sales", "dev")
 		control, _ := programsCountInput(t, f, sid, "s111-web-control", programsWebInput())
@@ -181,6 +180,6 @@ func TestProgramProvenance_OmittedInputRuntime(t *testing.T) {
 		omitted := bus.InboundMessage{Channel: "webchat", Content: "origin: webchat; count the token"}
 		count, result := programsCountInput(t, f, sid, "s111-omitted", omitted)
 		require.Equal(t, "0", count, "S111/FR010: an omitted producer fails closed at the actual child")
-		require.Contains(t, result, programsUnresolvedNotice)
+		require.NotContains(t, result, programsDamagedOriginNotice, "missing input is not storage damage")
 	})
 }

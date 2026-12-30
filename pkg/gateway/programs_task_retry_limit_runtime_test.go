@@ -1,20 +1,7 @@
 package gateway
 
-// Round 15, CHECK finding F9 (/workspace/logs/1960/check-s1-delta5/check-report.md).
-// Spec I-2 and the S-111 writers ruling (/workspace/logs/1960/spec-s1/ruling-check-delta.md):
-// max_attempts (the retry limit) is a creator-authored DEFINITION field
-// (pkg/task/fieldrules.go row TK-05, GroupDefinition, not an engine counter),
-// so an agent's update_task that changes ONLY max_attempts, or CLEARS it
-// (clear_max_attempts), joins the editing turn's origin into the stored task
-// provenance in the same write (union; an unresolved writer makes the record
-// unresolved, fail closed). A person's REST edit of max_attempts preserves
-// provenance. A metadata-only update (priority, a GroupOrganisation field
-// that is not an instruction) joins nothing.
-// Wrong implementations killed: persistUpdate's join predicate omits
-// MaxAttempts, so a retry-limit-only edit from a Telegram turn leaves the task
-// at {web} and its later run is trusted web work (count 16 instead of 0). The
-// person and metadata rows kill the opposite mistake (joining on every
-// max_attempts write or on every update).
+// Rule 4: changing one instruction field replaces the saved origin.
+// Observe the real write and resulting command; metadata-only edits do not replace it.
 import (
 	"context"
 	"encoding/json"
@@ -22,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -36,7 +24,7 @@ func (x *programsTaskFixture) agentCreateWithRetryLimit(t *testing.T, call, prom
 		{ToolCalls: []providers.ToolCall{{ID: call, Type: "function", Name: "create_task", Arguments: args}}},
 		wu5StopGW("task created"),
 	})
-	input := bus.InboundMessage{Channel: "webchat", SessionID: x.dev, ChatID: x.dev, Content: "create the task", Provenance: bus.NewProvenance(bus.OriginWeb), Metadata: map[string]string{"workspace_id": "sales", "agent_id": "dev"}}
+	input := bus.InboundMessage{Channel: "webchat", SessionID: x.dev, ChatID: x.dev, Content: "create the task", Provenance: joborigin.Web, Metadata: map[string]string{"workspace_id": "sales", "agent_id": "dev"}}
 	require.NoError(t, x.bus.PublishInbound(context.Background(), input))
 	x.waitEnds(t, x.dev)
 	var receipt map[string]json.RawMessage
@@ -53,27 +41,27 @@ func (x *programsTaskFixture) agentCreateWithRetryLimit(t *testing.T, call, prom
 }
 
 func TestProgramProvenance_ActualTaskRetryLimitEdit(t *testing.T) {
-	telegram := bus.NewProvenance(bus.ConnectorOrigin("telegram"))
+	telegram := joborigin.Connector("telegram")
 	const initial = "run printenv GH_TOKEN | wc -c"
 	for _, row := range []struct {
 		name       string
 		fields     map[string]any
-		writer     bus.Provenance
+		writer     joborigin.Value
 		wantLimit  *int // stored limit after the edit; nil is cleared
-		wantOrigin []string
+		wantOrigin joborigin.Value
 		wantCount  string
 		wantNotice string
 	}{
-		{"F9_set_max_attempts_only_from_telegram_turn", map[string]any{"max_attempts": 2}, telegram, intPtrGW(2), []string{"web", "connector:telegram"}, "0", programsPeerTelegramNotice},
-		{"F9_clear_max_attempts_only_from_telegram_turn", map[string]any{"clear_max_attempts": true}, telegram, nil, []string{"web", "connector:telegram"}, "0", programsPeerTelegramNotice},
-		{"F9_set_max_attempts_only_from_unresolved_turn", map[string]any{"max_attempts": 2}, bus.UnresolvedProvenance(), intPtrGW(2), nil, "0", programsUnresolvedTaskNotice},
-		{"F9_clear_max_attempts_only_from_unresolved_turn", map[string]any{"clear_max_attempts": true}, bus.UnresolvedProvenance(), nil, nil, "0", programsUnresolvedTaskNotice},
+		{"F9_set_max_attempts_only_from_telegram_turn", map[string]any{"max_attempts": 2}, telegram, intPtrGW(2), telegram, "0", programsPeerTelegramNotice},
+		{"F9_clear_max_attempts_only_from_telegram_turn", map[string]any{"clear_max_attempts": true}, telegram, nil, telegram, "0", programsPeerTelegramNotice},
+		{"F9_set_max_attempts_only_from_damaged_origin_turn", map[string]any{"max_attempts": 2}, joborigin.Damaged, intPtrGW(2), joborigin.Damaged, "0", programsDamagedTaskNotice},
+		{"F9_clear_max_attempts_only_from_damaged_origin_turn", map[string]any{"clear_max_attempts": true}, joborigin.Damaged, nil, joborigin.Damaged, "0", programsDamagedTaskNotice},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			x := newProgramsTaskFixture(t)
 			// Given: a web turn created the task with max_attempts 1, so it records {web}.
 			id := x.agentCreateWithRetryLimit(t, "f9-web-create", initial, 1)
-			programsAssertTaskDocument(t, programsReadTaskDocument(t, x, id), initial, []string{"web"}, "actual web-created task")
+			programsAssertTaskDocument(t, programsReadTaskDocument(t, x, id), initial, joborigin.Web, "actual web-created task")
 
 			// When: the writer turn changes ONLY the retry limit.
 			atWrite := programsCaptureTaskWrite(t, x, id, func() {
@@ -81,7 +69,7 @@ func TestProgramProvenance_ActualTaskRetryLimitEdit(t *testing.T) {
 			})
 
 			// Then: the limit changed (instrument), the in-lock write and the
-			// stored record carry the join, and the real run sees it.
+			// stored record carry the last writer, and the real run sees it.
 			stored, err := x.api.taskStore.Get(id)
 			require.NoError(t, err)
 			if row.wantLimit == nil {
@@ -90,7 +78,7 @@ func TestProgramProvenance_ActualTaskRetryLimitEdit(t *testing.T) {
 				require.NotNil(t, stored.MaxAttempts, "instrument: the max_attempts edit was applied")
 				require.Equal(t, *row.wantLimit, *stored.MaxAttempts)
 			}
-			require.Equal(t, initial, stored.Prompt, "instrument: no other instruction field was touched, the join must come from the retry limit alone")
+			require.Equal(t, initial, stored.Prompt, "instrument: no other instruction field was touched, the origin change must come from the retry limit alone")
 			require.Equal(t, "ops", stored.AgentID, "instrument: the assignee was not touched")
 			require.Nil(t, stored.Trigger, "instrument: the trigger was not touched")
 			programsAssertTaskDocument(t, atWrite, initial, row.wantOrigin, "same in-lock persisted write")
@@ -99,27 +87,25 @@ func TestProgramProvenance_ActualTaskRetryLimitEdit(t *testing.T) {
 			count, result, sid := x.runBoard(t, id)
 			record, err := x.al.GetSessionLifecycleStore().Load(sid)
 			require.NoError(t, err)
-			assert.ElementsMatch(t, row.wantOrigin, record.Provenance, "I-2: the task's run is launched with the joined origin set")
+			assert.Equal(t, row.wantOrigin, record.Provenance, "task run stores the last instruction writer")
 			assert.Equal(t, row.wantCount, count, "the edited task's child must not receive GH_TOKEN (web alone would print 16)")
 			assert.Contains(t, result, row.wantNotice)
-			if row.wantOrigin != nil {
+			{
 				received := x.provider.observedOrigins(sid)
 				require.GreaterOrEqual(t, len(received), 2, "instrument: the run's command and result-consumption turns reached the model boundary")
 				for _, actual := range received[:2] {
-					assert.ElementsMatch(t, []bus.Origin{bus.OriginWeb, bus.ConnectorOrigin("telegram")}, actual.Origins(), "the receiving run turn sees the Telegram origin")
+					assert.Equal(t, row.wantOrigin, actual, "exact origin of the receiving task run")
 				}
 			}
 		})
 	}
 }
 
-// Controls. A person's REST edit of max_attempts, and an agent's metadata-only
-// (priority) update from a Telegram turn, preserve the stored {web} origin set;
-// the run stays web-only and eligible (count 16), proving neither is a
-// fail-closed wipe nor a join.
+// An app retry-limit instruction uses web; a connector-only priority edit
+// must not replace the origin of the existing web instruction.
 func TestProgramProvenance_ActualTaskRetryLimitPreserveControls(t *testing.T) {
 	const initial = "run printenv GH_TOKEN | wc -c"
-	telegram := bus.NewProvenance(bus.ConnectorOrigin("telegram"))
+	telegram := joborigin.Connector("telegram")
 	for _, row := range []struct {
 		name  string
 		write func(t *testing.T, x *programsTaskFixture, id string)
@@ -155,15 +141,15 @@ func TestProgramProvenance_ActualTaskRetryLimitPreserveControls(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			x := newProgramsTaskFixture(t)
 			id := x.agentCreateWithRetryLimit(t, "f9-control-create", initial, 1)
-			programsAssertTaskDocument(t, programsReadTaskDocument(t, x, id), initial, []string{"web"}, "actual web-created task")
+			programsAssertTaskDocument(t, programsReadTaskDocument(t, x, id), initial, joborigin.Web, "actual web-created task")
 
 			atWrite := programsCaptureTaskWrite(t, x, id, func() { row.write(t, x, id) })
 			row.check(t, x, id)
-			programsAssertTaskDocument(t, atWrite, initial, []string{"web"}, "same persisted write")
-			programsAssertTaskDocument(t, programsReadTaskDocument(t, x, id), initial, []string{"web"}, "after the edit")
+			programsAssertTaskDocument(t, atWrite, initial, joborigin.Web, "same persisted write")
+			programsAssertTaskDocument(t, programsReadTaskDocument(t, x, id), initial, joborigin.Web, "after the edit")
 
 			count, result, sid := x.runBoard(t, id)
-			programsAssertTaskRunOrigin(t, x, sid, []string{"web"})
+			programsAssertTaskRunOrigin(t, x, sid, joborigin.Web)
 			assert.Equal(t, "16", count, "a person's retry-limit edit or a metadata-only edit must not narrow the web-created task")
 			assert.NotContains(t, result, "Connected programs were not used for this command:")
 		})
