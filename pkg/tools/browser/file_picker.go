@@ -5,11 +5,13 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/chromedp/cdproto"
 	"github.com/chromedp/cdproto/dom"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/page"
@@ -122,6 +124,7 @@ type uploadFile struct {
 	given    string // the path as the agent wrote it
 	resolved string
 	size     int64
+	changed  time.Time // when the file was last written
 }
 
 // uploadRefusedError says why no file may be attached. file is the one that was
@@ -174,7 +177,7 @@ func readableFile(ctx context.Context, tool string, files fileAccess, given stri
 	if err != nil {
 		return uploadFile{}, "path_refused", err
 	}
-	return uploadFile{given: given, resolved: resolved, size: info.Size()}, "", nil
+	return uploadFile{given: given, resolved: resolved, size: info.Size(), changed: info.ModTime()}, "", nil
 }
 
 func resolvedPaths(files []uploadFile) []string {
@@ -191,35 +194,38 @@ func resolvedPaths(files []uploadFile) []string {
 
 // fileFieldJS runs on an element and says whether files can be put into it.
 const fileFieldJS = `function() {
-  var is = this.localName === 'input' && this.type === 'file';
-  var label = is && this.labels && this.labels.length ? this.labels[0].textContent : '';
-  var name = label.trim() || this.getAttribute('aria-label') || this.getAttribute('name') || this.id || '';
-  return {is: is, multiple: !!this.multiple, name: name.replace(/\s+/g, ' ').trim().slice(0, 80)};
+  if (this.localName !== 'input' || this.type !== 'file') return {is: false};
+  var labelOf = el => (el.labels && el.labels.length ? el.labels[0].textContent.trim() : '') || el.getAttribute('aria-label');
+  var label = labelOf(this), attr = this.getAttribute('name');
+  var name = (label || attr || this.id || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  var shared = !label && attr && this.id && Array.from(this.getRootNode().querySelectorAll('input[type=file][name]'))
+    .some(el => el !== this && el.getAttribute('name') === attr && !labelOf(el));
+  return {is: true, multiple: !!this.multiple, name: name, key: name && JSON.stringify([name, shared ? this.id : ''])};
 }`
 
 type fileField struct {
 	Is       bool   `json:"is"`
 	Multiple bool   `json:"multiple"`
 	Name     string `json:"name"`
+	Key      string `json:"key"`
 }
 
 // putFiles puts files into the element, or into the field whose picker a click
 // on it opens. It returns the name of the field and, if nobody can know that the
-// page got all of them, a sentence that says so. taken reports that a person took
-// the wheel; the action then ends before its next step. act runs when the first input
-// goes out: what the page does before that is not caused by the upload.
+// page got all of them, a sentence that says so. taken reports that a person acted
+// in the tab; the action then ends before its next step. handed refuses a repeat
+// once, after the button click if the picker is needed to identify the field.
+// act runs when the first input goes out: what the page does before that is
+// not caused by the upload.
 func putFiles(
-	el *foundElement, tool string, files []uploadFile, taken func() bool, act func(),
+	el *foundElement, tool string, files []uploadFile, handed handOvers, taken func() bool, act func(),
 ) (field, unsure string, err error) {
 	var in fileField
 	if fieldErr := el.call(fileFieldJS, &in); fieldErr != nil {
 		return "", "", fieldErr
 	}
 	if in.Is {
-		if stopErr := goOn(el.ctx, taken); stopErr != nil {
-			return "", "", stopErr
-		}
-		return fillFileField(el, tool, el.id, in, files, act)
+		return fillFileField(el, tool, el.id, in, files, handed, act, func() error { return goOn(el.ctx, taken) })
 	}
 
 	outcome, err := waitElementActionable(el, tool)
@@ -254,9 +260,6 @@ func putFiles(
 			"Look at what the click did, then name the file field itself, or use drop: true for a drop area.",
 			tool, el.loc, int(filePickerTimeout/time.Second))
 	}
-	if taken() {
-		return "", "", &wheelTakenError{done: "The button was clicked, no file was attached."}
-	}
 	id, err := resolveNode(el.ctx, el.ctx, opened.BackendNodeID, el.page.group)
 	if err != nil {
 		return "", "", err
@@ -265,23 +268,64 @@ func putFiles(
 		return "", "", err
 	}
 	in.Multiple = opened.Mode == page.FileChooserOpenedModeSelectMultiple
-	return fillFileField(el, tool, id, in, files, act)
+	return fillFileField(el, tool, id, in, files, handed, act, func() error {
+		return stoppedAfter(goOn(el.ctx, taken), "The button was clicked, no file was attached.")
+	})
 }
 
+// stoppedAfter adds to an action that a person ended what the page got before that.
+func stoppedAfter(err error, done string) error {
+	var taken *personActedError
+	if errors.As(err, &taken) {
+		return &personActedError{done: done}
+	}
+	return err
+}
+
+// fillFileField puts the files into the field. mayGoOn is asked right before that.
 func fillFileField(
-	el *foundElement, tool string, id runtime.RemoteObjectID, in fileField, files []uploadFile, act func(),
+	el *foundElement, tool string, id runtime.RemoteObjectID, in fileField, files []uploadFile, handed handOvers, act func(),
+	mayGoOn func() error,
 ) (field, unsure string, err error) {
 	if len(files) > 1 && !in.Multiple {
 		return "", "", fmt.Errorf("%s: this field takes one file, %d were given. No file was attached.", tool, len(files))
 	}
-	el.sent = true
+	if err = mayGoOn(); err != nil {
+		return "", "", err
+	}
+	if again := handed.refusal(el, in.Key, files); again != nil {
+		return "", "", again
+	}
 	act()
+	if err = el.ctx.Err(); err != nil {
+		return "", "", err
+	}
+	el.sent = true
 	_, err = ask(el.ctx, dom.SetFileInputFiles, dom.SetFileInputFilesParams{Files: resolvedPaths(files), ObjectID: id})
+	if !uploadTargetRejected(err) {
+		handed.record(el, in.Key, files)
+	}
 	if err != nil {
 		return in.Name, "", err
 	}
 	unsure, err = checkHandOver(el.ctx, tool, id, files)
 	return in.Name, unsure, err
+}
+
+// An explicit missing-target reply proves Chrome did not attach the files.
+// Cancellation, navigation, or target detachment can follow a hand-over.
+func uploadTargetRejected(err error) bool {
+	var reply *cdproto.Error
+	if !errors.As(err, &reply) {
+		return false
+	}
+	switch reply.Message {
+	case "Could not find object with given id", "Could not find node with given id", "No node with given id found",
+		"No node found for given backend id", "Node with given id does not belong to the document", "Node is detached from document":
+		return true
+	default:
+		return false
+	}
 }
 
 // notInFieldError says which files the field of the page does not hold. All of
@@ -334,11 +378,17 @@ func checkHandOver(
 }
 
 // dropFiles drops files on the element, as if dragged from a folder. act is as for
-// putFiles.
-func dropFiles(el *foundElement, files []uploadFile, taken func() bool, act func()) error {
+// putFiles. handed refuses a repeated drop once.
+func dropFiles(el *foundElement, files []uploadFile, handed handOvers, taken func() bool, act func()) error {
 	x, y, err := el.restingPoint()
 	if err != nil {
 		return err
+	}
+	if err := goOn(el.ctx, taken); err != nil {
+		return err
+	}
+	if again := handed.refusal(el, "", files); again != nil {
+		return again
 	}
 	const copyThem = 1 // the operation that a drag from a folder offers
 	drag := func(kind input.DispatchDragEventType) error {
@@ -348,18 +398,34 @@ func dropFiles(el *foundElement, files []uploadFile, taken func() bool, act func
 		})
 		return err
 	}
-	act()
-	for _, kind := range []input.DispatchDragEventType{input.DispatchDragEventTypeDragEnter, input.DispatchDragEventTypeDragOver} {
-		if err := drag(kind); err != nil {
+	over := false // the files are held over the page
+	for _, kind := range []input.DispatchDragEventType{
+		input.DispatchDragEventTypeDragEnter, input.DispatchDragEventTypeDragOver, input.DispatchDragEventTypeDrop,
+	} {
+		if err := goOn(el.ctx, taken); err != nil {
+			if !over {
+				return err
+			}
+			done := "The files were held over the page and taken away again, none was dropped."
+			if cancelErr := drag(input.DispatchDragEventTypeDragCancel); cancelErr != nil {
+				logger.WarnCF("browser", "A stopped drop could not be taken back", map[string]any{"error": cancelErr.Error()})
+				done = "None of the files was dropped, but the page may still show them as held over it."
+			}
+			return stoppedAfter(err, done)
+		}
+		act()
+		over = true
+		if err := el.ctx.Err(); err != nil {
+			return err
+		}
+		el.sent = kind == input.DispatchDragEventTypeDrop
+		err := drag(kind)
+		if el.sent && !uploadTargetRejected(err) {
+			handed.record(el, "", files)
+		}
+		if err != nil {
 			return err
 		}
 	}
-	if err := goOn(el.ctx, taken); err != nil {
-		if cancelErr := drag(input.DispatchDragEventTypeDragCancel); cancelErr != nil {
-			logger.WarnCF("browser", "A stopped drop could not be taken back", map[string]any{"error": cancelErr.Error()})
-		}
-		return err
-	}
-	el.sent = true
-	return drag(input.DispatchDragEventTypeDrop)
+	return nil
 }
