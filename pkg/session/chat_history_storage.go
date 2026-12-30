@@ -13,8 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-
-	"github.com/elicify-ai/omnipus/pkg/fileutil"
 )
 
 const historyFormatMarker = "omnipus-chat-history-index/1\n"
@@ -74,11 +72,12 @@ type historySpanRef struct { // not-wire-format: actual persisted span fact refe
 	HasRun  *bool  `json:"HasRun"`
 }
 type chatHistoryOwner struct {
-	mu      sync.Mutex
-	failure error
-	refsMu  sync.Mutex
-	refs    map[string]int
-	retired map[string]bool
+	mu           sync.Mutex
+	failure      error
+	coldOverflow bool // a later live append does not make a known cold gap live
+	refsMu       sync.Mutex
+	refs         map[string]int
+	retired      map[string]bool
 	// loggedReason/loggedCause are the reason and the cause of the failure
 	// already logged for this owner, so one failure episode logs once.
 	loggedReason, loggedCause string
@@ -199,13 +198,13 @@ func historyCreateTree(ctx context.Context, dir, sid string) (*chatHistoryIndexT
 		}
 	}
 	path := filepath.Join(root, "generations", gen+".chi")
-	if err = fileutil.WriteFileAtomicSyncDir(path, nil, 0o600); err != nil {
+	if err = historyPageWrite(ctx, path, nil); err != nil {
 		return nil, cp, err
 	}
-	if err = historySyncDirectory(root); err != nil {
+	if err = historyPageSyncDirectory(ctx, root); err != nil {
 		return nil, cp, err
 	}
-	if err = historySyncDirectory(dir); err != nil {
+	if err = historyPageSyncDirectory(ctx, dir); err != nil {
 		return nil, cp, err
 	}
 	f, err := os.OpenFile(path, os.O_RDWR, 0o600)
@@ -216,12 +215,19 @@ func historyCreateTree(ctx context.Context, dir, sid string) (*chatHistoryIndexT
 	return &chatHistoryIndexTree{ctx: ctx, file: f, sid: sid}, cp, nil
 }
 func historyCheckpointBytes(cp historyCheckpoint) ([]byte, error) { return json.Marshal(cp) }
-func historyPersistCheckpoint(dir string, cp historyCheckpoint) error {
+func historyPersistCheckpoint(ctx context.Context, dir string, cp historyCheckpoint) error {
 	b, err := historyCheckpointBytes(cp)
 	if err != nil {
 		return err
 	}
-	return chatHistoryWriteCheckpoint(filepath.Join(historyIndexPath(dir), "checkpoint.json"), b, 0o600)
+	path := filepath.Join(historyIndexPath(dir), "checkpoint.json")
+	if runtime := runtimePageSave(ctx); runtime != nil {
+		if runtime.saver.hook.Load() != nil {
+			return historyPageWrite(ctx, path, b)
+		}
+		return runtime.checkConfirmation(runtime.hooks.checkpoint(path, b, 0o600))
+	}
+	return chatHistoryWriteCheckpoint(path, b, 0o600)
 }
 
 // One checksummed transaction footer freezes all candidate roots and covered
@@ -264,22 +270,27 @@ func historyPublish(dir string, t *chatHistoryIndexTree, cp *historyCheckpoint, 
 		return io.ErrShortWrite
 	}
 	e.Point = "mutation_written"
-	if err = historyPublication(e); err != nil {
+	if err = historyPagePublication(t.ctx, e); err != nil {
 		return err
 	}
-	if err = t.file.Sync(); err != nil {
+	if err = historyPageSync(t.ctx, t.file); err != nil {
 		return err
 	}
 	e.Point = "mutation_synced"
-	if err = historyPublication(e); err != nil {
+	if err = historyPagePublication(t.ctx, e); err != nil {
 		return err
 	}
 	return historyPublishRoot(dir, t, *cp, e)
 }
 func historyPublishRoot(dir string, t *chatHistoryIndexTree, cp historyCheckpoint, e chatHistoryPublicationEvent) error {
+	runtime := runtimePageSave(t.ctx)
+	rebuild := e.Operation == "repair" && runtime != nil
+	if rebuild {
+		runtime.yieldRebuildConfirmation()
+	}
 	for _, point := range []string{"lookups_staged", "generation_verified", "before_checkpoint_publish"} {
 		e.Point = point
-		if err := historyPublication(e); err != nil {
+		if err := historyPagePublication(t.ctx, e); err != nil {
 			return err
 		}
 	}
@@ -288,12 +299,17 @@ func historyPublishRoot(dir string, t *chatHistoryIndexTree, cp historyCheckpoin
 			return err
 		}
 	}
-	if err := historyPersistCheckpoint(dir, cp); err != nil {
+	if rebuild {
+		if err := reserveRebuildPublication(t.ctx); err != nil {
+			return err
+		}
+	}
+	if err := historyPersistCheckpoint(t.ctx, dir, cp); err != nil {
 		return err
 	}
 	for _, point := range []string{"checkpoint_published", "root_installed"} {
 		e.Point = point
-		if err := historyPublication(e); err != nil {
+		if err := historyPagePublication(t.ctx, e); err != nil {
 			return err
 		}
 	}
@@ -484,17 +500,17 @@ func historyValidateIndexTail(t *chatHistoryIndexTree, cp historyCheckpoint, dis
 
 func historyDiscardUnpublishedTail(t *chatHistoryIndexTree, cp historyCheckpoint) error {
 	ev := chatHistoryPublicationEvent{SessionID: cp.SessionID, Operation: "reconcile", Point: "before_torn_tail_trim"}
-	if err := historyPublication(ev); err != nil {
+	if err := historyPagePublication(t.ctx, ev); err != nil {
 		return err
 	}
 	if err := t.file.Truncate(cp.MutationEnd); err != nil {
 		return err
 	}
-	if err := t.file.Sync(); err != nil {
+	if err := historyPageSync(t.ctx, t.file); err != nil {
 		return err
 	}
 	ev.Point = "torn_tail_trimmed"
-	return historyPublication(ev)
+	return historyPagePublication(t.ctx, ev)
 }
 
 func historyCloneCheckpoint(cp historyCheckpoint) historyCheckpoint {
@@ -519,8 +535,8 @@ func historySameCoverage(a, b historyCheckpoint) bool {
 }
 
 // FORMAT is a checked, durable baseline marker, never an inferred zero root.
-func historyWriteFormat(dir string) error {
-	return fileutil.WriteFileAtomicSyncDir(filepath.Join(historyIndexPath(dir), "FORMAT"), []byte(historyFormatMarker), 0o600)
+func historyWriteFormat(ctx context.Context, dir string) error {
+	return historyPageWrite(ctx, filepath.Join(historyIndexPath(dir), "FORMAT"), []byte(historyFormatMarker))
 }
 func historyTokenRank(t *chatHistoryIndexTree, p HistoryPosition) (uint64, error) {
 	if rank, ok := t.positions[p]; ok {
