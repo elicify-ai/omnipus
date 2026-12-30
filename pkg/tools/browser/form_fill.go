@@ -27,8 +27,8 @@ const (
 	maxShownValue = 200
 )
 
-// errPersonTookWheel ends an action because a person drives the browser now.
-var errPersonTookWheel = errors.New("a person took the browser")
+// errPersonActed ends an action because a person clicked or typed in the tab.
+var errPersonActed = errors.New("a person clicked or typed in this tab while this was running, so it stopped")
 
 // ---------------------------------------------------------------------------
 // One field
@@ -161,6 +161,65 @@ const focusAtEndJS = `function() {
   }
 }`
 
+// hasFocusJS says whether what is typed now goes into the element. An embedded page
+// has the focus only while its <iframe> has it in the page around it.
+const hasFocusJS = `function() {
+  var at = this.isConnected && this.getRootNode().activeElement;
+  return !!at && (at === this || this.contains(at) || this.isContentEditable && at.isContentEditable && at.contains(this));
+}`
+
+// tookTextJS says whether the field holds the text, however the page writes it. A
+// field that is gone took it: the page went on.
+const tookTextJS = `function(text) {
+  function plain(s) { return s.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase(); }
+  return !this.isConnected || plain((this.isContentEditable ? this.textContent : this.value) || '').includes(plain(text));
+}`
+
+var (
+	// errFocusLost ends typing before it begins: the text would go into another field.
+	errFocusLost = errors.New("the field lost the focus, so the typing stopped. Look at the page")
+	// errFocusLeft is the same for a text that was on its way.
+	errFocusLeft = errors.New("the field lost the focus while the text went in, so some of it may be in another field. " +
+		"Look at the page")
+)
+
+// hasFocus reports whether what is typed now goes into the element. A page of its own
+// process gets its input directly, so the pages around that don't count.
+func (el *foundElement) hasFocus() (has bool, err error) {
+	if err = el.call(hasFocusJS, &has); err != nil || !has {
+		return false, err
+	}
+	for f := el.page; f != nil && f.parent != nil && f.session == nil; f = f.parent {
+		if err = callOn(f.parent.ctx, f.owner, hasFocusJS, &has); err != nil || !has {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// keepsFocus is asked right before a text goes to the field that has the focus.
+func (el *foundElement) keepsFocus() error {
+	has, err := el.hasFocus()
+	if err == nil && !has {
+		return errFocusLost
+	}
+	return err
+}
+
+// gotText is asked right after a text went out. Some pages move on to the next field by
+// themselves; then the field holds its text. A page that doesn't answer now is asked
+// again when the field is read.
+func (el *foundElement) gotText(text string) error {
+	if has, err := el.hasFocus(); has || err != nil {
+		return nil //nolint:nilerr // See above.
+	}
+	var took bool
+	if err := el.call(tookTextJS, &took, text); err == nil && !took {
+		return errFocusLeft
+	}
+	return nil
+}
+
 func (el *foundElement) state() (fieldState, error) {
 	var s fieldState
 	err := el.call(fieldStateJS, &s)
@@ -168,27 +227,37 @@ func (el *foundElement) state() (fieldState, error) {
 }
 
 // clearField empties the field and gives it the focus. The page may refuse it, and
-// that is an error. No error names what the field holds.
-func (el *foundElement) clearField(s fieldState) error {
+// that is an error. No error names what the field holds. emptied says that the field
+// was empty, also when something failed after that.
+func (el *foundElement) clearField(s fieldState, p *pointer) (emptied bool, err error) {
 	if s.Kind == "other" || s.Kind == "file" {
-		return errors.New("this element is not an editable field, so there is nothing to clear")
+		return false, errors.New("this element is not an editable field, so there is nothing to clear")
 	}
 	if s.Locked {
-		return errors.New("the field can't be edited right now (it is read-only or disabled), so it was not cleared")
+		return false, errors.New("the field can't be edited right now (it is read-only or disabled), so it was not cleared")
+	}
+	if err = p.mayChange(el.ctx); err != nil {
+		return false, err
 	}
 	el.sent = true
-	if err := el.call(writeFieldJS, nil, ""); err != nil {
-		return err
+	if err = el.call(writeFieldJS, nil, ""); err != nil {
+		return false, err
 	}
-	if err := el.checkCleared(s); err != nil {
-		return err
+	if err = el.checkCleared(s); err != nil {
+		return false, err
 	}
 	// The focus is the last chance for the page to put the old text back. Without
 	// a second look the new text would land behind it.
-	if err := el.focusAtEnd(); err != nil {
-		return err
+	if err = p.mayChange(el.ctx); err != nil {
+		return true, err
 	}
-	return el.checkCleared(s)
+	if err = el.focusAtEnd(); err != nil {
+		return true, err
+	}
+	if err = el.checkCleared(s); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (el *foundElement) checkCleared(before fieldState) error {
@@ -213,7 +282,7 @@ func behindDialog(dialog dialogWatch, err error) bool {
 // typeText types text into the element and returns how many characters were
 // sent. The text goes in at once, or slowly with one key for each character: a line
 // break is the Enter key then. s is the state before. p asks before every input
-// whether a person took the wheel, and then the error is errPersonTookWheel.
+// whether a person acted in the tab, and then the error is errPersonActed.
 func (el *foundElement) typeText(text string, slowly bool, s fieldState, p *pointer) (typed int, err error) {
 	switch {
 	case s.Kind == "file":
@@ -223,18 +292,34 @@ func (el *foundElement) typeText(text string, slowly bool, s fieldState, p *poin
 	case s.Kind == "set" && text != "":
 		return el.setValue(text, s, p)
 	}
-	if err := el.focusAtEnd(); err != nil {
+	if err = p.mayChange(el.ctx); err != nil {
 		return 0, err
 	}
-	if !slowly && text != "" {
-		return el.enter(p, utf8.RuneCountInString(text), func() error { return p.insertText(el.ctx, text) })
+	if err = el.focusAtEnd(); err != nil {
+		return 0, err
 	}
-	return el.typeKeys(text, p)
+	if slowly || text == "" {
+		return el.typeKeys(text, p)
+	}
+	if err = el.keepsFocus(); err != nil {
+		return 0, err
+	}
+	typed, err = el.enter(p, utf8.RuneCountInString(text), func() error { return p.insertText(el.ctx, text) })
+	if err != nil {
+		return typed, err
+	}
+	return typed, el.gotText(text)
 }
 
 // typeKeys types text into the field that has the focus, one key for each
-// character.
+// character. After the first one the page may move the focus on, as it does between the
+// boxes of a code or a date.
 func (el *foundElement) typeKeys(text string, p *pointer) (typed int, err error) {
+	if text != "" {
+		if err = el.keepsFocus(); err != nil {
+			return 0, err
+		}
+	}
 	for _, r := range text {
 		press := func() error { return p.keyEventsOf(el.ctx, string(r)) }
 		if _, hasKey := kb.Keys[r]; !hasKey && r != '\n' {
@@ -260,14 +345,25 @@ func (el *foundElement) enter(p *pointer, count int, send func() error) (int, er
 	if p.sign != nil {
 		p.sign, count = nil, 0
 	}
-	var taken *wheelTakenError
+	var taken *personActedError
 	switch {
 	case errors.As(err, &taken):
-		return 0, errPersonTookWheel
+		return 0, errPersonActed
 	case err != nil && (p.pressed == before || !behindDialog(p.dialog, err)):
 		return 0, err
 	}
 	return count, err
+}
+
+// mayChange is asked right before a change of a field that is no input. A person who
+// acted in the tab ends the form there.
+func (p *pointer) mayChange(ctx context.Context) error {
+	err := p.mayGoOn(ctx)
+	var taken *personActedError
+	if errors.As(err, &taken) {
+		return errPersonActed
+	}
+	return err
 }
 
 // insertText puts a text in at once, without keys.
@@ -296,8 +392,8 @@ func (el *foundElement) focusAtEnd() error {
 // month in the other.
 func (el *foundElement) setValue(text string, s fieldState, p *pointer) (int, error) {
 	total := utf8.RuneCountInString(text)
-	if p.taken() {
-		return 0, errPersonTookWheel
+	if err := p.mayChange(el.ctx); err != nil {
+		return 0, err
 	}
 	el.sent = true
 	// The page gets its events only after the value is in the field.
@@ -366,7 +462,7 @@ func (el *foundElement) setChecked(want bool, s fieldState, p *pointer) error {
 
 // chooseByLabelOrValue chooses options of a dropdown. Each of wanted is the
 // words of an option or its value; the words come first.
-func (el *foundElement) chooseByLabelOrValue(tool string, wanted []string) error {
+func (el *foundElement) chooseByLabelOrValue(tool string, wanted []string, p *pointer) error {
 	var labels []string
 	err := el.call(`function(wanted) {
 	  var options = Array.from(this.options || []);
@@ -377,6 +473,9 @@ func (el *foundElement) chooseByLabelOrValue(tool string, wanted []string) error
 	  });
 	}`, &labels, wanted)
 	if err != nil {
+		return err
+	}
+	if err = p.mayChange(el.ctx); err != nil {
 		return err
 	}
 	_, err = chooseOptions(el, tool, "label", labels)
@@ -565,9 +664,9 @@ type formFill struct {
 	clear bool
 	// slowly types every text with one key for each character.
 	slowly bool
-	// stop reports whether a person drives the browser now.
+	// stop reports whether a person acted in the tab since the form was begun.
 	stop func() bool
-	// handOver gives the browser to the person when err says that the page asks to
+	// handOver asks the person to act in the browser when err says that the page asks to
 	// prove that one is there. It returns nil for every other error.
 	handOver func(err error) *tools.ToolResult
 
@@ -598,7 +697,7 @@ func (ff *formFill) run() error {
 	}
 	for _, f := range ff.fields {
 		if ff.stop() {
-			ff.stopped = errPersonTookWheel
+			ff.stopped = errPersonActed
 			return nil
 		}
 		f.err = onElement(ff.c, ff.tool, f.loc, lookToAct, true, func(el *foundElement) error {
@@ -607,7 +706,11 @@ func (ff *formFill) run() error {
 			return ff.fill(el, f)
 		})
 		if f.err != nil {
-			if !ff.endedByDialog(f) {
+			switch {
+			case ff.endedByDialog(f):
+			case errors.Is(f.err, errPersonActed) && !f.sent:
+				ff.stopped, f.err = f.err, nil // nothing in this field had begun
+			default:
 				f.state, ff.stopped = fieldFailed, f.err
 			}
 			return nil
@@ -678,7 +781,7 @@ func (ff *formFill) dialogNote() string {
 func (ff *formFill) reason(f *formField, err error) string {
 	dialog := ff.dialog.opened()
 	switch {
-	case errors.Is(err, errPersonTookWheel):
+	case errors.Is(err, errPersonActed):
 		return ff.tool + ": " + err.Error() + f.done()
 	case dialog != nil && !f.sent:
 		return strings.TrimRight(dialogBlockedError(ff.tool, dialog).Error(), ".")
@@ -721,6 +824,7 @@ func (ff *formFill) fill(el *foundElement, f *formField) (err error) {
 	if err != nil {
 		return err
 	}
+	p.shared = ff.c.mouse(ff.sid)
 	defer func() {
 		if letGoErr := p.letGo(el.ctx); letGoErr != nil {
 			err = errors.Join(err, letGoErr)
@@ -736,7 +840,7 @@ func (ff *formFill) fill(el *foundElement, f *formField) (err error) {
 	ff.c.change.act()
 	switch f.what {
 	case "option":
-		return el.chooseByLabelOrValue(ff.tool, f.options)
+		return el.chooseByLabelOrValue(ff.tool, f.options, p)
 	case "checked":
 		return el.setChecked(f.checked, before, p)
 	case "ask_person":
@@ -745,6 +849,9 @@ func (ff *formFill) fill(el *foundElement, f *formField) (err error) {
 		}
 		// Before the code: a page can go on by itself after the last character. It can
 		// also change because of the tick, and then nothing is typed.
+		if err = p.mayChange(el.ctx); err != nil {
+			return err
+		}
 		f.remember, err = tickRemember(el.ctx, ff.c, ff.dialog, el.id, utf8.RuneCountInString(f.text), ff.recordRemember)
 		if isPageGone(err) {
 			return errFieldChanged
@@ -766,7 +873,7 @@ func (ff *formFill) fill(el *foundElement, f *formField) (err error) {
 		return err
 	case "saved_login":
 		// It replaces what is in the field. Nobody reads the field afterwards.
-		return ff.login.fill(el, f.text)
+		return ff.login.fill(el, f.text, p)
 	}
 
 	switch {
@@ -777,10 +884,9 @@ func (ff *formFill) fill(el *foundElement, f *formField) (err error) {
 	}
 	want := f.text
 	if ff.clear {
-		if err = el.clearField(before); err != nil {
+		if f.emptied, err = el.clearField(before, p); err != nil {
 			return err
 		}
-		f.emptied = true
 	} else if before.Kind == "text" {
 		want = before.Value + f.text
 	}
@@ -885,8 +991,8 @@ func (ff *formFill) result() *tools.ToolResult {
 	var why string
 	at := slices.IndexFunc(ff.fields, func(f *formField) bool { return f.state != fieldFilled })
 	switch {
-	case errors.Is(stopped, errPersonTookWheel):
-		why = "a person took the browser, so the form was not finished"
+	case errors.Is(stopped, errPersonActed):
+		why = "a person clicked or typed in this tab, so the form was not finished"
 	default:
 		reason := strings.TrimPrefix(ff.reason(ff.fields[at], stopped), ff.tool+": ")
 		why = fmt.Sprintf("field %d (%s): %s", at+1, ff.fields[at].name(), strings.TrimRight(reason, "."))
@@ -919,7 +1025,7 @@ func (ff *formFill) states() string {
 		if f.hasShows {
 			out.WriteString(", but it shows something else than was typed")
 		}
-		if errors.Is(f.err, errPersonTookWheel) {
+		if errors.Is(f.err, errPersonActed) {
 			fmt.Fprintf(&out, " (%s%s)", f.err, f.done())
 		}
 	}
