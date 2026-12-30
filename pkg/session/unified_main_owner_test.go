@@ -155,6 +155,7 @@ func TestMainOwner_CreationKeepsExistingMainUnchanged(t *testing.T) {
 				Content: "Keep this existing conversation.", Timestamp: legacy.CreatedAt,
 			}), "seed a durable transcript that reuse must preserve")
 			require.NoError(t, store.FlushSessionStats(legacy.ID), "settle background stats before the file snapshot")
+			settleChatPages(t, store, legacy.ID)
 			beforeMeta, err := store.GetMeta(legacy.ID)
 			require.NoError(t, err, "capture the existing metadata")
 			require.Equal(t, tc.existingOwner, beforeMeta.Owner, "fixture has its specified existing owner")

@@ -63,13 +63,13 @@ func (us *UnifiedStore) AppendImageCall(ctx context.Context, sessionID string, c
 	}
 	entry.PromptTokens, entry.CompletionTokens, entry.Tokens = imageCallTokens(call.Usage)
 
-	// The store takes no context and may wait for the session's lock.
+	// The writer may wait for admission; cancellation afterward has an unknown outcome.
 	wait := &imageCallWait{}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		begun := false
-		_, err := us.appendTranscriptAdmitted(sessionID, entry, "append image call", nil, func() bool {
+		_, err := us.appendTranscriptAdmitted(ctx, sessionID, entry, "append image call", nil, func() bool {
 			if begun = wait.start(ctx.Err()); begun {
 				testseam.ImageCallWriteBegun(sessionID)
 			}

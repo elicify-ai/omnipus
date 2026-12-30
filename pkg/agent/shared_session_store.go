@@ -23,8 +23,9 @@ import (
 // Registries and instances only look the store up; a loop acquires it and is the
 // one that releases it, and the store closes when the last owner releases.
 type sharedStoreEntry struct {
-	store  *session.UnifiedStore
-	owners int
+	store   *session.UnifiedStore
+	owners  int
+	closing bool
 }
 
 var sharedStores = struct {
@@ -60,8 +61,14 @@ func sharedSessionStoreFor(homePath string, own bool) (*session.UnifiedStore, er
 	key := filepath.Clean(homePath)
 	sharedStores.mu.Lock()
 	defer sharedStores.mu.Unlock()
-	e, ok := sharedStores.m[key]
-	if !ok {
+	e := sharedStores.m[key]
+	if e != nil && e.closing {
+		if !e.store.Closed() {
+			return nil, fmt.Errorf("shared session store is still closing")
+		}
+		e = nil
+	}
+	if e == nil {
 		dir := filepath.Join(key, "sessions")
 		s, err := session.NewUnifiedStoreWithHome(dir, key)
 		if err != nil {
@@ -87,22 +94,30 @@ func SharedSessionStoreFor(cfg *config.Config) (*session.UnifiedStore, error) {
 	return openSharedSessionStore(sessionsHomeFor(cfg))
 }
 
-// releaseSharedSessionStore gives up one ownership of store. The store is
-// forgotten and closed when the last owner releases; a store that is no longer
-// registered was already released and is not closed again.
+// releaseSharedSessionStore gives up one ownership of store. The last owner
+// starts shutdown. The registry entry remains until the old worker is done,
+// even if Close returned because the disk did not respond within its allowance.
 func releaseSharedSessionStore(store *session.UnifiedStore) error {
 	sharedStores.mu.Lock()
 	for key, e := range sharedStores.m {
-		if e.store != store {
+		if e.store != store || e.closing {
 			continue
 		}
 		if e.owners--; e.owners > 0 {
 			sharedStores.mu.Unlock()
 			return nil
 		}
-		delete(sharedStores.m, key)
+		e.closing = true
 		sharedStores.mu.Unlock()
-		return store.Close()
+		err := store.Close()
+		if store.Closed() {
+			sharedStores.mu.Lock()
+			if sharedStores.m[key] == e {
+				delete(sharedStores.m, key)
+			}
+			sharedStores.mu.Unlock()
+		}
+		return err
 	}
 	sharedStores.mu.Unlock()
 	return nil
