@@ -47,17 +47,18 @@ func (ts *turnState) persistResultTranscriptAddr(store session.ContextWindowStor
 }
 
 func (ex *agentLoopRunTurnToolsExecute) recordAdmittedTranscript() error {
+	if ex.started != nil && !ex.endClaimed {
+		return ex.started.complete(ex.writeAdmittedTranscript)
+	}
+	return ex.writeAdmittedTranscript()
+}
+
+func (ex *agentLoopRunTurnToolsExecute) writeAdmittedTranscript() error {
 	ts := ex.rx.rr.rq.ri.rf.rt.ts
-	write := func() error {
-		if ts.opts.NoHistory || ex.admitted.ArchiveLine < 0 {
-			return ts.appendToolCallTranscript(ex.tcRecord)
-		}
-		return ts.appendToolCallTranscript(ex.tcRecord, ex.admitted.ArchiveLine)
+	if ts.opts.NoHistory || ex.admitted.ArchiveLine < 0 {
+		return ts.appendToolCallTranscript(ex.tcRecord)
 	}
-	if ex.started != nil {
-		return ex.started.complete(write)
-	}
-	return write()
+	return ts.appendToolCallTranscript(ex.tcRecord, ex.admitted.ArchiveLine)
 }
 
 func (ex *agentLoopRunTurnToolsExecute) recordedProjection() (*windowProjectionChange, error) {
@@ -84,6 +85,9 @@ func (ex *agentLoopRunTurnToolsExecute) recordedProjection() (*windowProjectionC
 // status, arguments, parent identity and duration supplied by normal recording.
 func (ex *agentLoopRunTurnToolsExecute) projectRecordedResult() {
 	text := ex.toolResultMsg.Content
+	// A plain failed call must remain intelligible on replay, even on a
+	// NoHistory turn whose only saved failure detail is the display receipt.
+	// Use the already mediated text; leave richer results intact below.
 	if ex.toolResult.IsError && ex.tcRecord.Status != "cancelled" && ex.tcRecord.Result == nil {
 		ex.tcRecord.Error = text
 	} else {

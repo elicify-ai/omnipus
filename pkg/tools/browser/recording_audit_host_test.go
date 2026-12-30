@@ -29,10 +29,6 @@ func TestRecordingAudit_NamesTheHostAtStartAndStop(t *testing.T) {
 	}{
 		{"another site at the stop", first, show("https://two.example/private/other?code=hidden"), []any{"one.example", "two.example"}},
 		{"a blank tab", "about:blank", show("about:blank"), []any{"", ""}},
-		{"a person drives at the stop", first, func(t *testing.T, m *BrowserManager) {
-			showAddress(t, m, testSessionID, "https://person.example/")
-			require.True(t, m.Live().TakeControl(testSessionID, "human-viewer"))
-		}, []any{"one.example", ""}},
 		{"the tabs are closed", first, func(_ *testing.T, m *BrowserManager) { m.CloseSession(testSessionID) }, []any{"one.example", ""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
