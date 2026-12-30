@@ -93,6 +93,7 @@ func TestAppendErrorTranscript_NoOpOnEmptySessionID(t *testing.T) {
 func TestAppendErrorTranscript_WorkspaceRefusal_StampsAgentNotConfigured(t *testing.T) {
 	store, err := session.NewUnifiedStore(t.TempDir())
 	require.NoError(t, err)
+	closeLoopAndStoreAtCleanup(t, nil, store)
 	meta, err := store.NewSession(session.SessionTypeChat, "web", "main")
 	require.NoError(t, err)
 
@@ -133,6 +134,7 @@ func TestAppendErrorTranscript_WorkspaceRefusal_StampsAgentNotConfigured(t *test
 func TestAppendErrorTranscript_UncodedWorkspaceDoesNotStampMembership(t *testing.T) {
 	store, err := session.NewUnifiedStore(t.TempDir())
 	require.NoError(t, err)
+	closeLoopAndStoreAtCleanup(t, nil, store)
 	meta, err := store.NewSession(session.SessionTypeChat, "web", "main")
 	require.NoError(t, err)
 
@@ -163,6 +165,7 @@ func TestAppendErrorTranscript_UncodedWorkspaceDoesNotStampMembership(t *testing
 func TestAppendClassifiedError_KeepsCallerCodeThroughCatalogueSentence(t *testing.T) {
 	store, err := session.NewUnifiedStore(t.TempDir())
 	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	meta, err := store.NewSession(session.SessionTypeChat, "web", "main")
 	require.NoError(t, err)
 
@@ -196,6 +199,7 @@ func TestAppendClassifiedError_KeepsCallerCodeThroughCatalogueSentence(t *testin
 func TestAppendClassifiedError_ModelSwitchStampsModelUnavailable(t *testing.T) {
 	store, err := session.NewUnifiedStore(t.TempDir())
 	require.NoError(t, err)
+	closeLoopAndStoreAtCleanup(t, nil, store)
 	meta, err := store.NewSession(session.SessionTypeChat, "web", "main")
 	require.NoError(t, err)
 
