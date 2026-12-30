@@ -3407,6 +3407,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workspaces/{id}/media/from-library": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Attach a Library file to a chat message
+         * @description Turns a file of the workspace's Library (its work tree) into a chat attachment. The file is found exactly as GET /library/{workspace_id}/download finds it: inside this workspace's work tree only, never through a link that leaves it, and never one of the Library's protected files. A final path component that is a symbolic link is refused, so no link is followed. If a media-library entry of this workspace already records this library_path and holds the same bytes (same SHA-256), that entry is reused and its refcount raised by one; no second copy is made. Otherwise the bytes are copied into the workspace media library with the same checks and the same 100 MB (104,857,600 bytes) limit as a chat upload, the entry records library_path (so a later Library rename follows it and a Library delete removes it), and its refcount is 1. The answer is the MediaLibraryEntry, re-read after the refcount change, the same answer as POST /workspaces/{id}/media/attachments; the chat then sends it by its id. The message carries a snapshot of the file as it was when attached: later Library edits do not change it. Error codes (the `code` field of ErrorResponse): library_path_invalid (400), library_path_outside (403), workspace_not_found (404), library_file_not_found (404), library_file_too_large (413). A body that fails schema validation is a 400 without a code. Messages never contain the path.
+         */
+        post: operations["createWorkspaceMediaFromLibrary"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workspaces/{id}/media/{media_id}": {
         parameters: {
             query?: never;
@@ -4866,7 +4886,7 @@ export interface components {
              */
             error: string;
             /**
-             * @description Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context, PUT /settings/retention, PUT /security/sandbox-config (Settings redesign #1519, C-6 outcome table), PUT and DELETE /providers/image-model. A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 500 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over the bundle size limit, details.limit_bytes), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 500 agents; details.count, details.limit "500"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id, details.removed_items, details.failed_ref, details.reason). Export and import of every kind (epic #1094 landing 1) add: export_selection_invalid details.reason no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill (400); skill_not_found (404, details.skill); connector_not_found (404, details.connector); workspace_not_found (404); skill_not_exportable (422, details.skill, details.file, details.reason one of link, special_file, file_name, too_large); workspace_not_exportable (422, details.reason one of instructions_too_large, instructions_unreadable (a link or not a regular file; never followed), record_unreadable, delegation_unreadable, file_name, file_changed; details.file); too_many_connectors (422, details.count, details.limit); too_many_elements (422, details.type, details.count, details.limit); export_too_large (422, details.limit size or entries, details.count, details.limit_bytes); invalid_element (details.element_type, details.element, details.file; details.reason may be builtin_claim, delegation_cycle, owner_prefix or marker; the workspace kinds name the element in details.ref with details.reason and a details.detail text; details.reason overwrite_path_too_long with details.ref: a Replace item whose colliding path is over 512 characters, refused before any write, at preview and at apply, never naming the path); element_not_creatable (details.type, details.element; details.reason may be name_not_rewritable; a kind's write that answers this code wrote nothing); manifest_mismatch details.reason ref_mismatch, duplicate_ref, dangling_owner, dangling_requires, owner_not_allowed, owner_mismatch; memory_not_exportable (422, details.owner, details.file, details.reason one of changed_while_reading, folder_unreadable); element_type_not_supported (details.type, details.element); name_suffix_exhausted (409, details.type, details.name); target_ambiguous (422, details.ref, details.reason no_pick or picked_twice); target_not_allowed (422, details.ref, details.target_id); target_changed (409, undone details and details.target); plan_digest_required (400); plan_digest_mismatch (409); plan_stale (409, the export no longer matches its review); payload_changed (422, details.file: a staged file no longer matches its manifest size or checksum); import_not_found (404, POST /packages/import/{staging_id}/undo: no committed import with this ID); import_already_undone (409); insufficient_disk (507, details.needed_bytes, details.free_bytes; on review, export, upload and apply); import_rollback_incomplete with details.deferred true (the journal could not be written when the undo had to start, so nothing was undone yet: the import did not finish and Omnipus undoes it the next time it starts); staging_not_found (404) also on GET /packages/import/{staging_id}; not_built (501, an operation of this build that is not built yet). The signed-in browsers routes (/auth/browser-sessions, #1096) use browser_session_not_found (404: unknown, malformed, removed or expired id), browser_session_is_current (409: the caller's own sign-in; use POST /auth/logout) and browser_session_required (409: sign-out-others called without a browser sign-in, e.g. with a bearer token). DELETE /mcp-servers/{id} uses mcp_server_removal_unfinished (500: the server is removed, but part of the clean-up is left) and mcp_server_configured (409: with cleanup_only, a server with this name is configured, so nothing was changed).
+             * @description Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context, PUT /settings/retention, PUT /security/sandbox-config (Settings redesign #1519, C-6 outcome table), PUT and DELETE /providers/image-model. A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 500 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over the bundle size limit, details.limit_bytes), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 500 agents; details.count, details.limit "500"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id, details.removed_items, details.failed_ref, details.reason). Export and import of every kind (epic #1094 landing 1) add: export_selection_invalid details.reason no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill (400); skill_not_found (404, details.skill); connector_not_found (404, details.connector); workspace_not_found (404); skill_not_exportable (422, details.skill, details.file, details.reason one of link, special_file, file_name, too_large); workspace_not_exportable (422, details.reason one of instructions_too_large, instructions_unreadable (a link or not a regular file; never followed), record_unreadable, delegation_unreadable, file_name, file_changed; details.file); too_many_connectors (422, details.count, details.limit); too_many_elements (422, details.type, details.count, details.limit); export_too_large (422, details.limit size or entries, details.count, details.limit_bytes); invalid_element (details.element_type, details.element, details.file; details.reason may be builtin_claim, delegation_cycle, owner_prefix or marker; the workspace kinds name the element in details.ref with details.reason and a details.detail text; details.reason overwrite_path_too_long with details.ref: a Replace item whose colliding path is over 512 characters, refused before any write, at preview and at apply, never naming the path); element_not_creatable (details.type, details.element; details.reason may be name_not_rewritable; a kind's write that answers this code wrote nothing); manifest_mismatch details.reason ref_mismatch, duplicate_ref, dangling_owner, dangling_requires, owner_not_allowed, owner_mismatch; memory_not_exportable (422, details.owner, details.file, details.reason one of changed_while_reading, folder_unreadable); element_type_not_supported (details.type, details.element); name_suffix_exhausted (409, details.type, details.name); target_ambiguous (422, details.ref, details.reason no_pick or picked_twice); target_not_allowed (422, details.ref, details.target_id); target_changed (409, undone details and details.target); plan_digest_required (400); plan_digest_mismatch (409); plan_stale (409, the export no longer matches its review); payload_changed (422, details.file: a staged file no longer matches its manifest size or checksum); import_not_found (404, POST /packages/import/{staging_id}/undo: no committed import with this ID); import_already_undone (409); insufficient_disk (507, details.needed_bytes, details.free_bytes; on review, export, upload and apply); import_rollback_incomplete with details.deferred true (the journal could not be written when the undo had to start, so nothing was undone yet: the import did not finish and Omnipus undoes it the next time it starts); staging_not_found (404) also on GET /packages/import/{staging_id}; not_built (501, an operation of this build that is not built yet). The signed-in browsers routes (/auth/browser-sessions, #1096) use browser_session_not_found (404: unknown, malformed, removed or expired id), browser_session_is_current (409: the caller's own sign-in; use POST /auth/logout) and browser_session_required (409: sign-out-others called without a browser sign-in, e.g. with a bearer token). DELETE /mcp-servers/{id} uses mcp_server_removal_unfinished (500: the server is removed, but part of the clean-up is left) and mcp_server_configured (409: with cleanup_only, a server with this name is configured, so nothing was changed). POST /workspaces/{id}/media/from-library uses: library_path_invalid (400), library_path_outside (403), workspace_not_found (404), library_file_not_found (404) and library_file_too_large (413); no message carries a path.
              * @example csrf_missing
              */
             code?: string;
@@ -6016,6 +6036,17 @@ export interface components {
              * @example 550e8400-e29b-41d4-a716-446655440000
              */
             media_id: string;
+        };
+        /**
+         * MediaFromLibraryRequest
+         * @description Request to attach a file of the workspace's Library (its work tree) to a chat message. The server reuses the chat copy that already records this Library file with the same content, or copies the file into the workspace media library; either way the answer is the MediaLibraryEntry the chat then sends by its id, exactly like POST /workspaces/{id}/media/attachments.
+         */
+        MediaFromLibraryRequest: {
+            /**
+             * @description Workspace-relative path of the Library file, forward-slash separated, exactly as the Library list (GET /library/{workspace_id}/entries) returns it. Never absolute and never containing a ".." segment.
+             * @example .library/report.pdf
+             */
+            library_path: string;
         };
         /**
          * LibraryWorkspaceNode
@@ -30487,6 +30518,71 @@ export interface operations {
             404: components["responses"]["404NotFound"];
         };
     };
+    createWorkspaceMediaFromLibrary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MediaFromLibraryRequest"];
+            };
+        };
+        responses: {
+            /** @description The Library file was accepted as a chat attachment. Body is the reused or newly created MediaLibraryEntry after the refcount change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaLibraryEntry"];
+                };
+            };
+            /** @description Invalid workspace ID or body (no code); library_path is empty after cleaning, absolute, contains a ".." segment, a backslash or a control character, has a file where a folder is expected, names something that is not a regular file (a device or pipe), or names a file the media library cannot store under its name (library_path_invalid). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description The path is outside the Library, answered as GET /library/{workspace_id}/download answers it: it resolves outside this workspace's work tree (through a link or otherwise), names one of the Library's protected files, or ends in a symbolic link (library_path_outside). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The workspace does not exist (workspace_not_found), or nothing exists at library_path or it names a folder (library_file_not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The Library file is larger than the 100 MB chat upload limit (library_file_too_large). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            500: components["responses"]["500InternalServerError"];
+        };
+    };
     getWorkspaceMedia: {
         parameters: {
             query?: never;
@@ -33771,6 +33867,7 @@ export type ToolCall = components["schemas"]["ToolCall"];
 export type Attachment = components["schemas"]["Attachment"];
 export type MediaLibraryEntry = components["schemas"]["MediaLibraryEntry"];
 export type MediaAttachmentRequest = components["schemas"]["MediaAttachmentRequest"];
+export type MediaFromLibraryRequest = components["schemas"]["MediaFromLibraryRequest"];
 export type LibraryWorkspaceNode = components["schemas"]["LibraryWorkspaceNode"];
 export type HostFolderListing = components["schemas"]["HostFolderListing"];
 export type HostFolderEntry = components["schemas"]["HostFolderEntry"];

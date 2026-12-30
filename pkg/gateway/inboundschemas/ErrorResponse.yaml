@@ -113,6 +113,10 @@ properties:
       server is removed, but part of the clean-up is left) and
       mcp_server_configured (409: with cleanup_only, a server with this name is
       configured, so nothing was changed).
+      POST /workspaces/{id}/media/from-library uses:
+      library_path_invalid (400), library_path_outside (403),
+      workspace_not_found (404), library_file_not_found (404) and
+      library_file_too_large (413); no message carries a path.
     example: "csrf_missing"
   field:
     type: string

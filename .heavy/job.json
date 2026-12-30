@@ -1,0 +1,1 @@
+{"v":1,"job":"20261230T171128Z-11f1f0","team":"b","root":"/workspace/scratch/1604-library-server-1230","cwd":"","argv":["sh","-c","npm ci \u0026\u0026 npm run typecheck \u0026\u0026 CGO_ENABLED=0 go build -tags goolm,stdjson,s1seams ./pkg/gateway/ ./pkg/api/..."],"timeout_s":7200}

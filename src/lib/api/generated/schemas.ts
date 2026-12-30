@@ -8206,6 +8206,9 @@ export const MediaLibraryEntry = z.object({
 export const MediaAttachmentRequest = z.object({
   media_id: z.string().max(36).uuid(),
 }).strict();
+export const MediaFromLibraryRequest = z.object({
+  library_path: z.string().min(1).max(4096),
+}).strict();
 export const LibraryWorkspaceNode = z.object({
   id: z.string(),
   name: z.string(),
@@ -21981,6 +21984,63 @@ This operation is the BROWSER-DOWNLOAD byte path only (mail-live-access-landing-
       {
         status: 404,
         description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "post",
+    path: "/workspaces/:id/media/from-library",
+    alias: "createWorkspaceMediaFromLibrary",
+    description: `Turns a file of the workspace&#x27;s Library (its work tree) into a chat attachment. The file is found exactly as GET /library/{workspace_id}/download finds it: inside this workspace&#x27;s work tree only, never through a link that leaves it, and never one of the Library&#x27;s protected files. A final path component that is a symbolic link is refused, so no link is followed. If a media-library entry of this workspace already records this library_path and holds the same bytes (same SHA-256), that entry is reused and its refcount raised by one; no second copy is made. Otherwise the bytes are copied into the workspace media library with the same checks and the same 100 MB (104,857,600 bytes) limit as a chat upload, the entry records library_path (so a later Library rename follows it and a Library delete removes it), and its refcount is 1. The answer is the MediaLibraryEntry, re-read after the refcount change, the same answer as POST /workspaces/{id}/media/attachments; the chat then sends it by its id. The message carries a snapshot of the file as it was when attached: later Library edits do not change it. Error codes (the &#x60;code&#x60; field of ErrorResponse): library_path_invalid (400), library_path_outside (403), workspace_not_found (404), library_file_not_found (404), library_file_too_large (413). A body that fails schema validation is a 400 without a code. Messages never contain the path.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: z.object({ library_path: z.string().min(1).max(4096) }).strict(),
+      },
+      {
+        name: "id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: MediaLibraryEntry,
+    errors: [
+      {
+        status: 400,
+        description: `Invalid workspace ID or body (no code); library_path is empty after cleaning, absolute, contains a &quot;..&quot; segment, a backslash or a control character, has a file where a folder is expected, names something that is not a regular file (a device or pipe), or names a file the media library cannot store under its name (library_path_invalid).
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `The path is outside the Library, answered as GET /library/{workspace_id}/download answers it: it resolves outside this workspace&#x27;s work tree (through a link or otherwise), names one of the Library&#x27;s protected files, or ends in a symbolic link (library_path_outside).
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `The workspace does not exist (workspace_not_found), or nothing exists at library_path or it names a folder (library_file_not_found).
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 413,
+        description: `The Library file is larger than the 100 MB chat upload limit (library_file_too_large).
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Internal server error.`,
         schema: ErrorResponse,
       },
     ],
