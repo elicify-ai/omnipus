@@ -15,7 +15,7 @@ func TestMediaReplacementTimestampStaysSeriallyAheadAfterLongIdle(t *testing.T) 
 		ticks   uint32
 	}{
 		{"backward_clock", -time.Second, 1}, {"same_instant", 0, 1}, {"short", time.Second / 10, 9000},
-		{"one_second", time.Second, 90000}, {"one_day", 24 * time.Hour, 90000},
+		{"one_second", time.Second, 90000}, {"one_day", 24 * time.Hour, 324000000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var f mediaForwarder

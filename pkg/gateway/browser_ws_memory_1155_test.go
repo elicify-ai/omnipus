@@ -62,15 +62,14 @@ func TestIssue1155BrowserAttachFailureUsesPlainCopy(t *testing.T) {
 
 // #1155
 func TestIssue1155PanelOpenTabReportsMemoryRefusal(t *testing.T) {
-	checkIssue1155PanelTabRefusal(t, "open", nil)
+	checkIssue1155PanelTabRefusal(t, "open")
 }
 
 func TestIssue1155PanelCloseLastTabReportsMemoryRefusal(t *testing.T) {
-	index := 0
-	checkIssue1155PanelTabRefusal(t, "close", &index)
+	checkIssue1155PanelTabRefusal(t, "close")
 }
 
-func checkIssue1155PanelTabRefusal(t *testing.T, action string, index *int) {
+func checkIssue1155PanelTabRefusal(t *testing.T, action string) {
 	t.Helper()
 	mgr, pressure := newIssue1155Manager(t)
 	sessionID := "s1"
@@ -90,7 +89,11 @@ func checkIssue1155PanelTabRefusal(t *testing.T, action string, index *int) {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&sf1LockedWriter{mu: &logMu, w: &logs}, nil)))
 	t.Cleanup(func() { slog.SetDefault(previousLogger) })
 	pressure.Store(true)
-	(&BrowserWSHandler{}).handleTabAction(wc, state, "viewer", marshalTabActionFrame(t, action, index))
+	tabID := "" // open names no tab
+	if action == "close" {
+		tabID = before[0].ID
+	}
+	(&BrowserWSHandler{}).handleTabAction(wc, state, "viewer", marshalTabActionFrame(t, action, tabID))
 
 	status := readIssue1155TabActionStatus(t, wc)
 	want := issue1155MemorySentence
@@ -148,6 +151,7 @@ func newIssue1155Manager(t *testing.T) (*browser.BrowserManager, *atomic.Bool) {
 	require.NoError(t, err)
 	cfg.CDPURL = newViewportCDPEndpointURL(t)
 	cfg.StartPageURL = "about:blank"
+	cfg.TakeControlEnabled = true
 	mgr, err := browser.NewBrowserManager(cfg, security.NewSSRFChecker(nil))
 	require.NoError(t, err)
 	t.Cleanup(mgr.Shutdown)
