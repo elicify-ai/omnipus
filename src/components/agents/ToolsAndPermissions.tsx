@@ -46,6 +46,7 @@ import { ToolsAndPermissionsSlot } from '@/lib/editionSlots'
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutDescription } from '@/components/ui/callout'
 import { AutoSaveIndicator } from '@/components/ui/AutoSaveIndicator'
+import { ReadErrorCallout } from '@/components/settings/ReadErrorCallout'
 import { useReAuthGate, isReAuthCancelled } from '@/components/settings/useReAuthGate'
 import { useUiStore } from '@/store/ui'
 import { useAutoSave } from '@/hooks/useAutoSave'
@@ -195,9 +196,15 @@ export function ToolsAndPermissions({
   const ceilingReady = globalPolicyValue !== undefined
   // In God Mode a global Ask and a global Deny both read as Allow, so they
   // lock nothing. What a row shows then is worked out in `shownPolicies`.
-  // Like the God Mode badge, a state that is still loading or could not be
-  // read counts as off: the rows show the stored values and no note.
-  const { data: godMode, isError: godModeError } = useQuery({ queryKey: ['god-mode'], queryFn: fetchGodMode })
+  // While loading or after a failed read, show the stored values without
+  // assuming they apply. A failed read is explained above the editor.
+  const {
+    data: godMode,
+    isError: godModeError,
+    error: godModeReadError,
+    refetch: refetchGodMode,
+    isFetching: godModeFetching,
+  } = useQuery({ queryKey: ['god-mode'], queryFn: fetchGodMode })
   const godOn = !godModeError && godMode?.enabled === true
   const displayedGlobal = useMemo<ToolPolicyValue | undefined>(() => {
     if (!globalPolicyValue || !godOn) return globalPolicyValue
@@ -618,6 +625,16 @@ export function ToolsAndPermissions({
             Retry
           </Button>
         </div>
+      )}
+      {godModeError && !isExternal && (
+        <ReadErrorCallout
+          title="God Mode status could not be loaded. It’s unclear whether these rules apply right now."
+          error={godModeReadError}
+          onRetry={() => void refetchGodMode()}
+          retrying={godModeFetching}
+          blocksSaving={false}
+          data-testid="agent-god-mode-read-error"
+        />
       )}
       {godOn && !isExternal && (
         <Callout variant="info" data-testid="agent-god-mode-note">
