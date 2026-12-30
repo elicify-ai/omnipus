@@ -29,36 +29,27 @@ import (
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/preview/component"
-	"github.com/elicify-ai/omnipus/tests/officepreview/ownfolderlock"
 	"github.com/stretchr/testify/require"
 )
 
 // t131StageProgramWorld stages P/bin/omnipus and OWN = P/share/omnipus
-// around the RUNNING TEST BINARY's default program path, so that the real
-// RegisterOffice call (whose program path is still the default, the new
-// RegisterOptions field not having landed yet) and the service's resolver
-// agree on the same OWN. Everything the rows register lives inside OWN;
-// everything they must refuse lives outside it.
+// in a private installation. Tests make its share directory unreadable;
+// putting it next to the Go test binaries would block other packages'
+// document-slot lookups in the same go test invocation.
 func t131StageProgramWorld(t *testing.T) (base, bin, own string) {
 	t.Helper()
-	ownfolderlock.LockOwnFolder(t)
 	self, err := os.Executable()
 	require.NoError(t, err)
-	resolved, err := filepath.EvalSymlinks(self)
+	base, err = filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	base = filepath.Clean(filepath.Join(filepath.Dir(resolved), ".."))
 	bin = filepath.Join(base, "bin", "omnipus")
 	own = filepath.Join(base, "share", "omnipus")
 	require.NoError(t, os.MkdirAll(filepath.Dir(bin), 0o755))
 	// Self must be a real copy of the test binary: the service starts the
 	// converter through its launcher shim over Self (the T-126/T-114 shape),
 	// and a no-op script would break the spawn pipe before any conversion.
-	q1bCopyFile(t, resolved, bin, 0o755)
+	q1bCopyFile(t, self, bin, 0o755)
 	require.NoError(t, os.MkdirAll(own, 0o755))
-	t.Cleanup(func() {
-		_ = os.RemoveAll(filepath.Join(base, "share"))
-		_ = os.RemoveAll(filepath.Join(base, "bin"))
-	})
 	return base, bin, own
 }
 

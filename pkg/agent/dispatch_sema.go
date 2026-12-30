@@ -22,6 +22,11 @@ type DispatchSemaphore struct {
 	cap int
 	cur int
 	ch  chan struct{}
+	// returns holds the runs that gave their slot back while they wait for an
+	// approval (task_run_place.go). An answered run gets the next free slot:
+	// its row is empty whenever cur is below cap, so TryAcquire needs no
+	// check of its own.
+	returns placeReturns
 }
 
 // newDispatchSemaphore returns a semaphore with the given capacity (>= 1).
@@ -74,15 +79,77 @@ func (ds *DispatchSemaphore) newRelease() func() {
 			return // idempotent: a double-release must never under-count cur
 		}
 		released = true
-		if ds.cur > 0 {
-			ds.cur--
-		}
-		// Non-blocking signal so a goroutine waiting in WaitAndAcquire can wake.
-		select {
-		case ds.ch <- struct{}{}:
-		default:
-		}
+		ds.freeSlotLocked()
 	}
+}
+
+// freeSlotLocked frees one slot, hands it to the first answered run if one
+// waits, and signals WaitAndAcquire. ds.mu must be held.
+func (ds *DispatchSemaphore) freeSlotLocked() {
+	if ds.cur > 0 {
+		ds.cur--
+	}
+	ds.grantReturnsLocked()
+	// Non-blocking signal so a goroutine waiting in WaitAndAcquire can wake.
+	select {
+	case ds.ch <- struct{}{}:
+	default:
+	}
+}
+
+// grantReturnsLocked gives every free slot to the answered runs, first answer
+// first. ds.mu must be held.
+func (ds *DispatchSemaphore) grantReturnsLocked() {
+	for len(ds.returns.order) > 0 && ds.cur < ds.cap {
+		ds.cur++
+		ds.returns.grantFirst()
+	}
+}
+
+// giveBackPlace frees the slot claim holds while claim waits for an approval
+// (executionPlaces). The run's own release stays valid: it is called once, at
+// the run's end, after the slot was taken again or kept.
+func (ds *DispatchSemaphore) giveBackPlace(claim executionClaim) bool {
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+	if !ds.returns.giveBack(claim) {
+		return false
+	}
+	ds.freeSlotLocked()
+	return true
+}
+
+// takePlaceAgain takes a slot for an answered run, or its place in the row
+// (executionPlaces).
+func (ds *DispatchSemaphore) takePlaceAgain(claim executionClaim) *placeReturn {
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+	ret := ds.returns.comeBack(claim)
+	if ret == nil {
+		return nil
+	}
+	ds.grantReturnsLocked()
+	if ret.granted {
+		return nil
+	}
+	return ret
+}
+
+// keepPlace counts claim as holding a slot again without waiting
+// (executionPlaces).
+func (ds *DispatchSemaphore) keepPlace(claim executionClaim) {
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+	if ds.returns.drop(claim) {
+		ds.cur++
+	}
+}
+
+// refillPlaces re-checks the capacity for the answered runs (executionPlaces).
+func (ds *DispatchSemaphore) refillPlaces() {
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+	ds.grantReturnsLocked()
 }
 
 // WaitAndAcquire blocks until a slot is available, then claims it.
@@ -112,7 +179,8 @@ func (ds *DispatchSemaphore) Cap() int {
 	return ds.cap
 }
 
-// InFlight returns the number of currently held slots.
+// InFlight returns the number of currently held slots. A run that waits for an
+// approval holds none.
 func (ds *DispatchSemaphore) InFlight() int {
 	ds.mu.Lock()
 	defer ds.mu.Unlock()
@@ -128,6 +196,7 @@ func (ds *DispatchSemaphore) Resize(newCap int) {
 	}
 	ds.mu.Lock()
 	ds.cap = newCap
+	ds.grantReturnsLocked()
 	ds.mu.Unlock()
 	// Wake any goroutine blocked in WaitAndAcquire so it can re-check capacity.
 	select {
