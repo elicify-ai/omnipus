@@ -72,6 +72,7 @@ func newA6RowsHarness(t *testing.T) (*a6RowsHarness, *session.LifecycleStore, *s
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	closeLoopAndStoreAtCleanup(t, nil, unified)
 	return h, lifecycle, unified
 }
 
@@ -90,6 +91,7 @@ func (h *a6RowsHarness) bootCtx(ctx context.Context) error {
 	if err != nil {
 		h.t.Fatalf("reopen UnifiedStore: %v", err)
 	}
+	closeLoopAndStoreAtCleanup(h.t, nil, unified)
 	var classifier steer.RecordClassifier = NewSteerRecordClassifier(lifecycle, unified)
 	if h.forceClass != nil {
 		c := *h.forceClass

@@ -68,6 +68,7 @@ func historyCrashChild(t *testing.T) {
 		historyUnpublishedArchive(t, s, sid, n-1)
 		_, err = s.AppendTranscriptAddressed(sid, TranscriptEntry{ID: "last-canonical", Role: "user", Content: "accepted last", AgentID: "mia"})
 		require.NoError(t, err)
+		require.NoError(t, s.WaitChatPagesForTest(context.Background(), sid), "page publication must reach the crash point")
 	} else {
 		if !strings.Contains(point, "torn_tail") {
 			historyUnpublishedArchive(t, s, sid, n)
@@ -116,6 +117,7 @@ func TestChatHistoryRecovery_PublicationCrashBoundAndIdempotence(t *testing.T) {
 			t.Run(fmt.Sprintf("%s_pending%d", point, n), func(t *testing.T) {
 				s, sid := newEffectsSession(t)
 				historyRows(t, s, sid, "base", 1)
+				settleChatPages(t, s, sid)
 				before := historyState(t, s, sid)
 				if n == 0 {
 					files := historyTree(t, historyIndexDir(s, sid))
@@ -202,11 +204,13 @@ func TestChatHistoryRecovery_PrivateCoverageAndMixedDispositionBound(t *testing.
 		t.Run(strconv.Itoa(n), func(t *testing.T) {
 			s, sid := newEffectsSession(t)
 			historyRows(t, s, sid, "input", n)
+			settleChatPages(t, s, sid)
 			before := historyState(t, s, sid)
 			old := chatHistoryPublicationHook
+			planted := errors.New("derived-only injected failure")
 			chatHistoryPublicationHook = func(e chatHistoryPublicationEvent) error {
 				if e.SessionID == sid && (e.Point == "canonical_synced" || e.Point == "before_checkpoint_publish") {
-					return errors.New("derived-only injected failure")
+					return planted
 				}
 				return nil
 			}
@@ -219,6 +223,7 @@ func TestChatHistoryRecovery_PrivateCoverageAndMixedDispositionBound(t *testing.
 					require.NoError(t, s.RecordInputDiscarded(sid, fmt.Sprintf("input-%06d", i+1), ""))
 				}
 			}
+			settleChatPagesExpect(t, s, sid, planted)
 			chatHistoryPublicationHook = old
 			r, err := s.reconcileChatHistoryIndex(context.Background(), sid)
 			if n == 65 {
@@ -250,18 +255,21 @@ func TestChatHistoryRecovery_CheckpointFailuresAndSavedRowDeduplication(t *testi
 		t.Run(point, func(t *testing.T) {
 			s, sid := newEffectsSession(t)
 			historyRows(t, s, sid, "base", 1)
+			settleChatPages(t, s, sid)
 			historyState(t, s, sid)
 			old := chatHistoryPublicationHook
 			fired := 0
+			planted := errors.New("derived publication fault")
 			chatHistoryPublicationHook = func(e chatHistoryPublicationEvent) error {
 				if e.SessionID == sid && e.Point == point {
 					fired++
-					return errors.New("derived publication fault")
+					return planted
 				}
 				return nil
 			}
 			_, err := s.AppendTranscriptAddressed(sid, TranscriptEntry{ID: "saved-once", Role: "user", Content: "durably saved", AgentID: "mia"})
 			require.NoError(t, err, "durable canonical save is not unsaved merely because derived work failed")
+			settleChatPagesExpect(t, s, sid, planted)
 			chatHistoryPublicationHook = old
 			t.Cleanup(func() { chatHistoryPublicationHook = old })
 			require.Positive(t, fired, "real writer invoked agreed hook")
@@ -277,9 +285,11 @@ func TestChatHistoryRecovery_CheckpointFailuresAndSavedRowDeduplication(t *testi
 		t.Run(fmt.Sprintf("checkpoint_write_after_%t", after), func(t *testing.T) {
 			s, sid := newEffectsSession(t)
 			historyRows(t, s, sid, "base", 1)
+			settleChatPages(t, s, sid)
 			historyState(t, s, sid)
 			old := chatHistoryWriteCheckpoint
 			calls := 0
+			planted := errors.New("injected checked-durability failure")
 			chatHistoryWriteCheckpoint = func(path string, data []byte, mode os.FileMode) error {
 				calls++
 				if after {
@@ -287,10 +297,11 @@ func TestChatHistoryRecovery_CheckpointFailuresAndSavedRowDeduplication(t *testi
 						return err
 					}
 				}
-				return errors.New("injected checked-durability failure")
+				return planted
 			}
 			_, err := s.AppendTranscriptAddressed(sid, TranscriptEntry{ID: "accepted", Role: "user", Content: "accepted", AgentID: "mia"})
 			require.NoError(t, err)
+			settleChatPagesExpect(t, s, sid, planted)
 			chatHistoryWriteCheckpoint = old
 			t.Cleanup(func() { chatHistoryWriteCheckpoint = old })
 			require.Positive(t, calls)
@@ -306,6 +317,7 @@ func TestChatHistoryRecovery_CorruptSavedPrefixNeverTrimsCanonical(t *testing.T)
 		t.Run(kind, func(t *testing.T) {
 			s, sid := newEffectsSession(t)
 			historyRows(t, s, sid, "base", 1)
+			settleChatPages(t, s, sid)
 			historyState(t, s, sid)
 			current := filepath.Join(s.BaseDir(), sid, "transcript.jsonl")
 			b, err := os.ReadFile(current)
@@ -341,6 +353,7 @@ func TestChatHistoryRecovery_CorruptSavedPrefixNeverTrimsCanonical(t *testing.T)
 func TestChatHistoryRecovery_ConcurrentOwnerAndCapturedEnd(t *testing.T) {
 	s, sid := newEffectsSession(t)
 	historyRows(t, s, sid, "base", 1)
+	settleChatPages(t, s, sid)
 	historyState(t, s, sid)
 	historyUnpublishedArchive(t, s, sid, 1)
 	var wg sync.WaitGroup
