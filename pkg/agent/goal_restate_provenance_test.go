@@ -6,32 +6,28 @@ package agent
 
 import (
 	"context"
-	"reflect"
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/goal"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
-// I-2 / S-111 (ruling-check-delta "S-111 writers"): a /goal restate changes
-// the goal's definition, so the restating message's provenance is joined into
-// the goal record in the same write — for the marker-only restate as for the
-// prose restate. An unresolved restating message makes the record unresolved;
-// it is never skipped.
-func TestGoalRestate_JoinsTheRestatingMessagesProvenance(t *testing.T) {
-	telegram := bus.NewProvenance(bus.ConnectorOrigin("telegram"))
+// Either kind of /goal restate replaces the saved instruction origin.
+func TestGoalRestate_SavesTheRestatingMessagesOrigin(t *testing.T) {
+	telegram := joborigin.Connector("telegram")
 	rows := []struct {
 		name    string
 		restate string
-		writer  bus.Provenance
-		want    []string
+		writer  joborigin.Value
+		want    joborigin.Value
 	}{
-		{"marker restate from Telegram joins connector:telegram", "/goal [search: 2] [tests pass]", telegram, []string{"connector:telegram", "web"}},
-		{"marker restate from an unresolved message makes the goal unresolved", "/goal [search: 2] [tests pass]", bus.UnresolvedProvenance(), nil},
-		{"prose restate from Telegram joins connector:telegram", "/goal ship the release notes instead", telegram, []string{"connector:telegram", "web"}},
-		{"prose restate from an unresolved message makes the goal unresolved", "/goal ship the release notes instead", bus.UnresolvedProvenance(), nil},
+		{"marker restate from Telegram stores connector:telegram", "/goal [search: 2] [tests pass]", telegram, telegram},
+		{"marker restate with a damaged origin stays nonpermissive", "/goal [search: 2] [tests pass]", joborigin.Damaged, joborigin.Damaged},
+		{"prose restate from Telegram stores connector:telegram", "/goal ship the release notes instead", telegram, telegram},
+		{"prose restate with a damaged origin stays nonpermissive", "/goal ship the release notes instead", joborigin.Damaged, joborigin.Damaged},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -52,7 +48,7 @@ func TestGoalRestate_JoinsTheRestatingMessagesProvenance(t *testing.T) {
 			// Given: the active goal records {web}.
 			before := goalRecordForSession(t, sid)
 			if _, err := resolveGoalRecordStore().Update(before.GoalID, goal.Write{Mutate: func(cur *goal.Goal) error {
-				cur.Provenance = []string{"web"}
+				cur.Provenance = joborigin.Web
 				return nil
 			}}); err != nil {
 				t.Fatalf("seed the goal's {web} provenance: %v", err)
@@ -65,7 +61,7 @@ func TestGoalRestate_JoinsTheRestatingMessagesProvenance(t *testing.T) {
 				t.Fatalf("restate not matched (reply %q)", reply)
 			}
 
-			// Then: the same goal record carries the join.
+			// Then: the same goal record carries the restating writer.
 			after, err := resolveGoalRecordStore().Get(before.GoalID)
 			if err != nil {
 				t.Fatalf("reload the goal record: %v", err)
@@ -73,7 +69,7 @@ func TestGoalRestate_JoinsTheRestatingMessagesProvenance(t *testing.T) {
 			if after.Prompt == before.Prompt {
 				t.Fatalf("instrument: the restate did not change the goal's prompt (%q)", after.Prompt)
 			}
-			if !reflect.DeepEqual(after.Provenance, row.want) {
+			if after.Provenance != row.want {
 				t.Fatalf("goal provenance after the restate = %v, want %v", after.Provenance, row.want)
 			}
 		})

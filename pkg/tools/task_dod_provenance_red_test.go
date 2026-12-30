@@ -32,14 +32,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
-	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/task"
 )
 
@@ -310,7 +309,7 @@ func anyStrings(v any) []string {
 func TestF1_DoDProvenance_CannotChangeTaskLevelProvenance(t *testing.T) {
 	webTurn := func() context.Context {
 		origin := NewTurnOrigin()
-		origin.AddProvenance(bus.NewProvenance(bus.OriginWeb))
+		origin.SetProgramOrigin(joborigin.Web)
 		return WithTurnOrigin(goalLifecycleCtx(), origin)
 	}
 
@@ -325,18 +324,13 @@ func TestF1_DoDProvenance_CannotChangeTaskLevelProvenance(t *testing.T) {
 			"instrument: the dod provenance must be stored on the dod criterion")
 		got, err := store.Get(id)
 		require.NoError(t, err)
-		assert.Equal(t, []string{"web"}, got.Provenance,
+		assert.Equal(t, joborigin.Web, got.Provenance,
 			"Task.Provenance is set from the turn only; a dod provenance must not add to or replace it")
-		for _, p := range got.Provenance {
-			assert.False(t, strings.EqualFold(p, "floor"), "the dod value leaked into Task.Provenance")
-		}
 	})
 
 	t.Run("update_task", func(t *testing.T) {
 		create, update, _, store, _ := newGoalLifecycleTools(t)
 		id := createGoalLifecycleTask(t, create, store, "the work is done", "the reviewer signed it off")
-		before, err := store.Get(id)
-		require.NoError(t, err)
 		res := update.Execute(webTurn(), map[string]any{"task_id": id, "dod": []any{
 			map[string]any{"kind": "prose", "text": "the report is reviewed", "provenance": "stated"},
 		}})
@@ -345,8 +339,6 @@ func TestF1_DoDProvenance_CannotChangeTaskLevelProvenance(t *testing.T) {
 			"instrument: the dod provenance must be stored on the dod criterion")
 		after, err := store.Get(id)
 		require.NoError(t, err)
-		for _, p := range after.Provenance {
-			assert.NotEqual(t, "stated", p, "the dod value leaked into Task.Provenance (was %v)", before.Provenance)
-		}
+		assert.Equal(t, joborigin.Web, after.Provenance, "the DoD edit records only the web writer as the job origin")
 	})
 }

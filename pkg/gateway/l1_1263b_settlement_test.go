@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,7 +37,7 @@ func TestL11263B_RuleAndGrantSettledRuns(t *testing.T) {
 			worker.steps[0].wait = gate.ch
 			h := newL11263Harness(t, false, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
 			t.Cleanup(gate.release)
-			id := h.startRoute(t, route)
+			id := h.startCheckedRoute2305(t, route)
 			current, err := h.api.taskStore.Get(id)
 			require.NoError(t, err)
 			require.NotEmpty(t, current.SessionID)
@@ -103,11 +102,8 @@ func TestL11263B_AutoDoesNotApproveAskList_PersonRun_AsksOnce_InRunChat(t *testi
 	h.requireOneApprovalEntryTotal(t)
 }
 
-// The plan half of the old AutoDoesNotApproveAskListTaskAndPlan: an
-// agent-started plan (c) member's ask-list destructive call is refused —
-// nobody can answer it — naming the exact call (CA 10:42Z option B); the
-// victim stays preserved.
-func TestL11263B_AutoDoesNotApproveAskListPlanRunNeverPrompts(t *testing.T) {
+// A live plan member waits before deletion even under Auto; No preserves the victim.
+func TestL11263B_AutoDoesNotApproveAskListPlanRunWaits(t *testing.T) {
 	gate := newL11263Latch()
 	worker := l11263Script()
 	h := newL11263Harness(t, true, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker}, func(cfg *config.Config) {
@@ -121,14 +117,21 @@ func TestL11263B_AutoDoesNotApproveAskListPlanRunNeverPrompts(t *testing.T) {
 	}
 	id := h.startRoute(t, "plan")
 	gate.release()
-	h.awaitTask(t, id)
-	result, ok := worker.result("ask-list")
-	require.True(t, ok)
-	var denial map[string]any
-	require.NoError(t, json.Unmarshal([]byte(result), &denial), "%s", result)
-	require.Equal(t, map[string]any{"error": "permission_denied", "tool": "delete_task", "reason": l11263Reason,
-		"message": l11263UnattendedRefusalMessage("delete_task", map[string]any{"task_id": victim.Id}), "permanent": true}, denial)
+	run := h.awaitTaskRunSession(t, id)
+	entry := h.awaitOneAskApprovalFor(t, "delete_task")
+	require.Equal(t, victim.Id, entry.Args["task_id"])
+	h.requireApprovalFrameTargets(t, entry, run, "the live plan member asks before deleting")
+	h.requireActiveTaskCard2305(t, id)
+	_, err := h.api.taskStore.Get(victim.Id)
+	require.NoError(t, err, "the task is still present before the answer")
+	h.answerApproval(t, entry, ApprovalActionDeny)
+	result := awaitL11263Receipt2305(t, worker, "ask-list")
+	require.Contains(t, result, "permission_denied", "the person's No reaches the calling model")
+	final := h.awaitTaskAnswered(t, id)
+	h.requireTaskOrigin(t, final.SessionID)
+	require.Equal(t, run, final.SessionID)
+	h.requireOneApprovalEntryTotal(t)
 	preserved, err := h.api.taskStore.Get(victim.Id)
-	require.NoError(t, err, "always-ask destructive tool must not execute under Auto")
+	require.NoError(t, err, "the destructive call must not execute after Deny under Auto")
 	require.Equal(t, victim.Id, preserved.ID)
 }

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 )
 
 // TurnOrigin is the set of inputs a turn has consumed (omnipus-system-agent
@@ -24,11 +24,8 @@ type TurnOrigin struct {
 	channelPerson string
 	connection    string
 	peerAgent     string
-	// provenance is the join of every consumed input's provenance (I-2);
-	// provenanceSeen is false until the first input is recorded, so a turn
-	// that consumed nothing reports unresolved.
-	provenance     bus.Provenance
-	provenanceSeen bool
+	// provenance is the current job origin, independent of approval labels.
+	provenance joborigin.Value
 }
 
 // NewTurnOrigin returns an empty origin (a web-user turn until inputs are added).
@@ -70,38 +67,25 @@ func (o *TurnOrigin) AddPeer(agentName string) {
 	}
 }
 
-// AddProvenance joins one consumed input's provenance into the turn's (I-2).
-// An unresolved input makes the whole turn unresolved (join absorbs).
-func (o *TurnOrigin) AddProvenance(p bus.Provenance) {
-	if o == nil {
-		return
-	}
+// SetProgramOrigin installs the origin at job start or on a live web message.
+func (o *TurnOrigin) SetProgramOrigin(p joborigin.Value) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if !o.provenanceSeen {
-		o.provenance, o.provenanceSeen = p, true
-		return
-	}
-	o.provenance = bus.Join(o.provenance, p)
+	o.provenance = p
 }
 
-// Provenance returns the join of every input the turn consumed; unresolved
-// when none was recorded (a turn with no consumed input is never eligible).
-func (o *TurnOrigin) Provenance() bus.Provenance {
+// Provenance returns the current job's origin.
+func (o *TurnOrigin) Provenance() joborigin.Value {
 	if o == nil {
-		return bus.UnresolvedProvenance()
+		return ""
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if !o.provenanceSeen {
-		return bus.UnresolvedProvenance()
-	}
 	return o.provenance
 }
 
-// ToolTurnProvenance returns the provenance of the turn in ctx: unresolved
-// when the context carries no turn origin.
-func ToolTurnProvenance(ctx context.Context) bus.Provenance {
+// ToolJobOrigin returns the job origin, if there is an admitted turn.
+func ToolJobOrigin(ctx context.Context) joborigin.Value {
 	return ToolTurnOrigin(ctx).Provenance()
 }
 

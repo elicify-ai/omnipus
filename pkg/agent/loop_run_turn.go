@@ -252,14 +252,7 @@ func (rc *agentLoopRunTurnConductor) registerTurnContext() {
 	if rc.rx.rr.rq.ri.rf.rt.ts.origin == nil {
 		rc.rx.rr.rq.ri.rf.rt.ts.origin = tools.NewTurnOrigin()
 	}
-	rc.rx.rr.rq.ri.rf.rt.al.recordTurnInputs(&rc.rx.rr.rq.ri.rf.rt.ts.opts, rc.rx.rr.rq.ri.rf.rt.ts.origin)
-	// I-2: a lineage session's stored provenance is joined into every turn
-	// (wake, restart, a person's message into a task session); a root
-	// stores none, so only the inputs this turn consumed count.
-	if stored, lineage := rc.rx.rr.rq.ri.rf.rt.al.sessionLineageProvenance(
-		attendanceSessionID(&rc.rx.rr.rq.ri.rf.rt.ts.opts), rc.rx.rr.rq.ri.rf.rt.ts.opts.OriginKind); lineage {
-		rc.rx.rr.rq.ri.rf.rt.ts.origin.AddProvenance(stored)
-	}
+	rc.rx.rr.rq.ri.rf.rt.al.recordTurnInputs(rc.rx.rr.rq.ri.rf.rt.ts)
 	rc.rx.rr.rq.ri.rf.rt.turnCtx = tools.WithTurnOrigin(rc.rx.rr.rq.ri.rf.rt.turnCtx, rc.rx.rr.rq.ri.rf.rt.ts.origin)
 	// Inject the session key so tools can address the session.
 	if rc.rx.rr.rq.ri.rf.rt.ts.sessionKey == "" {
@@ -271,6 +264,11 @@ func (rc *agentLoopRunTurnConductor) registerTurnContext() {
 	// The session key is a routing key; the transcript session ID is the
 	// real session directory (e.g., "session_01KP30THP63YFESKGECYYHYQWY").
 	rc.rx.rr.rq.ri.rf.rt.turnCtx = tools.WithTranscriptSessionID(rc.rx.rr.rq.ri.rf.rt.turnCtx, rc.rx.rr.rq.ri.rf.rt.ts.opts.TranscriptSessionID)
+	// The files of a skill that asks are open while this run settles such
+	// questions without a person; asked again for every tool call.
+	skillLoop, skillSession := rc.rx.rr.rq.ri.rf.rt.al, rc.rx.rr.rq.ri.rf.rt.ts.transcriptSessionID
+	rc.rx.rr.rq.ri.rf.rt.turnCtx = tools.WithSkillAsksSettled(rc.rx.rr.rq.ri.rf.rt.turnCtx,
+		func() bool { return skillLoop.skillAsksSettled(skillSession) })
 	// Delegate-session-id carrier (ADR-053): the session's OWN durable id
 	// for a steered/delegated turn, sourced from
 	// processOptions.SteeredSessionID (steer_reconstruct.go::
@@ -501,7 +499,7 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 	// request sees the compressed, annotated history. handleModelSwitch is a
 	// no-op when no switch is requested.
 	requested := strings.TrimSpace(
-		inboundMetadata(bus.InboundMessage{Metadata: rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.Metadata, Provenance: bus.UnresolvedProvenance()}, "model_name"),
+		inboundMetadata(bus.InboundMessage{Metadata: rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.Metadata}, "model_name"),
 	)
 	// S-15: a frame naming only the provider asks for the loaded model on
 	// that provider.
@@ -525,7 +523,7 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 				rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.TranscriptSessionID,
 				rp.rc.rx.rr.rq.ri.rf.rt.ts.sessionKey,
 				requested,
-				bus.InboundMessage{Metadata: rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.Metadata, Provenance: bus.UnresolvedProvenance()},
+				bus.InboundMessage{Metadata: rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.Metadata},
 			)
 			if switchErr != nil && pairProvider != "" {
 				// D5 row 8: an explicit pair that does not resolve is refused
