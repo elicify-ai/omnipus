@@ -63,8 +63,9 @@ func ReadSkillMenuView(home, agentID, workspaceID string) (SkillMenuView, error)
 
 // LoadedSkillMenuView builds the menu state of agentID from the sandbox
 // section of the loaded config (the values applied to running agents, C-15,
-// C-16) and the agent's stored record under home.
-func LoadedSkillMenuView(home, agentID, workspaceID string, sb *config.OmnipusSandboxConfig) (SkillMenuView, error) {
+// C-16) and the agent's stored record under home. godModeInForce says
+// whether God Mode really applies, not only whether it is saved in sb.
+func LoadedSkillMenuView(home, agentID, workspaceID string, sb *config.OmnipusSandboxConfig, godModeInForce bool) (SkillMenuView, error) {
 	if sb == nil {
 		return SkillMenuView{home: home, agentID: agentID, workspaceID: workspaceID},
 			errors.New("skill menu: no loaded sandbox config")
@@ -73,6 +74,8 @@ func LoadedSkillMenuView(home, agentID, workspaceID string, sb *config.OmnipusSa
 		Policies: sb.SkillPolicies,
 		Trust:    sb.EffectiveSkillTrust(),
 		GodMode:  sb.GodMode,
+
+		GodModeInForce: godModeInForce,
 	}
 	return buildSkillMenuView(home, agentID, workspaceID, sb.SkillVisibility, settings)
 }
@@ -107,11 +110,12 @@ func buildSkillMenuView(
 		Policies map[string]string      `json:"policies"`
 		Trust    string                 `json:"trust"`
 		GodMode  bool                   `json:"god_mode"`
+		InForce  bool                   `json:"god_mode_in_force"`
 		Agent    *config.AgentSkillsCfg `json:"agent"`
 		Grants   []string               `json:"grants"`
 		Approved string                 `json:"approved"`
 	}{
-		v.levels, v.settings.Policies, string(v.settings.Trust), v.settings.GodMode, v.agentSkills, grants,
+		v.levels, v.settings.Policies, string(v.settings.Trust), v.settings.GodMode, v.settings.GodModeInForce, v.agentSkills, grants,
 		skills.RecordsFingerprint(filepath.Join(home, "skills")),
 	})
 	if err != nil {

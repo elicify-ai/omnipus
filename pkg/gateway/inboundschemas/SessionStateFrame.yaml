@@ -99,7 +99,10 @@ properties:
       (SandboxStatus.auto_approve_effective). Same value space as
       SessionModeUpdateFrame.auto_approve. The modifier lives in server
       memory only: after a gateway restart it is gone and this field reads
-      null/absent, so the UI follows the server. Keep in sync by hand with
+      null/absent, so the UI follows the server. The chat of a task run, or
+      of a helper of one, does not follow the global default: there this
+      field is always sent with the value that counts, true unless
+      Auto-approve is off for that chat. Keep in sync by hand with
       contracts/asyncapi.yaml's inline SessionStateFrame.
   active_turn:
     $ref: SessionStateActiveTurn.yaml

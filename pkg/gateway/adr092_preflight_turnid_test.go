@@ -2,43 +2,15 @@
 // License: MIT
 // Copyright (c) 2026 Omnipus contributors
 
-// adr092_preflight_turnid_test.go is the end-to-end proof for D-03 (ADR-092,
-// 2026-09-24 UAT tester t5): a bash D7 filesystem pre-flight escalation,
-// raised from INSIDE the real bash tool under a real AgentLoop turn, must
-// produce a tool_approval_required WS frame whose turn_id is non-empty and
-// equal to the turn's own, independently-observed id.
-//
-// Driven through the real production wiring, not a hand-built ExecToolDeps
-// or a stand-in approver:
-//   - a real *agent.AgentLoop (agent.NewAgentLoop via mustAgentLoop), whose
-//     wireExecToolDepsOn (loop_wire.go) builds the bash tool's ADR-092 deps
-//     for real, including ShellPermissionGate as both ShellMode and
-//     ApprovalRequester;
-//   - the real gateway approver: policyApproverAdapter wired to a real
-//     approvalRegistryV2 and a real WSHandler (pkg/gateway/policy_approver.go,
-//     approvals.go, ws_tool_approval.go) — the exact chain
-//     RequestShellApproval -> CheckGrantOrRequestApproval ->
-//     policyApproverAdapter.RequestApproval -> requestApproval ->
-//     broadcastToolApprovalRequired the D-03 defect and fix both live in;
-//   - a real chat turn started through WSHandler.handleChatMessageWithClientID
-//     (the same production entry point websocket.go's dispatchFrame calls
-//     for a `message` frame), so the turn ID comes from
-//     pkg/agent/loop_run_turn_tools.go's real execCtx-building dispatch —
-//     the exact code this D-03 fix touches — not a hand-stamped test ctx.
-//
-// The turn's own id is read independently of the approval path: from the
-// AgentLoop's own event bus (EventKindTurnStart's EventMeta.TurnID), a
-// completely separate production code path (loop_events.go's
-// newTurnEventScope) from the approval-frame's turn_id (entry.TurnID via
-// ws_tool_approval.go). Comparing the two proves the SAME real turn id
-// reached both places, rather than merely proving the approval frame is
-// internally self-consistent.
+// A command-rule approval raised inside the real shell tool must carry the
+// turn ID independently observed from the live agent loop's turn-start event.
 package gateway
 
 import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -49,14 +21,12 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/shellrule"
 )
 
 const adr092TurnIDTestAgentID = "mia"
 
-// adr092TurnIDProvider scripts exactly one bash tool call (a D7-triggering
-// write outside the agent's work dir) before a final text response — one
-// real LLM round trip each way, so the escalation genuinely comes from the
-// real bash tool's real enforceShellPermissionMode, not a scripted no-op.
+// adr092TurnIDProvider scripts one real shell call followed by a final response.
 type adr092TurnIDProvider struct {
 	command string
 }
@@ -72,33 +42,27 @@ func (p *adr092TurnIDProvider) Chat(
 		return &providers.LLMResponse{Content: "done"}, nil
 	}
 	return &providers.LLMResponse{ToolCalls: []providers.ToolCall{{
-		ID: "call-bash-d7", Type: "function", Name: "bash",
+		ID: "call-bash-rule", Type: "function", Name: "bash",
 		Arguments: map[string]any{"command": p.command},
 	}}}, nil
 }
 
 func (p *adr092TurnIDProvider) GetDefaultModel() string { return "test-model" }
 
-// TestADR092Preflight_BashD7Escalation_CarriesRealTurnID is D-03's
-// functional proof. Before the fix (shell_permission_mode.go's
-// requestPreflightApproval hardcoding turnID as ""), this test fails: the
-// captured frame's turn_id is empty, which both fails the
-// contract-required assert.NotEmpty below AND, independently, fails
-// contract validation against
-// contracts/components/schemas/ToolApprovalRequiredFrame.yaml's
-// minLength:1 on turn_id (asserted directly further down).
 func TestADR092Preflight_BashD7Escalation_CarriesRealTurnID(t *testing.T) {
 	agentHome := filepath.Join(t.TempDir(), "home")
 	require.NoError(t, os.MkdirAll(agentHome, 0o700))
-	outsideDir, err := os.MkdirTemp("", "adr092-e2e-turnid-")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(outsideDir) })
+	bin, command := "echo", "echo turn-id-probe"
+	if runtime.GOOS == "windows" {
+		bin, command = "whoami.exe", "whoami.exe"
+	}
 
 	cfg := &config.Config{
 		Gateway: config.GatewayConfig{Host: "127.0.0.1", Port: 8080, DevModeBypass: true},
 		Sandbox: config.OmnipusSandboxConfig{
 			AutoApprove:  true,
-			ToolPolicies: map[string]string{"bash": "ask"},
+			ToolPolicies: map[string]string{"bash": "allow"},
+			CommandRules: []shellrule.Rule{{Binary: bin, Action: shellrule.ActionAsk}},
 		},
 		Agents: config.AgentsConfig{
 			Defaults: config.AgentDefaults{
@@ -121,7 +85,7 @@ func TestADR092Preflight_BashD7Escalation_CarriesRealTurnID(t *testing.T) {
 		},
 	}
 	msgBus := bus.NewMessageBus()
-	provider := &adr092TurnIDProvider{command: "touch " + filepath.Join(outsideDir, "probe")}
+	provider := &adr092TurnIDProvider{command: command}
 	al := mustAgentLoop(t, cfg, msgBus, provider)
 
 	// Independent oracle: the turn's own id, read off the event bus — a
@@ -169,6 +133,10 @@ capture:
 
 	frame := apprResReadFrame(t, tabs[0], "tool_approval_required")
 	assert.Equal(t, "bash", frame["tool_name"])
+	args, ok := frame["args"].(map[string]any)
+	require.True(t, ok, "the real approval frame must carry the command arguments")
+	require.Equal(t, command, args["command"])
+	require.Equal(t, "rule_ask", args["adr092_kind"], "the operator Ask rule must raise the card")
 
 	turnIDFromFrame, _ := frame["turn_id"].(string)
 	assert.NotEmpty(t, turnIDFromFrame,
