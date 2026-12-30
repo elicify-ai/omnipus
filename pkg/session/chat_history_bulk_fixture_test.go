@@ -21,10 +21,11 @@ package session
 //     proof: at 1,000 entries the canonical day files and day mark are
 //     byte-identical to the real writer's and every paged read returns the
 //     same result. The .chi journal bytes themselves cannot be byte-identical
-//     (the online path appends one path-copy transaction with a footer per
-//     entry while the builder inserts the planned keys into one fresh
-//     generation with a single footer); the census in the proof records that
-//     structural difference.
+//     (the online path appends path-copy transactions with a footer per
+//     bounded step of at most 64 confirmed facts, at most one per entry, while
+//     the builder inserts the planned keys into one fresh generation with a
+//     single footer); the census in the proof records that structural
+//     difference.
 //   - TestChatHistoryBulkFixture_MutantPrefixIsDetected proves the equality
 //     has teeth: a bulk fixture that omits part of the prefix fails it.
 //
@@ -59,8 +60,9 @@ type bulkFixtureFileFact struct { // not-wire-format: private test-fixture oracl
 
 // bulkFixtureFrameCensus counts the journal frames of one .chi generation. It
 // exists to EVIDENCE why the online and bulk .chi bytes cannot be identical:
-// the online path publishes one footer per append, the bulk build one footer
-// for the whole planned set.
+// the online path publishes a footer per bounded step of at most 64 confirmed
+// facts (at most one per append), the bulk build one footer for the whole
+// planned set.
 type bulkFixtureFrameCensus struct { // not-wire-format: private test-fixture oracle.
 	Nodes  int
 	Admins int // commit footers
@@ -467,8 +469,9 @@ func bulkPageDiff(a, b bulkPageSnapshot) string {
 // (the allocation test's first case): identical canonical day files and day
 // mark byte for byte, identical results on every paged read of the real
 // reader, and a frame census recording why the .chi journal bytes themselves
-// differ (one publication transaction per append online, one for the whole
-// planned set in the bulk build).
+// differ (one publication transaction per bounded step of at most 64 confirmed
+// facts online, at most one per append; one for the whole planned set in the
+// bulk build).
 func TestChatHistoryBulkFixture_MatchesRealWriterAt1K(t *testing.T) {
 	sid := "bulk-eq-real"
 	days := bulkProofDays(1000)
@@ -497,7 +500,8 @@ func TestChatHistoryBulkFixture_MatchesRealWriterAt1K(t *testing.T) {
 	censusBulk := bulkFrameCensus(t, bulkGenerationFile(t, bulkStore, sid))
 	t.Logf("frame census real-writer: %d node frames, %d footers, %d bytes", censusReal.Nodes, censusReal.Admins, censusReal.Bytes)
 	t.Logf("frame census bulk-built:  %d node frames, %d footers, %d bytes", censusBulk.Nodes, censusBulk.Admins, censusBulk.Bytes)
-	require.GreaterOrEqual(t, censusReal.Admins, 1201, "the online path publishes one footer per append (1,200 appends plus the empty baseline) into the one generation file it keeps appending to")
+	require.GreaterOrEqual(t, censusReal.Admins, 1+(1200+63)/64, "the online path publishes at most 64 confirmed facts per step (1 empty-baseline footer plus 19 steps for 1,200 appends) into the generation file it keeps appending to")
+	require.LessOrEqual(t, censusReal.Admins, 1201, "the online path publishes at most one footer per append plus the empty baseline (1,200 appends + baseline) into the generation file it keeps appending to")
 	require.Equal(t, 1, censusBulk.Admins, "the bulk path publishes one footer for the whole planned set into its new generation file; the empty baseline's footer stays in the retired old generation the publish removes")
 }
 
