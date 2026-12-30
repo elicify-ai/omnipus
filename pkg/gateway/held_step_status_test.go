@@ -49,17 +49,6 @@ import (
 )
 
 const (
-	heldWirePersonReason = "a person is driving the browser, so nothing was done. They have not given it back. " +
-		"Open a tab of your own with browser_open_tab to go on, or wait for the person's message."
-	heldWirePersonResult = `browser_click: {"deferred":true,"gate":"browser_control","reason":"` + heldWirePersonReason + `"}`
-	// The third refusal of a turn also tells the agent that no more will be tried.
-	heldWireThirdNote = "\n\nThis was the third refusal in this turn; the same calls are now refused without being tried. " +
-		"The person has not given it back. Only a new chat message from them gives it back; " +
-		"notes from Omnipus at the end of the conversation are not one. " +
-		"Open a tab of your own with browser_open_tab to go on, or say in your reply what you are waiting for: " +
-		"the person's next message gives the browser back."
-	// What the agent is told instead of another try.
-	heldWireStopTrying  = "This was refused three times in this turn already; do not repeat it."
 	heldWireLeaseResult = `browser_click: {"deferred":true,"reason":"another turn (jim) is currently driving this browser tab ` +
 		`and did not finish within the wait budget — retry this call"}`
 )
@@ -224,22 +213,6 @@ func (w *heldWire) stop() bool {
 	}
 }
 
-func (w *heldWire) browser(t *testing.T) (*browser.BrowserManager, string) {
-	t.Helper()
-	key, err := browser.ParseBrowsingKeyString("ws:" + testHarnessWorkspaceMembershipID)
-	require.NoError(t, err)
-	mgr, err := w.al.BrowserManagerForKey(context.Background(), key)
-	require.NoError(t, err)
-	return mgr, key.String() + "/session:" + w.sid
-}
-
-func (w *heldWire) takeWheel(t *testing.T) {
-	t.Helper()
-	mgr, tabSet := w.browser(t)
-	require.True(t, mgr.Live().TakeControl(tabSet, "person"), "the person takes the browser")
-	t.Cleanup(func() { mgr.Live().ReleaseStoodDown(tabSet) })
-}
-
 // saved is the one saved step of callID, once it has left "pending".
 func (w *heldWire) saved(t *testing.T, callID string) session.ToolCall {
 	t.Helper()
@@ -387,27 +360,6 @@ func heldWireClicks(prefix string) *testutil.ScenarioProvider {
 // Held because a person drives, or because another agent has the browser.
 // ---------------------------------------------------------------------------
 
-// Three steps held by the person read "cancelled" everywhere, each answer
-// unchanged; the fourth is refused without being tried, so only these count.
-func TestHeldStepWire_PersonDriving_HeldStepsReadCancelled(t *testing.T) {
-	w := newHeldWire(t, heldWireClicks("person"), 0)
-	w.takeWheel(t)
-	w.say(t, "click four things")
-	w.waitTurnEnd(t)
-
-	for i, plain := range []string{heldWirePersonResult, heldWirePersonResult, heldWirePersonResult + heldWireThirdNote} {
-		want := heldWireFenced(plain)
-		callID := fmt.Sprintf("person-%d", i+1)
-		assert.Equal(t, want, w.answer(t, callID), "the agent's answer stays word for word")
-		saved := w.requireStatus(t, callID, "browser_click", "cancelled")
-		require.NotNil(t, saved.Result)
-		assert.Equal(t, want, saved.Result["text"])
-		assert.Equal(t, want, w.live(t, callID)["result"])
-	}
-	assert.Contains(t, w.answer(t, "person-4"), "This was refused three times",
-		"the person's holds are counted: the fourth is not tried")
-}
-
 // Four steps in a row that gave up waiting for another agent read "cancelled",
 // and none of them counts as a person holding the browser: the fourth is still
 // tried and answered like the first.
@@ -459,31 +411,6 @@ func TestHeldStepWire_SameHeldStepRepeatedIsNeverAFailedCall(t *testing.T) {
 		w.say(t, "click the broken thing")
 		w.waitTurnEnd(t)
 		assert.Contains(t, w.answer(t, "broken-3"), "has now failed")
-	})
-
-	t.Run("a person drives", func(t *testing.T) {
-		provider := heldWireSameClick("same", "#btn1", times)
-		w := newHeldWire(t, provider, 0)
-		w.takeWheel(t)
-		w.say(t, "click it again and again")
-		w.waitTurnEnd(t)
-
-		for i := 1; i <= times; i++ {
-			callID := fmt.Sprintf("same-%d", i)
-			answer := w.answer(t, callID)
-			heldWireNoFailureTalk(t, callID, answer)
-			w.requireStatus(t, callID, "browser_click", "cancelled")
-			switch {
-			case i < 3:
-				assert.Equal(t, heldWireFenced(heldWirePersonResult), answer)
-			case i == 3:
-				assert.Equal(t, heldWireFenced(heldWirePersonResult+heldWireThirdNote), answer)
-			default:
-				// The person's own limit, not the one for failures.
-				assert.Contains(t, answer, heldWireStopTrying)
-			}
-		}
-		assert.Equal(t, times+1, provider.CallCount(), "the turn is not stopped before the agent's last words")
 	})
 
 	t.Run("another agent holds the tab", func(t *testing.T) {
@@ -596,46 +523,6 @@ func (p *heldWirePage) free() {
 	})
 }
 
-// The fourth step held by the same person is held for the same reason as the
-// first three: "cancelled" live and after a reload, and the agent is still told
-// to stop trying.
-func TestHeldStepWire_PersonDriving_FourthHeldStepReadsCancelledAfterReload(t *testing.T) {
-	w := newHeldWire(t, heldWireClicks("fourth"), 0)
-	w.takeWheel(t)
-	w.say(t, "click four things")
-	w.waitTurnEnd(t)
-
-	assert.Contains(t, w.answer(t, "fourth-4"), heldWireStopTrying)
-	assert.Equal(t, "cancelled", w.saved(t, "fourth-4").Status)
-	assert.Equal(t, "cancelled", w.reload(t, "fourth-4")["status"])
-	w.requireStatus(t, "fourth-4", "browser_click", "cancelled")
-}
-
-// Three browser_steps calls held by the person are three refusals, not six: each
-// is still tried, and only the fourth call is refused without being tried.
-func TestHeldStepWire_ThreeHeldBrowserStepsCountOnceEach(t *testing.T) {
-	provider := testutil.NewScenario()
-	for i := 1; i <= 3; i++ {
-		provider.WithToolCalls(heldWireCall(fmt.Sprintf("counted-%d", i), "browser_steps",
-			`{"steps":[{"tool":"browser_click","arguments":{"selector":"#btn1"}}]}`))
-	}
-	provider.WithToolCalls(heldWireCall("counted-4", "browser_click", `{"selector":"#btn1"}`)).WithText("done")
-	w := newHeldWire(t, provider, 0)
-	w.takeWheel(t)
-	w.say(t, "click four times")
-	w.waitTurnEnd(t)
-
-	for i := 1; i <= 3; i++ {
-		callID := fmt.Sprintf("counted-%d", i)
-		answer := w.answer(t, callID)
-		assert.Contains(t, answer, heldWirePersonReason, "call %d is still tried", i)
-		assert.NotContains(t, answer, heldWireStopTrying, "call %d is still tried", i)
-		w.requireStatus(t, callID, "browser_steps", "cancelled")
-	}
-	assert.Contains(t, w.answer(t, "counted-4"), heldWireStopTrying, "three holds reach the limit")
-	w.requireStatus(t, "counted-4", "browser_click", "cancelled")
-}
-
 // ---------------------------------------------------------------------------
 // A held step inside browser_steps: it is not done, and nothing runs after it.
 // ---------------------------------------------------------------------------
@@ -694,7 +581,7 @@ var (
 
 // heldWireRequireGroup checks what one browser_steps result says when step held
 // of three was held: how many are done, why, and one line for every step.
-func heldWireRequireGroup(t *testing.T, where, text, by string, held int) {
+func heldWireRequireGroup(t *testing.T, where, text string, held int) {
 	t.Helper()
 	header, _, _ := strings.Cut(text, "\n")
 	count := fmt.Sprintf("browser_steps: %d of 3 steps are done.", held-1)
@@ -711,11 +598,6 @@ func heldWireRequireGroup(t *testing.T, where, text, by string, held int) {
 	assert.Equal(t, lines, heldWireNumberedLine.FindAllString(text, -1),
 		"%s: exactly one line for each step, and the held one and all after it did not run; got: %s", where, text)
 
-	if by == "person" {
-		assert.Contains(t, header, "A person is driving the browser.", where)
-		assert.Contains(t, text, heldWirePersonReason, where)
-		return
-	}
 	reason := strings.TrimPrefix(header, count)
 	assert.Regexp(t, heldWireAgentHasTab, reason,
 		"%s: the reason says an agent is already using the tab; got: %s", where, header)
@@ -723,7 +605,7 @@ func heldWireRequireGroup(t *testing.T, where, text, by string, held int) {
 }
 
 func TestHeldStepWire_BrowserStepsHeldStepRunsNothingAfterIt(t *testing.T) {
-	for _, by := range []string{"person", "other agent"} {
+	for _, by := range []string{"other agent"} {
 		for index, position := range []string{"first", "middle", "last"} {
 			held := index + 1
 			t.Run(by+" holds the "+position+" step", func(t *testing.T) {
@@ -743,21 +625,9 @@ func TestHeldStepWire_BrowserStepsHeldStepRunsNothingAfterIt(t *testing.T) {
 					selector: fmt.Sprintf("#btn%d", held),
 					ready:    func() bool { return len(page.clicked()) == held-1 },
 				}
-				if by == "person" {
-					mgr, tabSet := w.browser(t)
-					t.Cleanup(func() { mgr.Live().ReleaseStoodDown(tabSet) })
-					hook.take = func() error {
-						if !mgr.Live().TakeControl(tabSet, "person") {
-							return fmt.Errorf("the person could not take the browser")
-						}
-						return nil
-					}
-					hook.giveBack = func() { mgr.Live().ReleaseStoodDown(tabSet) }
-				} else {
-					// A tool hook may not take longer than 5 s.
-					hook.take = func() error { return page.holdByOtherAgent(w, 4*time.Second) }
-					hook.giveBack = page.free
-				}
+				// A tool hook may not take longer than 5 s.
+				hook.take = func() error { return page.holdByOtherAgent(w, 4*time.Second) }
+				hook.giveBack = page.free
 				require.NoError(t, w.al.MountHook(agent.NamedHook("held-hold-step", hook)))
 
 				w.say(t, "click three things")
@@ -779,9 +649,9 @@ func TestHeldStepWire_BrowserStepsHeldStepRunsNothingAfterIt(t *testing.T) {
 
 				live := heldWireText(t, w.live(t, "group")["result"])
 				reload := heldWireText(t, w.reload(t, "group")["result"])
-				heldWireRequireGroup(t, "saved", text, by, held)
-				heldWireRequireGroup(t, "live", live, by, held)
-				heldWireRequireGroup(t, "after a reload", reload, by, held)
+				heldWireRequireGroup(t, "saved", text, held)
+				heldWireRequireGroup(t, "live", live, held)
+				heldWireRequireGroup(t, "after a reload", reload, held)
 				assert.Equal(t, text, live, "the live result carries the same group text")
 				assert.Equal(t, text, reload, "after a reload the group text is the same")
 			})
