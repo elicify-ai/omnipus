@@ -1273,8 +1273,7 @@ func readBrowserWebRTCStateFrame(t *testing.T, conn *websocket.Conn, timeout tim
 // machine only sends its browser_webrtc_offer after receiving
 // available:true... without this announcement neither side ever moves").
 //
-// Mirrors TestBrowserWS_Control_ControlledByOther_BroadcastsToSecondConnection's
-// scaffolding (real headless Chromium, browserWSSkipIfNoBrowser-gated): a
+// Uses a real headless Chromium (browserWSSkipIfNoBrowser-gated): a
 // single connection attaches for real, and this asserts a
 // browser_webrtc_state frame follows the browser_status{state:"attached"}
 // response on the SAME connection — with no browser_webrtc_offer EVER sent,

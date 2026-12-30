@@ -341,6 +341,7 @@ type CaptureSession struct {
 	captureHealth        CaptureHealthObservation
 	frames               captureFrameTracker
 	documentTransition   *captureDocumentTransition
+	documentPictureFloor *documentPictureFloor
 	onFrameState         func(CaptureFrameState)
 	tabCtx               context.Context
 	tabCancel            context.CancelFunc

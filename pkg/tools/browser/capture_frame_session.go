@@ -78,10 +78,19 @@ func (cs *CaptureSession) SetOnFrameState(fn func(CaptureFrameState)) {
 func (cs *CaptureSession) CommitFrameBoundary(generation uint64, targetID string, timestamp uint32) bool {
 	cs.mu.Lock()
 	first := !cs.frames.snapshot().Ready
+	floor := cs.documentPictureFloor
+	if first && floor != nil && floor.generation == generation && floor.targetID == targetID &&
+		(!cs.ingestContextBound || cs.ingestBindingCtx != nil && cs.ingestBindingCtx.Err() == nil && cs.ingestOfferID == floor.oldOffer+1) &&
+		int32(timestamp-floor.lastPicture) > 0 {
+		// The floor is inclusive for viewers. Exclude the sampled picture
+		// itself, including when adding one wraps the RTP timestamp to zero.
+		timestamp = floor.lastPicture + 1
+	}
 	if cs.stopped || cs.documentPendingLocked() || !cs.frames.commit(generation, targetID, timestamp) {
 		cs.mu.Unlock()
 		return false
 	}
+	cs.documentPictureFloor = nil
 	state := cs.frameStateLocked()
 	fn := cs.onFrameState
 	var event VideoHealthEvent

@@ -128,6 +128,7 @@ const capture = 'a'.repeat(64)
 const size = { width: 1280, height: 720 }
 const disconnected = "The live view isn't connected."
 const loss = "The browser didn't respond. Your last clicks and keys were not carried out."
+const newTabLoss = "The new tab wasn't on screen yet, so your last click or key wasn't carried out. Try again."
 
 // #2334 P3, first-sign sources 297/300, and the one clock (291/304).
 // Profiler fires in the commit phase; driving the peer edge there is not
@@ -823,6 +824,44 @@ it('shows P3 15 seconds after the first of two announced resize generations when
   expect(Date.now() - first).toBe(15_000)
   expect(Date.now() - newest).toBe(13_000)
   expectResizeP3('15,000 ms from the first announcement, not the newest')
+})
+
+// The architect's resize rule: a click made on the picture before the resize
+// was never on the rearranged page, so it is dropped once the new picture is
+// confirmed; a click made on that first post-resize picture goes out once,
+// with the new picture's size.
+it('drops a click made before a resize once the rearranged picture is confirmed, and sends a click on that picture with its size', async () => {
+  const s = await setup()
+  vi.mocked(s.frame.getBoundingClientRect).mockReturnValue(new DOMRect(0, 0, requestedResize.width, requestedResize.height))
+  const marker = s.socket.frames.length
+  fireEvent(window, new Event('resize'))
+  await time(900) // settle and send the viewport; the control ACK is still outstanding
+  const resize = s.socket.frames.slice(marker).find(f => f.type === 'browser_viewport')
+  expect(resize, 'one resize request for the new box size').toMatchObject(requestedResize)
+
+  // The shown picture is still the pre-resize one (rtp 100, 1280 × 720).
+  pointer(s.frame, 'down', 480, 300)
+  pointer(s.frame, 'up', 480, 300)
+  await time(100)
+  expectNoRemotePageTraffic(s, 'the pre-resize click waits while the resize is unconfirmed')
+  expect(lossNotices(), 'no lost-input line stands while the resize picture is unconfirmed').toEqual([])
+
+  // The page rearranges: the first picture after the resize arrives (rtp 200,
+  // 1024 × 640) and the viewport control is acknowledged.
+  picture(s.socket, 2, measuredResize)
+  acknowledge(s.socket, resize!, 2)
+  await time()
+
+  expectNoRemotePageTraffic(s, 'the pre-resize click is never carried out on the rearranged page')
+  expectOneLostInputNotice('pre-resize click once the rearranged picture is confirmed', loss)
+
+  pointer(s.frame, 'down', 480, 300)
+  pointer(s.frame, 'up', 480, 300)
+  await time()
+  expect(s.peer.reliable.sent.map(f => [f.kind, f.x, f.y, f.capture_width, f.capture_height]),
+    'a click on the first post-resize picture goes out once, mapped to that picture\'s size').toEqual([
+    ['mouse_down', 512, 320, 1024, 640], ['mouse_up', 512, 320, 1024, 640],
+  ])
 })
 
 // #2334 §2 one clock / S8n and architect 22:42Z: a new page without a
@@ -1536,7 +1575,7 @@ it('rejects a word across a tab change until the new picture is presented', asyn
   expect(atChange, 'the tab change itself releases the old press before physical keyup').toEqual([
     ['key_down', 'a', oldRound], ['key_up', 'a', oldRound],
   ])
-  expect(screen.getByText(loss)).toBeVisible()
+  expect(screen.getByText(newTabLoss)).toBeVisible()
 
   act(() => emitBrowserFrame(s.video, { rtpTimestamp: 200, expectedDisplayTime: performance.now() }))
   physicalKey(s.frame, 'd', true)
@@ -1568,7 +1607,7 @@ it('notices a standalone paste dropped during a tab change and never replays it'
   expect(lossNotices(), 'a tab change by itself does not produce a loss notice').toEqual([])
   paste('during wait')
   await time()
-  expectOneLostInputNotice('standalone paste')
+  expectOneLostInputNotice('standalone paste', newTabLoss)
   expect(text(), 'paste during the picture wait never goes out').toEqual([['text', 'old tab']])
   expect(s.peer.hover.sent).toEqual([])
   expect(s.socket.frames.filter(f => f.type === 'browser_input')).toEqual([])
@@ -1610,9 +1649,16 @@ it.each(['agent', 'viewer'] as const)('drops clicks across a tab change along wi
   expect(atChange, 'the tab changed only after the release was sent in the old round').toEqual([
     ['mouse_down', oldRound], ['mouse_up', oldRound],
   ])
-  expect(s.peer.hover.sent).toEqual([])
-  expect(screen.getByText(loss)).toBeVisible()
+  expect(s.peer.hover.sent, 'the intervening wheel sends nothing').toEqual([])
+  expect(s.socket.frames.filter(f => f.type === 'browser_input'), 'the intervening wheel sends nothing').toEqual([])
+  expect(lossNotices(), 'no lost-input line stands while the new tab picture is unconfirmed').toEqual([])
+  // The new tab's picture arrives: the boundary rejects the press made on A's picture.
   picture(s.socket, 2, size, tabId.b)
+  expect(input.map(f => f.kind), 'the rejected old-picture click is never replayed onto the new tab')
+    .toEqual(['mouse_down', 'mouse_up'])
+  expect(s.peer.hover.sent, 'the intervening wheel is never replayed onto the new tab').toEqual([])
+  expect(s.socket.frames.filter(f => f.type === 'browser_input'), 'no fallback click is replayed onto the new tab').toEqual([])
+  expectOneLostInputNotice('tab change', newTabLoss)
   pointer(s.frame, 'down', 120, 130)
   pointer(s.frame, 'up', 120, 130)
   await time(100)
@@ -1906,10 +1952,12 @@ it('reviewed input notices: a modifier alone does not report lost input', async 
   announceActiveTab(s, 1)
   fireEvent.keyDown(s.frame, { key: 'Shift', code: 'ShiftLeft', keyCode: 16, shiftKey: true })
   fireEvent.keyUp(s.frame, { key: 'Shift', code: 'ShiftLeft', keyCode: 16 })
-  expect.soft(screen.queryByText(loss), 'no action or text was lost by Shift alone').not.toBeInTheDocument()
+  expect(screen.queryByTestId('browser-live-inputs-dropped'), 'Shift alone leaves no lost-input line').toBeNull()
+  expect.soft(screen.queryByText(newTabLoss), 'no action or text was lost by Shift alone').not.toBeInTheDocument()
+  expect.soft(screen.queryByText(loss), "no browser-didn't-respond line by Shift alone").not.toBeInTheDocument()
   expect(tabInput(s)).toEqual([])
   physicalKey(s.frame, 'b', true); physicalKey(s.frame, 'b', false)
-  expect(screen.getByText(loss), 'a real dropped letter still shows a visible notice').toBeVisible()
+  expect(screen.getByText(newTabLoss), 'a real dropped letter still shows a visible notice').toBeVisible()
   expect(tabInput(s)).toEqual([])
 })
 
@@ -1925,7 +1973,9 @@ it('reviewed input notices: Tab on Retry remains local and does not leave a loss
   picture(s.socket, 2, size, tabId.b)
   expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
   // The Retry error takes precedence; check for a latched loss once it leaves.
-  expect(screen.queryByText(loss), 'recovering the picture does not reveal a false loss from Tab').not.toBeInTheDocument()
+  expect(screen.queryByTestId('browser-live-inputs-dropped'), 'recovering the picture reveals no lost-input line').toBeNull()
+  expect(screen.queryByText(newTabLoss), 'recovering the picture does not reveal a false loss from Tab').not.toBeInTheDocument()
+  expect(screen.queryByText(loss), "recovering the picture reveals no browser-didn't-respond line").not.toBeInTheDocument()
 })
 
 it.each(['paste shortcut', 'dead key'] as const)('reviewed input notices: a %s does not report loss before its text arrives', async kind => {
@@ -1939,7 +1989,9 @@ it.each(['paste shortcut', 'dead key'] as const)('reviewed input notices: a %s d
   } else {
     expect(fireEvent.keyDown(sink, { key: 'Dead', code: 'Quote', keyCode: 222 })).toBe(true)
   }
-  expect.soft(screen.queryByText(loss), 'no text was lost on this keydown').not.toBeInTheDocument()
+  expect(screen.queryByTestId('browser-live-inputs-dropped'), 'the keydown alone shows no lost-input line').toBeNull()
+  expect.soft(screen.queryByText(newTabLoss), 'no text was lost on this keydown').not.toBeInTheDocument()
+  expect.soft(screen.queryByText(loss), "no browser-didn't-respond line on this keydown").not.toBeInTheDocument()
   expect(tabInput(s)).toEqual([])
   if (kind === 'paste shortcut') {
     fireEvent.paste(sink, { clipboardData: { getData: () => 'clipboard text' } })
@@ -1947,7 +1999,8 @@ it.each(['paste shortcut', 'dead key'] as const)('reviewed input notices: a %s d
     fireEvent.compositionEnd(sink, { data: 'é' })
   }
   await time()
-  expect(screen.getByText(loss), 'the actual discarded text must show the visible notice').toBeVisible()
+  expect(screen.getByText(newTabLoss), 'the actual discarded text must show the visible notice').toBeVisible()
+  expect(screen.queryByText(loss), "the discarded text shows no browser-didn't-respond line").not.toBeInTheDocument()
   expect(tabInput(s)).toEqual([])
   picture(s.socket, 2, size, tabId.b)
   physicalKey(s.frame, 'z', true); physicalKey(s.frame, 'z', false)
@@ -2007,7 +2060,7 @@ it('keeps composition pinned to its start tab or visibly drops it; a fresh compo
   await time()
   const oldCommit = tabInput(s).slice(1)
   if (oldCommit.length) expect(oldCommit, 'an earlier composition can only name its original tab').toEqual([['text', tabId.a, '途中']])
-  else expect(screen.getByText(loss), 'dropping a composition must be visible').toBeVisible()
+  else expect(screen.getByText(newTabLoss), 'dropping a composition must be visible').toBeVisible()
   act(() => sink.blur()) // a fresh editing gesture after the earlier native composition ends
   await enterText('次')
   expect(tabInput(s).slice(1 + oldCommit.length), 'the new composition is independent').toEqual([['text', tabId.b, '次']])
@@ -2052,10 +2105,11 @@ it('keeps held keys and the whole drag on their original tab and never duplicate
 
 const lossNotices = () => [...screen.queryAllByTestId('browser-live-inputs-dropped'), ...screen.queryAllByRole('alert')]
 
-function expectOneLostInputNotice(action: string) {
+function expectOneLostInputNotice(action: string, text: string) {
   const shown = lossNotices()
   expect(shown, `${action}: exactly one visible lost-input notice`).toHaveLength(1)
-  expect(shown[0], `${action}: the notice tells the viewer the input was lost`).toHaveTextContent(loss)
+  expect(shown[0], `${action}: the notice tells the viewer the input was lost`).toHaveTextContent(text)
+  expect(shown[0].textContent?.replace(/\s+/g, ' ').trim(), `${action}: the notice says the approved words exactly`).toBe(text)
   expect(shown[0]).toBeVisible()
 }
 
@@ -2077,11 +2131,22 @@ it.each(['new-tab-not-shown', 'input-state:switching'] as const)('drops a click 
   expect(lossNotices(), 'a tab change without picture input does not show a notice').toEqual([])
   expectNoRemotePageTraffic(s, 'before the click')
 
+  const noticeText = gate === 'new-tab-not-shown' ? newTabLoss : loss
   pointer(s.frame, 'down')
-  expectOneLostInputNotice(`standalone click (${gate})`)
+  if (gate === 'new-tab-not-shown') {
+    // The new tab's picture is unconfirmed: the click may still be carried out
+    // on the old picture, so nothing is sent and no lost-input line stands yet.
+    expect(lossNotices(), 'no lost-input line stands on the press before its fate is known').toEqual([])
+  } else {
+    expectOneLostInputNotice(`standalone click (${gate})`, noticeText)
+  }
   pointer(s.frame, 'up')
   await time(100)
-  expectOneLostInputNotice(`completed click (${gate})`)
+  if (gate === 'new-tab-not-shown') {
+    expect(lossNotices(), 'no lost-input line stands on the release before the new picture is confirmed').toEqual([])
+  } else {
+    expectOneLostInputNotice(`completed click (${gate})`, noticeText)
+  }
   expectNoRemotePageTraffic(s, 'while the input gate is closed')
 
   if (gate === 'input-state:switching') {
@@ -2089,6 +2154,11 @@ it.each(['new-tab-not-shown', 'input-state:switching'] as const)('drops a click 
     acknowledge(s.socket, commands[0], 2)
   }
   picture(s.socket, 2, size, tabId.b)
+  if (gate === 'new-tab-not-shown') {
+    // B's picture is confirmed: the press made on A's picture is now known lost.
+    expectNoRemotePageTraffic(s, 'the rejected old-picture click is never replayed onto B')
+    expectOneLostInputNotice('old-picture click after B is shown', newTabLoss)
+  }
   await time(10_001)
   expect(panel, 'B is now shown and input can flow').not.toHaveAttribute('data-input-blocked-by')
   expectNoRemotePageTraffic(s, 'after the new picture and the notice deadline')
@@ -2113,9 +2183,21 @@ it.each(isolatedInputs)('drops a standalone %s while the new tab is not shown an
   expect(lossNotices()).toEqual([])
   await send(s)
   await time(100)
-  expectOneLostInputNotice(name)
-  expectNoRemotePageTraffic(s, 'before the picture')
+  if (name === 'drag start') {
+    // Advancing 100 ms does not establish that the press was on the old picture:
+    // it is kept, zero input leaves, and no lost-input line stands yet.
+    expectNoRemotePageTraffic(s, 'while the old-picture press waits for B')
+    expect(lossNotices(), 'no lost-input line stands before the press is known lost').toEqual([])
+  } else {
+    expectOneLostInputNotice(name, newTabLoss)
+    expectNoRemotePageTraffic(s, 'before the picture')
+  }
   picture(s.socket, 2, size, tabId.b)
+  if (name === 'drag start') {
+    // B's picture is confirmed and its boundary rejects the old-picture press.
+    expectNoRemotePageTraffic(s, 'the rejected old-picture drag is never replayed onto B')
+    expectOneLostInputNotice(name, newTabLoss)
+  }
   await time(10_001)
   expect(panel, 'B is now shown and input can flow').not.toHaveAttribute('data-input-blocked-by')
   expectNoRemotePageTraffic(s, 'after the new picture and the notice deadline')
@@ -2230,4 +2312,5 @@ it('does not impose a new-tab picture wait for a URL update within the same tab'
   ])
   expect(screen.getByTestId('browser-live-video')).toBe(priorPicture)
   expect(screen.queryByText(loss)).not.toBeInTheDocument()
+  expect(screen.queryByText(newTabLoss)).not.toBeInTheDocument()
 })

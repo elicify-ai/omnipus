@@ -637,12 +637,12 @@ jobs:
         #
         # Targeted -run rather than a whole-package run, deliberately: unlike
         # pkg/tools/browser (a package that IS the browser feature),
-        # pkg/gateway is a ~2,000-test package where only these four tests
+        # pkg/gateway is a ~2,000-test package where only these three tests
         # are Chrome-gated. A whole-package pass-floor here would either be
         # guessed without ever having been measured (this job cannot run the
         # full gateway suite twice just to derive one), or duplicate the main
         # "Tests" job's own (now-fixed) assertion pass-for-pass for zero new
-        # signal. Naming the four exactly means the floor below is exact and
+        # signal. Naming the three exactly gives an exact count below,
         # verified by grep, not estimated — but it also means a FUTURE test
         # gated by browserWSSkipIfNoBrowser won't be swept in here
         # automatically; grep for new call sites the next time this list is
@@ -650,7 +650,7 @@ jobs:
         run: |
           set -euo pipefail
           go test -v -tags goolm,stdjson -count=1 -timeout 300s \
-            -run '^(TestBrowserWS_Input_Navigate_SSRFBlocked_FullRoundTrip|TestBrowserWS_Control_ControlledByOther_BroadcastsToSecondConnection|TestBrowserWS_Attach_AnnouncesWebRTCAvailabilityOnSameConnection|TestHandleBrowserInspect_Success_MarshalsTagTextHtml)$' \
+            -run '^(TestBrowserWS_Input_Navigate_SSRFBlocked_FullRoundTrip|TestBrowserWS_Attach_AnnouncesWebRTCAvailabilityOnSameConnection|TestHandleBrowserInspect_Success_MarshalsTagTextHtml)$' \
             ./pkg/gateway 2>&1 | tee /tmp/gateway-browser-e2e.log
 
           if grep -qE 'skipping browser E2E test|no managed Chrome for' /tmp/gateway-browser-e2e.log; then
@@ -659,10 +659,10 @@ jobs:
             exit 1
           fi
 
-          passes=$(grep -c -- '--- PASS' /tmp/gateway-browser-e2e.log || true)
+          passes=$(grep -c -- '^--- PASS:' /tmp/gateway-browser-e2e.log || true)
           echo "pkg/gateway real-Chrome passing tests: $passes"
-          if [ "$passes" -lt 4 ]; then
-            echo "::error::Only $passes of the 4 known browserWSSkipIfNoBrowser-gated pkg/gateway tests passed. Coverage has silently shrunk (or one of the four was renamed/removed without updating this step)." >&2
+          if [ "$passes" -ne 3 ]; then
+            echo "::error::Expected exactly 3 passing Chrome-gated pkg/gateway tests, got $passes. Check the test results and the named selector." >&2
             exit 1
           fi
 

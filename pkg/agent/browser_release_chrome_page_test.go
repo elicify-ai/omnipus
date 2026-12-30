@@ -23,9 +23,10 @@ import (
 )
 
 func TestChromePageKeepsAgentRightButtonWhenViewerReleasesLeft(t *testing.T) {
+	chromeURL := startReleasePageChrome2334(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	url, pressedRight, resume := chromeWithRightPressReplyHeld2334(t, ctx)
+	url, pressedRight, resume := rightPressReplyRelay2334(t, chromeURL, ctx)
 	cfg, err := browser.DefaultConfig()
 	require.NoError(t, err)
 	cfg.Enabled, cfg.Headless = true, true
@@ -127,7 +128,7 @@ func (r releasePageManager2334) ManagerFor(context.Context) (*browser.BrowserMan
 	return r.mgr, r.key, r.owner, nil
 }
 
-func chromeWithRightPressReplyHeld2334(t *testing.T, ctx context.Context) (string, <-chan struct{}, func()) {
+func startReleasePageChrome2334(t *testing.T) string {
 	t.Helper()
 	profile := t.TempDir()
 	// Chrome's child processes can still write here for a moment after Chrome
@@ -137,21 +138,36 @@ func chromeWithRightPressReplyHeld2334(t *testing.T, ctx context.Context) (strin
 		require.Eventually(t, func() bool { return os.RemoveAll(profile) == nil },
 			10*time.Second, 50*time.Millisecond, "Chrome must stop writing to its profile")
 	})
+	const chromeStartLimit = 60 * time.Second
 	opts := append([]chromedp.ExecAllocatorOption(nil), chromedp.DefaultExecAllocatorOptions[:]...)
 	// With the WebSocket dialer, the allocator picks a free debugging port.
-	opts = append(opts, remote.WebSocket, chromedp.NoSandbox, chromedp.ExecPath(parityS022ChromePath(t)), chromedp.UserDataDir(profile))
-	allocator, stopAllocator := chromedp.NewExecAllocator(ctx, opts...)
+	opts = append(opts, remote.WebSocket, chromedp.NoSandbox, chromedp.ExecPath(parityS022ChromePath(t)),
+		chromedp.UserDataDir(profile), chromedp.WSURLReadTimeout(chromeStartLimit))
+	allocator, stopAllocator := chromedp.NewExecAllocator(context.Background(), opts...)
 	t.Cleanup(stopAllocator)
 	boot, stopBoot := chromedp.NewContext(allocator)
 	t.Cleanup(stopBoot)
-	_, err := chromedp.Run(boot, chromedp.Evaluate[bool](`true`))
-	require.NoError(t, err)
+	// A deadline on the first Run's context would also stop the Chrome it starts.
+	// Bound the wait for readiness, leaving the browser alive until test cleanup.
+	startup := time.NewTimer(chromeStartLimit)
+	defer startup.Stop()
+	ready := make(chan error, 1)
+	go func() {
+		_, err := chromedp.Run(boot, chromedp.Evaluate[bool](`true`))
+		ready <- err
+	}()
+	select {
+	case err := <-ready:
+		require.NoError(t, err, "start Chrome")
+	case <-startup.C:
+		t.Fatalf("Chrome did not start within %s", chromeStartLimit)
+	}
 	data, err := os.ReadFile(filepath.Join(profile, "DevToolsActivePort"))
 	require.NoError(t, err)
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 	require.Len(t, lines, 2)
 	require.True(t, strings.HasPrefix(lines[1], "/devtools/browser/"))
-	return rightPressReplyRelay2334(t, "ws://127.0.0.1:"+lines[0]+lines[1], ctx)
+	return "ws://127.0.0.1:" + lines[0] + lines[1]
 }
 
 // The relay forwards the real press to Chrome before parking its response. Other

@@ -46,7 +46,7 @@
 
 import * as fs from "fs";
 import * as path from "path";
-import { expect, type Page, type Locator, type TestInfo } from "@playwright/test";
+import { errors, expect, type Page, type Locator, type TestInfo } from "@playwright/test";
 import { test } from "./fixtures/console-errors";
 import {
   chatInput,
@@ -61,8 +61,8 @@ import {
 import { createBrowserProbeAgent } from "./fixtures/browser-input-probe";
 import {
   armSoundTransition, assertQuietWindows, expectQuietAfterPicture, expectToneWithinDeadlines,
-  expectSoundWithinPictureSkew, expectSustainedSwitchTone, hasSoundCard, logReturnPitch,
-  measureToneWindow, pcmWorkletName, type SoundCardlessPitch,
+  expectSoundCardlessCheckpoint, expectSoundWithinPictureSkew, expectSustainedSwitchTone,
+  hasSoundCard, pcmWorkletName, type SoundCardlessCheckpoint,
 } from "./fixtures/live-sound-transition";
 import { registerAudioStats, soundDiagnostics, sourceToneTap } from './fixtures/live-sound-stats';
 import {
@@ -413,7 +413,12 @@ async function runLiveProbeSetup(page: Page, withSecondTone = false, useLateVide
       .replace("osc.frequency.value = 440;", "osc.frequency.value = 880;")
       .replace("background: #222222;", "background: #0033cc;")
       .replace("'#00ff00' : '#222222'", "'#0044ff' : '#0033cc'");
-    let html = instrument(toneB);
+    // Only the two-playing-tabs fixture encodes the click counter in a solid
+    // color: the captured pixels prove 0, 1, or a duplicate without OCR.
+    const countableToneB = useLateVideo === false ? toneB
+      .replace("background: #0033cc;", "background: #0011ee;")
+      .replace("(clicks % 2 === 1) ? '#0044ff' : '#0033cc'", "clicks === 1 ? '#0088ff' : '#ee00ee'") : toneB;
+    let html = instrument(countableToneB);
     if (useLateVideo === 'source-onset') {
       const marker = fs.readFileSync(new URL('./fixtures/live-sound-source.js', import.meta.url), 'utf8').replace(/^export default /m, '');
       html = html.replace('osc.start();', `void (${marker})(audioCtx, osc, gain, ${JSON.stringify(pcmWorkletName)}).catch(error => { throw error; });`);
@@ -872,7 +877,9 @@ async function assertRealtimeInput(
   // multi-second JPEG-polling-style latency) would blow well past it. ──
   await test.step("evidence: input round-trips to an observable effect within a realtime budget", async () => {
     const frame = browserLiveFrame(page);
+    const refusal = browserLivePanel(page).getByTestId('browser-live-inputs-dropped');
     await expect(frame).toBeVisible({ timeout: 10_000 });
+    await expect(refusal, 'the established page starts without an input refusal').toBeHidden();
 
     // A click reaches the tab directly — people and agents share the browser,
     // so there is no take-over step to wait for. One click only: its color flip
@@ -890,6 +897,7 @@ async function assertRealtimeInput(
     let detectedAtMs: number | null = null;
     while (Date.now() < pollDeadlineMs) {
       const sample = await sampleFrame(video);
+      expect(await refusal.isVisible(), 'the established page must not refuse its only click').toBe(false);
       if (colorDistance(sample.bottom, before.bottom) > 60) {
         detectedAtMs = Date.now();
         break;
@@ -990,8 +998,8 @@ test(
   await assertRealtimeInput(page, video, testInfo);
 });
 
-async function assertDisplayedTabTone(video: Locator, wanted: number, unwanted: number, pitch?: SoundCardlessPitch) {
-  const { samples, peakHz, hzPerBin, sampleRate } = await video.evaluate(async (element, { wanted, unwanted, keepPcm }) => {
+function captureDisplayedTabTone(video: Locator, wanted: number, unwanted: number, keepPcm = false) {
+  return video.evaluate(async (element, { wanted, unwanted, keepPcm }) => {
     const stream = (element as HTMLVideoElement).srcObject as MediaStream | null;
     const track = stream?.getAudioTracks()[0];
     if (!track || track.readyState !== "live") throw Error("live view has no live audio track");
@@ -1037,19 +1045,28 @@ async function assertDisplayedTabTone(video: Locator, wanted: number, unwanted: 
     } finally {
       await context.close();
     }
-  }, { wanted, unwanted, keepPcm: pitch !== undefined });
+  }, { wanted, unwanted, keepPcm });
+}
+
+async function assertDisplayedTabTone(video: Locator, wanted: number, unwanted: number, pitch?: SoundCardlessCheckpoint) {
+  const observation = await captureDisplayedTabTone(video, wanted, unwanted, pitch !== undefined);
+  await assertDisplayedToneSamples(observation, wanted, unwanted, pitch);
+}
+
+async function assertDisplayedToneSamples({ samples, peakHz, hzPerBin, sampleRate }: Awaited<ReturnType<typeof captureDisplayedTabTone>>,
+  wanted: number, unwanted: number, pitch?: SoundCardlessCheckpoint) {
   expect(samples).toHaveLength(8);
   if (pitch) {
-    const measured = samples.map(sample => measureToneWindow(Float32Array.from(sample.pcm), sampleRate, unwanted, wanted, true));
-    logReturnPitch('steady return', pitch, measured.filter(sample => sample.rms >= 0.01).map(sample => sample.frequency));
-    for (const [i, sample] of measured.entries()) {
-      expect(sample.rms, `sample ${i}: the viewer must receive an actual waveform`).toBeGreaterThan(0.01);
-      expect(sample.signal, `sample ${i}: only a clean ${wanted} Hz tab tone in the allowed pitch range (${sample.frequency} Hz measured, ${sample.separationDb} dB separation)`)
-        .toBe('new');
+    // On machines without sound hardware, identify the heard tab rather
+    // than applying the sound-card quality check to its return transient.
+    const width = Math.round(pitch.width * sampleRate / pitch.sampleRate);
+    if (process.env.LV_CAPTURE_CHECKPOINT_PCM === '1') {
+      const info = test.info();
+      const capture = info.outputPath('sound-cardless-checkpoint.json');
+      await fs.promises.writeFile(capture, JSON.stringify({ sampleRate, width, wanted, unwanted, samples: samples.map(sample => sample.pcm) }), { flag: 'wx' });
+      await info.attach('sound-cardless-checkpoint', { path: capture, contentType: 'application/json' });
     }
-    const nearestMeasured = Math.min(...measured.map(({ frequency }) => frequency === null ? Infinity : Math.abs(peakHz - frequency)));
-    expect(nearestMeasured, `checkpoint spectrum peaks at ${peakHz} Hz, within one bin of a measured wanted tone`)
-      .toBeLessThanOrEqual(hzPerBin);
+    expectSoundCardlessCheckpoint(samples.map(sample => Float32Array.from(sample.pcm)), wanted, unwanted, { ...pitch, width, sampleRate });
     return;
   }
   for (const [i, sample] of samples.entries()) {
@@ -1061,6 +1078,17 @@ async function assertDisplayedTabTone(video: Locator, wanted: number, unwanted: 
   }
   expect(Math.abs(peakHz - wanted), `checkpoint spectrum peaks at ${peakHz} Hz, expected ${wanted} Hz`)
     .toBeLessThanOrEqual(hzPerBin);
+}
+
+async function captureReturnCourse(course: Awaited<ReturnType<Awaited<ReturnType<typeof armSoundTransition>>>>) {
+  if (process.env.LV_CAPTURE_CHECKPOINT_PCM !== '1') return;
+  const { sampleRate, pictureAt, clickAt, sourceAt, windows } = course.data;
+  const info = test.info();
+  const path = info.outputPath('sound-return-course.json');
+  await fs.promises.writeFile(path, JSON.stringify({ sampleRate, pictureAt, clickAt, sourceAt,
+    wanted: course.newHz, unwanted: course.oldHz, windows: windows.map(({ start, empty, samples }) => ({ start, empty, samples })),
+  }), { flag: 'wx' });
+  await info.attach('sound-return-course', { path, contentType: 'application/json' });
 }
 
 function tabButtons(panel: Locator) {
@@ -1117,8 +1145,49 @@ test("the live sound control follows two playing tabs without a second unmute cl
   await addressBar.fill(addressB.href);
   await addressBar.press("Enter");
   await expect.poll(shownFixture, { timeout: 30_000, message: "second tab's blue picture actually presents" }).toBe("B");
-  await frame.click(); // trusted input to the captured tab starts its 880 Hz oscillator; A is still playing
-  await assertDisplayedTabTone(video, 880, 440); // proves the second oscillator started before the A–B–A checks
+  const refusal = panel.getByTestId('browser-live-inputs-dropped');
+  const firstPictureRefusal = "The new tab wasn't on screen yet, so your last click or key wasn't carried out. Try again.";
+  const clickCount = async () => {
+    const { bottom: { r, g, b } } = await sampleFrame(video);
+    if (b > 180 && r < 55 && g < 60) return 0;
+    if (b > 180 && r < 55 && g > 90 && g < 180) return 1;
+    if (r > 170 && b > 170 && g < 80) return 'duplicate';
+    return 'unreadable';
+  };
+  await expect(refusal, 'no earlier input refusal may authorize a retry').toBeHidden();
+  let clickedAgain = false;
+  try {
+    await frame.click(); // trusted input starts B's 880 Hz oscillator; A remains playing
+    // Observe audio on the original clock while checking for the notice. Only
+    // the sound assertion moves to the second capture if the first click was refused.
+    const beginCapture = () => captureDisplayedTabTone(video, 880, 440).then(
+      observation => ({ observation, error: null }),
+      (error: unknown) => ({ observation: null, error }),
+    );
+    const firstCapture = beginCapture();
+    let acceptedCapture = firstCapture;
+    const dropped = await refusal.waitFor({ state: 'visible', timeout: 1_000 }).then(() => true, error => {
+      if (!(error instanceof errors.TimeoutError)) throw error;
+      return false;
+    });
+    if (dropped) {
+      expect(await refusal.textContent(), 'only the exact first-picture notice permits one retry').toBe(firstPictureRefusal);
+      expect(await clickCount(), 'the refused click never reached the page').toBe(0);
+      clickedAgain = true;
+      await frame.click();
+      acceptedCapture = beginCapture();
+      await expect(refusal, 'the second click must not be refused').toBeHidden({ timeout: 1_000 });
+    }
+    const first = await firstCapture;
+    const accepted = await acceptedCapture;
+    if (!first.observation) throw first.error;
+    if (!accepted.observation) throw accepted.error;
+    await assertDisplayedToneSamples(accepted.observation, 880, 440); // unchanged steady-tone check
+    expect(await clickCount(), 'exactly one click reached the page').toBe(1);
+    expect(await refusal.isVisible(), 'no late or repeat refusal').toBe(false);
+  } finally {
+    console.log(`clicked again: ${clickedAgain ? 'yes' : 'no'}`);
+  }
 
   for (const { tab, hz, other, blue } of [
     { tab: tabA, hz: 440, other: 880, blue: false },
@@ -1295,11 +1364,14 @@ test("S8: video starts on a silent live tab; unmute once, switch away and back",
     await tabA.click();
     await expect(tabA).toHaveAttribute("aria-pressed", "true");
     const course = await observe('S8 return');
+    await captureReturnCourse(course);
     // Known limit on machines without a sound card: release dbec1bfaf0 measured 13 of 20 S8 returns.
-    const pitch = hasSoundCard() ? undefined : { releaseNote: 'release dbec1bfaf0: 13 of 20 S8 returns' };
+    const pitch = hasSoundCard() ? undefined : {
+      releaseNote: 'release dbec1bfaf0: 13 of 20 S8 returns', width: course.windows[0].length, sampleRate: course.data.sampleRate,
+    };
     expectSoundWithinPictureSkew(course, 'S8 return', pitch);
     // A's generated looping sound was verified before leaving A above.
-    expectToneWithinDeadlines(course, 'S8 return', pitch);
+    expectToneWithinDeadlines(course, 'S8 return', pitch, process.env.LV_CAPTURE_CHECKPOINT_PCM === '1');
     await expect(toggle).toBeVisible();
     expect(await video.evaluate(v => (v as HTMLVideoElement).muted)).toBe(false);
     await assertDisplayedTabTone(video, 440, 880, pitch);
@@ -1449,15 +1521,17 @@ test("a newly opened silent tab can start video later and keeps its one unmute a
     await expect(tabB).toHaveAttribute('aria-pressed', 'true');
     await expect(addressBar).toHaveValue(bURL);
     const course = await observe('new row return');
+    await captureReturnCourse(course);
     // Known limit on machines without a sound card: release dbec1bfaf0 measured
     // 13 of 20 S8 returns; this test itself was never measured on the release.
     const pitch = hasSoundCard() ? undefined : {
       releaseNote: 'release dbec1bfaf0: 13 of 20 S8 returns; this test was not measured on the release',
+      width: course.windows[0].length, sampleRate: course.data.sampleRate,
     };
     expectSoundWithinPictureSkew(course, 'new row return', pitch);
     // B starts late on its first visit, but playback has already been
     // observed above. Do not time its initial source onset from receiver silence.
-    expectToneWithinDeadlines(course, 'new row return', pitch);
+    expectToneWithinDeadlines(course, 'new row return', pitch, process.env.LV_CAPTURE_CHECKPOINT_PCM === '1');
     await expect(toggle).toBeVisible();
     expect(await muted()).toBe(false);
     expect(await video.evaluate((el, original) => el === original, originalVideo)).toBe(true);

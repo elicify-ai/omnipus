@@ -5,6 +5,7 @@
 
 import { BrowserInputWebRTCSession, INPUT_REPORT_UNREADABLE_REASON, type BrowserInputState } from '@/lib/browserInputWebRTC'
 import { useBrowserTextComposition } from './useBrowserTextComposition'
+import { BrowserKeptInput, type KeptPointer } from './browserKeptInput'
 import { BrowserLiveAnnotatePopover } from './BrowserLiveAnnotatePopover'
 import { BrowserLiveRetryStatus } from './BrowserLiveRetryStatus'
 import { BrowserLiveInputsDroppedNotice, BrowserLiveWaitingOverlay } from './BrowserLiveNoticeOverlay'
@@ -25,7 +26,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { BrowserLiveWsConnection, describeVideoHealth, isBrowserDisabledStatus, translateBrowserErrorMessage } from '@/lib/browserLiveWs'
 import { ClickRing, CLICK_RING_LIFETIME_MS } from '@/components/ui/click-ring'
-import { BROWSER_LIVE_NOTICE_TEXT, INPUTS_DROPPED_NOTICE_MS, NOT_CONNECTED_AFTER_MS, PICTURE_DIM_AFTER_MS, RELOAD_REASON, pickBrowserLiveNotice } from './browserLiveNotice'
+import { BROWSER_LIVE_NOTICE_TEXT, NEW_TAB_INPUT_DROPPED_TEXT, INPUTS_DROPPED_NOTICE_MS, NOT_CONNECTED_AFTER_MS, PICTURE_DIM_AFTER_MS, RELOAD_REASON, pickBrowserLiveNotice } from './browserLiveNotice'
 import { BrowserWebRTCSession, translateWebRTCFallbackReason, type BrowserConnectionEvent, type BrowserPeerIdentity } from '@/lib/browserWebRTC'
 import {
   computeCropRect,
@@ -257,9 +258,24 @@ export function BrowserLiveView({
   const [downSince, setDownSince] = useState<number | null>(null)
   const [notConnected, setNotConnected] = useState(false)
   const operationMessageRef = useRef<string | undefined>(undefined)
-  const [inputsDroppedAt, setInputsDroppedAt] = useState<number | null>(null)
-  const inputsDroppedAtRef = useRef(inputsDroppedAt)
-  inputsDroppedAtRef.current = inputsDroppedAt
+  const [inputLoss, setInputLoss] = useState<{ at: number; newTab: boolean } | null>(null)
+  const inputsDroppedAt = inputLoss?.at ?? null
+  const inputLossRef = useRef(inputLoss)
+  inputLossRef.current = inputLoss
+  const reportInputLoss = useCallback((newTab = false) => setInputLoss({ at: Date.now(), newTab }), [])
+  const keptInputRef = useRef<BrowserKeptInput | null>(null)
+  const viewportInputWaitRef = useRef<{ tab: string; gate: BrowserFrameGate; stream: MediaStream } | null>(null)
+  const flushKeptInputRef = useRef<() => void>(() => {})
+  const clearKeptInput = useCallback((notice = true) => {
+    const pending = keptInputRef.current
+    if (!pending) return
+    keptInputRef.current = null
+    pending.clear()
+    if (notice) {
+      reportInputLoss(pending.waitingForTab)
+      queueMicrotask(() => resumeViewportRef.current())
+    }
+  }, [reportInputLoss])
   // One notice for lost input: the line replaces the message of the server that came first.
   // Only messages of this view: the page and the side panel can be open in one window.
   const lostInputToastsRef = useRef<string[]>([])
@@ -550,7 +566,7 @@ export function BrowserLiveView({
   }
 
   // Each capture owns its own gate: generation counters can restart on replacement.
-  const captureRef = useRef<{ id: string | null; tab?: string; generation: number; marker: number | null; css: { width: number; height: number } | null; gate: BrowserFrameGate; retired: Set<string> }>({ id: null, generation: 0, marker: null, css: null, gate: new BrowserFrameGate(), retired: new Set() })
+  const captureRef = useRef<{ id: string | null; tab?: string; generation: number; marker: number | null; css: { width: number; height: number } | null; boundaryCss?: { width: number; height: number }; gate: BrowserFrameGate; retired: Set<string> }>({ id: null, generation: 0, marker: null, css: null, gate: new BrowserFrameGate(), retired: new Set() })
   const streamIdentityRef = useRef<BrowserPeerIdentity | null>(null)
   const currentStreamRef = useRef<MediaStream | null>(mediaStream)
   const freshViewerRef = useRef<string | null>(null)
@@ -596,6 +612,7 @@ export function BrowserLiveView({
       publishedFrameGateStateRef.current = state
       setFrameGateState(state)
     }
+    flushKeptInputRef.current()
     if (state.status === 'needs-fresh-viewer') {
       requiresFreshViewerRef.current = true
       requestFreshViewerRef.current()
@@ -624,6 +641,7 @@ export function BrowserLiveView({
       if (generation < current.generation) return false
       if (generation > current.generation) {
         current.marker = null
+        current.boundaryCss = undefined
         current.tab = undefined
         freshViewerRef.current = null
       }
@@ -739,7 +757,7 @@ export function BrowserLiveView({
   }, [firstFrameTimedOut, videoReady, tabHidden])
   useEffect(() => {
     if (inputsDroppedAt === null) return
-    const timer = setTimeout(() => setInputsDroppedAt(null), Math.max(0, inputsDroppedAt + INPUTS_DROPPED_NOTICE_MS - Date.now()))
+    const timer = setTimeout(() => setInputLoss(null), Math.max(0, inputsDroppedAt + INPUTS_DROPPED_NOTICE_MS - Date.now()))
     return () => clearTimeout(timer)
   }, [inputsDroppedAt])
   useEffect(() => {
@@ -875,12 +893,13 @@ export function BrowserLiveView({
     } else {
       console.warn('[browser-live] WebRTC failed:', reason, detail, cause)
     }
+    clearKeptInput()
     captureRef.current.gate.bindStream(null)
     refreshFrameGate()
     setVideoReady(false)
     setWebrtcError(reason)
     markDropped()
-  }, [refreshFrameGate, markDropped])
+  }, [clearKeptInput, refreshFrameGate, markDropped])
 
   // The video machine's onStream: adopt a negotiated MediaStream bound to
   // the capture id/generation the gateway committed to (identity). Registered
@@ -954,8 +973,8 @@ export function BrowserLiveView({
       }
       // The line on the picture says it already: never two messages for lost input.
       const lost = LOST_INPUT_REFUSAL.test(f.message ?? '')
-      if (inputsDroppedAtRef.current !== null && lost) {
-        setInputsDroppedAt(Date.now()) // it may be a further loss: the line stays its full time
+      if (inputLossRef.current !== null && lost) {
+        reportInputLoss(inputLossRef.current.newTab) // a further loss keeps the line visible for its full time
         return
       }
       // Only a repeat of the same message is held back.
@@ -994,6 +1013,7 @@ export function BrowserLiveView({
       // attachment, which the gateway rejects as an identity mismatch —
       // instead of a completely fresh connection and attach round-trip.
       browserAttachedRef.current = false
+      clearKeptInput()
       setBrowserDisabledNotice(BROWSER_DISABLED_NOTICE)
       setStatusMessage(null)
       setStatusIsError(false)
@@ -1005,12 +1025,13 @@ export function BrowserLiveView({
       setWatchOnly(watchOnlyRef.current)
     }
     if (f.state === 'detached') browserAttachedRef.current = false
+    if (!browserAttachedRef.current || watchOnlyRef.current) clearKeptInput()
     // FE-7: only error-state messages get the raw-Go-string treatment —
     // other states' messages (if ever present) are left alone.
     setStatusMessage(f.state === 'error' && f.message ? translateBrowserErrorMessage(f.message) : f.message ?? null)
     setStatusIsError(f.state === 'error')
     setStatusState(f.state)
-  }, [])
+  }, [clearKeptInput, reportInputLoss])
 
   // The socket's onVideoHealth — the gateway's verdict on the SHARED capture
   // feeding every viewer (Issue #674). Registered by the WS lifecycle effect
@@ -1028,6 +1049,8 @@ export function BrowserLiveView({
         captureRef.current.css = { width: f.css_width, height: f.css_height }
       }
       if (f.state === 'recovered' && f.rtp_timestamp !== undefined) {
+        captureRef.current.boundaryCss = f.tab_id && f.css_width && f.css_height
+          ? { width: f.css_width, height: f.css_height } : undefined
         if (captureRef.current.marker !== f.rtp_timestamp) freshViewerRef.current = null
         captureRef.current.marker = f.rtp_timestamp
         captureRef.current.gate.acceptBoundary({ generation: f.capture_generation, rtpTimestamp: f.rtp_timestamp })
@@ -1039,13 +1062,15 @@ export function BrowserLiveView({
       // The feed from the agent's browser stopped while the panel's own
       // connection may still stand: the first sign for the 15 s clock.
       markDropped()
+      viewportInputWaitRef.current = null
+      clearKeptInput()
       captureRef.current.gate.suspend()
       captureRef.current.marker = null
       freshViewerRef.current = null
       refreshFrameGate()
     }
     setVideoHealth(f.state === 'recovered' ? null : f)
-  }, [acceptCapture, refreshFrameGate, markDropped])
+  }, [acceptCapture, clearKeptInput, refreshFrameGate, markDropped])
 
   // The socket and media session share a lifetime. A new target or an
   // explicit attachment retry replaces both; socket reconnects reset media
@@ -1066,12 +1091,11 @@ export function BrowserLiveView({
     setPictureMissingSince(null)
     videoUnsteadyRef.current = false
     setVideoUnsteady(false)
-    // The clock starts with the opening itself, and again with Retry: the
-    // message comes 15 s after opening if picture and input are not both
-    // working by then (architect, 27 Dec, Mac review point 3).
+    // Start the clock on opening and on Retry. If picture and input are
+    // not both working after 15 s, show the connection message.
     setDownSince(Date.now())
     setNotConnected(false)
-    setInputsDroppedAt(null)
+    setInputLoss(null)
     setReloadNeeded(false)
     refreshFrameGate()
     const inputMachine = new BrowserInputWebRTCSession({
@@ -1086,14 +1110,18 @@ export function BrowserLiveView({
         for (const key of [...pressedInputsRef.current.keys()]) {
           if (!stillHeld.has(key)) pressedInputsRef.current.delete(key)
         }
-        if (lostUnstarted) setInputsDroppedAt(Date.now())
+        if (lostUnstarted) reportInputLoss()
       },
       // No answer for 10 s: the clock goes back to when the oldest
       // unanswered input was sent; the connection then reconnects by itself.
       onUnanswered: (oldestSentAt) => markDropped(oldestSentAt),
       onState: (state, reason) => {
+        if (state !== 'switching') viewportInputWaitRef.current = null
         if (state === 'ready') queueMicrotask(refreshFrameGate)
-        if (state !== 'ready' && state !== 'switching') cancelTextRef.current()
+        if (state !== 'ready' && state !== 'switching') {
+          clearKeptInput()
+          cancelTextRef.current()
+        }
         setInputState(state)
         if (state === 'failed') {
           // Reasons go to the log only (one line); the connection tries again
@@ -1149,11 +1177,13 @@ export function BrowserLiveView({
         // None when the server closed the tabs of an unwatched browser: input waits then too.
         const active = f.tabs[f.active_index]?.id ?? null
         if (active === last) return
+        viewportInputWaitRef.current = null
+        if (keptInputRef.current?.tab !== active) clearKeptInput()
         activeTabIdentityRef.current = active
         shownTabRef.current ??= last
         setNewTabUnseen(newTabNotShown()) // also on the first list: the picture may have come before it
         if (last) {
-          releaseInputsRef.current()
+          releaseInputsRef.current(false)
           ignoreRepeatRef.current = true
         }
         refreshFrameGate()
@@ -1237,6 +1267,8 @@ export function BrowserLiveView({
         setConnected(true)
       },
       onDisconnected: () => {
+        clearKeptInput()
+        connectedRef.current = false
         markDropped()
         inputMachine?.resetAttachment()
         browserAttachedRef.current = false
@@ -1272,6 +1304,8 @@ export function BrowserLiveView({
       },
     }, {
       beforeControl: () => {
+        viewportInputWaitRef.current = null
+        clearKeptInput()
         cancelTextRef.current()
         flushWheelBeforeActionRef.current()
         pendingMoveRef.current = pendingWheelRef.current = null
@@ -1283,7 +1317,8 @@ export function BrowserLiveView({
     wsRef.current = conn
     conn.connect()
     return () => {
-      releaseInputsRef.current()
+      clearKeptInput(false)
+      releaseInputsRef.current(false)
       inputMachine?.stop()
       inputRef.current = null
       conn.detach()
@@ -1299,6 +1334,8 @@ export function BrowserLiveView({
     agentId,
     connectionAttempt,
     acceptCapture,
+    clearKeptInput,
+    reportInputLoss,
     refreshFrameGate,
     handleWebrtcStream,
     applyWebrtcFailure,
@@ -1469,10 +1506,12 @@ export function BrowserLiveView({
   // the gate itself: `switching` lasts from a command until the server confirms it.
   // A failed connection counts only while it tries again by itself: its next try waits
   // for its time or for the server to confirm the release.
-  const inputIsLost = useCallback(() => {
+  const inputLossReason = useCallback(() => {
     const blockedBy = inputGateBlockedBy()
-    if (blockedBy === 'input-state:failed') return !!inputRef.current && (inputRef.current.retryPending || inputRef.current.awaitingRetirement)
-    return ['new-tab-not-shown', 'input-state:switching', 'input-state:connecting'].includes(blockedBy)
+    if (blockedBy === 'new-tab-not-shown') return blockedBy
+    if (blockedBy === 'input-state:switching' || blockedBy === 'input-state:connecting' ||
+        (blockedBy === 'input-state:failed' && (inputRef.current?.retryPending || inputRef.current?.awaitingRetirement))) return 'input-unavailable'
+    return null
   }, [inputGateBlockedBy])
 
   // Gestures use only the dedicated input peer; navigation stays on the socket. A successful send is local
@@ -1482,10 +1521,10 @@ export function BrowserLiveView({
   const commandKeysRef = useRef(new Set<string>())
   const resizeInputBusyRef = useRef<() => boolean>(() => false)
   const resumeViewportRef = useRef<() => void>(() => {})
-  const releaseInputsRef = useRef<() => void>(() => {})
+  const releaseInputsRef = useRef<(discardKept?: boolean) => void>(() => {})
   const inputFailureAtRef = useRef(-Infinity)
   const dispatchInput = useCallback(
-    (input: Omit<BrowserInputFrame, 'type' | 'tab_id'> & { tab_id?: string | null }, cleanup = false): boolean => {
+    (input: Omit<BrowserInputFrame, 'type' | 'tab_id'> & { tab_id?: string | null }, cleanup = false, ordered = false): boolean => {
       const initiating = ['navigate', 'navigate_back', 'reload', 'stop_loading'].includes(input.kind)
       // A scroll made before a click is sent first (#2334 Q6).
       if (!cleanup && input.kind !== 'wheel' && input.kind !== 'mouse_move') flushWheelBeforeActionRef.current()
@@ -1502,7 +1541,7 @@ export function BrowserLiveView({
       }
       const payload = { ...input, tab_id: tab }
       const sent = !initiating
-        ? inputRef.current?.sendInput(payload) ?? false
+        ? (ordered ? inputRef.current?.sendInput(payload, true) : inputRef.current?.sendInput(payload)) ?? false
         : wsRef.current?.sendInput(payload) ?? false
       if (!sent) {
         // The input connection reports its own failure and tries again;
@@ -1535,34 +1574,75 @@ export function BrowserLiveView({
     for (const release of releases) dispatchInput(release, true)
     queueMicrotask(() => queueMicrotask(() => resumeViewportRef.current()))
   }, [dispatchInput])
+  const flushKeptInput = useCallback(() => {
+    const pending = keptInputRef.current
+    if (!pending) return
+    const capture = captureRef.current
+    const now = performance.now()
+    const proof = capture.gate.read(now)
+    if (now > pending.deadline || !canIssueCommands() || capture.gate !== pending.gate || currentStreamRef.current !== pending.stream ||
+        (proof.status === 'locked' && proof.reason === 'presentation-time-unavailable') || proof.status === 'needs-fresh-viewer') {
+      clearKeptInput()
+      return
+    }
+    if (pending.pointerHeld || !canDispatchInput() || shownTabRef.current !== pending.tab || capture.tab !== pending.tab ||
+        proof.status !== 'ready' || !capture.boundaryCss) return
+    const { inputs, lastClickDropped } = pending.prepare(capture.boundaryCss)
+    clearKeptInput(false)
+    let lost = lastClickDropped
+    for (const input of inputs) {
+      if (input.kind === 'key_up' && !pressedInputsRef.current.has(`key:${input.code || input.key}`)) continue
+      if (dispatchInput({ ...input, tab_id: pending.tab }, false, true)) continue
+      // A failed transport retires its held buttons and keys; don't replay the batch.
+      lost = true
+      break
+    }
+    if (lost) reportInputLoss(pending.waitingForTab)
+    if (pressedInputsRef.current.size === 0) resumeViewportRef.current()
+  }, [canIssueCommands, canDispatchInput, clearKeptInput, dispatchInput, reportInputLoss])
+  flushKeptInputRef.current = flushKeptInput
+
+  const appendKeptInput = useCallback((event: Parameters<BrowserKeptInput['append']>[0]) => {
+    if (!keptInputRef.current?.append(event)) {
+      clearKeptInput()
+      return false
+    }
+    flushKeptInput()
+    return true
+  }, [clearKeptInput, flushKeptInput])
+
   const textComposition = useBrowserTextComposition({
     identity: () => {
-      if (!canDispatchInput()) return null
-      // A new picture does not end typing; only a new input connection or control does.
+      const tab = keptInputRef.current?.tab ?? (canDispatchInput() ? seenTab() : null)
       const control = inputRef.current?.controlIdentity
       // Text is sent only while this is unchanged, so it names the tab it was begun in.
-      return control ? `${control.input_epoch}:${control.control_epoch}:${seenTab()}` : null
+      return control && tab ? `${control.input_epoch}:${control.control_epoch}:${tab}` : null
     },
-    send: (text) => dispatchInput({ kind: 'text', text, modifiers: 0 }),
+    send: (text) => {
+      const input = { kind: 'text' as const, text, modifiers: 0 }
+      return keptInputRef.current ? appendKeptInput(input) : dispatchInput(input)
+    },
     releaseKeys: releasePhysicalInputs,
     reportError: (message) => useUiStore.getState().addToast({ message, variant: 'error' }),
-    waits: inputIsLost,
-    onLost: () => setInputsDroppedAt(Date.now()),
+    lossReason: () => keptInputRef.current === null ? inputLossReason() : null,
+    onLost: (reason) => reportInputLoss(reason === 'new-tab-not-shown'),
   })
   cancelTextRef.current = textComposition.cancel
   const textInputRef = textComposition.inputRef
-  resizeInputBusyRef.current = () => pressedInputsRef.current.size > 0 || textComposition.composing()
-  const releasePressedInputs = useCallback(() => {
+  resizeInputBusyRef.current = () => pressedInputsRef.current.size > 0 || keptInputRef.current !== null || textComposition.composing()
+  const releasePressedInputs = useCallback((discardKept = true) => {
+    if (discardKept) clearKeptInput()
     cancelTextRef.current()
     releasePhysicalInputs()
-  }, [releasePhysicalInputs])
+  }, [clearKeptInput, releasePhysicalInputs])
   useEffect(() => {
     releaseInputsRef.current = releasePressedInputs
     const onVisibility = () => { if (document.hidden) releasePressedInputs() }
-    window.addEventListener('blur', releasePressedInputs)
+    const onBlur = () => releasePressedInputs()
+    window.addEventListener('blur', onBlur)
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
-      window.removeEventListener('blur', releasePressedInputs)
+      window.removeEventListener('blur', onBlur)
       document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [releasePressedInputs])
@@ -1723,9 +1803,15 @@ export function BrowserLiveView({
             return
           }
           if (inputDefersResize()) return
-          const css = captureRef.current.css
+          const { css, gate, tab } = captureRef.current
           if (!css || css.width !== nw || css.height !== nh || (settled && settled.dpr !== settleDpr)) flushWheelBeforeResize()
+          const stream = currentStreamRef.current
+          // A resize can pause input even though the same tab is already visible.
+          const shown = inputRef.current?.state === 'ready' && tab && tab === shownTabRef.current && tab === activeTabIdentityRef.current &&
+            stream && gate.read(performance.now()).status === 'ready'
+            ? { tab, gate, stream } : null
           if (wsRef.current?.sendViewport(nw, nh, settleDpr)) {
+            viewportInputWaitRef.current = shown
             lastSentViewportRef.current = { w: nw, h: nh, dpr: settleDpr }
           } else {
             // Log only (#2334): the next resize or Retry sends the size again.
@@ -1923,7 +2009,12 @@ export function BrowserLiveView({
     const el = containerRef.current
     if (!el) return undefined
     function onWheel(e: WheelEvent) {
-      if (inputIsLost()) setInputsDroppedAt(Date.now())
+      if (keptInputRef.current) {
+        e.preventDefault()
+        return
+      }
+      const loss = inputLossReason()
+      if (loss) reportInputLoss(loss === 'new-tab-not-shown')
       // Annotation, watching only and disconnection block remote wheel input.
       if (!canDispatchInput() || !attachedRef.current) return
       e.preventDefault()
@@ -1955,7 +2046,7 @@ export function BrowserLiveView({
     }
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)
-  }, [attached, canDispatchInput, inputIsLost, mapPointerToDeviceCoords, scheduleInputFlush, flushPendingMove, flushPendingWheel, seenTab])
+  }, [attached, canDispatchInput, inputLossReason, reportInputLoss, mapPointerToDeviceCoords, scheduleInputFlush, flushPendingMove, flushPendingWheel, seenTab])
 
 
   // Cancel any in-flight coalesced move on unmount — nothing to flush once
@@ -2139,12 +2230,32 @@ export function BrowserLiveView({
     }
   }, [canIssueCommands, releasePressedInputs])
 
+  const keptPointer = useCallback((e: React.PointerEvent<HTMLDivElement>, kind: 'mouse_down' | 'mouse_up' | 'mouse_move') => {
+    const stream = currentStreamRef.current
+    const now = performance.now()
+    // Pointer timestamps are relative to the document's time origin in modern browsers.
+    const at = Math.min(e.timeStamp, now)
+    const frame = stream && captureRef.current.gate.presentedFrame(stream, at)
+    const video = frame?.width && frame.height ? { width: frame.width, height: frame.height } : activeFrameDims()
+    if (!video || !containerRef.current) return null
+    const event: KeptPointer = {
+      input: { kind, modifiers: computeModifiers(e), ...(kind === 'mouse_move' ? {} : { button: mapMouseButton(e.button) }) },
+      pointerId: e.pointerId, x: e.clientX, y: e.clientY, rect: containerRef.current.getBoundingClientRect(), video,
+    }
+    return { event, stream, rtp: frame?.rtpTimestamp }
+  }, [activeFrameDims])
+
   const handlePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if (isFrameButton(e.target)) return
     if (annotateMode) {
       if (!annotateDraggingRef.current || !containerRef.current) return
       const rect = containerRef.current.getBoundingClientRect()
       setSelectionCurrent({ x: e.clientX - rect.left, y: e.clientY - rect.top })
+      return
+    }
+    if (keptInputRef.current) {
+      const point = keptPointer(e, 'mouse_move')
+      if (point) appendKeptInput(point.event)
       return
     }
     if (!canDispatchInput() || !attachedRef.current || !containerRef.current) return
@@ -2175,7 +2286,7 @@ export function BrowserLiveView({
       return
     }
     scheduleInputFlush()
-  }, [scheduleInputFlush, flushPendingMove, annotateMode, canDispatchInput, mapPointerToDeviceCoords, seenTab])
+  }, [scheduleInputFlush, flushPendingMove, annotateMode, canDispatchInput, mapPointerToDeviceCoords, seenTab, keptPointer, appendKeptInput])
 
   // Focuses the frame container (so keyboard input starts flowing) and
   // best-effort captures the pointer so a drag that leaves the container
@@ -2204,10 +2315,34 @@ export function BrowserLiveView({
     }
   }, [annotateMode, textInputRef, textComposition])
 
+  const keepPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>): boolean => {
+    const state = inputRef.current?.state
+    const tab = activeTabIdentityRef.current
+    const viewport = viewportInputWaitRef.current
+    const { gate } = captureRef.current
+    const resizingShownTab = state === 'switching' && viewport !== null && viewport.tab === tab && viewport.gate === gate && viewport.stream === currentStreamRef.current
+    const waitingForTab = newTabNotShown()
+    if ((!waitingForTab && !resizingShownTab && !keptInputRef.current) || !tab || !canIssueCommands() ||
+        (state !== 'ready' && state !== 'switching')) return false
+    const point = keptPointer(e, 'mouse_down')
+    if (!point?.stream || point.rtp === undefined) {
+      if (keptInputRef.current) clearKeptInput()
+      else reportInputLoss(waitingForTab)
+      return true
+    }
+    const pending = keptInputRef.current ?? new BrowserKeptInput(tab, gate, point.stream, clearKeptInput, waitingForTab)
+    keptInputRef.current = pending
+    if (!pending.press(point.rtp, point.event)) clearKeptInput()
+    else focusAndCapturePointer(e)
+    return true
+  }, [newTabNotShown, canIssueCommands, keptPointer, clearKeptInput, reportInputLoss, focusAndCapturePointer])
+
   const handlePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     // Capturing the pointer here would redirect the Retry click to the frame.
     if (isFrameButton(e.target)) return
-    if (inputIsLost()) setInputsDroppedAt(Date.now())
+    if (keepPointerDown(e)) return
+    const loss = inputLossReason()
+    if (loss) reportInputLoss(loss === 'new-tab-not-shown')
     if (annotateMode) {
       // pendingAnnotationRef (not state) — a selection popover already open
       // must be Cancelled or Sent before starting a new drag; reading the
@@ -2263,8 +2398,7 @@ export function BrowserLiveView({
       },
     )
     // The click ring shows at once, before any answer, but only when the
-    // click was handed to the open input connection. While that connection
-    // is down there is no ring, and no click is kept for later (#2334 B5).
+    // click was handed to the open input connection.
     if (sent) {
       const ringId = ++clickRingIdRef.current
       setClickRings((rings) => [...rings, { id: ringId, x: e.clientX - rect.left, y: e.clientY - rect.top }])
@@ -2276,7 +2410,7 @@ export function BrowserLiveView({
     }
   }, [
     annotateMode,
-    canDispatchInput, inputIsLost,
+    canDispatchInput, inputLossReason, reportInputLoss, keepPointerDown,
     activeFrameDims,
     focusAndCapturePointer,
     mapPointerToDeviceCoords,
@@ -2298,6 +2432,12 @@ export function BrowserLiveView({
       if (startClient) {
         void finalizeSelection(rect, startClient, { x: e.clientX, y: e.clientY })
       }
+      return
+    }
+    if (keptInputRef.current?.pointerHeld) {
+      const point = keptPointer(e, 'mouse_up')
+      if (point) appendKeptInput(point.event)
+      else clearKeptInput()
       return
     }
     // Release only a button whose press was sent by this viewer.
@@ -2336,7 +2476,7 @@ export function BrowserLiveView({
   }, [
     annotateMode,
     finalizeSelection,
-    canDispatchInput,
+    canDispatchInput, keptPointer, appendKeptInput, clearKeptInput,
     mapPointerToDeviceCoords,
     dispatchInput,
     cancelInputFlush,
@@ -2411,8 +2551,9 @@ export function BrowserLiveView({
       else handleToggleAnnotate()
       return
     }
-    if (!canDispatchInput()) {
-      if (!MODIFIER_KEYS.has(e.key) && inputIsLost()) setInputsDroppedAt(Date.now())
+    if (!keptInputRef.current && !canDispatchInput()) {
+      const loss = inputLossReason()
+      if (!MODIFIER_KEYS.has(e.key) && loss) reportInputLoss(loss === 'new-tab-not-shown')
       // The page takes no keys from someone who can only watch, so Tab moves on.
       if (!(watchOnlyRef.current && e.key === 'Tab')) e.preventDefault()
       return
@@ -2429,14 +2570,21 @@ export function BrowserLiveView({
     }
     // Keep physical transitions for page shortcuts/games and provide the
     // browser-composed character on keydown for text fields and layout keys.
-    dispatchInput({ kind: 'key_down', key: e.key, code: e.code, key_code: e.keyCode, modifiers,
-      ...(isPrintableKey(e, navigator.platform) ? { text: e.key } : {}) })
-  }, [annotateMode, annotateSubmitting, handleCancelAnnotation, handleToggleAnnotate, canDispatchInput, inputIsLost, dispatchInput,
+    const input = { kind: 'key_down' as const, key: e.key, code: e.code, key_code: e.keyCode, modifiers,
+      ...(isPrintableKey(e, navigator.platform) ? { text: e.key } : {}) }
+    if (keptInputRef.current) appendKeptInput(input)
+    else dispatchInput(input)
+  }, [annotateMode, annotateSubmitting, handleCancelAnnotation, handleToggleAnnotate, canDispatchInput, inputLossReason, reportInputLoss, dispatchInput, appendKeptInput,
     textComposition.nativeKey, overlayRetryVisible, releasePressedInputs])
 
   const handleKeyUp = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (!canDispatchInput()) return
     if (textComposition.composing() || e.nativeEvent.isComposing) return
+    if (keptInputRef.current && !isFrameButton(e.target)) {
+      e.preventDefault()
+      appendKeptInput({ kind: 'key_up', key: e.key, code: e.code, key_code: e.keyCode, modifiers: computeModifiers(e) })
+      return
+    }
+    if (!canDispatchInput()) return
     // Space activates a focused button on keyup; still release any held remote key.
     if (!isFrameButton(e.target)) e.preventDefault()
     if (pressedInputsRef.current.has(`key:${e.code || e.key}`)) {
@@ -2451,7 +2599,7 @@ export function BrowserLiveView({
       }
       commandKeysRef.current.clear()
     }
-  }, [canDispatchInput, dispatchInput, textComposition])
+  }, [canDispatchInput, dispatchInput, textComposition, appendKeptInput])
 
   // Operator directive (JPEG-fallback removal) — the one manual "try live
   // video again" entry point, offered wherever `displayError` is shown (the
@@ -2587,14 +2735,17 @@ export function BrowserLiveView({
             onPointerMove={handlePointerMove}
             onPointerDown={handlePointerDown}
             onPointerUp={handlePointerUp}
-            onKeyDownCapture={(e) => { if (e.key === 'F6' || !inputIsLost()) setInputsDroppedAt(null) }}
-            onPointerDownCapture={() => { if (!inputIsLost()) setInputsDroppedAt(null) }}
+            onKeyDownCapture={(e) => { if (e.key === 'F6' || !inputLossReason()) setInputLoss(null) }}
+            onPointerDownCapture={() => { if (!inputLossReason()) setInputLoss(null) }}
             onKeyDown={handleKeyDown}
             onKeyUp={handleKeyUp}
             onFocus={(event) => { if (event.target === event.currentTarget) textInputRef.current?.focus({ preventScroll: true }) }}
             onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) releasePressedInputs() }}
-            onPointerCancel={releasePressedInputs}
-            onLostPointerCapture={releasePhysicalInputs}
+            onPointerCancel={() => releasePressedInputs()}
+            onLostPointerCapture={() => {
+              if (keptInputRef.current?.pointerHeld) clearKeptInput()
+              releasePhysicalInputs()
+            }}
             onDragStart={(e) => e.preventDefault()}
           >
             <span id={leaveHintId} className="sr-only">Press F6 to leave the browser picture</span>
@@ -2714,7 +2865,7 @@ export function BrowserLiveView({
           them, with Retry. Picture and input recovery have no strip: the
           picture dims, and "not connected" shows in the overlay. The control
           refusal keeps its own strip whenever the connection notice takes its place. */}
-      {attached && liveNotice === 'inputs-dropped' && <BrowserLiveInputsDroppedNotice />}
+      {attached && liveNotice === 'inputs-dropped' && <BrowserLiveInputsDroppedNotice message={inputLoss?.newTab ? NEW_TAB_INPUT_DROPPED_TEXT : undefined} />}
       {(showConnectionFirst || (attached && pictureShown)) && displayError && (
         <div role="alert" className="pointer-events-none absolute inset-x-0 bottom-0 z-40 min-w-0 [overflow-wrap:anywhere] bg-[color-mix(in_srgb,var(--color-primary)_80%,transparent)] px-[var(--space-3)] py-[var(--space-2)] text-[length:var(--type-utility-xs-size)] text-[var(--color-error)]">
           {displayError}

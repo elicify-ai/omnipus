@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, type ClipboardEvent, type CompositionEvent, type FormEvent, type KeyboardEvent } from 'react'
 
+type LossReason = 'new-tab-not-shown' | 'input-unavailable'
+
 type Options = {
   identity: () => string | null
   send: (text: string) => boolean
   releaseKeys: () => void
   reportError: (message: string) => void
-  /** Text made now is dropped: a new tab is not shown yet, or a command is running. */
-  waits: () => boolean
-  onLost: () => void
+  /** Why text made now would be dropped, or null when it can be delivered. */
+  lossReason: () => LossReason | null
+  onLost: (reason: LossReason) => void
 }
 
 // The editable sink lets the local OS perform composition. Only committed
@@ -16,7 +18,7 @@ export function useBrowserTextComposition(options: Options) {
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const optionsRef = useRef(options)
   optionsRef.current = options
-  const state = useRef({ active: false, identity: null as string | null, epoch: 0, blocked: false, missed: false, unblockOnEnd: false, trailing: null as { text: string } | null })
+  const state = useRef({ active: false, identity: null as string | null, epoch: 0, blocked: false, missed: null as LossReason | null, unblockOnEnd: false, trailing: null as { text: string } | null })
   const cancel = useCallback(() => {
     const s = state.current
     s.blocked ||= s.active // only the rest of a composition cut off here is not wanted
@@ -26,9 +28,11 @@ export function useBrowserTextComposition(options: Options) {
   // `missed`: a composition that was open while text was dropped. It is dropped as a
   // whole, also when it ends later.
   const lost = useCallback((text: string) => {
-    if (!text || (!state.current.missed && !optionsRef.current.waits())) return
-    state.current.missed = false
-    optionsRef.current.onLost()
+    if (!text) return
+    const reason = state.current.missed ?? optionsRef.current.lossReason()
+    if (!reason) return
+    state.current.missed = null
+    optionsRef.current.onLost(reason)
   }, [])
   const commit = useCallback((text: string, identity: string | null) => {
     if (!text || !identity) { lost(text); return }
@@ -47,7 +51,7 @@ export function useBrowserTextComposition(options: Options) {
   const begin = useCallback(() => {
     const s = state.current
     s.active = true; s.identity = optionsRef.current.identity(); s.blocked = false; s.unblockOnEnd = false; s.trailing = null
-    s.missed = optionsRef.current.waits()
+    s.missed = optionsRef.current.lossReason()
   }, [])
   const nativeKey = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
     const s = state.current
@@ -57,13 +61,13 @@ export function useBrowserTextComposition(options: Options) {
       if (!s.active && (!s.blocked || (!native.isComposing && (event.key === 'Dead' || event.key === 'Process' || event.keyCode === 229)))) begin()
       return true
     }
-    s.blocked = false; s.missed = false; s.trailing = null
+    s.blocked = false; s.missed = null; s.trailing = null
     const paste = ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'v') || (event.shiftKey && !event.ctrlKey && !event.metaKey && event.key === 'Insert')
     const picker = /^Mac/.test(navigator.platform) && event.ctrlKey && event.metaKey && event.code === 'Space'
     return paste || picker
   }, [begin, cancel])
   const onCompositionStart = useCallback(() => {
-    if (optionsRef.current.waits()) state.current.missed = true
+    state.current.missed ??= optionsRef.current.lossReason()
     if (state.current.blocked || !optionsRef.current.identity() || document.activeElement !== inputRef.current) return
     optionsRef.current.releaseKeys()
     begin()
@@ -109,7 +113,10 @@ export function useBrowserTextComposition(options: Options) {
     commit(text, optionsRef.current.identity())
   }, [cancel, commit])
   useEffect(() => {
-    if ((state.current.active || state.current.blocked) && options.waits()) state.current.missed = true
+    if (state.current.active || state.current.blocked) {
+      const reason = options.lossReason()
+      if (reason === 'new-tab-not-shown' || !state.current.missed) state.current.missed = reason
+    }
     if (state.current.active && state.current.identity !== options.identity()) cancel()
   })
   useEffect(() => {
