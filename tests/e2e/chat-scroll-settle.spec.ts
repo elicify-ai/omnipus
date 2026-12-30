@@ -31,7 +31,7 @@
 // ≤ 8 s (window deadline 8 s + 2 windows); a hit bounder is a loud failure, never
 // a settle verdict. The requested scroll is verified to really move the list, and
 // the page is verified to be this run's own harness build.
-import { test, expect, type Page, type Route } from '@playwright/test'
+import { test, expect, type Browser, type Page, type Route } from '@playwright/test'
 import type http from 'node:http'
 // Type-only: the harness page's window.__store (set by
 // tests/e2e/fixtures/chat-scroll-settle-harness/main.tsx) IS the real chat store.
@@ -447,9 +447,7 @@ async function holdHighlightTheme(page: Page) {
   await page.route(pattern, handler)
   return {
     requests, release,
-    // Reports a clean-up fault instead of throwing it, so the caller can report
-    // it beside the check's own failure and never in place of it.
-    dispose: async (): Promise<Error | null> => {
+    dispose: async (): Promise<void> => {
       release()
       const cleanup = (async () => {
         // Let the running handler finish before removing the route; otherwise its
@@ -470,7 +468,7 @@ async function holdHighlightTheme(page: Page) {
       })
       void outcome.finally(() => clearTimeout(timer))
       const fault = await Promise.race([outcome, limit])
-      return fault === null ? null : new Error(`held theme route clean-up: ${fault.message}`)
+      if (fault !== null) throw fault
     },
   }
 }
@@ -537,12 +535,9 @@ function expectNaturalLastCodeRow(row: NonNullable<Awaited<ReturnType<typeof rea
 async function runVerboseCase(
   page: Page,
   oneCase: { rows: string; codeIndex: number; growthProof: 'highlight' | 'unclipped' },
-): Promise<{ errors: string[]; settle: SettleResult }> {
+): Promise<void> {
   const themeGate = oneCase.growthProof === 'highlight' ? await holdHighlightTheme(page) : null
-  let result: { errors: string[]; settle: SettleResult } | null = null
-  let checkError: unknown
-  let failed = false
-  try {
+  await checkWithCleanup('held theme route clean-up', async () => {
     const errors: string[] = []
     page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
     page.on('pageerror', e => errors.push(e.stack || String(e)))
@@ -689,26 +684,36 @@ async function runVerboseCase(
       intervalsMs: 1_000,
       intervals: 3,
     })
-    result = { errors, settle }
+    // Judge the measured result before any route or browser teardown can fail.
+    expectAtRest(errors, settle)
+  }, async () => { await themeGate?.dispose() })
+}
+
+async function checkWithCleanup(label: string, check: () => Promise<void>, cleanup: () => Promise<void>): Promise<void> {
+  let checkFailure: { error: unknown } | undefined
+  try {
+    await check()
   } catch (error) {
-    failed = true
-    checkError = error
+    checkFailure = { error }
   }
-  const cleanupError = themeGate
-    ? await themeGate.dispose().catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))))
-    : null
-  if (failed) {
-    if (cleanupError) {
-      // The check's own error stays the reported one, thrown unchanged; the
-      // clean-up fault is written where the test report and the log show it.
-      const description = `clean-up failed beside the check: ${cleanupError.message}`
-      test.info().annotations.push({ type: 'clean-up-failure', description })
-      console.error(description)
-    }
-    throw checkError
+  try {
+    await cleanup()
+  } catch (cause) {
+    const fault = new Error(`${label}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause })
+    if (!checkFailure) throw fault
+    const description = `clean-up failed beside the check: ${fault.message}`
+    test.info().annotations.push({ type: 'clean-up-failure', description })
+    console.error(description)
   }
-  if (cleanupError) throw cleanupError
-  return result!
+  if (checkFailure) throw checkFailure.error
+}
+
+async function runVerboseBrowserCase(browser: Browser, oneCase: Parameters<typeof runVerboseCase>[1]): Promise<void> {
+  const context = await browser.newContext({ viewport: VIEWPORT })
+  await checkWithCleanup('browser context clean-up', async () => {
+    const page = await context.newPage()
+    await runVerboseCase(page, oneCase)
+  }, () => context.close())
 }
 
 // Console errors and page errors that reach the page during a healthy run.
@@ -1366,26 +1371,12 @@ test.describe('chat history scroll settle', () => {
 
   test('a 2,000-entry session (reader window: newest 500 rows) comes to rest after the verbose switch with the reader at the end (last code block at the last row)', async ({ browser }) => {
     test.setTimeout(180_000)
-    const context = await browser.newContext({ viewport: VIEWPORT })
-    const page = await context.newPage()
-    try {
-      const { errors, settle } = await runVerboseCase(page, CASE_2000_END)
-      expectAtRest(errors, settle)
-    } finally {
-      await context.close()
-    }
+    await runVerboseBrowserCase(browser, CASE_2000_END)
   })
 
   test('a 2,000-entry session (reader window: newest 500 rows) comes to rest after the verbose switch with the reader at the end (last code block at the 11th-last row)', async ({ browser }) => {
     test.setTimeout(180_000)
-    const context = await browser.newContext({ viewport: VIEWPORT })
-    const page = await context.newPage()
-    try {
-      const { errors, settle } = await runVerboseCase(page, CASE_2000_11TH_LAST)
-      expectAtRest(errors, settle)
-    } finally {
-      await context.close()
-    }
+    await runVerboseBrowserCase(browser, CASE_2000_11TH_LAST)
   })
 
   for (const location of ['inside the view', 'partly visible first entry'] as ReadonlyArray<'inside the view' | 'wholly above the view' | 'partly visible first entry'>) {
