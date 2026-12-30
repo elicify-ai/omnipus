@@ -23,7 +23,7 @@ The centre opens on the right side of the page. **Escape** closes it and puts fo
 
 | The entry is about | Selecting it opens |
 |---|---|
-| A chat (approvals, questions, paused goals, goal results) | That chat |
+| A chat (approvals, questions, paused goals, goal results) | That chat. For an approval it is the chat where the card is shown: for a task's card that can be your chat with the agent that started the task, or the task's own conversation (see [tasks](tasks.md#tasks-run-by-themselves)) |
 | A task or a scheduled task | The chat of the run the entry is about; when the entry has no run, or the run is gone, the workspace's Tasks panel with that task open |
 | A plan | The workspace's Tasks panel with that plan selected |
 | An agent (a scheduled check that failed before any chat existed) | That agent's profile |

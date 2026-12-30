@@ -129,6 +129,22 @@ describe('TaskActivityChip while an approval is waiting', () => {
     expect(screen.getByTestId('task-last-activity')).toHaveTextContent('Last activity 7 min ago')
   })
 
+  it('names the waiting helper tool on its task card and clears after the answer', () => {
+    useToolApprovalStore.setState({ queue: [
+      approval({ approvalId: 'other-card', sessionId: 'other-helper', rootSessionId: 'other-task', toolName: 'bash' }),
+      approval({ sessionId: 'session-task-helper', rootSessionId: 'session-task-1', toolName: 'write_file' }),
+    ] })
+    render(<TaskCard task={makeTask()} onClick={() => {}} showActions={false} />)
+    expect(screen.getByRole('img', { name: 'Waiting for your approval to use write_file' })).toBeVisible()
+    showTaskInfo('Build the landing page')
+    expect(screen.getByTestId('task-awaiting-approval')).toHaveTextContent(/^Waiting for your approval to use write_file$/)
+    expect(screen.queryByTestId('task-last-activity')).not.toBeInTheDocument()
+
+    act(() => { useToolApprovalStore.getState().markResolved('approval-1') })
+    expect(screen.queryByTestId('task-awaiting-approval')).not.toBeInTheDocument()
+    expect(screen.getByTestId('task-last-activity')).toHaveTextContent('Last activity 7 min ago')
+  })
+
   it("another session's approval does not mark this task as waiting", () => {
     useToolApprovalStore.setState({ queue: [approval({ sessionId: 'session-chat-9' })] })
     render(<TaskCard task={makeTask()} onClick={() => {}} showActions={false} />)
