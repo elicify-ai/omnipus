@@ -771,8 +771,8 @@ func historyStreamArchive(ctx context.Context, dir string, r historyRecord, cut 
 		err = errors.Join(err, closeErr)
 		e.Phase = "record_closed"
 		e.Bytes = 0
-		if chatHistoryReadHook != nil {
-			err = errors.Join(err, chatHistoryReadHook(ctx, e))
+		if hook := historyPageReadHook(ctx); hook != nil {
+			err = errors.Join(err, hook(ctx, e))
 		}
 	}()
 	if err = historyReadEvent(ctx, e); err != nil {
