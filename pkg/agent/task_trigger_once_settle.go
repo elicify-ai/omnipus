@@ -27,6 +27,7 @@ import (
 	"log/slog"
 
 	"github.com/elicify-ai/omnipus/pkg/task"
+	"github.com/google/uuid"
 )
 
 // handOffOnceRun records that jobID's fire was handed off to taskID's run.
@@ -127,8 +128,12 @@ func (s *TaskTriggerScheduler) declineKeptFire(taskID string) {
 	if err != nil || t.Status != task.StatusFailed || !isInterruptedTaskResult(t.Result) {
 		return
 	}
+	taskRef := "unavailable"
+	if id, err := uuid.Parse(taskID); err == nil {
+		taskRef = id.String()
+	}
 	slog.Info("task_trigger: kept one-time fire removed: another run of its task was interrupted by the gateway stopping",
-		"task_id", taskID, "job_id", jobID)
+		"task_id", taskRef)
 	s.cs.RemoveJob(jobID)
 }
 
