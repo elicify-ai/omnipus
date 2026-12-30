@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,6 +42,7 @@ func wu7Call(id, name string, args map[string]any) providers.LLMResponse {
 func wu7ConnectJourney(t *testing.T, f *wu7LiveFixture, agentID, accessValue string) wu7ConnectAttempt {
 	t.Helper()
 	const instance, workspace = "line.wu7-live", "sales"
+	const secretValue = "qa1277-connect-secret" // Synthetic platform fixture, never a live credential.
 	w := f.wu6Fixture
 	seedWU5Membership(t, w.f1277.home) // Sales contains Mia, not Omnipus.
 	// The journey's turns resolve into "sales" through the inbound metadata
@@ -70,13 +72,15 @@ func wu7ConnectJourney(t *testing.T, f *wu7LiveFixture, agentID, accessValue str
 		Content: "Connect LINE to Mia in Sales", UserInitiated: true,
 		Metadata: map[string]string{"agent_id": "omnipus", "workspace_id": workspace},
 	}))
-	w.awaitApproval("configure_channel", 15*time.Second)
-	w.approveNext()
+	if !f.autoApprove {
+		w.awaitApproval("configure_channel", 15*time.Second)
+		w.approveNext()
+	}
 
 	card1 := w.awaitPendingCard(nil)
 	wu7AwaitPark(t, events, mainID)
 	revision := wu7ListedRevision(t, w.provider, mainID, instance)
-	secretRef := wu7SubmitCard(t, w, card1, "qa1277-connect-secret")
+	secretRef := wu7SubmitCard(t, w, card1, secretValue)
 	card2 := w.awaitPendingCard([]string{card1.RequestId})
 	wu7AwaitPark(t, events, mainID)
 
@@ -107,21 +111,88 @@ func wu7ConnectJourney(t *testing.T, f *wu7LiveFixture, agentID, accessValue str
 		}),
 		{Content: "Connection attempt complete", FinishReason: "stop"},
 	})
-	require.Equal(t, accessRef, wu7SubmitCard(t, w, card2, accessValue))
-	w.awaitApproval("connect_channel", 15*time.Second)
-	before := wu7Snapshot(t, f)
-	w.approveNext()
+	var before wu7ConnectSnapshot
+	if f.autoApprove {
+		before = wu7SubmitBeforeAutoConnect(t, f, mainID, card2, accessValue, accessRef)
+	} else {
+		require.Equal(t, accessRef, wu7SubmitCard(t, w, card2, accessValue))
+		w.awaitApproval("connect_channel", 15*time.Second)
+		before = wu7Snapshot(t, f)
+		w.approveNext()
+	}
 
 	// Bind the report to the real tool-call id, then wait for THAT turn's
 	// completed event and active-request drain. A report appearing mid-turn
 	// is not completion and never acts as the synchronization instrument.
 	raw := wu7AwaitConnectCompletion(t, w, events, mainID)
+	if f.autoApprove {
+		require.True(t, w.al.SessionAutoApprove(mainID), "the real connect turn uses Auto")
+		wu7RequireNoApprovalOrExposedValues(t, w, mainID, raw, secretValue, accessValue)
+	}
 	var report map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal([]byte(raw), &report), "connect result is JSON")
 	return wu7ConnectAttempt{
 		instance: instance, workspace: workspace, agentID: agentID,
 		secretRef: secretRef, accessRef: accessRef, report: report,
 		before: before, after: wu7Snapshot(t, f),
+	}
+}
+
+// Observe the same state boundary as the manual route: the secure form has
+// saved its value, but connect has not yet written or probed anything.
+func wu7SubmitBeforeAutoConnect(t *testing.T, f *wu7LiveFixture, mainID string, card gen.SessionStateSecretRequest, value, ref string) wu7ConnectSnapshot {
+	t.Helper()
+	started := make(chan struct{}, 1)
+	ctx, release := context.WithTimeout(t.Context(), 15*time.Second)
+	defer func() {
+		release()
+		f.al.SetEventSyncTap(nil)
+	}()
+	f.al.SetEventSyncTap(func(event agent.Event) {
+		if event.Kind != agent.EventKindToolExecStart {
+			return
+		}
+		start, ok := event.Payload.(agent.ToolExecStartPayload)
+		if !ok || start.SessionID != mainID || start.ToolCallID != "wj-connect" || start.Tool != "connect_channel" {
+			return
+		}
+		select {
+		case started <- struct{}{}:
+			<-ctx.Done()
+		case <-ctx.Done():
+		}
+	})
+	require.Equal(t, ref, wu7SubmitCard(t, f.wu6Fixture, card, value))
+	select {
+	case <-started:
+		before := wu7Snapshot(t, f)
+		require.NoError(t, ctx.Err(), "capture the baseline before the real connect is released")
+		return before
+	case <-ctx.Done():
+		t.Fatal("the Auto turn did not reach the real connect start after the secure form submit")
+		return wu7ConnectSnapshot{}
+	}
+}
+
+func wu7RequireNoApprovalOrExposedValues(t *testing.T, w *wu6Fixture, mainID, result string, values ...string) {
+	t.Helper()
+	w.reg.mu.Lock()
+	requests := len(w.reg.entries)
+	w.reg.mu.Unlock()
+	require.Zero(t, requests, "neither configure nor connect may register an approval request")
+	entries, err := w.al.GetSessionStore().ReadTranscript(mainID)
+	require.NoError(t, err)
+	require.NotEmpty(t, entries, "the real owning chat must have a transcript")
+	chat, err := json.Marshal(entries)
+	require.NoError(t, err)
+	w.provider.mu.Lock()
+	prompts, err := json.Marshal(w.provider.prompts[mainID])
+	w.provider.mu.Unlock()
+	require.NoError(t, err)
+	for _, value := range values {
+		require.False(t, strings.Contains(result, value), "a credential value reached the connect result")
+		require.False(t, strings.Contains(string(chat), value), "a credential value reached the chat transcript")
+		require.False(t, strings.Contains(string(prompts), value), "a credential value reached the model-facing tool arguments or conversation")
 	}
 }
 

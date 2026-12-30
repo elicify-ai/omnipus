@@ -16,8 +16,9 @@ type InteractionContext struct {
 	RootType      UnifiedSessionType
 }
 
-// ResolveInteractionContext is the bounded, cycle-guarded ancestry walk shared
-// by secret cards and approvals. Unknown ancestry is an error, never authority.
+// ResolveInteractionContext is the bounded, cycle-guarded ancestry walk used
+// by secret cards, sign-in cards and private variables. Approval cards do not
+// use it. Unknown ancestry is an error, never authority.
 func (us *UnifiedStore) ResolveInteractionContext(sessionID string) (InteractionContext, error) {
 	out := InteractionContext{}
 	seen := make(map[string]bool)
