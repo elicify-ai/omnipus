@@ -1450,11 +1450,12 @@ function useLiveToolCallOwners() {
   return useChatStore((s) => sessionId ? s.sessionsById[sessionId]?.toolCallOwnerMessageId : undefined)
 }
 
-function lastAssistantReply(messages: readonly ChatMessage[]) {
+function lastAssistantReply(messages: readonly ChatMessage[]): ChatMessage | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i]
     if (message?.role === 'assistant') return message
   }
+  return undefined
 }
 
 function useOwnerlessLiveStepReply(replyId: string) {
