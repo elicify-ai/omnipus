@@ -1,4 +1,5 @@
 import type { SessionHistoryState } from './types'
+import { retainToolCallMetadata } from '@/lib/api/sessions'
 import type { SessionHistoryMetadata, SessionHistoryEntry, SessionHistoryPage } from '@/lib/api/history-types'
 import type { ChatMessage, MediaAttachment, SessionChatState } from './types'
 import { isPendingTailMessage } from './cursor'
@@ -79,7 +80,11 @@ export function mergeHistoryEntry(entry: SessionHistoryEntry, current: ChatMessa
     const calls = new Map((entry.tool_calls ?? []).map(call => [call.id, call]))
     for (const call of current.tool_calls ?? []) {
       const incoming = calls.get(call.id)
-      if (call.status === 'cancelled' || liveWins || (call.status !== 'running' && (!incoming || incoming.status === 'running'))) calls.set(call.id, call)
+      if (call.status === 'cancelled' || liveWins || (call.status !== 'running' && (!incoming || incoming.status === 'running'))) {
+        calls.set(call.id, retainToolCallMetadata(call, incoming))
+      } else if (incoming) {
+        calls.set(call.id, retainToolCallMetadata(incoming, call))
+      }
     }
     merged.tool_calls = [...calls.values()]
   }
@@ -108,8 +113,9 @@ type SavedToolCall = NonNullable<ChatMessage['tool_calls']>[number] // not-wire-
  * decisions/2026-12-04-ca-2084-settled-wins.md.
  */
 function settleStaleLiveCall(live: LiveToolCall, saved: SavedToolCall | undefined): LiveToolCall {
-  if (live.status !== 'running' || !saved || saved.status === 'running') return live
-  return { ...live, status: saved.status, result: saved.result, error: saved.error, duration_ms: saved.duration_ms }
+  const retained = retainToolCallMetadata(live, saved)
+  if (live.status !== 'running' || !saved || saved.status === 'running') return retained
+  return { ...retained, status: saved.status, result: saved.result, error: saved.error, duration_ms: saved.duration_ms }
 }
 
 /** One body owner (the existing message maps), bounded aliases and whole-group cleanup. */

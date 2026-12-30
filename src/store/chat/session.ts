@@ -3,6 +3,7 @@
 import { useUiStore } from '@/store/ui'
 import { emptyHistoryState } from './history-state'
 import type { ToolCall } from '@/lib/api'
+import { retainToolCallMetadata, toolCallMetadata } from '@/lib/api/sessions'
 import { newestToolLimitLineIndex, rateLimitLabel } from '@/lib/system-line-adapter'
 import { logDiagnostic } from '@/lib/telemetry'
 import { MAX_MESSAGES_PER_SESSION } from './messages'
@@ -162,6 +163,7 @@ export function stampToolCallOffset(
     id,
     tool: tc.tool,
     params: tc.params ?? {},
+    ...toolCallMetadata(tc),
     result: tc.result,
     status: tc.status,
     duration_ms: tc.duration_ms,
@@ -239,7 +241,7 @@ export function bakeToolCallsByOwner(
     const existingById = new Map(existing.map((tc) => [tc.id, tc]))
     const baked = ids.map((id) => stampToolCallOffset(id, toolCalls[id], textAtToolCallStart, existingById.get(id)?.textOffset))
     const mergedById = new Map<string, PositionedToolCall>(existing.map((tc) => [tc.id, tc]))
-    for (const tc of baked) mergedById.set(tc.id, tc)
+    for (const tc of baked) mergedById.set(tc.id, retainToolCallMetadata(tc, existingById.get(tc.id)))
     messagesById[ownerMsgId] = { ...msg, tool_calls: Array.from(mergedById.values()) }
   }
 }
