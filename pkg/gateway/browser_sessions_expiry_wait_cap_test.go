@@ -88,12 +88,33 @@ func TestBrowserSessions_CappedExpiryWaitEndsAfterClockJump(t *testing.T) {
 		"premise: A is live before the clock jump")
 	laneCRequireEndedEvents(t, e.home, "expiry", true, 0)
 
-	// The clock jump: past A's expiry (30 minutes out) with no real time
-	// passing.
-	setClock(time.Now().Add(31 * time.Minute))
+	// Hold the sweep at the last revoker: all three real grants have gone,
+	// but HandleExpired has not appended the audit event yet.
+	revoked := make(chan struct{})
+	allowAudit := make(chan struct{})
+	releaseAudit := sync.OnceFunc(func() { close(allowAudit) })
+	defer releaseAudit()
+	hub.addRevoker(func(key string) {
+		if key == aKey {
+			close(revoked)
+			<-allowAudit
+		}
+	})
 
-	// Revocation can be visible before the audit append.
+	// The clock jump: past A's expiry (30 minutes out) with no real time
+	// passing. Both observations share the original two-second test bound.
 	deadline := time.Now().Add(2 * time.Second)
+	setClock(time.Now().Add(31 * time.Minute))
+	select {
+	case <-revoked:
+	case <-time.After(time.Until(deadline)):
+		t.Fatal("FR-088: A must reach grant revocation after the capped expiry wait")
+	}
+	require.Zero(t, laneCALiveGrantsTotal(api, aKey), "all three grants are revoked before the audit append")
+	laneCRequireEndedEvents(t, e.home, "expiry", true, 0)
+	releaseAudit()
+
+	// Seeing revocation alone is insufficient; wait for the real audit line.
 	for time.Now().Before(deadline) {
 		if laneCExpiryEndObservable(api, aKey, e.home, aID) {
 			break
