@@ -190,12 +190,12 @@ func commandWriteTargets(command string) []string {
 // entry that names it, and then the kernel policy, which grants that folder
 // only when it exists. proxy is the egress proxy the dev server is pointed at
 // (see devServerKernelPolicy).
-func prepareDevServer(policy fspolicy.FSPolicy, proxy ...*sandbox.EgressProxy) ([]string, *sandbox.SandboxPolicy, error) {
+func prepareDevServer(policy fspolicy.FSPolicy, proxy *sandbox.EgressProxy) ([]string, *sandbox.SandboxPolicy, error) {
 	tempEnv, err := previewTempFolder(policy.WorkDir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("the preview was not started: its folder for temporary files could not be prepared: %w", err)
 	}
-	kernelPolicy, err := devServerKernelPolicy(policy, proxy...)
+	kernelPolicy, err := devServerKernelPolicy(policy, proxy)
 	if err != nil {
 		return nil, nil, fmt.Errorf("sandbox policy error: %w", err)
 	}
@@ -234,8 +234,8 @@ func previewTempFolder(workDir string) ([]string, error) {
 //
 // proxy is the egress proxy the dev server's environment points at; its
 // listener port joins the ports the server may connect to, as for a bash
-// command. Without a proxy, left out or nil, no port is added.
-func devServerKernelPolicy(policy fspolicy.FSPolicy, proxy ...*sandbox.EgressProxy) (*sandbox.SandboxPolicy, error) {
+// command. A nil proxy adds no port.
+func devServerKernelPolicy(policy fspolicy.FSPolicy, proxy *sandbox.EgressProxy) (*sandbox.SandboxPolicy, error) {
 	if _, enforced := sandbox.RegisteredTurnPolicyBase(); !enforced {
 		return sandbox.KernelPolicyForTurn(policy)
 	}
@@ -265,10 +265,8 @@ func devServerKernelPolicy(policy fspolicy.FSPolicy, proxy ...*sandbox.EgressPro
 		}
 	}
 	var network sandbox.TurnNetwork
-	for _, p := range proxy {
-		if network.EgressProxyPort, err = egressProxyListenerPort(p); err != nil {
-			return nil, err
-		}
+	if network.EgressProxyPort, err = egressProxyListenerPort(proxy); err != nil {
+		return nil, err
 	}
 	derived, err := sandbox.KernelPolicyForTurnWithNetwork(policy, network, roots...)
 	if err != nil || derived == nil {
