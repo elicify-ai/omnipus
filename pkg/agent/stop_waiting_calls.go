@@ -33,6 +33,9 @@ func (ex *agentLoopRunTurnToolsExecute) refuseAfterStop(tc providers.ToolCall) (
 // its skipped result. It is the one settlement for the check before dispatch
 // (refuseAfterStop) and for a start that found Stop accepted (startCall).
 func (ex *agentLoopRunTurnToolsExecute) skipAfterStop(tc providers.ToolCall) agentLoopRunTurnToolsExecuteFlow {
+	if flow := ex.waitForEarlierCalls(); flow != agentLoopRunTurnToolsExecuteNext {
+		return flow
+	}
 	ts := ex.rx.rr.rq.ri.rf.rt.ts
 	logger.InfoCF("agent", "Tool call not started: Stop was accepted",
 		map[string]any{"agent_id": ts.agent.ID, "tool": ex.toolName, "tool_call_id": tc.ID})

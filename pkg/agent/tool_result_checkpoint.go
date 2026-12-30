@@ -85,7 +85,6 @@ func (ex *agentLoopRunTurnToolsExecute) contextWindowExit(err error) agentLoopRu
 	res, status, exitErr := rt.al.contextWindowTurnExit(rt.ts, rt.iteration, rt.llmModel, err)
 	ex.rx.rr.rq.ri.turnStatus = status
 	ex.rx.ret0, ex.rx.ret1 = res, exitErr
-	ex.ret0 = agentLoopRunTurnToolsReturn
 	return agentLoopRunTurnToolsExecuteReturn
 }
 

@@ -1219,6 +1219,7 @@ export interface BrowserAttachFrame {
 export interface BrowserInputFrame {
   type: "browser_input";
   kind: "mouse_move" | "mouse_down" | "mouse_up" | "wheel" | "key_down" | "key_up" | "text" | "navigate" | "navigate_back" | "reload" | "stop_loading";
+  tab_id: string;
   x?: number;
   y?: number;
   capture_width?: number;
@@ -1241,7 +1242,7 @@ export interface BrowserInputFrame {
 
 export interface BrowserControlFrame {
   type: "browser_control";
-  action: "take" | "release";
+  action: "release";
   input_epoch?: number;
   control_epoch?: number;
 }
@@ -1253,11 +1254,9 @@ export interface BrowserDetachFrame {
 
 export interface BrowserStatusFrame {
   type: "browser_status";
-  state: "attached" | "idle" | "controlling" | "released" | "detached" | "error";
+  state: "attached" | "idle" | "detached" | "error";
   message?: string;
-  controller?: string;
-  controlled_by_other?: boolean;
-  control_only?: boolean;
+  watch_only?: boolean;
   session_id?: string;
   operation_only?: boolean;
 }
@@ -1278,7 +1277,7 @@ export interface BrowserTabActionFrame {
   session_id?: string;
   agent_id?: string;
   action: "switch" | "close" | "open";
-  index?: number;
+  tab_id?: string;
   input_epoch?: number;
   control_epoch?: number;
 }
@@ -1288,7 +1287,7 @@ export interface BrowserTabsFrame {
   session_id?: string;
   active_index: number;
   tabs: Array<{
-    index: number;
+    id: string;
     title?: string;
     url?: string;
     active?: boolean;
@@ -1321,7 +1320,6 @@ export interface BrowserWebRTCStateFrame {
   reason?: "disabled" | "not_capable" | "lite_build" | "error" | "multi_agent_capture_denied" | "ingest_timeout" | "offer_superseded";
   offer_id?: number;
   reason_detail?: string;
-  has_audio?: boolean;
   active?: boolean;
   ice_servers?: Array<{
     urls: Array<string>;
@@ -1339,6 +1337,7 @@ export interface BrowserVideoHealthFrame {
   detail?: string;
   capture_generation?: number;
   target_id?: string;
+  tab_id?: string;
   rtp_timestamp?: number;
   capture_id?: string;
   css_width?: number;
