@@ -1,0 +1,1 @@
+{"v":1,"job":"20261230T015557Z-673732","team":"a","root":"/workspace/wt/a-2305-fix-4","cwd":"","argv":["bash","-c","sha256sum pkg/sandbox/hardened_exec.go pkg/agent/task_trigger_once_settle.go; CGO_ENABLED=0 go test -p 1 -tags goolm,stdjson,s1seams -count=1 -timeout 8m -v -run \"^TestProgramMasking_ActualInterruptedForeground$\" ./pkg/agent"],"timeout_s":7200}

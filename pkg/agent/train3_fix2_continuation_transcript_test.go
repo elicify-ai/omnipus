@@ -112,6 +112,16 @@ func TestTrain3Fix2_TaskContinuationRefusalIsVisibleAndAuditedAgainstItsSession(
 	}, calls[0].Result)
 }
 
+// #2305 §3 and FR-015: a real running task's approval settles once in
+// the continuation's own transcript. The missing-task refusal above is unchanged.
+func TestTrain3Fix2_RunningTaskContinuationApprovalIsRecorded(t *testing.T) {
+	al, runChat := train3RunningTaskContinuation2305(t)
+	calls := train3Fix2ToolRows(t, al, runChat, "dangerous_tool")
+	require.Len(t, calls, 1, "one tool call in the real running task's chat")
+	assert.Equal(t, session.ToolCallID(train3RunningContinuationCallID), calls[0].ID)
+	assert.Equal(t, "success", calls[0].Status)
+}
+
 // Control: binding the continuation to its session must not make an ordinary
 // web conversation's continuation unattended — its Ask call still reaches the
 // approver and, once approved, runs and is recorded once in that transcript.
