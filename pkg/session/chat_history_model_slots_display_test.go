@@ -37,6 +37,7 @@ func TestReadModelSlots_FullBytesUnchangedByDisplayStreaming(t *testing.T) {
 		require.Equal(t, big, contents[0], "the model sees the full content")
 	}
 	readSlots()
+	settleChatPages(t, s, sid)
 	before := historyTree(t, s.BaseDir())
 	page := historyRead(t, s, sid, historyOptions(20))
 	require.Len(t, page.Entries, 1)
