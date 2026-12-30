@@ -1,0 +1,1 @@
+{"v":1,"job":"20261230T043751Z-50f9eb","team":"a","root":"/workspace/wt/a-2305-tests-destroy","cwd":"","argv":["bash","-c","printf \"%s\\n\" \"job hashes:\" \u0026\u0026 sha256sum pkg/tools/shell_auto_*_2305_test.go \u0026\u0026 CGO_ENABLED=0 go test -p 1 -tags goolm,stdjson,s1seams -count=1 -v -run \"^TestShellAuto_VisiblyDestroys$\" ./pkg/tools"],"timeout_s":7200}

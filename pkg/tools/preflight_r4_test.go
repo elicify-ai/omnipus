@@ -11,6 +11,7 @@
 package tools
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -60,25 +61,24 @@ func TestClassifySegmentPathOperations_CurlWgetAria2cOutputFlagsAreWrites(t *tes
 // for these commands, exactly like every other write-command family
 // preflight_classify_test.go already covers.
 func TestEnforceShellPermissionMode_R4_CurlWgetOutputEscalatesUnderAuto(t *testing.T) {
+	outside, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	wantPath := filepath.Join(outside, "output.txt")
+	require.NoError(t, os.WriteFile(wantPath, []byte("old"), 0o600))
 	cases := []string{
-		"curl -o /etc/x https://a",
-		"wget -O /etc/x https://a",
-		"curl --output /etc/x https://a",
-	}
-	// Grants are recorded against the real path, the same way the fixture
-	// resolves its own directories. On macOS /etc is a link to /private/etc,
-	// so the grant for /etc/x is /private/etc/x there and /etc/x elsewhere.
-	wantPath := "/etc/x"
-	if realEtc, err := filepath.EvalSymlinks("/etc"); err == nil {
-		wantPath = filepath.Join(realEtc, "x")
+		"curl -o '" + wantPath + "' https://example.test",
+		"wget -O '" + wantPath + "' https://example.test",
+		"curl --output '" + wantPath + "' https://example.test",
 	}
 	for _, cmd := range cases {
 		t.Run(cmd, func(t *testing.T) {
-			tool, ctx, _, _ := permTestFixture(t, ShellModeAuto, true)
+			tool, ctx, requester, _ := permTestFixture(t, ShellModeAuto, true)
 
 			perm, result := tool.enforceShellPermissionMode(ctx, cmd)
 			require.Nil(t, result, "an approved command must not be refused: %q", cmd)
 			require.NotNil(t, perm)
+			require.Zero(t, requester.callCount())
+			require.Empty(t, tool.approvalGrants.AllPathGrants())
 			require.NotEmpty(t, perm.pathGrants, "R4: %q must escalate a WRITE grant for its output target under Auto", cmd)
 
 			found := false
