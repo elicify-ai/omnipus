@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
-	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/stretchr/testify/require"
 )
 
@@ -18,8 +17,9 @@ func TestBrowserStopLoadingInterruptsQueuedNavigation(t *testing.T) {
 	entered, canceled := make(chan struct{}), make(chan struct{})
 	t.Cleanup(func() { state.commands.close(); h.activeConns.Wait() })
 	require.True(t, state.commands.submit(&h.activeConns, browserCommand{navigation: true, run: func(ctx context.Context) { close(entered); <-ctx.Done(); close(canceled) }}))
+	tabID := independentInputTabID2334(t)
 	<-entered
-	h.dispatchBrowserCommand(wc, state, "viewer", "user", []byte(`{"type":"browser_input","kind":"stop_loading"}`), string(generated.WsFrameTypeBrowserInput), &config.Config{})
+	h.dispatchBrowserCommand(wc, state, "viewer", inputWithTestTab2334(t, `{"type":"browser_input","kind":"stop_loading"}`, tabID), string(generated.WsFrameTypeBrowserInput))
 	select {
 	case <-canceled:
 	case <-time.After(250 * time.Millisecond):
@@ -37,9 +37,10 @@ func TestBrowserStopLoadingUsesDiscreteCommandErrors(t *testing.T) {
 }
 
 func TestBrowserStopLoadingInboundSchema(t *testing.T) {
-	message, serverError := ValidateInboundFrameJSON("BrowserInputFrame", []byte(`{"type":"browser_input","kind":"stop_loading"}`))
+	tabID := independentInputTabID2334(t)
+	message, serverError := ValidateInboundFrameJSON("BrowserInputFrame", inputWithTestTab2334(t, `{"type":"browser_input","kind":"stop_loading"}`, tabID))
 	require.Empty(t, message, "the enabled inbound validator must admit Stop loading")
 	require.False(t, serverError)
-	message, _ = ValidateInboundFrameJSON("BrowserInputFrame", []byte(`{"type":"browser_input","kind":"stop_unknown"}`))
+	message, _ = ValidateInboundFrameJSON("BrowserInputFrame", inputWithTestTab2334(t, `{"type":"browser_input","kind":"stop_unknown"}`, tabID))
 	require.NotEmpty(t, message, "adding Stop must not admit unknown commands")
 }
