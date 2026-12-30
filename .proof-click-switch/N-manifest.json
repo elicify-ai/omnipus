@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "purpose": "test-only-candidates",
+  "built_commit_sha": "aa6fa3803aaf5ba73a9180d4615e1719e29872de",
+  "build_tags": [
+    "goolm",
+    "stdjson"
+  ],
+  "cgo_enabled": "0",
+  "created_at": "2026-12-30T06:12:57.414071+00:00",
+  "creation_context": {
+    "repository": "elicify-ai/omnipus",
+    "workflow": "build",
+    "workflow_ref": "elicify-ai/omnipus/.github/workflows/build.yml@refs/pull/2493/merge",
+    "run_id": "52690443543",
+    "run_attempt": "1",
+    "event_name": "pull_request",
+    "ref": "refs/pull/2493/merge",
+    "event_commit_sha": "aa6fa3803aaf5ba73a9180d4615e1719e29872de",
+    "pull_request_head_sha": "4bd8657a918bcc5f5601bbb0ace135e357e209a1",
+    "checkout_differs_from_pull_request_head": true,
+    "artifact_name": "candidate-binaries-aa6fa3803aaf5ba73a9180d4615e1719e29872de-52690443543-1"
+  },
+  "binaries": [
+    {
+      "filename": "omnipus-linux-amd64",
+      "platform": "linux/amd64",
+      "test_only": true,
+      "size_bytes": 165843104,
+      "sha256": "59498d3ffc00ed634b07e130509a4e1bb59dee0ab8ca5deb448541d4d96fc400"
+    },
+    {
+      "filename": "omnipus-linux-arm64",
+      "platform": "linux/arm64",
+      "test_only": true,
+      "size_bytes": 156237984,
+      "sha256": "1dda5975434bf0bea306dc164e0a62b112ba2a2c6b842137cf27db2654b5fb9e"
+    },
+    {
+      "filename": "omnipus-darwin-arm64",
+      "platform": "darwin/arm64",
+      "test_only": true,
+      "size_bytes": 161349730,
+      "sha256": "fd081762a867bcaa064b58e15953569b2924a656557407fa9f9283901bf96832"
+    },
+    {
+      "filename": "omnipus-darwin-amd64",
+      "platform": "darwin/amd64",
+      "test_only": true,
+      "size_bytes": 169799392,
+      "sha256": "d73ae7ce3af34e7706ccd0d134c70622a795555c7006b87689a09597ab6587d4"
+    },
+    {
+      "filename": "omnipus-windows-amd64.exe",
+      "platform": "windows/amd64",
+      "test_only": true,
+      "size_bytes": 168536064,
+      "sha256": "9be88c188a8b8e61d8cfcf73cba76e10a25780ba7040d9f4406949c9090fd194"
+    }
+  ]
+}

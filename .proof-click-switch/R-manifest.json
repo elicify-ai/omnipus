@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "purpose": "test-only-candidates",
+  "built_commit_sha": "c982d971e744510fe154cae03cdd21a68bf5128c",
+  "build_tags": [
+    "goolm",
+    "stdjson"
+  ],
+  "cgo_enabled": "0",
+  "created_at": "2026-12-30T05:34:57.587839+00:00",
+  "creation_context": {
+    "repository": "elicify-ai/omnipus",
+    "workflow": "build",
+    "workflow_ref": "elicify-ai/omnipus/.github/workflows/build.yml@refs/heads/release/v0.1.1",
+    "run_id": "52685736989",
+    "run_attempt": "1",
+    "event_name": "push",
+    "ref": "refs/heads/release/v0.1.1",
+    "event_commit_sha": "c982d971e744510fe154cae03cdd21a68bf5128c",
+    "pull_request_head_sha": null,
+    "checkout_differs_from_pull_request_head": null,
+    "artifact_name": "candidate-binaries-c982d971e744510fe154cae03cdd21a68bf5128c-52685736989-1"
+  },
+  "binaries": [
+    {
+      "filename": "omnipus-linux-amd64",
+      "platform": "linux/amd64",
+      "test_only": true,
+      "size_bytes": 165834912,
+      "sha256": "8cb3a51bdbebf8c54d32d220c2cc190fe3af722643f8d9ff57166ac3c5905746"
+    },
+    {
+      "filename": "omnipus-linux-arm64",
+      "platform": "linux/arm64",
+      "test_only": true,
+      "size_bytes": 156237984,
+      "sha256": "8a3f6d0d82586230f2260932c77bb15c57ccb6429a07d2a8ef9efc7741f019e1"
+    },
+    {
+      "filename": "omnipus-darwin-arm64",
+      "platform": "darwin/arm64",
+      "test_only": true,
+      "size_bytes": 161332898,
+      "sha256": "a5cfdcbd99b02b087983b79af8863cb1f10b60afb0ec55e786d27dce256eb27d"
+    },
+    {
+      "filename": "omnipus-darwin-amd64",
+      "platform": "darwin/amd64",
+      "test_only": true,
+      "size_bytes": 169790880,
+      "sha256": "1c48645e7819b174e535752d81bf795b9118df43ffebfebd62d0998251fa21b6"
+    },
+    {
+      "filename": "omnipus-windows-amd64.exe",
+      "platform": "windows/amd64",
+      "test_only": true,
+      "size_bytes": 168527872,
+      "sha256": "aae1f1b80eaf8fbe7fd0bcee83142ea4bb487c351c9ac258218b6031c3b23445"
+    }
+  ]
+}
