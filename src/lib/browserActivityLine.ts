@@ -98,7 +98,7 @@ const LINES: Record<string, (args: Args) => string | undefined> = {
   snapshot: ({ find }) => (filled(find) ? 'Search the page' : 'Look at the page'),
   steps: ({ steps }) => (Array.isArray(steps) && steps.length > 1 ? `Carry out ${steps.length} steps` : 'Carry out a step'),
   handle_dialog: ({ accept }) => `${accept === true ? 'Confirm' : 'Dismiss'} the page's message`,
-  handover: () => 'Ask you to take over the browser',
+  handover: () => 'Ask for your help in the browser',
   login: ({ action }) => SIGN_INS[String(action)],
 }
 

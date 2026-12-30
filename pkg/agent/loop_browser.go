@@ -145,8 +145,8 @@ func (al *AgentLoop) rewireBrowserManagerForKey(
 	}
 }
 
-// closeTurnBrowserTabs undoes what a turn opened in the browsers for itself and
-// closes its extra tabs. It returns when that is done, so the next turn can't
+// closeTurnBrowserTabs undoes what a turn started in the browsers for itself, such as
+// a recording. It returns when that is done, so the next turn can't
 // start before that. EndTurn limits the time and logs what stayed open.
 func (al *AgentLoop) closeTurnBrowserTabs(turnID string) {
 	var wg sync.WaitGroup
@@ -154,16 +154,6 @@ func (al *AgentLoop) closeTurnBrowserTabs(turnID string) {
 		wg.Go(func() { mgr.EndTurn(turnID) })
 	}
 	wg.Wait()
-}
-
-// browserTabsOpenedInTurn returns how many browser tabs the turn has really
-// opened so far with browser_open_tab.
-func (al *AgentLoop) browserTabsOpenedInTurn(turnID string) int {
-	n := 0
-	for _, mgr := range al.BrowserManagers() {
-		n += mgr.TurnTabsOpened(turnID)
-	}
-	return n
 }
 
 // BrowserPool returns the per-workspace browser pool (ADR-075 FR-037), or nil
