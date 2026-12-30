@@ -144,7 +144,7 @@ func (c *DevServerChild) State() (*os.ProcessState, error) {
 	select {
 	case <-c.done:
 	default:
-		return nil, nil
+		return nil, nil //nolint:nilnil // The program has not been collected yet: no state to report, not an error.
 	}
 	var exit *exec.ExitError
 	if c.waitErr == nil || errors.As(c.waitErr, &exit) {
