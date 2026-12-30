@@ -258,7 +258,13 @@ export function WebServeBlock({
   // against the result shape (no "malformed" block), and no link, address
   // check or warm-up is rendered below. Its text is shown instead.
   const startProblem = !isRunning && (!!isError || !!isCancelled)
-  const problemText = startProblem ? startProblemText(error, rawResult) : undefined
+  const stoppedStart = isCancelled &&
+    ((typeof args.command === 'string' && args.command.trim() !== '') || toolName === 'run_in_workspace')
+  // A hard Stop can settle the card before the tool finishes cleaning up.
+  // Say the start was stopped, not that the server process has already ended.
+  const problemText = startProblem
+    ? startProblemText(error, rawResult) ?? (stoppedStart ? 'I stopped the preview start before it was ready.' : undefined)
+    : undefined
 
   const result = unwrapServeWebResult(rawResult)
   if (!startProblem && result !== null && result !== undefined && !isRunning && !isWebServeResult(result)) {

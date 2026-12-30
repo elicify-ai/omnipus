@@ -607,21 +607,23 @@ describe('preview startup terminal rendering', () => {
     expect(requests(), 'no preview address request').toEqual([])
   })
 
-  it.each(TERMINAL_STARTS)('shows only the terminal card header for a live $status start with no text', ({ status, badge }) => {
+  it.each(TERMINAL_STARTS)('shows the terminal card for a live $status start with no tool text', ({ status, badge }) => {
     const requests = previewProbeNetwork()
     // The live gateway sends null for cancellation with no admitted text.
     renderLiveStart('serve_web', status, status === 'cancelled' ? null : '')
     expectTerminalPreview('serve_web', badge)
-    expect(screen.queryByTestId('webserve-start-problem')).not.toBeInTheDocument()
+    if (status === 'cancelled') expectExactStartProblem('I stopped the preview start before it was ready.')
+    else expect(screen.queryByTestId('webserve-start-problem')).not.toBeInTheDocument()
     expect(requests(), 'no preview address request').toEqual([])
   })
 
-  it.each(TERMINAL_STARTS)('shows only the terminal card header for a reloaded $status start with no text', async ({ status, badge }) => {
+  it.each(TERMINAL_STARTS)('shows the terminal card for a reloaded $status start with no tool text', async ({ status, badge }) => {
     const requests = previewProbeNetwork()
     savedDevStart({ status })
     await renderChatScreen()
     expectTerminalPreview('serve_web', badge)
-    expect(screen.queryByTestId('webserve-start-problem')).not.toBeInTheDocument()
+    if (status === 'cancelled') expectExactStartProblem('I stopped the preview start before it was ready.')
+    else expect(screen.queryByTestId('webserve-start-problem')).not.toBeInTheDocument()
     expect(requests(), 'no preview address request').toEqual([])
   })
 
