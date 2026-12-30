@@ -18,6 +18,7 @@
 package browser
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -128,17 +129,32 @@ func TestToolDescriptions_NoFalseSharedClaim(t *testing.T) {
 				"`clear` parameter it lived in", name, interimSharedBrowserLiteral)
 	}
 
-	// FR-017: the ability's words stand where the tool search reads them —
-	// extra tabs are listed as a third group in browser_list_tabs until the
-	// turn ends, then they close.
-	joined := strings.Join([]string{sources["tool_texts.go"], sources["tool_type.go"]}, "\n")
-	assert.GreaterOrEqual(t, strings.Count(joined, thirdGroupLiteral), 1,
-		"the tab-tool descriptions must carry FR-017's third-group wording: %q", thirdGroupLiteral)
+	// FR-017 no longer has a third group. Test every registered tool's
+	// description and parameter descriptions, as exposed to the model.
+	mgr := newTestManagerWithFakeTabs(t)
+	t.Cleanup(mgr.Shutdown)
+	registry := tools.NewToolRegistry()
+	require.NoError(t, RegisterTools(registry, newFixedResolver(mgr), true, t.TempDir(), true))
+	for _, name := range parityS036ToolNames {
+		_, ok := registry.Get(name)
+		require.True(t, ok, "the wording guard must cover %s", name)
+	}
+	for _, tool := range registry.GetAll() {
+		params, err := json.Marshal(tool.Parameters())
+		require.NoError(t, err)
+		text := strings.ToLower(tool.Description() + "\n" + string(params))
+		for _, retired := range []string{"third group", "third set", "hidden tab", "extra tabs of the agent", "agent's own extra tabs"} {
+			assert.NotContains(t, text, retired, "%s still claims a retired tab group: %q", tool.Name(), retired)
+		}
+	}
+	for name, src := range sources {
+		assert.NotContains(t, src, thirdGroupLiteral, "%s still carries the exact retired third-group wording", name)
+	}
 
 	// THE WORDS MUST NOT OUTLIVE THE MECHANISM.
 	//
-	// The descriptions name this chat's tabs, the person's tabs and the
-	// agent's own extra tabs — per-workspace sets. What makes that true is
+	// The descriptions still name this chat's tabs and the person's tabs.
+	// What makes the workspace isolation claim true is
 	// the pool: one Chrome process and one --user-data-dir per BrowsingKey
 	// (FR-037). Assert the mechanism is present, so that removing it without
 	// removing the wording turns this red instead of shipping a guarantee the

@@ -17,6 +17,7 @@ import (
 	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 
+	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools/browser/cdppipe"
 )
 
@@ -47,7 +48,7 @@ func TestDrag_StoppedBeforeItIsReported_TheNextClickArrives(t *testing.T) {
 		{"the page follows the mouse", "slider-handle", "slider-press"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			srv, w := parityPages(t), newParityWheel(t)
+			srv, w := parityPages(t), newControlParityWheel(t)
 			res := w.exec(t, w.regPerson, parityTurnPerson, "browser_navigate", map[string]any{"url": srv.MainURL("/board")})
 			require.False(t, res.IsError, res.ForLLM)
 			w.personCaptureReady(t)
@@ -84,10 +85,13 @@ func TestDrag_StoppedBeforeItIsReported_TheNextClickArrives(t *testing.T) {
 
 // The person takes the wheel while the page is still in its dragstart.
 func TestDrag_WheelTakenWhileItBegins_TheNextClickArrives(t *testing.T) {
-	pages, w := a16PageServer(t), newParityWheel(t)
-	var taken atomic.Bool
+	pages, w := a16PageServer(t), newControlParityWheel(t)
+	begins := make(chan struct{}, 1)
 	pages.mux.HandleFunc("/begins", func(http.ResponseWriter, *http.Request) {
-		taken.Store(w.mgr.Live().TakeControl(sessionKey(testKey, TabOwnerWorkspace()), "person"))
+		select {
+		case begins <- struct{}{}:
+		default:
+		}
 	})
 	res := w.exec(t, w.regPerson, parityTurnPerson, "browser_navigate", map[string]any{"url": pages.serveAt(t, "/drag", `<!doctype html>
 <div id="card" draggable="true" style="position:absolute;left:20px;top:20px;width:100px;height:40px;background:#ddd">card</div>
@@ -96,7 +100,7 @@ func TestDrag_WheelTakenWhileItBegins_TheNextClickArrives(t *testing.T) {
 <script>var seen = [];
 document.getElementById('card').addEventListener('dragstart', function (e) {
   e.dataTransfer.setData('text/plain', 'card');
-  var r = new XMLHttpRequest(); r.open('GET', '/begins', false); r.send();
+  fetch('/begins');
 });
 ['mousedown', 'mouseup', 'click'].forEach(function (k) {
   document.getElementById('go').addEventListener(k, function () { seen.push(k); });
@@ -105,11 +109,24 @@ document.getElementById('card').addEventListener('dragstart', function (e) {
 	w.personCaptureReady(t)
 	tab := w.personTabCtx(t)
 
-	res = w.exec(t, w.regAgent, parityTurnAgent, "browser_click",
-		map[string]any{"selector": "#card", "drag_to": map[string]any{"selector": "#done"}})
-	require.True(t, taken.Load(), "the person took the wheel in the page's dragstart")
+	done := make(chan *tools.ToolResult, 1)
+	go func() {
+		done <- w.exec(t, w.regAgent, parityTurnAgent, "browser_click",
+			map[string]any{"selector": "#card", "drag_to": map[string]any{"selector": "#done"}})
+	}()
+	select {
+	case <-begins:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Chrome never reported dragstart")
+	}
+	w.personActivityClick(t)
+	select {
+	case res = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the drag did not return after the person's click")
+	}
 	require.True(t, res.IsError)
-	require.Contains(t, res.ForLLM, "a person took the wheel while this was running")
+	require.Contains(t, res.ForLLM, wantPersonStoppedAction)
 
 	at := spotOn(t, tab, "go").own
 	w.personClickAt(t, at.X, at.Y)
