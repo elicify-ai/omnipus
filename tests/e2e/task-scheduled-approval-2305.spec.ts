@@ -8,7 +8,7 @@ import { observeTraffic } from './fixtures/chat-history-paging/harness';
 import { e2eAgentModelFields } from './fixtures/e2e-agent-model';
 import { E2E_FALLBACK } from './fixtures/e2e-model';
 import { GatewayProcess } from './fixtures/gateway-process';
-import { waitForConnected } from './fixtures/selectors';
+import { openSidebar, waitForConnected } from './fixtures/selectors';
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1280, height: 1000 } });
 test.setTimeout(120_000);
@@ -50,6 +50,7 @@ test('row 18: a scheduled task waits for Yes in its notification chat, then ends
     await page.context().addCookies(auth.cookies);
     const traffic = observeTraffic(page);
     await page.goto(`${gw.baseURL}/#/workspaces/${workspace.id}/board`);
+    await openSidebar(page);
     await page.getByRole('button', { name: 'Open user menu' }).click();
     await page.getByRole('menuitem', { name: 'Notifications' }).click();
     const centre = page.getByRole('dialog', { name: 'Notifications' });
@@ -77,7 +78,8 @@ test('row 18: a scheduled task waits for Yes in its notification chat, then ends
     model.setTargets(victim.id, scheduled.id);
 
     const noteTitle = `${agentName} is waiting for your approval`;
-    const note = centre.getByText(noteTitle, { exact: true });
+    // A new centre row includes its screen-reader-only unread prefix.
+    const note = centre.getByText(`Unread: ${noteTitle}`, { exact: true });
     await expect(note, 'the real scheduled task asks a person instead of refusing immediately').toBeVisible({ timeout: 40_000 });
     await expect(note).toHaveCount(1);
     const notesRes = await gw.apiFetch('GET', '/api/v1/notifications');
@@ -167,7 +169,7 @@ async function startTaskApprovalModel() {
       if (!targets) { failures.push('task ids not configured'); end({}, 'stop'); return; }
       const steps = [
         { id: 'row18-delete', name: 'delete_task', args: { task_id: targets.victim } },
-        { id: 'row18-read', name: 'get_task', args: { task_id: targets.scheduled, fields: ['id'] } },
+        { id: 'row18-read', name: 'get_task', args: { task_id: targets.scheduled, fields: ['status'] } },
         { id: 'row18-claim', name: 'goal_claim', args: { status: 'met', evidence: 'The assigned fixture task was removed and the scheduled task was read.' } },
       ];
       const step = steps[calls.length];
