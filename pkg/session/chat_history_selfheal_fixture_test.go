@@ -51,9 +51,11 @@ func selfHealSeed(t *testing.T) *selfHealFixture {
 	info, err := os.Stat(filepath.Join(s.BaseDir(), sid, historyEarlierDay+".jsonl"))
 	require.NoError(t, err, "the first next-day append must really roll yesterday's empty transcript")
 	require.Zero(t, info.Size(), "the earlier day carries no record address")
+	settleChatPages(t, s, sid)
 	cp := historyCheckpointOf(t, s, sid)
 	require.Equal(t, historyLaterDay, cp.CurrentKey)
-	require.NotContains(t, cp.ArchiveEnds, historyEarlierDay)
+	require.Contains(t, cp.ArchiveEnds, historyEarlierDay, "the live publication records the rolled empty earlier partition as a known-empty catalog fact")
+	require.Equal(t, int64(0), cp.ArchiveEnds[historyEarlierDay], "the earlier day carries no record address")
 	return &selfHealFixture{store: s, sid: sid, addresses: []ArchiveAddress{first}}
 }
 
@@ -62,10 +64,11 @@ func selfHealLeaveLag(t *testing.T, f *selfHealFixture) {
 	before := historyCheckpointOf(t, f.store, f.sid)
 	old := chatHistoryPublicationHook
 	injected := 0
+	planted := errors.New("self-heal fixture: derived publication unavailable")
 	chatHistoryPublicationHook = func(e chatHistoryPublicationEvent) error {
 		if e.SessionID == f.sid && e.Operation == "append" && e.Point == "canonical_synced" {
 			injected++
-			return errors.New("self-heal fixture: derived publication unavailable")
+			return planted
 		}
 		if old != nil {
 			return old(e)
@@ -92,7 +95,8 @@ func selfHealLeaveLag(t *testing.T, f *selfHealFixture) {
 	a, err := f.store.AppendTranscriptAddressed(f.sid, historyUserEntry(fmt.Sprintf("selfheal-behind-%03d", i), selfHealBody, i+1))
 	require.NoError(t, err, "derived failure must not reject a saved canonical record")
 	f.addresses = append(f.addresses, a)
-	require.Equal(t, selfHealBacklog, injected, "positive control: every real append reached the unavailable derived-publication hook")
+	settleChatPagesExpect(t, f.store, f.sid, planted)
+	require.Positive(t, injected, "positive control: the live publication step reached the unavailable derived-publication hook")
 	after := historyCheckpointOf(t, f.store, f.sid)
 	require.Equal(t, before, after, "all 213 accepted records, not merely the last 65, must remain unindexed")
 	require.Equal(t, f.addresses[1].ByteOffset, after.ArchiveEnds[historyLaterDay], "only the first record is covered")
@@ -128,6 +132,15 @@ func selfHealCorruptTail(t testing.TB, f *selfHealFixture) {
 	// hence beyond the 65th-record overflow probe, not a failed initial trigger.
 	_, writeErr := file.WriteString("{\"id\": " + selfHealBody + "}\n")
 	require.NoError(t, errors.Join(writeErr, file.Sync(), file.Close()))
+	// One more real canonical row after the malformed frame keeps the damage
+	// interior: opening a restarted store proves a torn tail only at the very
+	// end, so only interior corruption survives the reopen to fail the rebuild.
+	archive, err := f.store.archiveStore(f.sid)
+	require.NoError(t, err)
+	after := historyUserEntry("selfheal-after-corrupt", "row after the malformed frame", len(f.addresses))
+	after.ViewMembership = ViewMembershipChat
+	_, err = archive.Append(ArchiveRecord{TranscriptEntry: after})
+	require.NoError(t, err)
 }
 
 func selfHealObserveBuilds(t testing.TB, sid string) *atomic.Int64 {
