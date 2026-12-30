@@ -19,8 +19,6 @@ import (
 
 // Run-time notices (spec "Messages"; value-free, FR-012, FR-024, FR-027).
 const (
-	MsgWithheldWebChat = "Connected programs were not used for this command: programs are off for the web chat. " +
-		"A person can switch them on in Settings → Programs."
 	MsgWithheldUnresolved = "Connected programs were not used for this command: where this work came from could not be confirmed."
 	MsgStoreUnavailable   = "Connected programs were not loaded for this command: the credential store is unavailable."
 	msgWithheldConnection = "Connected programs were not used for this command: programs are off for work that came from %s. " +
@@ -205,10 +203,7 @@ func RememberToken(v string) { rememberToken(v) }
 // withheldNotice explains why this job cannot use connected programs.
 func withheldNotice(cfg *config.Config, origin joborigin.Value) string {
 	if origin == joborigin.Web {
-		if cfg.Programs.WebChatAllowed {
-			return ""
-		}
-		return MsgWithheldWebChat
+		return ""
 	}
 	if id, ok := origin.ConnectorID(); ok {
 		if inst, known := cfg.Channels[id]; known {

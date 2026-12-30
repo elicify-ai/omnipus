@@ -1360,26 +1360,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/programs/settings": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Set the web-chat connected-programs setting
-         * @description Spec cli-credentials FR-009 (S1). Independent work follows this setting (founder Q1 = A). Signed-in person's browser session only.
-         */
-        put: operations["updateProgramSettings"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/programs/{id}": {
         parameters: {
             query?: never;
@@ -14573,19 +14553,10 @@ export interface components {
         };
         /**
          * ProgramList
-         * @description The program catalog as listed by GET /programs (spec FR-002). Independent work follows `web_chat_allowed` (founder Q1 = A).
+         * @description The program catalog as listed by GET /programs.
          */
         ProgramList: {
             entries: components["schemas"]["ProgramEntry"][];
-            web_chat_allowed: boolean;
-            revision: components["schemas"]["ConfigurationRevision"];
-        };
-        /**
-         * ProgramSettingsUpdate
-         * @description The web-chat program setting (spec FR-009; also governs independent work).
-         */
-        ProgramSettingsUpdate: {
-            web_chat_allowed: boolean;
             revision: components["schemas"]["ConfigurationRevision"];
         };
         /**
@@ -25489,34 +25460,6 @@ export interface operations {
             409: components["responses"]["409Conflict"];
         };
     };
-    updateProgramSettings: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ProgramSettingsUpdate"];
-            };
-        };
-        responses: {
-            /** @description The catalog after the change. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProgramList"];
-                };
-            };
-            400: components["responses"]["400BadRequest"];
-            401: components["responses"]["401Unauthorized"];
-            403: components["responses"]["403Forbidden"];
-            409: components["responses"]["409Conflict"];
-        };
-    };
     updateProgram: {
         parameters: {
             query?: never;
@@ -33976,7 +33919,6 @@ export type ProgramEntry = components["schemas"]["ProgramEntry"];
 export type ProgramGit = components["schemas"]["ProgramGit"];
 export type ProgramIdentityCheck = components["schemas"]["ProgramIdentityCheck"];
 export type ProgramList = components["schemas"]["ProgramList"];
-export type ProgramSettingsUpdate = components["schemas"]["ProgramSettingsUpdate"];
 export type ChannelRoutingUpdateRequest = components["schemas"]["ChannelRoutingUpdateRequest"];
 export type ChannelCreateRequest = components["schemas"]["ChannelCreateRequest"];
 export type ChannelCreateResponse = components["schemas"]["ChannelCreateResponse"];
