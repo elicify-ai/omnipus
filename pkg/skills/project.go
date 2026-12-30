@@ -3,11 +3,17 @@ package skills
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/elicify-ai/omnipus/pkg/agenthome"
+	"github.com/elicify-ai/omnipus/pkg/fspolicy"
+	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
 // Recognised project-skills directory names (ADR-072 D6, FR-036/FR-037): a
@@ -36,6 +42,7 @@ var projectSkillsDirs = []string{omnipusProjectSkillsDir, claudeProjectSkillsDir
 type ProjectMount struct {
 	Name string
 	Root string
+	Home string
 }
 
 // ProjectSkill is a skill discovered under a mount's own recognised skills
@@ -48,6 +55,7 @@ type ProjectSkill struct {
 	SkillInfo
 	MountName string
 	MountRoot string
+	home      string
 }
 
 // ProjectShelf is a workspace's already-merged project shelf (D4.1 rank 1):
@@ -83,42 +91,37 @@ type SlugCollision struct {
 // sniffing; a skill's existence is decided solely by
 // "<recognised-dir>/<slug>/SKILL.md" being present.
 //
-// Symlink confinement (FR-077/FR-078, MAJ-005 — Dataset C rows 9, 11, 12):
-// every candidate is resolved to its real (symlink-free) path and refused
-// when that real path lies outside the mount's own real root. This is
-// applied independently at two levels, because either can be true without
-// the other:
-//   - directory-level (row 9): the recognised skills directory itself is a
-//     symlink pointing outside the mount — the whole directory is skipped,
-//     nothing under it is discovered.
-//   - file-level (row 11): the skills directory is real and in-mount, but one
-//     slug's own SKILL.md is a symlink pointing outside the mount — only that
-//     one skill is skipped, its siblings are unaffected.
-//
-// A SKILL.md that is a symlink to another file INSIDE the same mount (row 12)
-// resolves inside the mount root and is discovered normally.
+// Discovery and load use the same mount and home boundaries.
 func DiscoverProjectSkills(mountName, mountRoot string) ([]ProjectSkill, []SlugCollision) {
-	found, collisions, _ := discoverProjectSkills(mountName, mountRoot, "")
+	found, collisions, _ := discoverProjectSkills(ProjectMount{Name: mountName, Root: mountRoot}, projectScan{})
 	return found, collisions
+}
+
+type projectScan struct {
+	requestedSlug string
+	strict        bool
+	linked        map[string]struct{}
 }
 
 // discoverProjectSkills is DiscoverProjectSkills that also reports whether the
 // mount could be inspected completely: a non-nil error means the mount root,
 // a recognised skills folder or a candidate skill could not be resolved or
-// read. A missing recognised folder or candidate, or one refused because it
-// escapes the mount, is a complete answer (no error).
-func discoverProjectSkills(mountName, mountRoot, requestedSlug string) ([]ProjectSkill, []SlugCollision, error) {
-	mountRootReal, err := filepath.EvalSymlinks(mountRoot)
+// read. A missing recognised folder or candidate is a complete answer.
+
+func discoverProjectSkills(mount ProjectMount, scan projectScan) ([]ProjectSkill, []SlugCollision, error) {
+	requestedSlug := scan.requestedSlug
+	mountName := mount.Name
+	mountRoot := filepath.Clean(mount.Root)
+	if mount.Home == "" {
+		mount.Home = agenthome.OmnipusHome()
+	}
+	_, err := fspolicy.ReadConfinedDir(mountRoot, ".", &mount.Home)
+	if errors.Is(err, fspolicy.ErrInsideHome) && !scan.strict && requestedSlug == "" && scan.linked == nil {
+		return nil, nil, nil
+	}
 	if err != nil {
-		// A mount whose own root cannot be resolved (missing, broken) has
-		// nothing to discover. This is not logged as a warning here — mount
-		// existence is a precondition enforced by the mount store itself, not
-		// this discovery step's concern — but it is reported to a caller that
-		// needs to know whether the scan was complete.
 		return nil, nil, fmt.Errorf("mount %q: project folder unavailable: %w", mountName, err)
 	}
-	mountRootReal = filepath.Clean(mountRootReal)
-
 	found := make(map[string]ProjectSkill) // slug (case-folded) -> winning skill
 	wonBy := make(map[string]string)       // slug (case-folded) -> winning dir's description
 	var collisions []SlugCollision
@@ -126,19 +129,15 @@ func discoverProjectSkills(mountName, mountRoot, requestedSlug string) ([]Projec
 
 	for _, dirRel := range projectSkillsDirs {
 		dirPath := filepath.Join(mountRoot, filepath.FromSlash(dirRel))
-		if _, ok, resolveErr := realWithinRoot(mountRootReal, dirPath); !ok {
-			if resolveErr != nil {
-				incomplete = errors.Join(incomplete, fmt.Errorf("mount %q: %s: %w", mountName, dirRel, resolveErr))
-			}
-			// Only confirmed absence or an out-of-mount path is a complete
-			// exclusion. Other resolution failures leave the shelf unknown.
-			// Nothing under an unconfined directory is even listed.
-			continue
-		}
-
-		entries, readErr := os.ReadDir(dirPath)
+		entries, readErr := fspolicy.ReadConfinedDir(mountRoot, filepath.FromSlash(dirRel), &mount.Home)
 		if readErr != nil {
-			if !errors.Is(readErr, os.ErrNotExist) {
+			if errors.Is(readErr, fspolicy.ErrInsideHome) ||
+				(errors.Is(readErr, fspolicy.ErrUnsafePath) && !scan.strict && requestedSlug == "" && scan.linked == nil) {
+				continue
+			}
+			if errors.Is(readErr, fspolicy.ErrRefused) {
+				incomplete = errors.Join(incomplete, readErr)
+			} else if !errors.Is(readErr, os.ErrNotExist) {
 				slog.Warn("skills: failed to read project skills directory",
 					"mount", mountName, "dir", dirPath, "error", readErr)
 				incomplete = errors.Join(incomplete, fmt.Errorf("mount %q: %s: %w", mountName, dirRel, readErr))
@@ -147,7 +146,7 @@ func discoverProjectSkills(mountName, mountRoot, requestedSlug string) ([]Projec
 		}
 
 		for _, entry := range entries {
-			if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			if strings.HasPrefix(entry.Name(), ".") {
 				continue
 			}
 			slug := entry.Name()
@@ -157,42 +156,44 @@ func discoverProjectSkills(mountName, mountRoot, requestedSlug string) ([]Projec
 			if requestedSlug != "" && !strings.EqualFold(slug, requestedSlug) {
 				continue
 			}
-			skillFile := filepath.Join(dirPath, slug, "SKILL.md")
-			realSkillFile, ok, resolveErr := realWithinRoot(mountRootReal, skillFile)
-			if !ok {
-				if resolveErr != nil {
-					incomplete = errors.Join(incomplete,
-						fmt.Errorf("mount %q: %s/%s/SKILL.md: %w", mountName, dirRel, slug, resolveErr))
-				}
-				// A missing or out-of-mount SKILL.md excludes just this
-				// candidate; other resolution failures make the scan incomplete.
+			if entry.Type()&os.ModeSymlink != 0 {
+				slog.Warn("skills: skipping linked project skill entry",
+					"mount", mountName, "dir", dirPath, "entry", slug)
 				continue
 			}
-
+			if !entry.IsDir() {
+				continue
+			}
+			skillFile := filepath.Join(dirPath, slug, "SKILL.md")
 			info := SkillInfo{
 				ID:     slug,
 				Name:   slug,
 				Path:   skillFile,
 				Source: string(ShelfProject),
 			}
-			// The project shelf's boundary is the mount (D4.1): the in-mount
-			// real path is read through the bounded metadata reader.
-			var meta *SkillMetadata
-			// realWithinRoot already confirmed this; the prefix check sits next
-			// to the read so the mount boundary is visible where it is used.
-			if !strings.HasPrefix(realSkillFile, mountRootReal+string(filepath.Separator)) {
+			content, metadataErr := readProjectInstruction("metadata", mountRoot, skillFile, mount.Home)
+			if errors.Is(metadataErr, os.ErrNotExist) {
 				continue
 			}
-			content, metadataErr := readBoundedInstruction("metadata", realSkillFile, "SKILL.md")
-			if metadataErr == nil {
-				meta = (&SkillsLoader{}).parseSkillMetadata(skillFile, content)
+			if errors.Is(metadataErr, fspolicy.ErrInsideHome) {
+				continue
+			}
+			if errors.Is(metadataErr, fspolicy.ErrUnsafePath) && !scan.strict && requestedSlug == "" {
+				if scan.linked != nil {
+					scan.linked[strings.ToLower(slug)] = struct{}{}
+				}
+				continue
+			}
+			if errors.Is(metadataErr, fspolicy.ErrRefused) {
+				incomplete = errors.Join(incomplete, metadataErr)
+				continue
 			}
 			if metadataErr != nil {
 				incomplete = errors.Join(incomplete,
 					fmt.Errorf("mount %q: %s/%s/SKILL.md: %w", mountName, dirRel, slug, metadataErr))
 				continue
 			}
-			if meta != nil {
+			if meta := (&SkillsLoader{}).parseSkillMetadata(skillFile, content); meta != nil {
 				info.Description = meta.Description
 				if meta.Name != "" {
 					info.Name = meta.Name
@@ -221,7 +222,7 @@ func discoverProjectSkills(mountName, mountRoot, requestedSlug string) ([]Projec
 					"mount", mountName, "slug", slug, "winner", wonBy[key], "loser", dirRel)
 				continue
 			}
-			found[key] = ProjectSkill{SkillInfo: info, MountName: mountName, MountRoot: mountRoot}
+			found[key] = ProjectSkill{SkillInfo: info, MountName: mountName, MountRoot: mountRoot, home: mount.Home}
 			wonBy[key] = dirRel
 		}
 	}
@@ -237,24 +238,52 @@ func discoverProjectSkills(mountName, mountRoot, requestedSlug string) ([]Projec
 	return out, collisions, incomplete
 }
 
-// realWithinRoot resolves candidate to its real (symlink-free) path and
-// reports whether that real path lies at or under rootReal (which must
-// already be resolved and Clean-ed). A missing path, or one whose real path
-// escapes rootReal, reports ok=false with no error. Other resolution failures
-// are preserved so checked discovery cannot mistake an unknown shelf for absence.
-func realWithinRoot(rootReal, candidate string) (resolved string, ok bool, err error) {
-	resolved, err = filepath.EvalSymlinks(candidate)
+func readProjectInstruction(op, root, path, home string) ([]byte, error) {
+	if root == "" || home == "" {
+		return nil, errors.New("missing project skill mount root or home")
+	}
+	name, err := filepath.Rel(root, path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", false, nil
+		return nil, err
+	}
+	if !filepath.IsLocal(name) {
+		return nil, errors.New("project skill outside mount")
+	}
+	probeOpen(op, path)
+	content, err := fspolicy.ReadConfinedFile(root, name, MaxSkillMarkdownBytes, &home)
+	if err == nil {
+		err = checkProjectInstruction(filepath.Dir(path))
+		if errors.Is(err, fspolicy.ErrUnsafePath) {
+			logger.WarnCF("fspolicy", "Text read declined", map[string]any{
+				"path": path, "reason": fspolicy.ErrUnsafePath.Error(),
+			})
 		}
-		return "", false, err
 	}
-	resolved = filepath.Clean(resolved)
-	if resolved == rootReal {
-		return resolved, true, nil
+	return finishInstruction(path, filepath.Base(path), content, err)
+}
+
+func checkProjectInstruction(dir string) error {
+	ref, err := resolveInstructionOnDisk(dir)
+	if err != nil || ref.state == instructionRegular {
+		return err
 	}
-	return resolved, strings.HasPrefix(resolved, rootReal+string(filepath.Separator)), nil
+	if ref.state != instructionLinked || slices.Contains(strings.Split(filepath.ToSlash(ref.target), "/"), "..") {
+		return fspolicy.ErrUnsafePath
+	}
+	found := false
+	err = walkSkillTree(dir, func(rel, _ string, _ fs.DirEntry, info os.FileInfo) error {
+		if rel == ref.rel && info.Mode().IsRegular() {
+			found = true
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fspolicy.ErrUnsafePath
+	}
+	return nil
 }
 
 // lookupByName returns the project skill in the shelf whose display name
@@ -293,7 +322,7 @@ func (shelf ProjectShelf) lookupByName(name string) (ProjectSkill, bool) {
 // earliest) mount wins and the collision is recorded naming both mounts
 // (D4.2's ordering rule).
 func MergeProjectSkills(mounts []ProjectMount) (ProjectShelf, []SlugCollision) {
-	shelf, collisions, _ := mergeProjectSkills(mounts, "")
+	shelf, collisions, _ := mergeProjectSkills(mounts, projectScan{})
 	return shelf, collisions
 }
 
@@ -302,19 +331,33 @@ func MergeProjectSkills(mounts []ProjectMount) (ProjectShelf, []SlugCollision) {
 // when any mount could not be inspected completely, and then the shelf may be
 // missing skills that do exist.
 func MergeProjectSkillsChecked(mounts []ProjectMount) (ProjectShelf, []SlugCollision, error) {
-	return mergeProjectSkills(mounts, "")
+	return mergeProjectSkills(mounts, projectScan{strict: true})
 }
 
 // LookupProjectSkillChecked inspects only the requested slug's candidates,
 // case-insensitively, across every mount and recognised skills directory.
 // Unreadable directories or target files still return an error: neither can
 // prove the target absent. Unrelated skill contents are never read. An empty
-// slug requests the full checked inventory, as MergeProjectSkillsChecked does.
+// slug requests the management inventory, omitting unsafe links.
 func LookupProjectSkillChecked(mounts []ProjectMount, slug string) (ProjectShelf, []SlugCollision, error) {
-	return mergeProjectSkills(mounts, slug)
+	return mergeProjectSkills(mounts, projectScan{requestedSlug: slug})
 }
 
-func mergeProjectSkills(mounts []ProjectMount, requestedSlug string) (ProjectShelf, []SlugCollision, error) {
+// ProjectSkillSlugs includes unsafe candidates whose keys must be retained.
+// An unsafe shelf can hide any name, so it leaves the answer incomplete.
+func ProjectSkillSlugs(mounts []ProjectMount) (map[string]struct{}, error) {
+	slugs := make(map[string]struct{})
+	shelf, _, err := mergeProjectSkills(mounts, projectScan{linked: slugs})
+	if err != nil {
+		return nil, err
+	}
+	for slug := range shelf {
+		slugs[slug] = struct{}{}
+	}
+	return slugs, nil
+}
+
+func mergeProjectSkills(mounts []ProjectMount, scan projectScan) (ProjectShelf, []SlugCollision, error) {
 	sorted := make([]ProjectMount, len(mounts))
 	copy(sorted, mounts)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
@@ -325,7 +368,7 @@ func mergeProjectSkills(mounts []ProjectMount, requestedSlug string) (ProjectShe
 	var incomplete error
 
 	for _, m := range sorted {
-		discovered, dirCollisions, err := discoverProjectSkills(m.Name, m.Root, requestedSlug)
+		discovered, dirCollisions, err := discoverProjectSkills(m, scan)
 		incomplete = errors.Join(incomplete, err)
 		collisions = append(collisions, dirCollisions...)
 

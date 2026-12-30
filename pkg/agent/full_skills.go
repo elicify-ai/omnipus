@@ -97,10 +97,15 @@ func (cb *ContextBuilder) renderFullSkillsOf(view tools.SkillMenuView, shelf ski
 	eligible, isProject := skills.MenuCandidatesOf(all, cb.grantedPredicate(all), shelf)
 	var parts []string
 	for _, s := range eligible {
-		if !view.FullInjected(s, isProject[strings.ToLower(s.ID)]) {
+		key := strings.ToLower(s.ID)
+		if !view.FullInjected(s, isProject[key]) {
 			continue
 		}
-		body, ok := shared.LoadSkillFile(s.Path)
+		resolved := skills.ResolvedSkill{Path: s.Path, Shelf: skills.SkillShelf(s.Source)}
+		if isProject[key] {
+			resolved = shelf[key].Resolved()
+		}
+		body, ok := shared.LoadSkillFile(resolved)
 		if !ok {
 			continue // LoadSkillFile logs a file it cannot serve
 		}

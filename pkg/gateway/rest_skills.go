@@ -130,7 +130,7 @@ func (a *restAPI) skillInventory() []gen.Skill {
 		// Full block, with the turn's estimator, whatever its level. Absent
 		// when the skill cannot be read.
 		if skill.LoadError == nil {
-			if body, ok := skills.LoadSkillFile(s.Path); ok {
+			if body, ok := skills.LoadSkillFile(skills.ResolvedSkill{Path: s.Path, Shelf: skills.SkillShelf(s.Source)}); ok {
 				tokens := agent.FullSkillBlockTokens(s.ID, body)
 				skill.FullTokens = &tokens
 			}

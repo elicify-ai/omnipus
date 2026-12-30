@@ -24,13 +24,14 @@ func TestProjectInstructions_SingleFilePerMountDeterministic(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(mountRoot, "CLAUDE.md"), []byte("claude instructions"), 0o600))
 		require.NoError(t, os.WriteFile(filepath.Join(mountRoot, "AGENTS.md"), []byte("agents instructions"), 0o600))
 
-		content, fileName, ok := SelectProjectInstructionFile(mountRoot)
+		home := t.TempDir()
+		content, fileName, ok := SelectProjectInstructionFile(mountRoot, home)
 		require.True(t, ok)
 		assert.Equal(t, "CLAUDE.md", fileName)
 		assert.Equal(t, "claude instructions", content)
 
 		// Deterministic across repeated calls.
-		content2, fileName2, ok2 := SelectProjectInstructionFile(mountRoot)
+		content2, fileName2, ok2 := SelectProjectInstructionFile(mountRoot, home)
 		require.True(t, ok2)
 		assert.Equal(t, fileName, fileName2)
 		assert.Equal(t, content, content2)
@@ -40,7 +41,7 @@ func TestProjectInstructions_SingleFilePerMountDeterministic(t *testing.T) {
 		mountRoot := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(mountRoot, "AGENTS.md"), []byte("agents only"), 0o600))
 
-		content, fileName, ok := SelectProjectInstructionFile(mountRoot)
+		content, fileName, ok := SelectProjectInstructionFile(mountRoot, t.TempDir())
 		require.True(t, ok)
 		assert.Equal(t, "AGENTS.md", fileName)
 		assert.Equal(t, "agents only", content)
@@ -48,7 +49,7 @@ func TestProjectInstructions_SingleFilePerMountDeterministic(t *testing.T) {
 
 	t.Run("neither file present: contributes nothing", func(t *testing.T) {
 		mountRoot := t.TempDir()
-		_, _, ok := SelectProjectInstructionFile(mountRoot)
+		_, _, ok := SelectProjectInstructionFile(mountRoot, t.TempDir())
 		assert.False(t, ok)
 	})
 
@@ -61,7 +62,7 @@ func TestProjectInstructions_SingleFilePerMountDeterministic(t *testing.T) {
 		composed, truncated := ComposeProjectInstructions([]ProjectInstructionMount{
 			{Name: "beta", Root: betaRoot},
 			{Name: "alpha", Root: alphaRoot},
-		})
+		}, t.TempDir())
 		require.False(t, truncated)
 		alphaIdx := strings.Index(composed, "alpha says hi")
 		betaIdx := strings.Index(composed, "beta says hi")
@@ -85,7 +86,7 @@ func TestProjectInstructions_TruncationIsMarked(t *testing.T) {
 		body := strings.Repeat("a", MaxInstructionsBytes-len(header))
 		require.NoError(t, os.WriteFile(filepath.Join(mountRoot, "CLAUDE.md"), []byte(body), 0o600))
 
-		composed, truncated := ComposeProjectInstructions([]ProjectInstructionMount{{Name: "m", Root: mountRoot}})
+		composed, truncated := ComposeProjectInstructions([]ProjectInstructionMount{{Name: "m", Root: mountRoot}}, t.TempDir())
 		require.False(t, truncated)
 		assert.Len(t, composed, MaxInstructionsBytes)
 		assert.NotContains(t, composed, "truncated")
@@ -96,7 +97,7 @@ func TestProjectInstructions_TruncationIsMarked(t *testing.T) {
 		body := strings.Repeat("a", MaxInstructionsBytes+1)
 		require.NoError(t, os.WriteFile(filepath.Join(mountRoot, "CLAUDE.md"), []byte(body), 0o600))
 
-		composed, truncated := ComposeProjectInstructions([]ProjectInstructionMount{{Name: "m", Root: mountRoot}})
+		composed, truncated := ComposeProjectInstructions([]ProjectInstructionMount{{Name: "m", Root: mountRoot}}, t.TempDir())
 		require.True(t, truncated)
 		assert.Contains(t, composed, "truncated", "a visible marker must state that truncation occurred")
 		assert.LessOrEqual(t, len(composed), MaxInstructionsBytes)
@@ -111,7 +112,7 @@ func TestProjectInstructions_TruncationIsMarked(t *testing.T) {
 			mounts = append(mounts, ProjectInstructionMount{Name: names[i], Root: root})
 		}
 
-		composed, truncated := ComposeProjectInstructions(mounts)
+		composed, truncated := ComposeProjectInstructions(mounts, t.TempDir())
 		require.True(t, truncated, "three mounts each near half the budget must sum past it")
 		assert.Contains(t, composed, "truncated")
 		assert.LessOrEqual(t, len(composed), MaxInstructionsBytes)
@@ -138,7 +139,7 @@ func TestProjectInstructions_TruncationIsMarked(t *testing.T) {
 		body := strings.Repeat("a", pos) + "π" + strings.Repeat("a", 10000)
 		require.NoError(t, os.WriteFile(filepath.Join(mountRoot, "CLAUDE.md"), []byte(body), 0o600))
 
-		composed, truncated := ComposeProjectInstructions([]ProjectInstructionMount{{Name: "m", Root: mountRoot}})
+		composed, truncated := ComposeProjectInstructions([]ProjectInstructionMount{{Name: "m", Root: mountRoot}}, t.TempDir())
 		require.True(t, truncated)
 		assert.LessOrEqual(t, len(composed), MaxInstructionsBytes, "truncation must never exceed the byte budget")
 		assert.True(t, utf8.ValidString(composed), "truncated output must be valid UTF-8, never split mid-rune")
@@ -151,7 +152,7 @@ func TestProjectInstructions_TruncationIsMarked(t *testing.T) {
 	})
 
 	t.Run("no instruction file anywhere: no block, not truncated", func(t *testing.T) {
-		composed, truncated := ComposeProjectInstructions([]ProjectInstructionMount{{Name: "m", Root: t.TempDir()}})
+		composed, truncated := ComposeProjectInstructions([]ProjectInstructionMount{{Name: "m", Root: t.TempDir()}}, t.TempDir())
 		assert.Empty(t, composed)
 		assert.False(t, truncated)
 	})
@@ -166,7 +167,7 @@ func TestProjectInstructions_TruncationIsMarked(t *testing.T) {
 		require.NoError(t, os.Chmod(path, 0o000))
 		t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
 
-		composed, truncated := ComposeProjectInstructions([]ProjectInstructionMount{{Name: "m", Root: mountRoot}})
+		composed, truncated := ComposeProjectInstructions([]ProjectInstructionMount{{Name: "m", Root: mountRoot}}, t.TempDir())
 		assert.Empty(t, composed, "an unreadable instruction file must contribute nothing, not fail the composition")
 		assert.False(t, truncated)
 	})

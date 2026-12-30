@@ -15,8 +15,10 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/askuser"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/skills"
 )
 
 // defineGoalSkillPath returns the seeded define-goal skill file's path under
@@ -51,9 +53,11 @@ func loadDefineGoalSkillContent() string {
 	if p == "" {
 		return ""
 	}
-	data, err := os.ReadFile(p)
+	root := filepath.Dir(filepath.Dir(p))
+	data, err := fspolicy.ReadConfinedFileWithWarning(root, filepath.Join("define-goal", "SKILL.md"), skills.MaxSkillMarkdownBytes, nil,
+		"goal compile: could not read the seeded define-goal skill")
 	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
+		if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, fspolicy.ErrRefused) {
 			logger.WarnCF("agent", "goal compile: could not read the seeded define-goal skill "+
 				"(compiling without the quality-bar rewrite)",
 				map[string]any{"path": p, "error": err.Error()})

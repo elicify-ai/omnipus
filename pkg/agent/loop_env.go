@@ -492,7 +492,7 @@ func resolveProjectShelfForWorkspace(workspaceID string) skills.ProjectShelf {
 
 	pm := make([]skills.ProjectMount, 0, len(mounts))
 	for _, m := range mounts {
-		pm = append(pm, skills.ProjectMount{Name: m.Name, Root: m.HostPath})
+		pm = append(pm, skills.ProjectMount{Name: m.Name, Root: m.HostPath, Home: home})
 	}
 	shelf, _ := skills.MergeProjectSkills(pm)
 	return shelf

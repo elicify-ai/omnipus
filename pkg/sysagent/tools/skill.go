@@ -174,6 +174,8 @@ func authorizeSkillManagementRead(deps *Deps, ctx context.Context) error {
 	return errors.New("management discovery requires at least one non-denied configuration tool")
 }
 
+var observeProjectListRow = observeListRow
+
 type managedSkill struct {
 	info         skills.SkillInfo
 	origin       string
@@ -225,8 +227,16 @@ func (t *SkillListTool) executeManagement(wsID, session string) *tools.ToolResul
 	// details are read with get_skill.
 	results := make([]map[string]any, 0, len(items))
 	for _, item := range items {
-		revision, description, readErr := observeListRow(item.info, session)
-		if readErr != nil {
+		var revision, description string
+		var readErr error
+		if item.origin == "project" {
+			description = item.info.Description
+			revision, _, readErr = observeProjectListRow(item.info, session)
+			if readErr != nil {
+				slog.Warn("sysagent: could not observe project skill revision", "skill", item.info.ID, "error", readErr)
+				revision = ""
+			}
+		} else if revision, description, readErr = observeListRow(item.info, session); readErr != nil {
 			return tools.ErrorResult(errorJSON("READ_FAILED", fmt.Sprintf("could not safely read skill %q: %v", item.info.ID, readErr), "retry list_skills"))
 		}
 		entry := map[string]any{

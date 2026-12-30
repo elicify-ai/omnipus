@@ -220,7 +220,9 @@ The explicit description wins over body text. If you rely on the fallback instea
 
 ## Skills from a mounted folder
 
-A skill that lives in a folder mounted into a workspace (`.omnipus/skills` or `.claude/skills`) is a project skill. Agents in that workspace can load it. Omnipus does not change project skills: `edit_skill` and the file-tool rules above apply to your own skills folder only. Edit a project skill in the repository itself. A project skill cannot replace a skill you granted under the same name; your grant wins.
+A skill that lives in a folder mounted into a workspace (`.omnipus/skills` or `.claude/skills`) is a project skill. Agents in that workspace can load it. Omnipus does not change project skills: `edit_skill` and the file-tool rules above apply to your own skills folder only. Edit a project skill in the repository itself. A project skill cannot replace a skill you granted under the same name; your grant wins. A project skill's `SKILL.md` must be a regular file, or a relative link to a file inside the same skill folder.
+
+Omnipus skips individual skill folders that are links when listing project skills and skills on the shelf.
 
 A project skill has its own permission in each workspace, separate from an installed skill with the same name. When a project skill is set to Deny, an agent's load is refused with a message that names the project skill and its workspace, for example: "The project skill `notes` in workspace "Docs" is set to Deny in Skills & Tools. Change its permission there to use it."
 

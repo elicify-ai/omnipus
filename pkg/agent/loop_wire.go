@@ -1666,7 +1666,7 @@ func (rw *registerSharedToolsWire3) registerSkillTool(agentID string, agent *Age
 						if resolved.Shelf != skills.ShelfProject {
 							return rw.rs.al.loadSkillActivation(ctx, callerAgent, callerID, workspaceID, resolved)
 						}
-						if content, readOK := skills.LoadSkillFile(resolved.Path); readOK {
+						if content, readOK := skills.LoadSkillFile(resolved); readOK {
 							audit.EmitSkillCall(rw.rs.al.auditLogger, callerID, workspaceID, resolved.Slug,
 								audit.SkillCallModeLoad, audit.SkillCallOutcomeLoaded, string(resolved.Shelf))
 							return tools.SkillLoadOutcome{

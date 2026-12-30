@@ -192,7 +192,7 @@ func (l *SteerLauncher) preloadRequestedSkill(
 ) (*requestedSkillPreload, error) {
 	p := &requestedSkillPreload{agentID: agentID, workspaceID: workspaceID, slug: resolved.Slug, shelf: resolved.Shelf}
 	if resolved.Shelf == skills.ShelfProject {
-		content, ok := skills.LoadSkillFile(resolved.Path)
+		content, ok := skills.LoadSkillFile(resolved)
 		if !ok {
 			return nil, l.requestedSkillUnserved(agentID, workspaceID, resolved, errors.New("the instruction file could not be read"))
 		}

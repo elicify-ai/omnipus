@@ -1,6 +1,7 @@
 package agentstore
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -12,8 +13,10 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/agentmutation"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/entity"
+	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 )
 
 var (
@@ -97,9 +100,20 @@ func revisionFor(entityBytes, soulBytes []byte, agentMDBytes ...[]byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+const maxAgentTextBytes = 1 << 20
+
+func agentTextTooLong(field string) *agentmutation.FieldError {
+	return &agentmutation.FieldError{
+		Code:    agentmutation.InvalidInput,
+		Fields:  []string{field},
+		Message: field + " is too long: the limit is 1 MiB (1,048,576 bytes). Shorten the text and save again.",
+	}
+}
+
 // readOptional reads a file beside the record; nil when it does not exist.
 func readOptional(path, what string) ([]byte, error) {
-	b, err := os.ReadFile(path)
+	root := filepath.Dir(path)
+	b, err := fspolicy.ReadConfinedFile(root, filepath.Base(path), maxAgentTextBytes, nil)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -135,11 +149,11 @@ func readStateFiles(entityPath, soulPath, id string) (*State, []byte, []byte, er
 		return nil, nil, nil, exactErr
 	}
 	soulBytes, err := readOptional(soulPath, "soul")
-	if err != nil {
+	if err != nil && !errors.Is(err, fspolicy.ErrRefused) {
 		return nil, nil, nil, err
 	}
 	agentMDBytes, err := readOptional(agentMDPathBeside(soulPath), "AGENT.md")
-	if err != nil {
+	if err != nil && !errors.Is(err, fspolicy.ErrRefused) {
 		return nil, nil, nil, err
 	}
 	return &State{
@@ -251,6 +265,22 @@ func replace(staged, target string) error {
 	return nil
 }
 
+// Only an explicit text update may move a directory blocking the write.
+func (s *Store) replaceUpdatedText(staged, target string) error {
+	info, err := os.Lstat(target)
+	if err != nil || !info.IsDir() {
+		return s.replaceFile(staged, target)
+	}
+	saved := target + ".replaced-" + rand.Text()
+	if err := os.Rename(target, saved); err != nil {
+		return fmt.Errorf("preserve %s: %w", filepath.Base(target), err)
+	}
+	if err := s.replaceFile(staged, target); err != nil {
+		return errors.Join(err, os.Rename(saved, target))
+	}
+	return nil
+}
+
 // MutateState applies mutate to the record and replaces SOUL.md when soul is
 // non-nil, under the record's lock and revision check. See
 // MutateStateWithAgentMD.
@@ -263,6 +293,7 @@ func (s *Store) MutateState(id, expectedRevision string, mutate func(*config.Age
 type stagedFile struct {
 	field, path, staged string
 	data                []byte
+	updateText          bool
 }
 
 // MutateStateWithAgentMD is MutateState plus AGENT.md as the third staged file
@@ -289,12 +320,27 @@ func (s *Store) MutateStateWithAgentMD(id, expectedRevision string, mutate func(
 	if validateErr := ValidateRevision(expectedRevision); validateErr != nil {
 		return result, validateErr
 	}
+	if soul != nil && len(*soul) > maxAgentTextBytes {
+		return result, agentTextTooLong("soul")
+	}
+	if agentMD != nil && len(*agentMD) > maxAgentTextBytes {
+		return result, agentTextTooLong("agent_md")
+	}
 	var updated *config.AgentConfig
 	err = s.withSkillsLock(func() error {
 		return s.inner.WithLock(id, func(entityPath string) error {
 			current, oldEntity, oldSoul, readErr := readStateFiles(entityPath, s.soulPath(id), id)
 			if readErr != nil {
 				return readErr
+			}
+			if soul == nil {
+				info, statErr := os.Lstat(s.soulPath(id))
+				if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+					return fmt.Errorf("stat soul: %w", statErr)
+				}
+				if statErr == nil && info.IsDir() {
+					return fmt.Errorf("soul is a directory: %w", fspolicy.ErrRefused)
+				}
 			}
 			if current.Revision != expectedRevision {
 				return fmt.Errorf("%w: expected %s, current %s", ErrRevisionConflict, expectedRevision, current.Revision)
@@ -326,7 +372,7 @@ func (s *Store) MutateStateWithAgentMD(id, expectedRevision string, mutate func(
 			var files []*stagedFile
 			add := func(field, path string, old, data []byte) {
 				if string(old) != string(data) {
-					files = append(files, &stagedFile{field: field, path: path, data: data})
+					files = append(files, &stagedFile{field: field, path: path, data: data, updateText: field != "entity"})
 				}
 			}
 			add("entity", entityPath, oldEntity, newEntity)
@@ -388,7 +434,11 @@ func (s *Store) publishStaged(entityPath, id string, files []*stagedFile, result
 		f.staged = staged
 	}
 	for i, f := range files {
-		if err := s.replaceFile(f.staged, f.path); err != nil {
+		publish := s.replaceFile
+		if f.updateText {
+			publish = s.replaceUpdatedText
+		}
+		if err := publish(f.staged, f.path); err != nil {
 			result.PersistenceStatus = PersistenceNone
 			if i > 0 {
 				result.PersistenceStatus = PersistencePartial
@@ -411,6 +461,10 @@ func (s *Store) publishStaged(entityPath, id string, files []*stagedFile, result
 // durable partial write and its resulting revision.
 func (s *Store) CreateState(id string, agent *config.AgentConfig, soul string) (result MutationResult, err error) {
 	result.ActivationStatus = ActivationNotAttempted
+	if len(soul) > maxAgentTextBytes {
+		result.PersistenceStatus = PersistenceNone
+		return result, agentTextTooLong("soul")
+	}
 	if id == "" || agent == nil {
 		return result, fmt.Errorf("agentstore: create state: id and agent are required")
 	}
@@ -494,6 +548,11 @@ func (s *Store) removeGuardedFiles(soulPath string, result *MutationResult) erro
 		{soulPath, "soul", "remove_soul"},
 		{agentMDPathBeside(soulPath), "agent_md", "remove_agent_md"},
 	} {
+		if f.path == soulPath {
+			if info, err := os.Lstat(soulPath); err == nil && info.IsDir() {
+				continue
+			}
+		}
 		err := s.removeFile(f.path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -533,7 +592,7 @@ const ErrorStageBeforeDelete = "before_delete"
 // what is left is the import's own unchanged file. A failed removal is an
 // error (stage remove_soul or remove_agent_md): the agent is not removed
 // while a part of it is left. DeleteState (nil beforeDelete) removes the
-// record and SOUL.md only, as before, and never touches AGENT.md.
+// record and SOUL.md and removes AGENT.md only when it is a link.
 //
 // Lock order: this store lock for id first; beforeDelete may then take only
 // locks that are never held while this lock is requested (the session store,
@@ -564,8 +623,8 @@ func (s *Store) DeleteStateGuarded(id, expectedRevision string, beforeDelete fun
 			}
 			return readErr
 		}
-		_, soulStatErr := os.Stat(soulPath)
-		soulExists := soulStatErr == nil
+		soulInfo, soulStatErr := os.Lstat(soulPath)
+		soulExists := soulStatErr == nil && !soulInfo.IsDir()
 		if soulStatErr != nil && !errors.Is(soulStatErr, os.ErrNotExist) {
 			return fmt.Errorf("stat soul: %w", soulStatErr)
 		}
@@ -600,6 +659,18 @@ func (s *Store) DeleteStateGuarded(id, expectedRevision string, beforeDelete fun
 			if leftErr := s.removeGuardedFiles(soulPath, &result); leftErr != nil {
 				result.Revision = ""
 				return leftErr
+			}
+		} else {
+			path := agentMDPathBeside(soulPath)
+			info, statErr := os.Lstat(path)
+			if statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+				if removeErr := s.removeFile(path); removeErr != nil {
+					result.PersistenceStatus = PersistencePartial
+					result.ErrorStage = "remove_agent_md"
+					result.Revision = ""
+					return fmt.Errorf("delete agent_md: %w", removeErr)
+				}
+				result.ChangedFields = append(result.ChangedFields, "agent_md")
 			}
 		}
 		result.PersistenceStatus = PersistenceComplete

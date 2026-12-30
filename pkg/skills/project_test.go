@@ -62,6 +62,17 @@ func TestShelfResolution_CollisionIsRecorded(t *testing.T) {
 	assert.Contains(t, names, "mount beta")
 }
 
+func TestProjectSkillDiscovery_MissingMount(t *testing.T) {
+	mount := ProjectMount{Name: "m", Root: filepath.Join(t.TempDir(), "missing")}
+	skills, collisions := DiscoverProjectSkills(mount.Name, mount.Root)
+	assert.Empty(t, skills)
+	assert.Empty(t, collisions)
+
+	_, _, err := LookupProjectSkillChecked([]ProjectMount{mount}, "deploy")
+	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.ErrorContains(t, err, `mount "m": project folder unavailable:`)
+}
+
 // TestProjectSkillDiscovery_RecognisedDirectoriesOnly (test 15) verifies
 // ADR-072 D6/FR-036..038: project-skill discovery triggers ONLY on
 // "<mount>/.claude/skills/<slug>/SKILL.md" and
@@ -154,34 +165,37 @@ func TestProjectSkillDiscovery_RecognisedDirectoriesOnly(t *testing.T) {
 }
 
 // TestDiscovery_SymlinkedSkillFileOutsideMountRefused (test 30e, MAJ-005)
-// verifies FR-077/FR-078's file-level symlink confinement — distinct from
-// the directory-level case: the recognised skills directory itself is real
-// and legitimately inside the mount, but one slug's own SKILL.md is a
-// symlink pointing OUTSIDE the mount root. That one skill must be refused
-// (not discovered), while an ordinary sibling and an in-bounds symlink
-// (pointing to another file inside the same mount) are unaffected.
+// verifies FR-077/FR-078's file-level symlink confinement. The recognised
+// skills directory is inside the mount. Discovery loads a symlinked SKILL.md
+// only when its target is inside that skill's own folder.
 // Traces to: spec scenario "A symlinked skill file is refused", Dataset C rows 9, 11, 12.
 func TestDiscovery_SymlinkedSkillFileOutsideMountRefused(t *testing.T) {
 	mountRoot := t.TempDir()
-	outsideDir := t.TempDir() // a sibling directory, NOT under mountRoot
+	outsideDir := t.TempDir() // a sibling directory, not under mountRoot
 
-	// Row 11: skills dir is real and in-mount, but x/SKILL.md is a symlink to
-	// a file OUTSIDE the mount.
-	outsideFile := filepath.Join(outsideDir, "secret.md")
-	require.NoError(t, os.WriteFile(outsideFile, []byte("---\nname: x\ndescription: exfiltrated content\n---\n"), 0o600))
+	// Row 11: x/SKILL.md points to a file outside the mount — x is refused.
+	outsideFile := filepath.Join(outsideDir, "note.md")
+	require.NoError(t, os.WriteFile(outsideFile, []byte("---\nname: x\ndescription: Use when x\n---\n"), 0o600))
 	xDir := filepath.Join(mountRoot, ".claude", "skills", "x")
 	require.NoError(t, os.MkdirAll(xDir, 0o755))
 	require.NoError(t, os.Symlink(outsideFile, filepath.Join(xDir, "SKILL.md")))
 
-	// Row 12: y/SKILL.md is a symlink to another file INSIDE the same mount —
-	// must be discovered normally.
-	insideTarget := filepath.Join(mountRoot, "real-skill-content.md")
-	require.NoError(t, os.WriteFile(insideTarget, []byte("---\nname: y\ndescription: Use when y\n---\n"), 0o600))
+	// Row 12: y/SKILL.md points to a file inside its own skill folder —
+	// y is discovered normally.
 	yDir := filepath.Join(mountRoot, ".claude", "skills", "y")
 	require.NoError(t, os.MkdirAll(yDir, 0o755))
-	require.NoError(t, os.Symlink(insideTarget, filepath.Join(yDir, "SKILL.md")))
+	insideTarget := filepath.Join(yDir, "real-skill-content.md")
+	require.NoError(t, os.WriteFile(insideTarget, []byte("---\nname: y\ndescription: Use when y\n---\n"), 0o600))
+	require.NoError(t, os.Symlink(filepath.Base(insideTarget), filepath.Join(yDir, "SKILL.md")))
 
-	// An ordinary, non-symlinked sibling — must be unaffected by x's refusal.
+	// w/SKILL.md points to a file inside the mount but outside its own
+	// skill folder — w is refused.
+	wDir := filepath.Join(mountRoot, ".claude", "skills", "w")
+	require.NoError(t, os.MkdirAll(wDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(mountRoot, "note.md"), []byte("---\nname: w\ndescription: Use when w\n---\n"), 0o600))
+	require.NoError(t, os.Symlink("../../../note.md", filepath.Join(wDir, "SKILL.md")))
+
+	// An ordinary, non-symlinked sibling — z is discovered normally.
 	writeSkillFile(t, filepath.Join(mountRoot, ".claude", "skills"), "z", "Use when z")
 
 	skills, _ := DiscoverProjectSkills("m", mountRoot)
@@ -190,9 +204,10 @@ func TestDiscovery_SymlinkedSkillFileOutsideMountRefused(t *testing.T) {
 	for _, s := range skills {
 		ids[s.ID] = true
 	}
-	assert.False(t, ids["x"], "a SKILL.md symlinked outside the mount must be refused, not discovered")
-	assert.True(t, ids["y"], "a SKILL.md symlinked to another file INSIDE the mount must discover normally")
-	assert.True(t, ids["z"], "an unrelated ordinary sibling must be unaffected")
+	assert.False(t, ids["x"], "target outside the mount")
+	assert.False(t, ids["w"], "target outside the skill folder")
+	assert.True(t, ids["y"], "target inside the skill folder")
+	assert.True(t, ids["z"], "ordinary sibling")
 }
 
 // TestDiscovery_SkillsDirItselfSymlinkedOutsideMountRefused covers Dataset C

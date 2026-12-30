@@ -965,10 +965,10 @@ its own named collection, because it carries a distinct enforcement semantic.
 - **But** a shell child reading the same path succeeds, and this is a known documented limitation
 - **And** the boot log carries an operator-visible warning naming it
 
-#### Scenario: A symlinked skill file pointing outside its mount is refused
+#### Scenario: A symlinked skill file pointing outside its own skill folder is refused
 **Traces to**: US-4, AS-1 · **Category**: Edge Case
 - **Given** a mount whose skills directory is legitimate and in-mount
-- **And** a `SKILL.md` inside it that is a symlink to a path outside the mount
+- **And** a project skill whose `SKILL.md` links outside its own skill folder, even to a file inside the mount
 - **When** project skills are discovered
 - **Then** that skill is not discovered
 - **And** reading it through the skill tool is refused
@@ -1152,7 +1152,7 @@ Unit first, then integration, then E2E; within a level, foundations before depen
 | 30b | `TestSkillWriter_ProjectWriteConfinedToMount` | Unit | **T7c** | Editing a project skill writes into the project | Traversal confinement |
 | 30c | `TestRemoveSkill_ProjectSlugDeletesProjectFile` | Unit | **T7d** | Removing a project skill | D6.1 |
 | 30d | `TestSecretGuard_SkillsPathDeniedNotTextGuarded` | Unit | **T7f** | (regression) | D10.1 split |
-| 30e | `TestDiscovery_SymlinkedSkillFileOutsideMountRefused` | Unit | **T8d** | A symlinked skill file is refused | **MAJ-005** — file-level, distinct from dir-level |
+| 30e | `TestDiscovery_SymlinkedSkillFileOutsideMountRefused` | Unit | **T8d** | Outside the skill folder refused, inside accepted | **MAJ-005** — file-level, distinct from dir-level |
 | 30f | `TestDescription_NearMissNameRestatement` | Unit | — | Descriptions are validated at authoring time | MAJ-002 — the named comparison |
 | 31 | `TestToolVisibility_SkillHiddenOnSuccessShownOnError` | Unit (vitest) | — | Successful hidden / refused shown | D3 rendering |
 | 32 | `TestToolVisibility_VerboseChatRevealsSkill` | Unit (vitest) | — | Verbose reveals | Override |
@@ -1238,8 +1238,8 @@ Unit first, then integration, then E2E; within a level, foundations before depen
 | 8 | `.git/` present, no skills dir | Decoy | Nothing discovered | Outline: discovery triggers |
 | 9 | skills dir is a symlink outside the mount | Symlink | Not followed outside the mount | Project skill files refused |
 | 10 | two mounts, same slug | Cross-mount collision | Mount-name order; recorded | Two mounts same slug |
-| 11 | skills dir real and in-mount, but `x/SKILL.md` is a symlink outside the mount | **Symlink, file-level** | Not discovered; read refused | A symlinked skill file is refused |
-| 12 | `x/SKILL.md` is a symlink to another file *inside* the same mount | Symlink, in-bounds | Discovered normally | A symlinked skill file is refused |
+| 11 | skills dir real and in-mount, but `x/SKILL.md` links outside the mount or `w/SKILL.md` links elsewhere in the mount | **Symlink, file-level** | Not discovered; read refused | A symlinked skill file is refused |
+| 12 | `x/SKILL.md` is a relative symlink to another file *inside its own skill folder* | Symlink, in-bounds | Discovered normally | A symlinked skill file is refused |
 | 12a | `x/SKILL.md` plus `x/reference.md` and `x/scripts/run.sh` | **Bundled siblings** | All three readable in a mount; in the registry the siblings read and the SKILL.md is refused | A skill's bundled helper files stay reachable |
 | 12b | `x/scripts/run.sh` marked executable, in the registry | Bundled executable | Runnable | A skill's bundled helper files stay reachable |
 | 13 | mount contributing 5000 discovered skills | Pathological scale | Mount created; operator warning surfaced; menu uncapped | A mount contributing an implausible number of skills warns at creation |
@@ -1428,8 +1428,8 @@ This feature **modifies existing functionality**. Behaviours that must be preser
 - **FR-076**: System MUST NOT truncate, cap or otherwise reduce the menu as a result of the threshold; the menu stays uncapped per FR-005.
 
 **Symlink confinement (MAJ-005)**
-- **FR-077**: System MUST resolve a candidate `SKILL.md` to its real path during discovery and refuse it when that real path lies outside the mount, including when the skills directory itself is legitimate and in-mount.
-- **FR-078**: Discovery MUST apply the real-path check so a symlinked instruction file targeting outside the mount is not discovered. (After D10.3(a) the project shelf has no read gate, so discovery is the enforcement point there.)
+- **FR-077**: During discovery, the system MUST resolve a linked project `SKILL.md` and accept it only if it is a relative link to a regular file inside its own skill folder.
+- **FR-078**: Discovery and loading MUST refuse a linked `SKILL.md` whose target is outside its skill folder, even when the target is inside the mount.
 
 **Shell guard separation (D10.1, r3)**
 - **FR-072**: System MUST deny skill paths at the filesystem-policy layer without adding the skills entry to the shell literal-text guard.
@@ -1545,8 +1545,8 @@ This feature **modifies existing functionality**. Behaviours that must be preser
 | FR-074 | US-4 | A mount contributing an implausible number of skills warns at creation | 51e |
 | FR-075 | US-4 | A mount contributing an implausible number of skills warns at creation | 51e |
 | FR-076 | US-4 | A mount contributing an implausible number of skills warns at creation | 51e |
-| FR-077 | US-4 | A symlinked skill file pointing outside its mount is refused | 30e |
-| FR-078 | US-7 | A symlinked skill file pointing outside its mount is refused | 30e |
+| FR-077 | US-4 | A symlinked skill file pointing outside its own skill folder is refused | 30e |
+| FR-078 | US-7 | A symlinked skill file pointing outside its own skill folder is refused | 30e |
 | FR-001a | US-1 | Agent loads exactly the skill it names | 34 |
 | FR-018a | US-11 | Every skill call produces an audit record | 51j |
 | FR-018b | US-6 | A permitted requested skill loads in the child's first turn | 51j |
@@ -1625,7 +1625,7 @@ independently and cross-checks them:
 | 61 | A skill's bundled helper files stay reachable | FR-061a, FR-061b, FR-061c | 48a, 48b |
 | 40 | A mounted instruction file remains readable | FR-060 | 49 |
 | 41 | Windows refuses the file tool but does not confine a shell child | FR-062,062a,071b | 52, 53 |
-| 42 | A symlinked skill file pointing outside its mount is refused | FR-077,078 | 30e |
+| 42 | A symlinked skill file pointing outside its own skill folder is refused | FR-077,078 | 30e |
 | 43 | A shell child cannot read a skill file where a sandbox backend exists | FR-062 | 52, 53 |
 | 44 | The menu differs per workspace for the same agent | FR-045,049 | 36 |
 | 45 | Removing an agent from a workspace invalidates its menu | FR-047 | 37 |
@@ -1809,7 +1809,7 @@ All 14 findings from `skill-activation-and-loading-spec-review.md`. Three needed
 | **MAJ-002** "Restates the name" only tested verbatim | **FR-011 names the exact comparison** — case-fold, strip whitespace and punctuation, equality. Dataset F rows 8–10 add the near-miss cases, including one that is **accepted** ("Handles release notes") to fix the rule's boundary in both directions. Test 30f |
 | **MAJ-003** T5c contradiction | **Split into T5c-linux / T5c-macos / T5c-windows**, matching the ADR's own T1a/T1b/T1c convention. §6 rewritten to name which host each needs; tests 52, 53, 53a re-tagged |
 | **MAJ-004** Uncapped menu has no safety valve | **ADR r4 D1.2** — a threshold at **mount-add time**, with a table showing why it is not the cap D1.1 removed (different moment, visible, no effect on the menu). FR-074–076, scenario 21, test 51e, Dataset C row 13 |
-| **MAJ-005** Symlink only tested at directory level | **FR-077/078** require real-path resolution at **both** discovery and read, and name both responsible layers. Dataset C rows 11 (out-of-mount, refused) and 12 (in-mount, fine). Scenario 42, test 30e |
+| **MAJ-005** Symlink only tested at directory level | **FR-077/078** require real-path resolution at **both** discovery and read, and name both responsible layers. Dataset C rows 11 (outside the skill folder, refused) and 12 (in its own skill folder, fine). Scenario 42, test 30e |
 | **MIN-001** Mount-name sort undefined | **FR-029/044** now specify byte-wise ascending over the raw UTF-8 name (`sort.Strings`) — not locale-aware, case-folded or normalised |
 | **MIN-002** Cache bound configurability | **FR-046** — operator-tunable config value, default deferred to measurement |
 | **MIN-003** Enumeration oracle unnamed | **Stated as an accepted trade-off** in §5.1, with the reason the search door is treated differently: a broad sweep leaking a catalogue costs much and helps nobody; a direct load names one slug already in mind, where "install it" vs "grant it" must be distinguishable |

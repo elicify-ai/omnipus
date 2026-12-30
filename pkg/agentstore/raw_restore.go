@@ -19,6 +19,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/entity"
+	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/skills"
 )
 
@@ -47,15 +48,9 @@ const (
 )
 
 func readRawOptional(path, what string) (RawFile, error) {
-	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return RawFile{}, nil
-	}
-	if err != nil {
-		return RawFile{}, fmt.Errorf("agentstore: read %s: %w", what, err)
-	}
-	if b == nil {
-		b = []byte{}
+	b, err := readOptional(path, what)
+	if err != nil || b == nil {
+		return RawFile{}, err
 	}
 	return RawFile{Present: true, Bytes: b}, nil
 }
@@ -137,6 +132,9 @@ func (t *rawTarget) live(raw RawState) RawFile {
 // absent or unparseable entity, or a record of another id. ReadRaw never
 // returns such an image.
 func validateRestoreImage(id string, img RawState) error {
+	if len(img.Soul.Bytes) > maxAgentTextBytes || len(img.AgentMD.Bytes) > maxAgentTextBytes {
+		return fspolicy.ErrConfinedTooLarge
+	}
 	if !img.Entity.Present {
 		return fmt.Errorf("agentstore: restore image of %q has no entity record", id)
 	}
