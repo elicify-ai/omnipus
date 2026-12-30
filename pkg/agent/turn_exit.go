@@ -290,6 +290,9 @@ func (ts *turnState) Finish(isHardAbort bool) {
 		ts.finishedByHardAbort.Store(true)
 	}
 	ts.isFinished.Store(true)
+	if ts.transcriptStore != nil && ts.transcriptSessionID != "" {
+		ts.transcriptStore.DropKeptWindow(ts.transcriptSessionID)
+	}
 
 	// Ensure finishedChan exists before entering closeOnce.Do.
 	// Finished() is the single point of lazy creation; calling it here
