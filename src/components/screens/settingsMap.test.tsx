@@ -170,7 +170,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
     // C-6: the twelfth section is live in the FR-073 sweep too. Only its
     // HTTP read is stubbed; the Programs section and switch stay real.
     fetchPrograms: vi.fn(async () => ({
-      entries: [], web_chat_allowed: false, revision: '0'.repeat(64),
+      entries: [], revision: '0'.repeat(64),
     } satisfies ProgramList)),
   }
 })

@@ -57,8 +57,7 @@ func toolCategoryFromTool(t tools.Tool) string {
 //
 // Builtin tools: read straight from the static §3 classifier table
 // (tools.AutoApproveClassOf) — this is a per-tool display value, not a
-// per-call verdict, so a RUNS-IF-ARGS tool like read_file always reports
-// "runs_if_args" here regardless of any particular call's arguments.
+// per-call verdict.
 // AutoShellMode (bash, and only bash) returns nil: the field is simply
 // absent, matching the contract's "never appears with this field set" note.
 //
@@ -66,9 +65,8 @@ func toolCategoryFromTool(t tools.Tool) string {
 // point the agent loop uses (§5.1). Every MCP tool name carries the
 // "mcp_<server>_<tool>" prefix (MCPTool.Name), so ClassifyAutoApprove routes
 // it to the tool's own AutoApproveClassifier (annotation-based, args-
-// independent per §4) with built-in panic recovery; a tool that does not
-// implement the classifier — or whose server sent no read-only/not-
-// destructive annotation — asks, the safe MCP default (§4).
+// independent) with built-in panic recovery; a tool that does not implement
+// the classifier, or that its server marked destructive, asks.
 func toolRegistryAutoApprove(ctx context.Context, t tools.Tool, name, source string) *gen.ToolRegistryEntryAutoApprove {
 	if source == string(toolSourceMCP) {
 		verdict := tools.ClassifyAutoApprove(ctx, name, t, nil)
@@ -81,9 +79,6 @@ func toolRegistryAutoApprove(ctx context.Context, t tools.Tool, name, source str
 	switch tools.AutoApproveClassOf(name) {
 	case tools.AutoRuns:
 		v := gen.ToolRegistryEntryAutoApproveRuns
-		return &v
-	case tools.AutoRunsIfArgs:
-		v := gen.ToolRegistryEntryAutoApproveRunsIfArgs
 		return &v
 	case tools.AutoAsks:
 		v := gen.ToolRegistryEntryAutoApproveAsks
@@ -582,17 +577,15 @@ func (a *restAPI) HandleToolApprovals(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// An always-ask tool keeps today's 400 for a remembering answer, checked
-	// before the offered-actions rule (C-26); the card stays usable.
-	if timed && tools.IsAlwaysAsk(entry.ToolName) {
-		jsonErr(w, http.StatusBadRequest, tools.AlwaysAskAllowRefusal(entry.ToolName))
-		return
-	}
 	// The server accepts only the answers the card offers (C-24): an
 	// exact-action tool's time choice and any skill action on a tool card
 	// are refused, nothing stored.
 	if !isOffered(entry, body.Action) {
 		jsonErr(w, http.StatusConflict, approvalNotOfferedText)
+		return
+	}
+	if entry.Login != nil && action == ApprovalActionApprove {
+		a.answerLoginCard(w, r, entry)
 		return
 	}
 	if entry.Skill != nil && action == ApprovalActionApprove {
@@ -671,11 +664,6 @@ func (a *restAPI) answerWithTime(
 	resp.GrantRecorded = boolPtr(true)
 	resp.Scope = &recorded
 	resp.Applied.TimedAllowance = true
-	if end.IsZero() {
-		// A shell pre-flight card: the shell tool records the narrow
-		// allowance when the call is released.
-		return nil, resp
-	}
 	resp.ExpiresAt = &end
 	logsafeInfo("tool-approval: recorded timed allowance",
 		"approval_id", entry.ApprovalID, "agent_id", entry.AgentID, "tool", entry.ToolName,
@@ -714,12 +702,12 @@ func toolsCfgToPolicy(cfg *config.AgentToolsCfg) *tools.ToolPolicyCfg {
 // always from the immutable approval entry — and the scope it records. A
 // "prefix" request on a bash call records an ADR-092 D4 prefix grant when
 // tools.BashPrefixGrantFor finds a safe one; every other case records the
-// exact-fingerprint grant. An always-ask tool (channels-spec-r8 FR-038(b))
-// gets a recorder that records nothing in any session and reports false.
+// exact-fingerprint grant. An exact-action tool gets a recorder that records
+// nothing in any session and reports false.
 func (a *restAPI) approvalGrantRecorder(
 	entry *approvalEntry, requested gen.ToolApprovalActionRequestScope,
 ) (func(sessionID string) bool, gen.ToolApprovalResponseScope) {
-	if tools.IsAlwaysAsk(entry.ToolName) {
+	if tools.IsExactActionTool(entry.ToolName) {
 		return func(string) bool { return false }, gen.ToolApprovalResponseScopeExact
 	}
 	grants := a.agentLoop.ApprovalGrants()

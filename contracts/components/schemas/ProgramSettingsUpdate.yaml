@@ -1,12 +1,3 @@
-title: ProgramSettingsUpdate
-description: The web-chat program setting (spec FR-009; also governs independent work).
+# No endpoint references this file. The web-chat setting was removed.
 type: object
-required:
-  - web_chat_allowed
-  - revision
 additionalProperties: false
-properties:
-  web_chat_allowed:
-    type: boolean
-  revision:
-    $ref: './ConfigurationRevision.yaml'
