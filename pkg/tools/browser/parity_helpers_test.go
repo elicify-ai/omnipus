@@ -66,6 +66,9 @@ const (
 // parityAgentCtx is the context an agent's browser call arrives with: the
 // chat session key, its owner and the turn's id.
 func parityAgentCtx(ctx context.Context, sessionKey, owner, turnID string) context.Context {
+	if tools.ToolTranscriptSessionID(ctx) == "" {
+		ctx = tools.WithTranscriptSessionID(ctx, testTranscriptSessionID)
+	}
 	ctx = tools.WithSessionKey(ctx, sessionKey)
 	ctx = tools.WithSessionOwner(ctx, owner)
 	return tools.WithTurnID(ctx, turnID)
@@ -216,28 +219,5 @@ func wantRefusal(t *testing.T, res *tools.ToolResult, toolName string, fixedPart
 		"the refusal must start with %q and a colon (spec §Messages); got: %s", toolName, text)
 	for _, part := range fixedParts {
 		require.Contains(t, text, part, "the refusal must name %q; got: %s", part, text)
-	}
-}
-
-// wantDeferred asserts a control-gate DEFERRAL (ADR-085 D2): while a person
-// drives, a gated call did not run — but the result is NOT an error. IsError
-// stays false and the structural signal result.Deferred is set (gate
-// "browser_control"), with M-67's person-driving explanation in the
-// model-facing text. The prose check alone would let a wording change be the
-// only way to notice the gate died, so the structural field is asserted
-// first; it is what the turn engine's ledger reads (FR-013).
-func wantDeferred(t *testing.T, res *tools.ToolResult, toolName string, fixedParts ...string) {
-	t.Helper()
-	require.NotNil(t, res, "the call must return a result")
-	require.False(t, res.IsError,
-		"a deferral is not an error (ADR-085 D2); got: %s", res.ForLLM)
-	require.NotNil(t, res.Deferred,
-		"the result must carry the structural deferral signal (result.Deferred), not prose only; got: %s", res.ForLLM)
-	require.Equal(t, "browser_control", res.Deferred.Gate,
-		"the deferral names its gate")
-	require.True(t, len(res.ForLLM) > len(toolName) && res.ForLLM[:len(toolName)] == toolName && res.ForLLM[len(toolName)] == ':',
-		"the deferral starts with %q and a colon (spec §Messages); got: %s", toolName, res.ForLLM)
-	for _, part := range fixedParts {
-		require.Contains(t, res.ForLLM, part, "the deferral must name %q; got: %s", part, res.ForLLM)
 	}
 }
