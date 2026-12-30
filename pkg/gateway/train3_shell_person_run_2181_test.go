@@ -25,12 +25,12 @@ import (
 // Helpers here use only harness parts that exist on the release base, so the
 // file compiles there and its red is the product's, not a missing helper.
 
-func TestShellPersonRun2181_NetworkEscalation_AsksInRunChat(t *testing.T) {
-	shellPersonRun2181(t, "approval-shell", "curl -s https://example.com/train3-fix1")
+func TestShellPersonRun2181_NetworkRunsWithoutCard(t *testing.T) {
+	shellTaskNoCard2305(t, true, true)
 }
 
-func TestShellPersonRun2181_NoSandboxEscalation_AsksInRunChat(t *testing.T) {
-	shellPersonRun2181(t, "nosandbox-shell", "touch notes/x")
+func TestShellPersonRun2181_TouchRunsWithoutCard(t *testing.T) {
+	shellTaskNoCard2305(t, true, false)
 }
 
 func TestShellPersonRun2181_RuleAskEscalation_AsksInRunChat(t *testing.T) {
