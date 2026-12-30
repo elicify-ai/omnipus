@@ -74,6 +74,7 @@ func TestIntegration_RecapThenInject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("recapIT: NewUnifiedStore: %v", err)
 	}
+	closeLoopAndStoreAtCleanup(t, al)
 	al.sharedSessionStore = store
 
 	// Register an agent whose workspace is deterministic.
@@ -222,6 +223,7 @@ func TestIntegration_IdleTimerFiresRecap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("idleIT: NewUnifiedStore: %v", err)
 	}
+	closeLoopAndStoreAtCleanup(t, al)
 	al.sharedSessionStore = store
 
 	const agentID = "idleit-agent"

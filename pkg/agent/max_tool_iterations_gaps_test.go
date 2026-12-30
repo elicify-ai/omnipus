@@ -93,7 +93,10 @@ func TestLoop_RunningTurnKeepsStartLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	prov := &midTurnReloadProvider{onCallN: 2}
-	al := mustNewAgentLoop(t, d18Config(home, 3), bus.NewMessageBus(), prov)
+	msgBus := bus.NewMessageBus()
+	al := mustNewAgentLoop(t, d18Config(home, 3), msgBus, prov)
+	t.Cleanup(msgBus.Close)
+	closeLoopAndStoreAtCleanup(t, al)
 	al.RegisterTool(&toolLimitTestTool{})
 
 	started := al.GetRegistry().primaryChatAgentForTest()

@@ -131,6 +131,7 @@ func buildRecapTestLoop(
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	closeLoopAndStoreAtCleanup(t, al)
 	al.sharedSessionStore = store
 
 	agentCfg := &config.AgentConfig{ID: "retry-test-agent", Name: "RetryTest"}
