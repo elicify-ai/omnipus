@@ -18,6 +18,7 @@ import (
 // Equivalent copies of one real fixture take REST vs the same stages with nil guard.
 func TestB6DeleteWorkspaceNilGuardRESTParity(t *testing.T) {
 	stages := newB6DeleteFixture(t, 2)
+	b6SettleSeedChats(t, stages)
 	stagesBefore := b6ControlSnapshot(t, stages)
 	request := func(f *b6DeleteFixture) *http.Request {
 		r := httptest.NewRequest(http.MethodDelete, "/api/v1/workspaces/"+f.id+"?revision="+f.stateRev, nil)
@@ -50,6 +51,7 @@ func TestB6DeleteWorkspaceNilGuardRESTParity(t *testing.T) {
 	b6AssertControl(t, stages, stagesBefore)
 	// Keep OMNIPUS_HOME aligned with each copy while its real config refresh runs.
 	rest := newB6DeleteFixture(t, 2)
+	b6SettleSeedChats(t, rest)
 	restBefore := b6ControlSnapshot(t, rest)
 	restResponse := httptest.NewRecorder()
 	rest.api.HandleWorkspaces(restResponse, request(rest))

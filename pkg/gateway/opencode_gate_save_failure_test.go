@@ -110,7 +110,12 @@ func TestOpenCodeGateSFH1_SaveFailureSurvivesSuccessfulQueuedContinuation(t *tes
 		})
 	}
 	opencode1895ProbePaused(t, resumed)
-	opencodeFix1895Finish(t, al, child, resumed)
+	opencodeFix1895AwaitTerminal(t, al, child, resumed)
+	rec, err := al.GetSessionLifecycleStore().Load(child.SessionID)
+	require.NoError(t, err)
+	opencode226R5WaitForParentDelivery(t, al, rec.SteeringSessionID(), child)
+	opencodeGateAssertR2ParentAnswer(t, al, reader, child.SessionID, failedPath)
+	al.Close()
 	entries := opencodeGateReopen(t, store, child.SessionID)
 	var answers, savedWarnings []string
 	for _, entry := range entries {
@@ -147,7 +152,6 @@ func TestOpenCodeGateSFH1_SaveFailureSurvivesSuccessfulQueuedContinuation(t *tes
 			}
 		}
 	}
-	opencodeGateAssertR2ParentAnswer(t, al, reader, child.SessionID, failedPath)
 	opencodeGateAssertSaveFailureLog(t, logPath, child.SessionID, failedPath)
 	assert.Equal(t, observed[0].raw, observed[1].raw)
 }
