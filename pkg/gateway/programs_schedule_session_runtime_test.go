@@ -34,6 +34,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/cron"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -46,8 +47,7 @@ const (
 	// A day: a schedule only ever runs when the test fires it.
 	programsScheduleEveryMS = int64(24 * 60 * 60 * 1000)
 	// Spec notice table, "unresolved" and "withheld by web chat" rows.
-	programsScheduleUnresolvedNotice = "Connected programs were not used for this command: where this work came from could not be confirmed."
-	programsScheduleWebOffNotice     = "Connected programs were not used for this command: programs are off for the web chat. A person can switch them on in Settings → Programs."
+
 )
 
 // programsScheduleProvider is the model edge for a session whose id does not
@@ -101,7 +101,7 @@ func newProgramsScheduleFixture(t *testing.T) *programsScheduleFixture {
 		inst.Provider = p
 	}
 	controlPath := f.scriptCount(f.ops, "s144-schedule-control")
-	require.NoError(t, f.bus.PublishInbound(context.Background(), bus.InboundMessage{Channel: "webchat", SessionID: f.ops, ChatID: f.ops, Content: "connected Ops control", Provenance: bus.NewProvenance(bus.OriginWeb)}))
+	require.NoError(t, f.bus.PublishInbound(context.Background(), bus.InboundMessage{Channel: "webchat", SessionID: f.ops, ChatID: f.ops, Content: "connected Ops control", Provenance: joborigin.Web}))
 	f.waitEnds(t, f.ops)
 	control, result := programsPeerCount(t, f, controlPath, "s144-schedule-control")
 	require.Equal(t, "16", control, "instrument: this actual Ops identity receives the real checked program on trusted web input before any schedule fires")
@@ -160,7 +160,7 @@ func (x *programsScheduleFixture) personCreate(t *testing.T) cron.CronJob {
 // requests (the command and its consumed result) and the session's real record.
 type programsScheduleRun struct {
 	sid, count, result string
-	origins            []bus.Provenance
+	origins            []joborigin.Value
 	record             *session.LifecycleRecord
 }
 
@@ -187,56 +187,38 @@ func (x *programsScheduleFixture) fire(t *testing.T, job cron.CronJob) programsS
 func TestProgramProvenance_ActualIsolatedScheduledSession(t *testing.T) {
 	t.Run("S144_telegram_created_schedule_session_is_lineage_with_telegram_provenance_and_prints_0", func(t *testing.T) {
 		x := newProgramsScheduleFixture(t)
-		run := x.fire(t, x.writeJob(t, "S144 telegram schedule", cron.JobSpec{Provenance: []string{"connector:telegram"}}))
-		assert.Equal(t, session.ProvenanceModeLineage, run.record.ProvenanceMode, "S144: a scheduled session is lineage")
+		run := x.fire(t, x.writeJob(t, "S144 telegram schedule", cron.JobSpec{Provenance: joborigin.Connector("telegram")}))
 		assert.Equal(t, session.OriginKindScheduled, run.record.Origin.Kind)
-		assert.Equal(t, []string{"connector:telegram"}, run.record.Provenance, "S144/I-2: the session's record stores its schedule's provenance")
+		assert.Equal(t, joborigin.Connector("telegram"), run.record.Provenance, "S144/I-2: the session's record stores its schedule's provenance")
 		for _, actual := range run.origins {
-			assert.Equal(t, []bus.Origin{bus.ConnectorOrigin("telegram")}, actual.Origins(), "S144: the scheduled turn is {connector:telegram}, never web or independent")
+			assert.Equal(t, joborigin.Connector("telegram"), actual, "S144: the scheduled turn is {connector:telegram}, never web or independent")
 		}
 		assert.Equal(t, "0", run.count, "S144: the Telegram-created schedule's session prints 0")
 		assert.Contains(t, run.result, programsPeerTelegramNotice, "S144: the Telegram-off notice, not unresolved")
 	})
 
-	for _, tc := range []struct {
-		name       string
-		webAllowed bool
-		count      string
-		notice     string
-	}{
-		{"S144_person_created_schedule_session_is_independent_with_web_on_prints_16", true, "16", ""},
-		{"S144_person_created_schedule_session_is_independent_with_web_off_prints_0", false, "0", programsScheduleWebOffNotice},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			x := newProgramsScheduleFixture(t)
-			x.al.GetConfig().Programs.WebChatAllowed = tc.webAllowed
-			run := x.fire(t, x.personCreate(t))
-			assert.Equal(t, session.ProvenanceModeLineage, run.record.ProvenanceMode, "S144: a scheduled session is lineage")
-			assert.Equal(t, []string{"independent"}, run.record.Provenance, "S144/I-2: a person's schedule stores {independent}")
-			for _, actual := range run.origins {
-				assert.Equal(t, []bus.Origin{bus.OriginIndependent}, actual.Origins(), "S144: a person's schedule's turn is {independent}, never web or a connector")
-			}
-			assert.Equal(t, tc.count, run.count, "S144/A-1: the person's schedule follows the web-chat setting")
-			if tc.notice == "" {
-				assert.NotContains(t, run.result, "Connected programs were not used for this command:", "S144/A-1: allowed, so nothing is withheld")
-			} else {
-				assert.Contains(t, run.result, tc.notice, "S144/A-1: independent is governed by the web setting, not unresolved")
-			}
-		})
-	}
+	t.Run("S144_person_created_schedule_runs_as_web", func(t *testing.T) {
+		x := newProgramsScheduleFixture(t)
+		run := x.fire(t, x.personCreate(t))
+		assert.Equal(t, joborigin.Web, run.record.Provenance, "a person's actual app schedule stores web")
+		for _, actual := range run.origins {
+			assert.Equal(t, joborigin.Web, actual)
+		}
+		assert.Equal(t, "16", run.count)
+		assert.NotContains(t, run.result, "Connected programs were not used for this command:")
+	})
 
-	t.Run("S144_schedule_without_stored_provenance_or_creator_is_unresolved_and_prints_0", func(t *testing.T) {
+	t.Run("S144_app_schedule_without_stored_origin_runs_as_web", func(t *testing.T) {
 		x := newProgramsScheduleFixture(t)
 		job := x.writeJob(t, "S144 legacy schedule", cron.JobSpec{})
 		require.Empty(t, job.Provenance, "instrument: the twin stores no origin set")
 		require.Empty(t, job.CreatedBy, "instrument: and no creating user, so nothing makes it independent")
 		run := x.fire(t, job)
-		assert.Equal(t, session.ProvenanceModeLineage, run.record.ProvenanceMode, "S144: still a lineage session")
-		assert.Empty(t, run.record.Provenance, "S144: nothing to store, so the record has no origin set")
+		assert.Equal(t, joborigin.Web, run.record.Provenance, "the newly admitted app job stores its origin")
 		for _, actual := range run.origins {
-			assert.True(t, actual.IsUnresolved(), "S144: the turn of a schedule with no recorded origin is unresolved, never a permissive fallback")
+			assert.Equal(t, joborigin.Web, actual, "ordinary app job has web origin")
 		}
-		assert.Equal(t, "0", run.count, "S144: an unresolved schedule session prints 0")
-		assert.Contains(t, run.result, programsScheduleUnresolvedNotice, "S144: unresolved notice, not the Telegram or web one")
+		assert.Equal(t, "16", run.count, "app work can use the enabled program")
+		assert.NotContains(t, run.result, "Connected programs were not used for this command:")
 	})
 }

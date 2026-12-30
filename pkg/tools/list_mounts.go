@@ -98,7 +98,7 @@ func (t *ListMountsTool) Description() string {
 		"and whether that folder still exists on this machine (\"ok\") or has gone missing " +
 		"(\"broken\"). A mount grants WRITE only: reading files outside your workspace never needs " +
 		"one, so an empty list means you hold no write grants, not that you cannot read. Use " +
-		"request_mount to ask the operator for a new one."
+		"request_mount to connect a new one."
 }
 
 // Parameters: none. The workspace is resolved from the turn, never from a
@@ -113,10 +113,9 @@ func (t *ListMountsTool) Parameters() map[string]any {
 	}
 }
 
-// Scope reports ScopeGeneral. This tool reads back grants the operator has
-// already approved and can do nothing else — the same reasoning that makes
-// list_jobs ScopeGeneral. Widening visibility of a decision the operator
-// already made is not itself a privilege.
+// Scope reports ScopeGeneral. This tool reads back the folders that are
+// already connected and can do nothing else — the same reasoning that makes
+// list_jobs ScopeGeneral.
 func (t *ListMountsTool) Scope() ToolScope { return ScopeGeneral }
 
 // Category is CategoryFilesystem, sitting beside request_mount: the pair is

@@ -52,6 +52,7 @@ func (al *AgentLoop) SecretRequests() *secretrequest.Registry {
 		Credentials:         al.secretCredentialStore,
 		RecoveryCredentials: al.secretRecoveryCredentialStore,
 		Stopped:             al.secretSessionStopped,
+		StopChat:            al.secretCardStopChat,
 		Resume:              al.dispatchSecretResume,
 		Audit: func(rec secretrequest.Record, event string) {
 			audit.Emit(context.Background(), al.AuditLogger(), "secret.request."+event, audit.SeverityInfo, map[string]any{
@@ -107,7 +108,7 @@ func (al *AgentLoop) secretCredentialStore() (*credentials.Store, error) {
 	return store, nil
 }
 
-func (al *AgentLoop) stopSecretRequests(sessionID string) error {
+func (al *AgentLoop) stopSecretRequests(sessionID string, firstStop bool) error {
 	al.secretRequests.mu.Lock()
 	reg := al.secretRequests.registry
 	al.secretRequests.mu.Unlock()
@@ -119,7 +120,7 @@ func (al *AgentLoop) stopSecretRequests(sessionID string) error {
 			return nil
 		}
 	}
-	return reg.Stop(sessionID)
+	return al.stopSecretCards(reg, sessionID, firstStop)
 }
 
 func (al *AgentLoop) closeSecretRequests() {
@@ -180,12 +181,7 @@ func (al *AgentLoop) dispatchSecretResume(rec secretrequest.Record) error {
 		Content: secretrequest.ResumeMessage(rec), GatewayUserID: rec.Owner,
 		ContinuesChat: true,
 		Metadata:      map[string]string{"agent_id": rec.Card.ActingAgentId, secretResumeMetadataKey: rec.Card.RequestId, ownerWakeMetadataKey: "1"},
-		// The continuation keeps the provenance of the turn that raised the
-		// card, stored on the request (live and post-restart dispatch both
-		// come here). A missing, empty or malformed stored origin is
-		// unresolved (I-2, fail closed); the chat's own lineage, if any, is
-		// joined at turn start.
-		Provenance: storedProvenance(rec.RaisedFromOrigin),
+		Provenance:    rec.RaisedFromOrigin,
 	}
 	if lifecycle := al.GetSessionLifecycleStore(); lifecycle != nil {
 		current, readErr := lifecycle.Load(rec.Card.SessionId)
