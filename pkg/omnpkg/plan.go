@@ -130,6 +130,10 @@ type ExportPlan struct {
 	// Items is every reviewed item of every kind (action export), in the
 	// contract's row form (PackageExportPlan.items), in the resolved order.
 	Items PlanItems `json:"items,omitempty"`
+	// CaptureDigest is the shape digest of the capture this review was built
+	// from (never on the wire). The export compares its own capture with it,
+	// so what the review shows and what its digest covers are one reading.
+	CaptureDigest string `json:"-"`
 }
 
 // SizeEstimateBytes is the review's size_estimate_bytes (CA ruling A, 4 Dec):
@@ -227,6 +231,9 @@ func BuildExportPlan(h Host, src ExportSource, sel Selection, now time.Time) (*E
 		return nil, err
 	}
 	plan, err := planFromCapture(c, rs, now)
+	if err == nil {
+		plan.CaptureDigest = ShapeDigest(exportShape(c))
+	}
 	if eerr := end(); err == nil {
 		err = eerr
 	}
@@ -276,6 +283,13 @@ func planFromCapture(c *exportCapture, rs *ResolvedSelection, now time.Time) (*E
 		}
 		names = append(names, r.Name)
 		allAgents = allAgents && r.Kind == ElementTypeAgent
+	}
+	if len(names) == 0 {
+		// Only memories of built-in agents: they name the file.
+		allAgents = false
+		for _, r := range items {
+			names = append(names, r.Name)
+		}
 	}
 	disclosures := append([]PlanDisclosure{{Code: PlanDisclosureFreeText, Message: PlanDisclosureFreeTextMsg}}, c.disclosures...)
 	needs := c.needs
