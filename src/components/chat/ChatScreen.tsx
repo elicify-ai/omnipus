@@ -8,6 +8,7 @@ import {
   AuiIf,
   useMessage,
   useThreadViewportStore,
+  type ToolCallMessagePart,
 } from '@assistant-ui/react'
 import {
   User,
@@ -1463,12 +1464,10 @@ function isOwnedRunningCall(
   return owner === replyId && call?.status === 'running' && !call.savedFromHistory
 }
 
-type LiveToolPart = Extract<NonNullable<ReturnType<typeof useMessage>['content']>[number], { type: 'tool-call' }>
-
 // null is invisible; undefined is visible but rendered outside a Step.
-function liveGenericStepCall(part: LiveToolPart, liveRunning: boolean, goalRecordEmpty: boolean): StepRow['call'] | null {
+function liveGenericStepCall(part: ToolCallMessagePart, liveRunning: boolean, goalRecordEmpty: boolean): StepRow['call'] | null {
   const { toolName: tool, result, artifact } = part
-  const args = part.args as Record<string, unknown> | undefined
+  const args = part.args
   const isError = !!part.isError
   const status = resolvedToolPartStatus({ type: 'complete' } as const, artifact)
   if (tool === 'set_goal' && status.type === 'running') return null
