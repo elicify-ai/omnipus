@@ -1,0 +1,107 @@
+package agent
+
+import (
+	"context"
+
+	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/session"
+)
+
+// Only explicit own-turn writes use this option. It never follows a turn
+// into its routing destination, a person-input write or a later finalizer.
+func (ts *turnState) chatWriteContext(ctx context.Context, destination string) context.Context {
+	if !ts.saveBoundaryPassed.Load() {
+		return ts.toolChatWriteContext(ctx, destination)
+	}
+	return ctx
+}
+
+// An already-dispatched native tool may write its valid receipt after the
+// first terminal cut. It must neither join that cut nor wait for its own.
+func (ts *turnState) toolChatWriteContext(ctx context.Context, destination string) context.Context {
+	if ts.nativeChatWrites.Load() && destination != "" && destination == ts.transcriptSessionID {
+		return session.WithTurnWaitsLater(ctx)
+	}
+	return ctx
+}
+
+func (ts *turnState) modelChatWriteContext(ctx context.Context, store session.ContextWindowStore) context.Context {
+	if own, ok := store.(*session.UnifiedStore); ok && own == ts.transcriptStore &&
+		(ts.sessionKey == ts.transcriptSessionID || sessionIDFromScopeKey(ts.sessionKey) == ts.transcriptSessionID) {
+		return ts.chatWriteContext(ctx, ts.transcriptSessionID)
+	}
+	return ctx
+}
+
+func (ts *turnState) appendOwnTurnTranscript(entry session.TranscriptEntry) error {
+	ctx := ts.chatWriteContext(context.Background(), ts.transcriptSessionID)
+	_, err := ts.transcriptStore.AppendTranscriptAddressedContext(ctx, ts.transcriptSessionID, entry)
+	return err
+}
+
+// Only the turn's finalizer calls this. done and turn.end run in the same
+// goroutine; whichever is first closes the opt-in and captures the cut.
+func (ts *turnState) confirmTurnSave() (err error, first bool) {
+	if ts.saveBoundaryPassed.Swap(true) {
+		return ts.saveBoundaryErr, false
+	}
+	if ts.transcriptStore != nil && ts.transcriptSessionID != "" {
+		ts.saveBoundaryErr = ts.transcriptStore.WaitSaved(context.Background(), ts.transcriptSessionID)
+	}
+	return ts.saveBoundaryErr, true
+}
+
+func (ts *turnState) applySaveFailure(result *turnResult, runErr *error, err error) {
+	if err == nil {
+		return
+	}
+	ts.markTurnFailed()
+	result.finalContent = ""
+	result.turnFailed = true
+	result.status = TurnEndStatusError
+	result.stopped = false
+	if *runErr == nil || session.IsChatSaveRefused(err) && !session.IsChatSaveRefused(*runErr) {
+		*runErr = &messageNotSavedError{role: "assistant", cause: err}
+	}
+}
+
+type streamerChatSaveBoundary interface {
+	SetChatSaveBoundary(store *session.UnifiedStore, owner string, earlier bool, wait func() error)
+}
+
+func (ts *turnState) bindStreamerChatSave(s streamerChatSaveBoundary) {
+	s.SetChatSaveBoundary(ts.transcriptStore, ts.transcriptSessionID, ts.saveBoundaryPassed.Load(), func() error {
+		err, _ := ts.confirmTurnSave()
+		return err
+	})
+}
+
+func (ts *turnState) addOwnTurnModelMessage(msg providers.Message) error {
+	if store, ok := ts.agent.Sessions.(*session.UnifiedStore); ok {
+		return store.AddFullMessageContext(ts.modelChatWriteContext(context.Background(), store), ts.sessionKey, msg)
+	}
+	return ts.agent.Sessions.AddFullMessage(ts.sessionKey, msg)
+}
+
+func (al *AgentLoop) confirmBeforeTurnEnd(ts *turnState, status *TurnEndStatus, result *turnResult, runErr *error) {
+	err, first := ts.confirmTurnSave()
+	if err == nil {
+		return
+	}
+	if first && !session.IsChatSaveRefused(*runErr) {
+		al.reportSessionSaveFailure(ts, err)
+	}
+	ts.applySaveFailure(result, runErr, err)
+	*status = TurnEndStatusError
+}
+
+func (al *AgentLoop) finishFallbackNotes(ts *turnState, result *turnResult, runErr *error) {
+	err := ts.writePendingFallbackNotes()
+	if err == nil {
+		return
+	}
+	if ts.saveBoundaryErr == nil && !session.IsChatSaveRefused(*runErr) {
+		al.reportSessionSaveFailure(ts, &messageNotSavedError{role: "system", cause: err})
+	}
+	ts.applySaveFailure(result, runErr, err)
+}
