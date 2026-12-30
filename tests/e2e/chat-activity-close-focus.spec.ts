@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { activityFocusTest as test, observeTraffic, type Traffic } from './fixtures/chat-history-paging/harness';
+import { activityFocusTest as test, type Traffic } from './fixtures/chat-history-paging/harness';
 import { ACTIVITY_HELPERS } from './fixtures/parent-wake-provider';
 import { openSessionByDeepLink } from './fixtures/session-setup';
 
@@ -80,8 +80,8 @@ for (const motion of ['no-preference', 'reduce'] as const) {
     test.use({ contextOptions: { reducedMotion: motion } });
 
     test('Escape focuses the exact surviving opener in chat A', async ({ page, activityChat }) => {
-      const { origin, sessionId, provider } = activityChat;
-      const traffic = observeTraffic(page);
+      const { origin, sessionId, provider, observe } = activityChat;
+      const traffic = observe(page);
       await openChat(page, sessionId, origin, traffic);
       expect(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)).toBe(motion === 'reduce');
       const from = traffic.frames.length;
@@ -98,8 +98,8 @@ for (const motion of ['no-preference', 'reduce'] as const) {
     });
 
     test('Escape focuses chat A’s enabled message box when the idle opener is replaced', async ({ page, context, activityChat }) => {
-      const { origin, sessionId, provider } = activityChat;
-      const traffic = observeTraffic(page);
+      const { origin, sessionId, provider, observe } = activityChat;
+      const traffic = observe(page);
       await openChat(page, sessionId, origin, traffic);
       expect(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)).toBe(motion === 'reduce');
       const from = traffic.frames.length;
@@ -119,7 +119,7 @@ for (const motion of ['no-preference', 'reduce'] as const) {
       // The sheet is modal. Another real tab attached to A sends the second
       // message without clicking outside, dismissing, or bypassing its focus trap.
       const sender = await context.newPage();
-      const senderTraffic = observeTraffic(sender);
+      const senderTraffic = observe(sender);
       await openChat(sender, sessionId, origin, senderTraffic);
       await page.bringToFront();
       await expect(pill(page, sessionId)).toHaveCount(0);
