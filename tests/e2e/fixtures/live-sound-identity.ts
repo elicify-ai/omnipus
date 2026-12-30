@@ -13,6 +13,11 @@ const maxDeadlineWaitMs = 50;
 const mixContextMs = 300;
 const pitchRecoveryTolerance = 0.03;
 const recoveryHoldMs = 500;
+const minWantedPowerShare = 0.80;
+const maxOffBandToneDb = -20;
+// Fifteen 20 ms pieces form one complete, centered 300 ms context.
+const qualityPieces = 15;
+const peakCandidateCount = 24;
 
 // Fit both phases; a second tone or broadband noise remains in the residual.
 export function fitTone(samples: Float32Array, sampleRate: number, hz: number) {
@@ -189,13 +194,185 @@ function assertNoWrong(pieces: Piece[], rate: number, label: string) {
     `${label}: no WRONG pieces; found ${wrong.length}`).toEqual([]);
 }
 
+// Fit the wanted sine in each piece, allowing phase and pitch to change.
+// Subtract that fit before looking for other frequencies so a wanted-tone
+// pitch change or ordinary spectral leakage does not look like a second tab.
+function wantedProjection(pcm: Float64Array, rate: number, hz: number) {
+  const step = 2 * Math.PI * hz / rate;
+  let cc = 0, ss = 0, cs = 0, yc = 0, ys = 0;
+  for (let i = 0; i < pcm.length; i++) {
+    const c = Math.cos(step * i), s = Math.sin(step * i), y = pcm[i];
+    cc += c * c; ss += s * s; cs += c * s; yc += y * c; ys += y * s;
+  }
+  const determinant = cc * ss - cs * cs;
+  const re = (yc * ss - ys * cs) / determinant, im = (ys * cc - yc * cs) / determinant;
+  return { hz, re, im, energy: Math.max(0, re * yc + im * ys) };
+}
+
+function subtractWanted(pcm: Float64Array, rate: number, wanted: number) {
+  const low = wanted * minTabPitch, high = wanted * maxTabPitch;
+  const bins = Math.ceil((high - low) / 10), step = (high - low) / bins;
+  let best = wantedProjection(pcm, rate, low);
+  for (let i = 1; i <= bins; i++) {
+    const fit = wantedProjection(pcm, rate, low + i * step);
+    if (fit.energy > best.energy) best = fit;
+  }
+  // Refine the best pitch between the coarse grid points.
+  let left = Math.max(low, best.hz - step), right = Math.min(high, best.hz + step);
+  for (let i = 0; i < 12; i++) {
+    const a = left + (right - left) / 3, b = right - (right - left) / 3;
+    if (wantedProjection(pcm, rate, a).energy >= wantedProjection(pcm, rate, b).energy) right = b;
+    else left = a;
+  }
+  const refined = wantedProjection(pcm, rate, (left + right) / 2);
+  if (refined.energy > best.energy) best = refined;
+  let total = 0;
+  for (let i = 0; i < pcm.length; i++) {
+    total += pcm[i] ** 2;
+    const phase = 2 * Math.PI * best.hz * i / rate;
+    pcm[i] -= best.re * Math.cos(phase) + best.im * Math.sin(phase);
+  }
+  return { share: total > 0 ? best.energy / total : 0, wantedPower: best.energy / pcm.length };
+}
+
+function residualSpectrum(pcm: Float64Array) {
+  // Zero-padded, Hann-tapered FFT; the padding gives a finer pitch grid.
+  const size = 2 ** Math.ceil(Math.log2(pcm.length * 2));
+  const re = new Float64Array(size), im = new Float64Array(size);
+  for (let i = 0, j = 0; i < size; i++) {
+    if (i < pcm.length) re[j] = pcm[i] * (1 - Math.cos(2 * Math.PI * i / (pcm.length - 1))) / 2;
+    let bit = size >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+  }
+  for (let len = 2; len <= size; len *= 2) {
+    const half = len / 2, angle = -2 * Math.PI / len;
+    const dc = Math.cos(angle), ds = Math.sin(angle);
+    for (let base = 0; base < size; base += len) {
+      let c = 1, s = 0;
+      for (let i = base; i < base + half; i++) {
+        const j = i + half;
+        const x = c * re[j] - s * im[j], y = c * im[j] + s * re[j];
+        re[j] = re[i] - x; im[j] = im[i] - y;
+        re[i] += x; im[i] += y;
+        const nextC = c * dc - s * ds;
+        s = c * ds + s * dc; c = nextC;
+      }
+    }
+  }
+  return { size, power: Float64Array.from(re.subarray(0, size / 2 + 1), (v, i) => v * v + im[i] * im[i]) };
+}
+
+function residualAmplitude(pcm: Float64Array, rate: number, hz: number) {
+  const angle = 2 * Math.PI * hz / rate, taper = 2 * Math.PI / (pcm.length - 1);
+  let re = 0, im = 0;
+  for (let i = 0; i < pcm.length; i++) {
+    const y = pcm[i] * (1 - Math.cos(taper * i)) / 2;
+    re += y * Math.cos(angle * i); im += y * Math.sin(angle * i);
+  }
+  return 4 * Math.hypot(re, im) / (pcm.length - 1);
+}
+
+function confirmedOffBandTone(pcm: Float64Array, rate: number, wanted: number, wantedA: number, wantedB: number) {
+  const none = { ratio: 0, hz: 0 };
+  // With no audible wanted tone in a half, there is no second tone alongside
+  // it to measure. The wanted-power and original silence checks still apply.
+  if (Math.min(wantedA, wantedB) < quietFloor) return none;
+  const a = pcm.subarray(0, pcm.length / 2), b = pcm.subarray(pcm.length / 2);
+  // Bound the amplitude at any frequency by the sum of absolute samples.
+  // If either half cannot breach the ceiling, no FFT is needed.
+  const bound = (half: Float64Array) => 4 * half.reduce((sum, v) => sum + Math.abs(v), 0) / (half.length - 1);
+  if (Math.min(bound(a) / wantedA, bound(b) / wantedB) <= 10 ** (maxOffBandToneDb / 20)) return none;
+  const low = wanted * minTabPitch, high = wanted * maxTabPitch;
+  const { size, power } = residualSpectrum(pcm), bin = rate / size;
+  const peaks: { hz: number; power: number }[] = [];
+  for (let i = 1; i < power.length; i++) {
+    if (i * bin < rate / pcm.length || (i * bin >= low && i * bin <= high)) continue;
+    const l = power[i - 1], p = power[i], r = power[i + 1] ?? 0;
+    if (p < l || p < r) continue;
+    const shift = l + r < 2 * p ? Math.max(-0.5, Math.min(0.5, (l - r) / (2 * (l + r - 2 * p)))) : 0;
+    const hz = (i + shift) * bin;
+    if (hz < low || hz > high) peaks.push({ hz, power: p });
+  }
+  // Nominate peaks in the full context, then confirm the same frequency in
+  // both halves. The weaker half sets the level, not a one-off burst.
+  peaks.sort((x, y) => y.power - x.power);
+  let strongest = none;
+  for (const { hz } of peaks.slice(0, peakCandidateCount)) {
+    const ratio = Math.min(residualAmplitude(a, rate, hz) / wantedA, residualAmplitude(b, rate, hz) / wantedB);
+    if (ratio > strongest.ratio) strongest = { ratio, hz };
+  }
+  return strongest;
+}
+
+function qualityOfWindow(residual: Float64Array, group: ReturnType<typeof subtractWanted>[], rate: number, wanted: number) {
+  const half = Math.floor(qualityPieces / 2);
+  const share = group.map(x => x.share).sort((a, b) => a - b)[half];
+  const halfPeak = (parts: typeof group) => Math.sqrt(2 *
+    (parts.reduce((sum, x) => sum + x.wantedPower, 0) + group[half].wantedPower / 2) / (group.length / 2));
+  const peak = confirmedOffBandTone(residual, rate, wanted, halfPeak(group.slice(0, half)), halfPeak(group.slice(half + 1)));
+  return { share, offBandDb: 20 * Math.log10(peak.ratio), hz: peak.hz };
+}
+
+// Preserve WRONG and existing UNCLEAR classifications. Only otherwise-GOOD
+// pieces can spend more of the existing allowance after the quality check.
+function applyCenteredQuality(pcm: Float32Array, pieces: Piece[], rate: number, wanted: number, width: number) {
+  const first = pieces[0]?.start ?? 0;
+  const residual = Float64Array.from(pcm.subarray(first));
+  const fit = Array.from({ length: Math.floor(residual.length / width) }, (_, i) =>
+    subtractWanted(residual.subarray(i * width, (i + 1) * width), rate, wanted));
+  const last = fit.length - qualityPieces, half = Math.floor(qualityPieces / 2);
+  const cache = new Map<number, ReturnType<typeof qualityOfWindow>>();
+  let greatestMiss = 0, detail = '';
+  const scored = pieces.map((piece, i) => {
+    if (piece.state !== 'GOOD') return piece;
+    if (last < 0) {
+      detail = '; not enough sound for a complete 300 ms quality window';
+      return { ...piece, state: 'UNCLEAR' as const };
+    }
+    const start = Math.max(0, Math.min(last, i - half));
+    let quality = cache.get(start);
+    if (!quality) {
+      quality = qualityOfWindow(residual.subarray(start * width, (start + qualityPieces) * width),
+        fit.slice(start, start + qualityPieces), rate, wanted);
+      cache.set(start, quality);
+    }
+    const { share, offBandDb, hz } = quality;
+    const lowPower = share < minWantedPowerShare;
+    const loudOffBand = offBandDb > maxOffBandToneDb;
+    if (!lowPower && !loudOffBand) return piece;
+    const when = ` over 300 ms from +${Math.round((first + start * width) * 1_000 / rate)} ms`;
+    // Compare the misses on the same scale: power decibels below the floor
+    // versus decibels above the second-tone ceiling.
+    const powerMiss = lowPower ? 10 * Math.log10(minWantedPowerShare / share) : 0;
+    const offBandMiss = loudOffBand ? offBandDb - maxOffBandToneDb : 0;
+    if (Math.max(powerMiss, offBandMiss) > greatestMiss) {
+      greatestMiss = Math.max(powerMiss, offBandMiss);
+      detail = powerMiss >= offBandMiss
+        ? `; wanted tone supplied ${(100 * share).toFixed(2)}% of the power${when}; at least ${100 * minWantedPowerShare}% is required`
+        : `; second tone outside the allowed pitch range at ${hz.toFixed(2)} Hz was ${offBandDb.toFixed(2)} dB ` +
+          `relative to the wanted tone${when}; ${maxOffBandToneDb} dB or lower is required`;
+    }
+    return { ...piece, state: 'UNCLEAR' as const };
+  });
+  return { scored, detail };
+}
+
 export function expectTabIdentityCheckpoints(samples: Float32Array[], rate: number, wanted: number, other: number, width: number) {
-  samples.forEach((snapshot, i) => {
+  const original = samples.map((snapshot, i) => {
     const label = `checkpoint ${i}`;
     const pieces = observeIdentity(snapshot, rate, wanted, other, width);
     const { shares } = identityShares(pieces, rate, label);
     assertNoWrong(pieces, rate, label);
     expect(shares.GOOD, `${label}: GOOD share`).toBeGreaterThanOrEqual(minCheckpointGoodShare);
+    return pieces;
+  });
+  original.forEach((pieces, i) => {
+    const { scored, detail } = applyCenteredQuality(samples[i], pieces, rate, wanted, width);
+    if (!detail) return;
+    const label = `checkpoint ${i} with audio quality`;
+    const { shares } = identityShares(scored, rate, label);
+    expect(shares.GOOD, `${label}: GOOD share${detail}`).toBeGreaterThanOrEqual(minCheckpointGoodShare);
   });
 }
 
@@ -226,23 +403,34 @@ export function observeTabReturn(pcm: Float32Array, rate: number, wanted: number
   const skew = Math.ceil(timing.skewMs * rate / 1_000);
   const settled = observeIdentity(returned, rate, wanted, other, width, skew);
   const label = 'return course after picture skew';
-  const { shares, longestWithoutGoodMs } = identityShares(settled, rate, label);
+  const original = identityShares(settled, rate, label);
   if (diagnosticOnly) return;
   logPitchRecovery(settled, rate, wanted, returned.length);
   expect(start, 'return PCM covers the picture').toBeGreaterThanOrEqual(0);
   expect(pcm.length, 'return PCM covers all three seconds').toBeGreaterThanOrEqual(end);
   // Look before the skew cutoff for inception, but never grant an extra 70 ms.
   const onset = observeIdentity(returned.subarray(0, Math.ceil(timing.pictureLimitMs * rate / 1_000) + width), rate, wanted, other, width);
-  const first = onset.find(p => p.state === 'GOOD');
-  expect(ms(first?.start ?? Infinity), 'wanted tab audible within 500 ms of picture').toBeLessThanOrEqual(timing.pictureLimitMs);
-  expect(ms((first?.start ?? Infinity) + start - at(timing.commandAt)), 'wanted tab audible within 1500 ms of command').toBeLessThanOrEqual(timing.commandLimitMs);
-  assertNoWrong(settled, rate, label);
-  expect(longestWithoutGoodMs, `${label}: longest stretch without GOOD (ms)`).toBeLessThan(timing.pictureLimitMs);
-  expect(shares.GOOD, `${label}: GOOD share`).toBeGreaterThanOrEqual(minReturnGoodShare);
   const deadline = at(timing.commandAt) + Math.ceil(timing.commandLimitMs * rate / 1_000) - start;
   const limit = deadline + Math.floor(maxDeadlineWaitMs * rate / 1_000);
-  expect(deadline, 'return PCM covers the 1500 ms deadline').toBeGreaterThanOrEqual(0);
-  expect(limit + width, 'return PCM covers the full 1500 ms state check').toBeLessThanOrEqual(returned.length);
-  const atDeadline = settled.find(p => p.state === 'GOOD' && p.end > deadline);
-  expect(atDeadline?.start ?? Infinity, `right tab tone at 1500 ms or within ${maxDeadlineWaitMs} ms after it`).toBeLessThanOrEqual(limit);
+  const assertCourse = (before: Piece[], after: Piece[], summary: typeof original, onsetDetail = '', settledDetail = '') => {
+    const first = before.find(p => p.state === 'GOOD');
+    expect(ms(first?.start ?? Infinity), `wanted tab audible within 500 ms of picture${onsetDetail}`).toBeLessThanOrEqual(timing.pictureLimitMs);
+    expect(ms((first?.start ?? Infinity) + start - at(timing.commandAt)), `wanted tab audible within 1500 ms of command${onsetDetail}`).toBeLessThanOrEqual(timing.commandLimitMs);
+    assertNoWrong(after, rate, label);
+    expect(summary.longestWithoutGoodMs, `${label}: longest stretch without GOOD (ms)${settledDetail}`).toBeLessThan(timing.pictureLimitMs);
+    expect(summary.shares.GOOD, `${label}: GOOD share${settledDetail}`).toBeGreaterThanOrEqual(minReturnGoodShare);
+    expect(deadline, 'return PCM covers the 1500 ms deadline').toBeGreaterThanOrEqual(0);
+    expect(limit + width, 'return PCM covers the full 1500 ms state check').toBeLessThanOrEqual(returned.length);
+    const atDeadline = after.find(p => p.state === 'GOOD' && p.end > deadline);
+    expect(atDeadline?.start ?? Infinity, `right tab tone at 1500 ms or within ${maxDeadlineWaitMs} ms after it${settledDetail}`).toBeLessThanOrEqual(limit);
+  };
+  // Old failures keep their old reason. Repeat with quality downgrades only
+  // if they actually changed a piece, never with a separate quality veto.
+  assertCourse(onset, settled, original);
+  const returnedQuality = applyCenteredQuality(returned, settled, rate, wanted, width);
+  const onsetQuality = applyCenteredQuality(returned, onset, rate, wanted, width);
+  if (returnedQuality.detail || onsetQuality.detail) {
+    const scored = identityShares(returnedQuality.scored, rate, `${label} with audio quality`);
+    assertCourse(onsetQuality.scored, returnedQuality.scored, scored, onsetQuality.detail, returnedQuality.detail);
+  }
 }
