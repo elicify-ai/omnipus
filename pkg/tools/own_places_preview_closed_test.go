@@ -85,7 +85,7 @@ func TestPreviewChildWithoutOwnPlacesGetsNoGrantUnderBaseFolders(t *testing.T) {
 	require.NoError(t, os.RemoveAll(filepath.Join(home, "cache", "documents", rel)))
 
 	authored := fspolicy.FSPolicy{WorkDir: work, Scope: fspolicy.FSScopeConfined}
-	policy, err := devServerKernelPolicy(authored)
+	policy, err := devServerKernelPolicy(authored, nil)
 	require.NoError(t, err, "the dev-server policy must derive without own places")
 	require.NotNil(t, policy, "a registered boot base must yield a dev-server policy")
 
@@ -117,7 +117,7 @@ func TestPreviewChildOwnPlacesKeepTodaysRights(t *testing.T) {
 	docCache := filepath.Join(home, "cache", "documents", rel)
 
 	authored := fspolicy.FSPolicy{WorkDir: work, Scope: fspolicy.FSScopeConfined}
-	policy, err := devServerKernelPolicy(authored)
+	policy, err := devServerKernelPolicy(authored, nil)
 	require.NoError(t, err, "the dev-server policy must derive with own places")
 	require.NotNil(t, policy, "a registered boot base must yield a dev-server policy")
 
