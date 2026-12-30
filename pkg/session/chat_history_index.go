@@ -13,7 +13,7 @@ const ChatHistoryIndexFormatVersion = 1
 
 type chatHistoryReconcileResult struct {
 	ObservedItems, AppliedItems, ArchiveRecords, DispositionRecords, ExpiredPartitions int
-	Published                                                                          bool
+	Published, more                                                                    bool
 	IndexGeneration, RetentionGeneration                                               string
 }
 
@@ -64,10 +64,37 @@ func (us *UnifiedStore) reconcileChatHistoryIndexWith(ctx context.Context, sessi
 	if err := ctx.Err(); err != nil {
 		return chatHistoryReconcileResult{}, err
 	}
+	store, err := us.openArchiveForUse(sessionID)
+	if err != nil {
+		return chatHistoryReconcileResult{}, err
+	}
+	us.saver.mu.Lock()
+	state := us.saver.stateLocked(store)
+	us.saver.mu.Unlock()
 	owner := us.historyOwner(sessionID)
-	owner.mu.Lock()
-	defer owner.mu.Unlock()
+	var runtime *pageSaveRuntime
+	for {
+		if err := us.saver.waitLivePages(ctx, state); err != nil {
+			return chatHistoryReconcileResult{}, err
+		}
+		owner.mu.Lock()
+		runtime = us.saver.reserveDemandPage(state, snapshotPageSaveHooks())
+		if runtime != nil {
+			break
+		}
+		us.saver.mu.Lock()
+		queued := !us.saver.closed && state.page != nil && state.accepted == state.confirmed
+		us.saver.mu.Unlock()
+		if !queued {
+			defer us.unlockHistoryOwner(owner)
+			return us.readPublishedPageRoot(ctx, sessionID)
+		}
+		us.unlockHistoryOwner(owner)
+	}
+	defer us.unlockHistoryOwner(owner)
 	defer owner.logFailure(sessionID)
+	defer runtime.release()
+	ctx = context.WithValue(ctx, pageSaveKey{}, runtime)
 	result, err := us.reconcileHistoryOwned(ctx, sessionID)
 	if heal && historyFailureReason(err) == "catchup_limit" {
 		result, err = us.healChatHistoryOwned(ctx, sessionID, owner, err)
@@ -75,6 +102,13 @@ func (us *UnifiedStore) reconcileChatHistoryIndexWith(ctx context.Context, sessi
 	owner.failure = err
 	return result, err
 }
+
+// When an owner unlocks, the worker may be waiting to retry a queued page.
+func (us *UnifiedStore) unlockHistoryOwner(owner *chatHistoryOwner) {
+	owner.mu.Unlock()
+	us.saver.signal()
+}
+
 func (us *UnifiedStore) initEmptyChatHistoryIndexLocked(sessionID string) error {
 	dir := filepath.Join(us.baseDir, sessionID)
 	// This entry point is only called by the new-identity publication path.
@@ -107,7 +141,7 @@ func (us *UnifiedStore) initEmptyChatHistoryIndexLocked(sessionID string) error 
 		return err
 	}
 	defer t.file.Close()
-	if err = historyWriteFormat(dir); err != nil {
+	if err = historyWriteFormat(context.Background(), dir); err != nil {
 		return err
 	}
 	if err = historyPublish(dir, t, &cp, "create", 0); err != nil {
@@ -116,128 +150,6 @@ func (us *UnifiedStore) initEmptyChatHistoryIndexLocked(sessionID string) error 
 	return historyPublication(chatHistoryPublicationEvent{SessionID: sessionID, Operation: "create", Point: "empty_checkpoint_ready", IndexGeneration: cp.Generation})
 }
 
-// Canonical acceptance and derived readiness are separate outcomes. Every
-// failure below is retained on the owner and revalidated by the page/open path;
-// it must never turn a successfully fsynced canonical save into an unsaved one.
-func (us *UnifiedStore) historyAccepted(sessionID string, addr ArchiveAddress, rec ArchiveRecord) {
-	e := chatHistoryPublicationEvent{SessionID: sessionID, Operation: "append", Point: "canonical_synced", Item: 1, Address: &addr}
-	owner := us.historyOwner(sessionID)
-	hookErr := historyPublication(e)
-	if !owner.mu.TryLock() {
-		return
-	}
-	defer owner.mu.Unlock()
-	defer owner.logFailure(sessionID)
-	if hookErr != nil {
-		owner.failure = historyUnavailable("storage_error", hookErr)
-		return
-	}
-	if owner.failure != nil {
-		return
-	}
-	dir := filepath.Join(us.baseDir, sessionID)
-	cp, err := historyLoadCheckpoint(context.Background(), dir, sessionID)
-	if err != nil {
-		owner.failure = err
-		return
-	}
-	// A gap is left for the same bounded reconciler, never covered by this row.
-	if addr.ByteOffset != cp.ArchiveEnds[addr.PartitionKey] || cp.CurrentKey != "" && addr.PartitionKey < cp.CurrentKey {
-		owner.failure = historyUnavailable("index_inconsistent", errors.New("pending canonical suffix"))
-		return
-	}
-	t, err := historyOpenTree(context.Background(), dir, cp, true)
-	if err != nil {
-		owner.failure = historyUnavailable("index_inconsistent", err)
-		return
-	}
-	defer t.file.Close()
-	info, err := t.file.Stat()
-	if err != nil || info.Size() != cp.MutationEnd {
-		owner.failure = historyUnavailable("index_inconsistent", errors.New("pending derived suffix"))
-		return
-	}
-	line, err := encodeArchiveLine(rec)
-	if err == nil {
-		line = append(line, '\n')
-		err = historyReduceArchive(t, &cp, addr, line, rec)
-	}
-	if err == nil {
-		err = historyPublish(dir, t, &cp, "append", 1)
-	}
-	if err != nil {
-		owner.failure = historyUnavailable("storage_error", err)
-	} else {
-		owner.failure = nil
-	}
-}
-func (us *UnifiedStore) historyDispositionAccepted(sessionID string, rec InputDisposition) {
-	e := chatHistoryPublicationEvent{SessionID: sessionID, Operation: "append", Point: "canonical_synced", Item: 1}
-	owner := us.historyOwner(sessionID)
-	hookErr := historyPublication(e)
-	if !owner.mu.TryLock() {
-		return
-	}
-	defer owner.mu.Unlock()
-	defer owner.logFailure(sessionID)
-	if hookErr != nil {
-		owner.failure = historyUnavailable("storage_error", hookErr)
-		return
-	}
-	if owner.failure != nil {
-		return
-	}
-	dir := filepath.Join(us.baseDir, sessionID)
-	cp, err := historyLoadCheckpoint(context.Background(), dir, sessionID)
-	if err != nil {
-		owner.failure = err
-		return
-	}
-	b, err := historyEncodeDisposition(rec)
-	if err != nil {
-		owner.failure = err
-		return
-	}
-	stat, err := os.Stat(filepathJoinDisposition(dir))
-	if err != nil || stat.Size() != cp.DispositionEnd+int64(len(b)) {
-		owner.failure = historyUnavailable("index_inconsistent", errors.New("pending disposition suffix"))
-		return
-	}
-	t, err := historyOpenTree(context.Background(), dir, cp, true)
-	if err != nil {
-		owner.failure = err
-		return
-	}
-	defer t.file.Close()
-	stat, err = t.file.Stat()
-	if err != nil || stat.Size() != cp.MutationEnd {
-		owner.failure = historyUnavailable("index_inconsistent", errors.New("pending derived suffix"))
-		return
-	}
-	ref := historyDispositionRef{Offset: cp.DispositionEnd, Length: int64(len(b)), Digest: historyDigest(b)}
-	err = historyReduceDisposition(t, &cp, ref, rec)
-	if err == nil {
-		err = historyPublish(dir, t, &cp, "append", 1)
-	}
-	if err != nil {
-		owner.failure = historyUnavailable("storage_error", err)
-	} else {
-		owner.failure = nil
-	}
-}
-
-// Try before acquiring a shard. A canonical writer never queues behind a
-// recoverer's slow content read; its new fact simply remains the next suffix.
-func (us *UnifiedStore) prepareHistoryAppend(sessionID string) {
-	o := us.historyOwner(sessionID)
-	if !o.mu.TryLock() {
-		return
-	}
-	defer o.mu.Unlock()
-	defer o.logFailure(sessionID)
-	_, err := us.reconcileHistoryOwned(context.Background(), sessionID)
-	o.failure = err
-}
 func (us *UnifiedStore) reconcileExistingChatHistory(ctx context.Context) error {
 	entries, err := os.ReadDir(us.baseDir)
 	if err != nil {
