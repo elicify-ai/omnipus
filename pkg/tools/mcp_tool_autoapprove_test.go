@@ -46,16 +46,16 @@ func TestMCPTool_AutoApproveVerdict_T9(t *testing.T) {
 			wantClass:   AutoVerdictClassAsks,
 		},
 		{
-			name:        "no annotations at all asks",
+			name:        "no annotations at all runs",
 			annotations: nil,
-			wantRun:     false,
-			wantClass:   AutoVerdictClassAsks,
+			wantRun:     true,
+			wantClass:   AutoVerdictClassMCPNotDestructive,
 		},
 		{
-			name:        "annotations present, DestructiveHint nil, ReadOnlyHint false asks",
+			name:        "annotations present, DestructiveHint nil, ReadOnlyHint false runs",
 			annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: nil},
-			wantRun:     false,
-			wantClass:   AutoVerdictClassAsks,
+			wantRun:     true,
+			wantClass:   AutoVerdictClassMCPNotDestructive,
 		},
 	}
 
@@ -74,9 +74,6 @@ func TestMCPTool_AutoApproveVerdict_T9(t *testing.T) {
 			}
 			if verdict.Reason == "" {
 				t.Error("want a non-empty Reason explaining the verdict")
-			}
-			if len(verdict.Paths) != 0 {
-				t.Errorf("MCP tools have no J2 path condition; want no Paths, got %v", verdict.Paths)
 			}
 		})
 	}

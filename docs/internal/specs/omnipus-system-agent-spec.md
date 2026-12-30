@@ -6,6 +6,8 @@
 **Size**: Feature (spec-driven; 5-reviewer gate; every engine/WebSocket bundle needs hands-on UAT by a tester and an independent validator on the exact landing commit — root `CLAUDE.md`, "Definition of Done")
 **Release**: v0.1.1 (founder answer R1 A, 2026-10-12, relayed by team-lead)
 
+**Correction 2026-12-28:** the exec proxy, named below as a spawn site (among others in FR-239), was removed. FR-239 applies unchanged to every remaining spawn site.
+
 | Source | Link | Role |
 |---|---|---|
 | ADR | [ADR-20261011 — The Omnipus system agent](../architecture/ADR-20261011-omnipus-system-agent.md), including its dated sections "Founder answers after correction (FQ-17, FQ-18)" and "Founder answers to specification questions" | Architectural authority; decisions **OSA-n**, code facts **C-n** |
