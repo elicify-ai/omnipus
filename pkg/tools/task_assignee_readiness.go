@@ -47,16 +47,46 @@ func (e *AssigneeCannotFinishError) Error() string { return e.Reason }
 // per process: every create/update would otherwise repeat it.
 var assigneeReadinessUnwiredOnce sync.Once
 
+// taskReadiness holds the readiness answers of a task tool: asking for a task
+// whose runs wait before steps that need approval, unasked for one whose runs
+// go on by themselves, where more check commands can run.
+type taskReadiness struct {
+	asking  AssigneeReadinessChecker
+	unasked AssigneeReadinessChecker
+}
+
+// checkerFor picks the answer for a task with the given
+// ask_before_approval_steps value. Without an answer of its own a task that
+// does not ask gets the stricter one.
+func (r taskReadiness) checkerFor(asksBeforeApproval bool) AssigneeReadinessChecker {
+	if !asksBeforeApproval && r.unasked != nil {
+		return r.unasked
+	}
+	return r.asking
+}
+
+// SetUnaskedReadinessChecker installs the readiness answer create_task uses
+// for a task with ask_before_approval_steps off.
+func (t *TaskCreateTool) SetUnaskedReadinessChecker(fn AssigneeReadinessChecker) {
+	t.readiness.unasked = fn
+}
+
+// SetUnaskedReadinessChecker installs the readiness answer update_task uses
+// for a task with ask_before_approval_steps off.
+func (t *TaskUpdateTool) SetUnaskedReadinessChecker(fn AssigneeReadinessChecker) {
+	t.readiness.unasked = fn
+}
+
 // SetAssigneeReadinessChecker installs the readiness answer for create_task.
 // Production wiring: pkg/agent/loop.go's registerSharedTools.
 func (t *TaskCreateTool) SetAssigneeReadinessChecker(fn AssigneeReadinessChecker) {
-	t.assigneeCannotFinish = fn
+	t.readiness.asking = fn
 }
 
 // SetAssigneeReadinessChecker installs the readiness answer for update_task.
 // Production wiring: pkg/agent/loop.go's registerSharedTools.
 func (t *TaskUpdateTool) SetAssigneeReadinessChecker(fn AssigneeReadinessChecker) {
-	t.assigneeCannotFinish = fn
+	t.readiness.asking = fn
 }
 
 // AssigneeCannotFinishRefusal asks checker whether agentID can finish a task
@@ -109,10 +139,12 @@ func assigneeCannotFinishResult(
 // checked: the new agent where one is assigned, the submitted criteria/DoD
 // where submitted, the stored ones otherwise. A stored Definition of Done
 // that cannot be read is left out with a warning (acting only on what is
-// known), mirroring the task run's pre-run check.
+// known), mirroring the task run's pre-run check. asksBeforeApproval is the
+// ask_before_approval_steps value the task has after the update.
 func (t *TaskUpdateTool) updateAssigneeCannotFinish(
 	existing *task.Task, newAgentID *string,
 	newCriteria, newDoD []task.AcceptanceCriterion, criteriaProvided, dodProvided bool,
+	asksBeforeApproval bool,
 ) *ToolResult {
 	agentChanged := newAgentID != nil && *newAgentID != existing.AgentID
 	if !agentChanged && !criteriaProvided && !dodProvided {
@@ -138,5 +170,5 @@ func (t *TaskUpdateTool) updateAssigneeCannotFinish(
 	} else {
 		judged = append(judged, persisted...)
 	}
-	return assigneeCannotFinishResult("update_task", t.assigneeCannotFinish, agentID, judged)
+	return assigneeCannotFinishResult("update_task", t.readiness.checkerFor(asksBeforeApproval), agentID, judged)
 }

@@ -42,7 +42,7 @@ const (
 func TestShellBackgroundGitDoesNotStoreProxyLogin2291(t *testing.T) {
 	tool, ctx, _ := proxyCommandFixture2291(t)
 
-	wantProxyAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte(fakeProxyLogin2291+":"))
+	wantProxyAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte(fakeProxyLogin2291+":run"))
 	var servedViaProxy atomic.Int32
 	// A stand-in proxy that answers for the made-up repository host itself.
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -90,7 +90,7 @@ func TestShellBackgroundGitDoesNotStoreProxyLogin2291(t *testing.T) {
 	require.NotNil(t, start)
 	require.False(t, start.IsError, "background git did not start")
 	result := waitProxyCommand2291(t, done)
-	require.False(t, result.IsError, "background git failed: %s", result.ForLLM)
+	require.False(t, result.IsError, "background Git failed")
 	require.Contains(t, result.ForLLM, "refs/heads/main", "git did not list the fixture repository")
 	require.Positive(t, servedViaProxy.Load(), "git did not go through the stand-in proxy")
 
@@ -134,8 +134,8 @@ func loginProbe2291(t *testing.T, proxyAddr, login, target string) int {
 	return resp.StatusCode
 }
 
-// #2291: a once-approved login given to a background command is withdrawn
-// when that command ends.
+// #2291: a one-time login given to a background command under Auto is
+// withdrawn when that command ends.
 func TestShellOnceApprovalWithdrawnAfterBackgroundRun2291(t *testing.T) {
 	target, proxied, unexpected := proxyOrigin2291(t, proxyBody2291)
 	tool, ctx, approval := proxyCommandFixture2291(t)
@@ -173,7 +173,7 @@ func TestShellOnceApprovalWithdrawnAfterBackgroundRun2291(t *testing.T) {
 	require.NoError(t, release())
 	result := waitProxyCommand2291(t, completed)
 	require.False(t, result.IsError, "the background command failed")
-	require.Equal(t, 1, approval.callCount(), "expected one one-time approval")
+	require.Zero(t, approval.callCount(), "#2305 FR-009: no card under Auto")
 	require.Equal(t, int32(2), proxied.Load(), "expected the probe and the command's request")
 
 	// Withdrawal may follow the completion report closely; give it a moment.
