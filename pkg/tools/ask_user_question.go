@@ -179,7 +179,7 @@ func (t *AskUserQuestionTool) Execute(ctx context.Context, args map[string]any) 
 	}
 
 	// --- liveness / caller-scope gates (US-5, US-6 S4, EC-6/EC-9/EC-10) ---
-	if ToolAutoDenyAsk(ctx) {
+	if ToolScheduledRun(ctx) {
 		return ErrorResult("no_human_surface: this turn runs unattended (scheduled/headless) — nobody is there to answer. Proceed on your best judgment or record the open question in your result.")
 	}
 	if ch := ToolChannel(ctx); ch != webChannelName {
@@ -224,11 +224,7 @@ func (t *AskUserQuestionTool) Execute(ctx context.Context, args map[string]any) 
 		set.RoomRef = ref
 		set.OriginLabel = label
 	}
-	// The asking turn's provenance is stored on the set so the resume after
-	// the answers keeps it (unresolved stores none).
-	for _, origin := range ToolTurnProvenance(ctx).Origins() {
-		set.ProvenanceOrigins = append(set.ProvenanceOrigins, string(origin))
-	}
+	set.JobOrigin = ToolJobOrigin(ctx)
 
 	if err := reg.CreatePending(set); err != nil {
 		switch {

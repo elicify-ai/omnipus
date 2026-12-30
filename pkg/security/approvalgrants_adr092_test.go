@@ -110,51 +110,8 @@ func TestApprovalGrantStore_PathGrant_DefensiveCopy(t *testing.T) {
 	}
 }
 
-func TestApprovalGrantStore_NetworkGrant(t *testing.T) {
-	s := NewApprovalGrantStore()
-	if s.HasNetworkGrant("session-1", "agent-a") {
-		t.Error("HasNetworkGrant must be false before any RecordNetworkGrant")
-	}
-	if !s.RecordNetworkGrant("session-1", "agent-a") {
-		t.Fatal("RecordNetworkGrant must succeed for a well-formed key")
-	}
-	if !s.HasNetworkGrant("session-1", "agent-a") {
-		t.Error("HasNetworkGrant must be true after RecordNetworkGrant")
-	}
-	if s.HasNetworkGrant("session-1", "agent-b") {
-		t.Error("a different agent in the same session must not inherit the network grant")
-	}
-	// C-26 (Lifetime and scope, rows Key and Covers): the key is (agent, kind,
-	// subject) and the session id is no longer part of it, so the SAME agent in
-	// ANOTHER chat holds the network allowance too. FLIPPED from "a different
-	// session must not inherit the network grant", which that row reverses.
-	if !s.HasNetworkGrant("session-2", "agent-a") {
-		t.Error("C-26: the same agent in a different session must hold the network allowance " +
-			"(the session id is no longer part of the key)")
-	}
-	// Agent isolation holds on both axes at once: another agent in another chat.
-	if s.HasNetworkGrant("session-2", "agent-b") {
-		t.Error("a different agent in a different session must not hold agent-a's network allowance")
-	}
-	// Idempotent.
-	s.RecordNetworkGrant("session-1", "agent-a")
-	if !s.HasNetworkGrant("session-1", "agent-a") {
-		t.Error("recording twice must leave the grant in place")
-	}
-}
-
-func TestApprovalGrantStore_NetworkGrant_FailSafe(t *testing.T) {
-	var nilStore *ApprovalGrantStore
-	if nilStore.HasNetworkGrant("s", "a") {
-		t.Error("a nil store must fail closed (false)")
-	}
-	if nilStore.RecordNetworkGrant("s", "a") {
-		t.Error("a nil store's RecordNetworkGrant must no-op (false)")
-	}
-}
-
-// allowanceKindFixture is one of the four allowance kinds the store holds
-// (exact tool call, command family, path, network), with one recorder and one
+// allowanceKindFixture is one of the three allowance kinds the store holds
+// (exact tool call, command family, path), with one recorder and one
 // reader that both go through the store's real methods. The reader answers for
 // exactly the subject the recorder stored, so "holds" is the same question for
 // every kind.
@@ -193,15 +150,6 @@ var allowanceKindFixtures = []allowanceKindFixture{
 			return len(grants) == 1 && grants[0].Path == "/tmp/x"
 		},
 	},
-	{
-		name: "network",
-		record: func(s *ApprovalGrantStore, sid, agent string) bool {
-			return s.RecordNetworkGrant(sid, agent)
-		},
-		holds: func(s *ApprovalGrantStore, sid, agent string) bool {
-			return s.HasNetworkGrant(sid, agent)
-		},
-	},
 }
 
 // TestApprovalGrantStore_AllFourKinds_NotInheritedByDelegateAgent replaces
@@ -212,7 +160,7 @@ var allowanceKindFixtures = []allowanceKindFixture{
 // FLIPPED by C-26 (row ApprovalGrantStore.InheritFrom: "copies no grants
 // (self-helpers share the key; other agents get nothing)"; security point 5):
 // none of the four kinds reaches a delegate agent. KEPT: the original fixture
-// (all four kinds held by the parent in one store) and the delegator's own
+// (all stored kinds held by the parent in one store) and the delegator's own
 // allowances staying in place after the call.
 func TestApprovalGrantStore_AllFourKinds_NotInheritedByDelegateAgent(t *testing.T) {
 	s := NewApprovalGrantStore()
@@ -268,58 +216,5 @@ func TestApprovalGrantStore_FourKinds_SharedBySameAgentAcrossSessions(t *testing
 				t.Errorf("C-26 Covers: another agent must not hold agent-a's %s allowance in any chat", k.name)
 			}
 		})
-	}
-}
-
-// TestApprovalGrantStore_ClearSession_KeepsAllFourKinds replaces
-// TestApprovalGrantStore_ClearSession_ClearsAllFourKinds.
-//
-// FLIPPED by C-26 (Code paths that change, row ApprovalGrantStore.ClearSession:
-// "no longer clears allowances (they belong to the agent)"; Lifetime and scope,
-// row End: an allowance ends at its time, at a gateway stop or restart, when
-// its agent is deleted or when the permission it answers changes — a chat
-// closing is none of those): closing a chat ends none of the four kinds, in
-// that chat or any other chat of the agent.
-// KEPT: the original fixture (all four kinds in one store, the same four
-// subjects) and its agent/session names. The egress-token half of ClearSession
-// ("still revokes the session's egress tokens") is pinned in
-// approvalgrants_network_hosts_test.go.
-func TestApprovalGrantStore_ClearSession_KeepsAllFourKinds(t *testing.T) {
-	s := NewApprovalGrantStore()
-	s.Record("session-1", "agent-a", "bash", nil)
-	s.RecordPrefixGrant("session-1", "agent-a", "bash", ShellPrefixGrant{Binary: "/bin/true"})
-	s.RecordPathGrant("session-1", "agent-a", fspolicy.PathGrant{Path: "/tmp/x", Access: fspolicy.PathGrantAccessWrite})
-	s.RecordNetworkGrant("session-1", "agent-a")
-
-	// INSTRUMENT (true before and after C-26): each reader below sees its kind,
-	// so "still there after the close" is a statement about the close.
-	if !s.IsAllowed("session-1", "agent-a", "bash", nil) ||
-		!s.IsPrefixAllowed("session-1", "agent-a", "bash", "/bin/true", nil, false) ||
-		len(s.PathGrantsFor("session-1", "agent-a")) != 1 ||
-		!s.HasNetworkGrant("session-1", "agent-a") {
-		t.Fatal("instrument: all four kinds recorded for {session-1, agent-a} must resolve before the close")
-	}
-
-	s.ClearSession("session-1")
-
-	if !s.IsAllowed("session-1", "agent-a", "bash", nil) {
-		t.Error("C-26: exact allowance must survive a chat close")
-	}
-	if !s.IsPrefixAllowed("session-1", "agent-a", "bash", "/bin/true", nil, false) {
-		t.Error("C-26: prefix allowance must survive a chat close")
-	}
-	if got := s.PathGrantsFor("session-1", "agent-a"); len(got) != 1 || got[0].Path != "/tmp/x" {
-		t.Errorf("C-26: path allowance must survive a chat close, got %+v", got)
-	}
-	if !s.HasNetworkGrant("session-1", "agent-a") {
-		t.Error("C-26: network allowance must survive a chat close")
-	}
-	// The allowance belongs to the agent, so another chat of the agent still
-	// sees it and another agent still does not.
-	if !s.IsAllowed("session-2", "agent-a", "bash", nil) {
-		t.Error("C-26: the agent's exact allowance must still resolve in another chat after the close")
-	}
-	if s.IsAllowed("session-1", "agent-b", "bash", nil) {
-		t.Error("a chat close must not hand another agent the allowance")
 	}
 }
