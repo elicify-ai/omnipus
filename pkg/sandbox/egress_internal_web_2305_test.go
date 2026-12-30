@@ -54,7 +54,7 @@ func TestEgressInternalAddressWebPorts_2305(t *testing.T) {
 		target string
 	}{
 		{"port_80_plain_http", http.MethodGet, "http://127.0.0.2/"},
-		{"port_443_connect", http.MethodConnect, "http://127.0.0.2:443"},
+		{"port_443_connect", http.MethodConnect, "127.0.0.2:443"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
