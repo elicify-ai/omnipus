@@ -26,7 +26,7 @@ import { StepHeading } from './shared'
 import { MessageList, SecretList, SeveralAgentsNotice } from './ImportPreviewStep'
 import { ItemRows } from './ItemRows'
 import { toItemMessages, toItemRows } from './itemRowsAdapter'
-import { undoOutcomeText, undoUntilText, ITEM_ROWS_TEXT } from './itemRowsText'
+import { undoKeptFilesText, undoOutcomeText, undoUntilText, ITEM_ROWS_TEXT } from './itemRowsText'
 
 interface ImportResultStepProps {
   result: PackageImportResult
@@ -230,11 +230,12 @@ interface ImportUndoOutcomeProps {
 
 /**
  * The outcome of "Undo this import" (B8R-27): what was put back, every kept
- * item named (never hidden), what the undo could not finish, and the removed
- * and restored rows. Focus goes to the heading.
+ * item and file with its place, undo warnings, and the removed and restored rows.
+ * Focus goes to the heading.
  */
 export function ImportUndoOutcome({ result, onStartOver }: ImportUndoOutcomeProps) {
   const kept = result.kept_items.map((item) => item.name)
+  const keptFiles = undoKeptFilesText(result.leftovers, result.leftover_count, [...result.kept_items, ...result.removed_items])
   const warnings = result.warnings ?? []
   return (
     <section className="flex flex-col gap-[var(--space-3)]">
@@ -242,6 +243,11 @@ export function ImportUndoOutcome({ result, onStartOver }: ImportUndoOutcomeProp
       <Callout variant={kept.length > 0 ? 'warning' : 'info'}>
         <CalloutDescription>{undoOutcomeText(result.removed_items.length, kept)}</CalloutDescription>
       </Callout>
+      {keptFiles && (
+        <Callout variant="warning">
+          <CalloutDescription>{keptFiles}</CalloutDescription>
+        </Callout>
+      )}
       {warnings.length > 0 && (
         <Callout variant="warning" data-testid="import-undo-warnings">
           <MessageList rows={warnings} />

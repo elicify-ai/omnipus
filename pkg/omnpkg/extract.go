@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 // ExtractOptions control one streaming pass over a package (DLJ-6, DLJ-7).
@@ -200,12 +201,22 @@ func (x *extraction) run(ctx context.Context) error {
 }
 
 // capFor is the per-file cap of name: the cap of the kind of the element
-// that lists it (DLJ-8), or the decoded cap for an unlisted name.
+// that lists it (DLJ-8), or the decoded cap for an unlisted name and for an
+// end-of-chat summary, which the import leaves out by name when it is too long.
 func (x *extraction) capFor(name string) EntryCap {
-	if typ, ok := x.owners[name]; ok {
+	if typ, ok := x.owners[name]; ok && (typ != ElementTypeAgentMemory || !memoryIsSummary(name)) {
 		return CapForElement(typ)
 	}
 	return decodedCap
+}
+
+// tooLargeEntry is the refusal of the entry name over entryCap. A memory
+// file is named, so the answer can say which note it is.
+func tooLargeEntry(entryCap EntryCap, name string) *PackageError {
+	if entryCap.Limit == limitFile && entryCap.Type == ElementTypeAgentMemory {
+		return memoryTooLarge(name, entryCap.MaxBytes)
+	}
+	return entryCap.refusal()
 }
 
 // entry applies the immediate checks to one entry and consumes its body.
@@ -225,7 +236,7 @@ func (x *extraction) entry(hdr *tar.Header) error {
 	}
 	entryCap := x.capFor(hdr.Name)
 	if hdr.Size > entryCap.MaxBytes {
-		return entryCap.refusal()
+		return tooLargeEntry(entryCap, hdr.Name)
 	}
 	if isDir {
 		return nil
@@ -242,12 +253,12 @@ func (x *extraction) entry(hdr *tar.Header) error {
 	if hdr.Size != fi.Size {
 		return newErr(CodeChecksumMismatch, "file", hdr.Name, "reason", "size differs from the manifest")
 	}
-	return x.listed(hdr.Name, fi, entryCap)
+	return x.listed(hdr.Name, fi, entryCap, hdr.ModTime)
 }
 
 // listed writes (or, in verify mode or for a type not imported, only
 // hashes) one listed entry and checks it against the manifest.
-func (x *extraction) listed(name string, fi FileInfo, entryCap EntryCap) error {
+func (x *extraction) listed(name string, fi FileInfo, entryCap EntryCap, entryTime time.Time) error {
 	dst := io.Discard
 	var f *os.File
 	if x.root != nil && (x.write == nil || x.write(name)) && (!x.importedOnly || importedType(x.owners[name])) {
@@ -271,8 +282,29 @@ func (x *extraction) listed(name string, fi FileInfo, entryCap EntryCap) error {
 	}
 	if f != nil {
 		x.written = append(x.written, name)
+		if x.owners[name] == ElementTypeAgentMemory {
+			// The staged file carries the entry's time to the import, which
+			// gives it to the memory file (payloadEntryTime). A time that
+			// can't be right is kept as "none".
+			if !entryTimePossible(entryTime, time.Now()) {
+				entryTime = time.Unix(0, 0)
+			}
+			if terr := x.root.Chtimes(filepath.FromSlash(name), entryTime, entryTime); terr != nil {
+				return fmt.Errorf("omnpkg: unpack %s: keep its time: %w", name, terr)
+			}
+		}
 	}
 	return nil
+}
+
+// entryTimeFloor is the earliest time of an archive entry taken as a file's
+// own time; anything before it is no time at all.
+var entryTimeFloor = time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// entryTimePossible reports a time a memory file may have had: not before
+// 1980 and not after now.
+func entryTimePossible(t, now time.Time) bool {
+	return !t.Before(entryTimeFloor) && !t.After(now)
 }
 
 // copyBody copies the current entry into dst, hashing and counting the

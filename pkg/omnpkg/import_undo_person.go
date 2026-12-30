@@ -505,7 +505,12 @@ func (l *ImportLoop) cleanForUndo(ctx context.Context, i int, person bool, errs 
 		guard = l.Guard(it.Approved)
 	}
 	l.callMarks = 0
+	// A cleaner lists what it keeps on the owner's own item.
+	run := l.h.Run()
+	prev := run.unverified
+	run.unverified = func(path string) error { return l.keepUnverified(i, path) }
 	err := l.CleanOwner(ctx, ElementRef{Type: typ, ID: id}, it.Target, guard)
+	run.unverified = prev
 	if l.settleUndo(i, err, false, errs) && person {
 		return false, errStopUndo
 	}

@@ -52,6 +52,13 @@ const (
 // constant, never FormatVersion.
 const FormatVersionItems = 3
 
+// FormatVersionBuiltInMemory is the format of a full backup that carries the
+// memory of a built-in agent, whose owner is not in the file
+// (builtin_memory.go). Every other bundle stays at FormatVersionItems, so an
+// older install refuses only the files it can't read. It is also the newest
+// format this build reads.
+const FormatVersionBuiltInMemory = 4
+
 // Manifest mirrors contracts/components/schemas/PackageManifest.yaml as written
 // into the package's first entry (unknown manifest fields are ignored, FR-004).
 //

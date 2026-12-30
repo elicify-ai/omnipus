@@ -41,13 +41,17 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/memrooms"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
 
@@ -55,6 +59,11 @@ const (
 	memoryTmpPrefix     = ".import-"
 	memoryTmpSuffix     = ".tmp"
 	memoryRefusedPrefix = "refused:"
+	// memoryBlockedPrefix starts the done entry of a planned file that was
+	// not written because a folder of its path is something else here:
+	// "blocked:<target rel>". It names no file of this import, so undo and
+	// the result's added files pass over it.
+	memoryBlockedPrefix = "blocked:"
 	// memoryPartPrefix starts a footprint part (U2f): memory:<owner type>:<target>/<rel>.
 	memoryPartPrefix = "memory:"
 	memoryIndexDir   = ".index"
@@ -68,6 +77,18 @@ const (
 	// memoryCountKept is the counts key of "kept as they are here" (the same
 	// key as the work-files row; CA to confirm).
 	memoryCountKept = "kept_yours"
+	// memoryCountBlocked is the counts key of the files that can't be added
+	// because their folder is blocked; absent when there is none.
+	memoryCountBlocked = "blocked"
+	// WarnMemorySummaryTooLong names the end-of-chat summaries an import
+	// left out because they are over CapMemorySummaryBytes.
+	WarnMemorySummaryTooLong = "memory_summary_too_long"
+	// memoryTooLongPrefix starts the done entry of such a summary:
+	// "toolong:<source agent id>". It names no file of this import.
+	memoryTooLongPrefix = "toolong:"
+	// WarnMemoryFolderBlocked says that files were not added because
+	// something that is no folder stands where their folder belongs.
+	WarnMemoryFolderBlocked = "memory_folder_blocked"
 	// memoryUnverifiedPrefix marks a Pending entry of a memory item whose
 	// receipts could not be read (B5-RM-03(3)); kept unproven temporaries go
 	// through h.Run().KeepUnverified instead (CA ruling 123).
@@ -221,13 +242,7 @@ func memoryRewriteNote(raw []byte, targets TargetLookup) ([]byte, string, error)
 			id = v
 		case "author":
 			if v != "" {
-				mapped := "imported"
-				if targets != nil {
-					if t, ok := targets.TargetOf(ElementTypeAgent + ":" + v); ok && t != "" {
-						mapped = t
-					}
-				}
-				line = "author: " + mapped + ending
+				line = "author: " + memoryImportedAuthor(v, targets) + ending
 			}
 		case "born_in":
 			line = `born_in: ""` + ending
@@ -265,14 +280,115 @@ func memoryFileBytes(payload PayloadSource, f memoryFile, targets TargetLookup) 
 	if int64(len(raw)) > CapMemoryFileBytes {
 		return nil, newErr(CodePackageTooLarge, "file", f.pkg)
 	}
+	if f.part == memoryPartSummary && int64(len(raw)) > CapMemorySummaryBytes {
+		return nil, memoryTooLarge(f.pkg, CapMemorySummaryBytes)
+	}
 	if f.part != memoryPartNote {
 		return raw, nil
 	}
-	out, id, err := memoryRewriteNote(raw, targets)
-	if err != nil || id != memoryNoteID(f.rel) {
+	out, err := memoryMarkedNote(raw, memoryNoteID(f.rel), targets)
+	if err != nil {
 		return nil, newErr(CodeInvalidElement, "element_type", ElementTypeAgentMemory, "file", f.pkg)
 	}
 	return out, nil
+}
+
+// memoryImportedAuthor is the author an imported note gets: the new or
+// target ID of an agent of this bundle, else "imported".
+func memoryImportedAuthor(author string, targets TargetLookup) string {
+	if author != "" && targets != nil {
+		if t, ok := targets.TargetOf(ElementTypeAgent + ":" + author); ok && t != "" {
+			return t
+		}
+	}
+	return "imported"
+}
+
+// memoryMarkedNote is the note raw as it is written here: its author is the
+// mapped agent or "imported" (none when it names none), its born_in is empty,
+// its id is id. The rewrite
+// keeps every other byte, and counts only when the reader the app itself uses
+// then finds exactly that header. A note whose header the two read differently
+// is written with a fresh header from what the app's reader finds in it, when
+// that keeps its fields and its text; else it is refused. A note the mark
+// would push over CapMemoryFileBytes, which the next export would leave out,
+// is written without author and born_in instead, every other byte kept.
+func memoryMarkedNote(raw []byte, id string, targets TargetLookup) ([]byte, error) {
+	asRead, _, err := memrooms.ParseMemoryFileQuiet(raw)
+	if err != nil {
+		return nil, err
+	}
+	author := "" // a note that names no author keeps none
+	if asRead.Frontmatter.Author != "" {
+		author = memoryImportedAuthor(asRead.Frontmatter.Author, targets)
+	}
+	marked := func(b []byte) (memrooms.MemoryFile, bool) {
+		mf, _, perr := memrooms.ParseMemoryFileQuiet(b)
+		fm := mf.Frontmatter
+		return mf, perr == nil && fm.ID == id && fm.Author == author && fm.BornIn == ""
+	}
+	if out, _, rerr := memoryRewriteNote(raw, targets); rerr == nil {
+		if _, ok := marked(out); ok {
+			if int64(len(out)) > CapMemoryFileBytes {
+				return memoryNoteWithoutOrigin(raw, id, asRead)
+			}
+			return out, nil
+		}
+	}
+	fresh := asRead
+	fresh.Frontmatter.Author, fresh.Frontmatter.BornIn = author, ""
+	out := memrooms.FormatMemoryFile(fresh)
+	back, ok := marked(out)
+	if !ok || !memorySameNote(asRead, back) {
+		return nil, errMemoryHeader
+	}
+	if int64(len(out)) > CapMemoryFileBytes {
+		return memoryNoteWithoutOrigin(raw, id, asRead)
+	}
+	return out, nil
+}
+
+// errMemoryHeader is a note whose header two readers could take differently.
+var errMemoryHeader = errors.New("omnpkg: memory: the header of the note cannot be read one way")
+
+// memoryNoteWithoutOrigin is the note raw without the header lines the app's
+// reader takes as author or born_in (indented ones too), so it is never longer
+// than raw and claims no author. Every other byte stays. asRead is what the
+// reader finds in raw: the result must hold the same note, or it is refused.
+func memoryNoteWithoutOrigin(raw []byte, id string, asRead memrooms.MemoryFile) ([]byte, error) {
+	var out bytes.Buffer
+	inHeader := true
+	for i, line := range bytes.SplitAfter(raw, []byte("\n")) {
+		if i > 0 && inHeader {
+			text := strings.TrimSuffix(string(line), "\n")
+			if text == "---" {
+				inHeader = false
+			}
+			key, _, isKey := strings.Cut(text, ": ")
+			if key = strings.TrimSpace(key); isKey && (key == "author" || key == "born_in") {
+				continue
+			}
+		}
+		out.Write(line)
+	}
+	back, _, err := memrooms.ParseMemoryFileQuiet(out.Bytes())
+	if err != nil {
+		return nil, err
+	}
+	if fm := back.Frontmatter; fm.ID != id || fm.Author != "" || fm.BornIn != "" || !memorySameNote(asRead, back) {
+		return nil, errMemoryHeader
+	}
+	return out.Bytes(), nil
+}
+
+// memorySameNote reports whether b holds what a holds, apart from author and
+// born_in: the fields a person wrote and the text. A final line end does not
+// count.
+func memorySameNote(a, b memrooms.MemoryFile) bool {
+	x, y := a.Frontmatter, b.Frontmatter
+	return x.ID == y.ID && x.Title == y.Title && x.Type == y.Type && x.Status == y.Status &&
+		x.Supersedes == y.Supersedes && slices.Equal(x.Tags, y.Tags) &&
+		strings.TrimSuffix(a.Body, "\n") == strings.TrimSuffix(b.Body, "\n")
 }
 
 // ---- owner home and room ----
@@ -401,24 +517,189 @@ func (memoryKind) Plan(_ context.Context, h Host, els []ManifestElement, payload
 		if el.Type != ElementTypeAgentMemory {
 			continue
 		}
-		it, row, err := planMemoryElement(h, el, payload, preview)
+		// taken is el without what this import leaves out of it.
+		taken, ws, leftOut, err := planBuiltInMemory(h, el, payload)
+		if err != nil {
+			return KindPlan{}, err
+		}
+		kp.Warnings = append(kp.Warnings, ws...)
+		if leftOut {
+			continue
+		}
+		it, row, tooLong, err := planMemoryElement(h, taken, payload, preview)
 		if err != nil {
 			return KindPlan{}, err
 		}
 		kp.Items = append(kp.Items, it)
 		kp.Rows = append(kp.Rows, row)
+		if preview && len(tooLong) > 0 {
+			kp.Warnings = append(kp.Warnings, memorySummaryTooLongWarning(it.Ref, tooLong))
+		}
+		blocked := row.Counts[memoryCountBlocked]
+		if preview && blocked > 0 {
+			kp.Warnings = append(kp.Warnings, memoryBlockedWarning(it.Ref, it.Owner, blocked, false))
+		}
+		if owner, ok := splitOwnerRef(it.Owner); preview && ok && it.Target == owner.ID {
+			notes, retros := row.Counts["notes"], row.Counts["retrospectives"]
+			// With a blocked folder, "already here" would be wrong for the
+			// files that are not here; the line above says what happened.
+			if name, builtIn := builtInMemoryName(owner); builtIn && (blocked == 0 || notes+retros > 0) {
+				kp.Warnings = append(kp.Warnings, builtInMemoryAddedWarning(it.Ref, name, notes, retros))
+			}
+		}
+		if preview {
+			added, addErr := builtInSummariesAdded(h, taken, it, payload)
+			if addErr != nil {
+				return KindPlan{}, addErr
+			}
+			kp.Warnings = append(kp.Warnings, added...)
+		}
 	}
 	return kp, nil
 }
 
-func planMemoryElement(h Host, el ManifestElement, payload PayloadSource, preview bool) (JournalItem, ItemRow, error) {
+// builtInSummariesAdded are the lines before Import for the end-of-chat
+// summaries that el, a workspace's memory planned as it, adds for built-in
+// agents the file does not carry: one line per agent. A summary that is here
+// already is kept and has no line.
+func builtInSummariesAdded(h Host, el ManifestElement, it JournalItem, payload PayloadSource) ([]Warning, error) {
+	owner, ok := splitOwnerRef(it.Owner)
+	if !ok || owner.Type != ElementTypeWorkspace {
+		return nil, nil
+	}
+	var files []memoryFile
+	names := map[string]string{}
+	for _, f := range el.Files {
+		id, isSummary := summaryAgentOf(owner, f)
+		if !isSummary {
+			continue
+		}
+		if size, _ := payload.Size(f); size > CapMemorySummaryBytes {
+			continue // left out, with its own line
+		}
+		name, alone := builtInAlone(h, ElementRef{Type: ElementTypeAgent, ID: id})
+		if !alone {
+			continue
+		}
+		rel := memoryCarryDir + "/" + id + memoryNoteSuffix
+		files = append(files, memoryFile{rel: rel})
+		names[rel] = name
+	}
+	if len(files) == 0 {
+		return nil, nil
+	}
+	here := map[string]bool{}
+	if it.Action == ItemActionMerge {
+		kept, blocked, err := memoryKeptNow(h, owner.Type, it.Target, files)
+		if err != nil {
+			return nil, err
+		}
+		for _, k := range append(kept, blocked...) {
+			here[k] = true // not added either way; a blocked folder has its own line
+		}
+	}
+	var out []Warning
+	for _, f := range files {
+		if !here[f.rel] {
+			out = append(out, builtInSummaryAddedWarning(it.Ref, names[f.rel], el.Name))
+		}
+	}
+	return out, nil
+}
+
+// planBuiltInMemory decides what of el, a memory element, this import leaves
+// out because it belongs to a built-in agent that is not in the file: all of
+// it (leftOut), when el is such an agent's own memory, or its end-of-chat
+// summaries in a workspace's memory. It goes in only with Replace or Merge,
+// and only into the built-in agent with the same ID on this install. The
+// element comes back without the files left out, with a warning naming each.
+func planBuiltInMemory(h Host, el ManifestElement, payload PayloadSource) (_ ManifestElement, ws []Warning, leftOut bool, err error) {
 	ownerText := el.Owner
 	if ownerText == "" {
 		ownerText = el.SourceID
 	}
 	owner, ok := splitOwnerRef(ownerText)
 	if !ok {
-		return JournalItem{}, ItemRow{}, newErr(CodeManifestMismatch, "reason", "owner_mismatch", "element", el.Ref)
+		return el, nil, false, nil // planMemoryElement refuses it
+	}
+	ref := el.Ref
+	if ref == "" {
+		ref = refText(memoryRef(owner))
+	}
+	asNew := builtInMemoryAsNew(h.Run().Mode)
+	// stays reports the built-in agent called name when what el holds of it
+	// is left out, and whether the agent is on this install (builtInStays).
+	stays := func(agent ElementRef) (name string, out bool, state int, _ error) {
+		name, alone := builtInAlone(h, agent)
+		if !alone {
+			return name, false, builtInIsHere, nil
+		}
+		out, state, stayErr := builtInStays(h, agent.ID, asNew)
+		return name, out, state, stayErr
+	}
+	name, out, state, err := stays(owner)
+	if err != nil {
+		return el, nil, false, err
+	}
+	if out {
+		return el, []Warning{builtInMemoryStays(ref, name, state)}, true, nil
+	}
+	var files, asNewNames, missingNames, uncheckedNames []string
+	for _, f := range el.Files {
+		id, isSummary := summaryAgentOf(owner, f)
+		if isSummary {
+			name, out, state, err := stays(ElementRef{Type: ElementTypeAgent, ID: id})
+			if err != nil {
+				return el, nil, false, err
+			}
+			if out {
+				switch state {
+				case builtInIsHere:
+					asNewNames = append(asNewNames, name)
+				case builtInIsMissing:
+					missingNames = append(missingNames, name)
+				default:
+					uncheckedNames = append(uncheckedNames, name)
+				}
+				if n, listed := payload.Size(f); listed {
+					el.Bytes -= n
+				}
+				continue
+			}
+		}
+		files = append(files, f)
+	}
+	ws = builtInSummariesStay(ref, el.Name, asNewNames, missingNames, uncheckedNames)
+	if len(ws) == 0 {
+		return el, nil, false, nil
+	}
+	el.Files = files
+	return el, ws, len(files) == 0, nil
+}
+
+// builtInAlone is builtInMemoryName for an agent the file does not carry: an
+// agent it does carry has a planned target, whatever its ID is.
+func builtInAlone(h Host, agent ElementRef) (string, bool) {
+	name, builtIn := builtInMemoryName(agent)
+	if !builtIn {
+		return "", false
+	}
+	if t := h.Run().Targets; t != nil {
+		if id, ok := t.TargetOf(refText(agent)); ok && id != "" {
+			return "", false
+		}
+	}
+	return name, true
+}
+
+func planMemoryElement(h Host, el ManifestElement, payload PayloadSource, preview bool) (JournalItem, ItemRow, []string, error) {
+	ownerText := el.Owner
+	if ownerText == "" {
+		ownerText = el.SourceID
+	}
+	owner, ok := splitOwnerRef(ownerText)
+	if !ok {
+		return JournalItem{}, ItemRow{}, nil, newErr(CodeManifestMismatch, "reason", "owner_mismatch", "element", el.Ref)
 	}
 	ownerRef := refText(owner)
 	ref := el.Ref
@@ -430,8 +711,12 @@ func planMemoryElement(h Host, el ManifestElement, payload PayloadSource, previe
 	if run.Targets != nil {
 		target, ok = run.Targets.TargetOf(ownerRef)
 	}
+	if _, alone := builtInAlone(h, owner); alone {
+		// planBuiltInMemory let it through: the agent with this ID is here.
+		target, ok = owner.ID, true
+	}
 	if !ok || target == "" {
-		return JournalItem{}, ItemRow{}, fmt.Errorf("omnpkg: %s: owner %s is not planned", ref, ownerRef)
+		return JournalItem{}, ItemRow{}, nil, fmt.Errorf("omnpkg: %s: owner %s is not planned", ref, ownerRef)
 	}
 	// B5-RM-01: memory follows its owner's resolved action (explicit decision
 	// first, else the mode, CA ruling 180 item 1); a matched owner replaced
@@ -440,23 +725,23 @@ func planMemoryElement(h Host, el ManifestElement, payload PayloadSource, previe
 	action := ItemActionAdd
 	matched, err := memoryOwnerMatched(h, owner.Type, target)
 	if err != nil {
-		return JournalItem{}, ItemRow{}, err
+		return JournalItem{}, ItemRow{}, nil, err
 	}
 	if a := ownerAction(run, ownerRef); matched && (a == ItemActionReplace || a == ItemActionMerge) {
 		action = ItemActionMerge
 	}
 	identity, err := newWorkIdentity()
 	if err != nil {
-		return JournalItem{}, ItemRow{}, err
+		return JournalItem{}, ItemRow{}, nil, err
 	}
-	files, err := memoryPlanFiles(el, owner, ref, identity, payload, run.Targets)
+	files, tooLong, err := memoryPlanFiles(el, owner, ref, identity, payload, run.Targets)
 	if err != nil {
-		return JournalItem{}, ItemRow{}, err
+		return JournalItem{}, ItemRow{}, nil, err
 	}
-	var kept []string
+	var kept, blocked []string
 	if action == ItemActionMerge {
-		if kept, err = memoryKeptNow(h, owner.Type, target, files); err != nil {
-			return JournalItem{}, ItemRow{}, err
+		if kept, blocked, err = memoryKeptNow(h, owner.Type, target, files); err != nil {
+			return JournalItem{}, ItemRow{}, nil, err
 		}
 	}
 	lines := map[string]string{}
@@ -468,37 +753,94 @@ func planMemoryElement(h Host, el ManifestElement, payload PayloadSource, previe
 		Phase: PhaseAgentsPending, Owner: ownerRef, OwnerTarget: target, Identity: identity,
 		Fingerprint: memoryFingerprint(lines), Receipts: memoryReceiptsName(ref, identity),
 	}
+	if action == ItemActionMerge {
+		// The plan digest binds what the preview said is here already
+		// through the target revision of the row: when one of the planned
+		// files appears or goes before the apply, the digest changes and the
+		// apply asks for a fresh confirmation. Files of other names do not
+		// count, so a note the agent writes meanwhile changes nothing.
+		it.TargetRevision = memoryHereDigest(kept, blocked)
+	}
 	if !preview {
 		entries := make([]string, 0, len(files))
 		for _, f := range files {
 			entries = append(entries, f.entry())
 		}
-		if err := run.Receipts(&it).Plan(entries); err != nil {
-			return JournalItem{}, ItemRow{}, err
+		log := run.Receipts(&it)
+		if err := log.Plan(entries); err != nil {
+			return JournalItem{}, ItemRow{}, nil, err
+		}
+		// The result names the summaries left out; it reads them from here.
+		for i := 0; i < len(tooLong); i += MaxReceiptChunkEntries {
+			chunk := make([]string, 0, MaxReceiptChunkEntries)
+			for _, id := range tooLong[i:min(i+MaxReceiptChunkEntries, len(tooLong))] {
+				chunk = append(chunk, memoryTooLongPrefix+id)
+			}
+			if err := log.Done(chunk); err != nil {
+				return JournalItem{}, ItemRow{}, nil, err
+			}
 		}
 	}
-	return it, memoryPlanRow(el, ref, ownerRef, target, action, files, kept), nil
+	return it, memoryPlanRow(el, ref, ownerRef, target, action, files, kept, blocked), tooLong, nil
+}
+
+// memorySummaryTooLongWarning names the end-of-chat summaries left out for
+// their size (agents are the source IDs of their agents): a built-in agent
+// by its name, the others as a count.
+func memorySummaryTooLongWarning(ref string, agents []string) Warning {
+	var parts, names []string
+	others := 0
+	for _, id := range agents {
+		if name, ok := builtInMemoryName(ElementRef{Type: ElementTypeAgent, ID: id}); ok {
+			parts, names = append(parts, "the summary of "+name), append(names, name)
+			continue
+		}
+		others++
+	}
+	switch {
+	case others == 1:
+		parts = append(parts, "1 of another agent")
+	case others > 1:
+		parts = append(parts, strconv.Itoa(others)+" of other agents")
+	}
+	return Warning{Code: WarnMemorySummaryTooLong, Ref: ref, Items: names, Message: "End-of-chat summaries over " +
+		memoryLimit(CapMemorySummaryBytes) + " are not imported. Left out: " + strings.Join(parts, ", ") +
+		". The rest of the file is not affected."}
 }
 
 // memoryPlanFiles reads and classifies every file of el (D5-1 layout, B5-11
 // apply re-check), renames summaries and hashes the bytes to write, in the
 // order notes, retrospectives, summaries, each by path.
-func memoryPlanFiles(el ManifestElement, owner ElementRef, ref, identity string, payload PayloadSource, targets TargetLookup) ([]memoryFile, error) {
-	files := make([]memoryFile, 0, len(el.Files))
+func memoryPlanFiles(el ManifestElement, owner ElementRef, ref, identity string, payload PayloadSource, targets TargetLookup) (files []memoryFile, tooLong []string, err error) {
+	files = make([]memoryFile, 0, len(el.Files))
 	for _, pkg := range el.Files {
 		fileOwner, rel, ok := memoryRoomPath(pkg)
 		part, partOK := memoryPartOf(owner.Type, rel)
 		if !ok || fileOwner != owner || !partOK {
-			return nil, newErr(CodeUnsafePath, "file", pkg)
+			return nil, nil, newErr(CodeUnsafePath, "file", pkg)
 		}
 		f := memoryFile{pkg: pkg, rel: rel, part: part}
 		if part == memoryPartSummary {
+			if size, _ := payload.Size(pkg); size > CapMemorySummaryBytes {
+				// An agent reads its whole summary at the start of a chat:
+				// one over the cap is left out by name, the rest goes on.
+				tooLong = append(tooLong, memorySummaryAgent(rel))
+				continue
+			}
 			var newID string
 			if targets != nil {
 				newID, ok = targets.TargetOf(ElementTypeAgent + ":" + memorySummaryAgent(rel))
 			}
 			if !ok || newID == "" {
-				return nil, newErr(CodeInvalidElement, "element_type", ElementTypeAgentMemory, "element", ref, "file", pkg)
+				// A built-in agent keeps its ID on every install;
+				// planBuiltInMemory dropped the summaries of one not here.
+				agent := ElementRef{Type: ElementTypeAgent, ID: memorySummaryAgent(rel)}
+				if _, ok = builtInMemoryName(agent); ok {
+					newID = agent.ID
+				}
+			}
+			if !ok || newID == "" {
+				return nil, nil, newErr(CodeInvalidElement, "element_type", ElementTypeAgentMemory, "element", ref, "file", pkg)
 			}
 			f.rel = memoryCarryDir + "/" + newID + memoryNoteSuffix
 		}
@@ -512,26 +854,26 @@ func memoryPlanFiles(el ManifestElement, owner ElementRef, ref, identity string,
 	})
 	for i := range files {
 		f := &files[i]
-		rc, err := payload.Open(f.pkg)
-		if err != nil {
-			return nil, fmt.Errorf("omnpkg: memory: open %s: %w", f.pkg, err)
+		rc, oerr := payload.Open(f.pkg)
+		if oerr != nil {
+			return nil, nil, fmt.Errorf("omnpkg: memory: open %s: %w", f.pkg, oerr)
 		}
-		raw, err := io.ReadAll(io.LimitReader(rc, CapMemoryFileBytes+1))
-		if cerr := rc.Close(); err == nil {
-			err = cerr
+		raw, rerr := io.ReadAll(io.LimitReader(rc, CapMemoryFileBytes+1))
+		if cerr := rc.Close(); rerr == nil {
+			rerr = cerr
 		}
-		if err != nil {
-			return nil, fmt.Errorf("omnpkg: memory: read %s: %w", f.pkg, err)
+		if rerr != nil {
+			return nil, nil, fmt.Errorf("omnpkg: memory: read %s: %w", f.pkg, rerr)
 		}
 		f.n, f.bundleSum = i+1, memorySHA(raw)
 		f.tmp = memoryTmpName(identity, f.n, f.rel)
-		out, err := memoryFileBytes(memoryOneFile{f.pkg: raw}, *f, targets)
-		if err != nil {
-			return nil, err
+		out, berr := memoryFileBytes(memoryOneFile{f.pkg: raw}, *f, targets)
+		if berr != nil {
+			return nil, nil, berr
 		}
 		f.writeSum = memorySHA(out)
 	}
-	return files, nil
+	return files, tooLong, nil
 }
 
 // memoryOneFile serves bytes already read through memoryFileBytes.
@@ -553,36 +895,109 @@ func (m memoryOneFile) Paths() []string {
 	return out
 }
 
-// memoryKeptNow lists the file keys present in the target room now (preview
-// only; Write decides again per file, B5-RM-01).
-func memoryKeptNow(h Host, ownerType, target string, files []memoryFile) ([]string, error) {
+// memoryKeptNow lists the file keys present in the target room now, and
+// apart from them the ones whose folder is blocked: something that is no
+// folder stands where a folder of the path belongs, so the file is not here
+// and can't be added (preview only; Write decides again per file, B5-RM-01).
+func memoryKeptNow(h Host, ownerType, target string, files []memoryFile) (kept, blocked []string, err error) {
 	room, closeRoom, err := openMemoryRoom(h, ownerType, target)
 	if err != nil || room == nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer closeRoom()
-	var kept []string
 	for _, f := range files {
-		taken, err := pathTaken(room, f.rel)
-		if err != nil {
-			return nil, err
+		taken, isBlocked, perr := memoryPlaceNow(room, f.rel)
+		if perr != nil {
+			return nil, nil, perr
 		}
-		if taken {
+		switch {
+		case isBlocked:
+			blocked = append(blocked, f.rel)
+		case taken:
 			kept = append(kept, f.rel)
 		}
 	}
-	return kept, nil
+	return kept, blocked, nil
+}
+
+// memoryPlaceNow reports what stands at rel (rel to room) now: taken when
+// rel itself exists, blocked when a folder of its path exists as anything
+// but a real folder.
+func memoryPlaceNow(room *os.Root, rel string) (taken, blocked bool, err error) {
+	parts := strings.Split(rel, "/")
+	cur := ""
+	for i, part := range parts {
+		cur = path.Join(cur, part)
+		fi, lerr := room.Lstat(filepath.FromSlash(cur))
+		if errors.Is(lerr, fs.ErrNotExist) {
+			return false, false, nil
+		}
+		if lerr != nil {
+			return false, false, lerr
+		}
+		if i == len(parts)-1 {
+			return true, false, nil
+		}
+		if !fi.IsDir() || fi.Mode()&fs.ModeSymlink != 0 {
+			return false, true, nil
+		}
+	}
+	return false, false, nil
+}
+
+// memoryBlockedWarning says that n files are not added because their folder
+// is blocked, before the import (done false) or after it, and what to do.
+// For the memory of a built-in agent (ownerRef) it names the agent, since
+// one file can hold the memories of several.
+func memoryBlockedWarning(ref, ownerRef string, n int, done bool) Warning {
+	what, whose := strconv.Itoa(n)+" files", "their"
+	if n == 1 {
+		what, whose = "1 file", "its"
+	}
+	if owner, ok := splitOwnerRef(ownerRef); ok {
+		if name, builtIn := builtInMemoryName(owner); builtIn {
+			whose = name + "'s"
+		}
+	}
+	verb := " can't be added"
+	switch {
+	case done && n == 1:
+		verb = " was not added"
+	case done:
+		verb = " were not added"
+	}
+	return Warning{Code: WarnMemoryFolderBlocked, Ref: ref, Message: what + verb + ": " + whose +
+		" memory folder is blocked by something that isn't a folder. Remove or rename that, then import again."}
+}
+
+// memoryHereDigest is the digest of the planned files that are not added:
+// kept because they are here, or blocked.
+func memoryHereDigest(kept, blocked []string) string {
+	h := sha256.New()
+	for _, k := range kept {
+		fmt.Fprintf(h, "kept\t%s\n", k)
+	}
+	for _, b := range blocked {
+		fmt.Fprintf(h, "blocked\t%s\n", b)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // memoryPlanRow is the preview row (B5-13); on a merge its details count the
 // files present here. The memory_kept_yours list is a result warning only
 // (B5-RM-02, ruling 67), never a preview warning.
-func memoryPlanRow(el ManifestElement, ref, ownerRef, target, action string, files []memoryFile, kept []string) ItemRow {
+func memoryPlanRow(el ManifestElement, ref, ownerRef, target, action string, files []memoryFile, kept, blocked []string) ItemRow {
 	keptSet := map[string]bool{}
 	for _, k := range kept {
 		keptSet[k] = true
 	}
+	for _, b := range blocked {
+		keptSet[b] = true // not added; counted on its own below
+	}
 	counts := map[string]int{"notes": 0, "retrospectives": 0, "summaries": 0}
+	if len(blocked) > 0 {
+		counts[memoryCountBlocked] = len(blocked)
+	}
 	for _, f := range files {
 		if !keptSet[f.rel] {
 			counts[memoryCountKeys[f.part]]++
@@ -591,6 +1006,9 @@ func memoryPlanRow(el ManifestElement, ref, ownerRef, target, action string, fil
 	row := ItemRow{
 		Ref: ref, Kind: ElementTypeAgentMemory, KindLabel: "Memory", SourceID: el.SourceID, Name: "Memory",
 		Action: action, Owner: ownerRef, Bytes: el.Bytes, FileCount: len(files), Counts: counts,
+	}
+	if label, builtIn := builtInMemoryRowName(ownerRef, target); builtIn {
+		row.Name = label
 	}
 	added := memoryCountsText(counts)
 	if action == ItemActionMerge {
@@ -657,30 +1075,44 @@ func (memoryKind) Result(_ context.Context, h Host, it JournalItem) (ItemRow, []
 	if err != nil {
 		return ItemRow{}, nil, err
 	}
-	var done []string
-	if it.State != ItemStateUnchanged {
-		if done, err = h.Run().Receipts(&it).Completed(); err != nil {
-			return ItemRow{}, nil, err
-		}
+	// An unchanged item has done entries too when a folder was blocked.
+	done, err := h.Run().Receipts(&it).Completed()
+	if err != nil {
+		return ItemRow{}, nil, err
 	}
-	doneSet := map[string]bool{}
+	doneSet, blockedSet := map[string]bool{}, map[string]bool{}
+	var tooLong []string
 	for _, d := range done {
+		if rel, ok := strings.CutPrefix(d, memoryBlockedPrefix); ok {
+			blockedSet[rel] = true
+			continue
+		}
+		if id, ok := strings.CutPrefix(d, memoryTooLongPrefix); ok {
+			tooLong = append(tooLong, id)
+			continue
+		}
 		doneSet[d] = true
 	}
 	counts := map[string]int{"notes": 0, "retrospectives": 0, "summaries": 0}
 	var kept []string
-	written := 0
+	written, blocked := 0, 0
 	for _, f := range files {
-		if doneSet[f.rel] {
+		switch {
+		case doneSet[f.rel]:
 			counts[memoryCountKeys[f.part]]++
 			written++
-			continue
+		case blockedSet[f.rel]:
+			blocked++
+		default:
+			kept = append(kept, f.rel)
 		}
-		kept = append(kept, f.rel)
 	}
 	row := ItemRow{
 		Ref: it.Ref, Kind: ElementTypeAgentMemory, KindLabel: "Memory", Name: "Memory",
 		Action: it.Action, Owner: it.Owner, FileCount: written, Counts: counts,
+	}
+	if label, builtIn := BuiltInMemoryItemName(it); builtIn {
+		row.Name = label
 	}
 	added := "Added: " + memoryCountsText(counts) + "."
 	if it.Action == ItemActionMerge || len(kept) > 0 {
@@ -694,6 +1126,13 @@ func (memoryKind) Result(_ context.Context, h Host, it JournalItem) (ItemRow, []
 	}
 	row.Details = []string{added}
 	var warns []Warning
+	if len(tooLong) > 0 {
+		warns = append(warns, memorySummaryTooLongWarning(it.Ref, tooLong))
+	}
+	if blocked > 0 {
+		counts[memoryCountBlocked] = blocked
+		warns = append(warns, memoryBlockedWarning(it.Ref, it.Owner, blocked, true))
+	}
 	if w := memoryKeptWarning(it.Ref, kept); w != nil {
 		warns = append(warns, *w)
 	}
@@ -744,12 +1183,126 @@ type memoryWriteRun struct {
 	room        *os.Root
 	pending     []string // room paths linked (ruling 74), not yet in a chunk
 	pendingTmps []string // their temporary names
+	blocked     []string // "blocked:<rel>" entries, not yet in a chunk
 	total       int
+	// times is the time each file is written with, by its room path
+	// (memoryFileTimes); a file without one keeps the moment of its write.
+	times map[string]time.Time
+}
+
+// payloadEntryTime is the optional side of a payload that knows the time an
+// archive entry carried.
+type payloadEntryTime interface {
+	EntryTime(path string) (time.Time, bool)
+}
+
+// memoryFileTimes is the time each of files is written with. A file keeps its
+// own time from the archive; without one it is left out here, and the moment
+// of the write stays. The archive holds whole seconds, so files of one second
+// get a fixed order: the order of files, in millionths of that second.
+//
+// noteTime is set when the owner had notes before this import: one second
+// before the oldest of them. The app shows an agent its newest notes, by file
+// time, and a note from a file must not push one out that was here first. So
+// from the newest second of the added notes (no time counts as newest) to the
+// oldest, each second that is too late moves to noteTime or to the second
+// before the next newer one. Notes keep their order that way, also in a later
+// export, and one that is old enough keeps its time.
+func memoryFileTimes(files []memoryFile, payload PayloadSource, noteTime time.Time) map[string]time.Time {
+	const noTime = int64(math.MaxInt64)
+	src, _ := payload.(payloadEntryTime)
+	inSecond := func(sec int64, n int) time.Time {
+		return time.Unix(sec, 0).Add(time.Duration(min(n, 999999)) * time.Microsecond)
+	}
+	times := make(map[string]time.Time, len(files))
+	sameSecond := map[int64]int{}
+	notes := map[int64][]string{} // added notes by their second
+	for _, f := range files {
+		sec := noTime
+		if src != nil {
+			if t, has := src.EntryTime(f.pkg); has {
+				sec = t.Unix()
+				times[f.rel] = inSecond(sec, sameSecond[sec])
+				sameSecond[sec]++
+			}
+		}
+		if f.part == memoryPartNote {
+			notes[sec] = append(notes[sec], f.rel)
+		}
+	}
+	if noteTime.IsZero() {
+		return times
+	}
+	seconds := make([]int64, 0, len(notes))
+	for sec := range notes {
+		seconds = append(seconds, sec)
+	}
+	slices.Sort(seconds)
+	latest := noteTime.Unix()
+	for i := len(seconds) - 1; i >= 0; i-- {
+		sec := min(seconds[i], latest)
+		if sec != seconds[i] {
+			for n, rel := range notes[seconds[i]] {
+				times[rel] = inSecond(sec, n)
+			}
+		}
+		latest = sec - 1
+	}
+	return times
+}
+
+// memoryTimeBeforeNotes is one second before the oldest note in the room;
+// zero when the room has no note. A notes folder that is not a real folder
+// has none.
+func memoryTimeBeforeNotes(room *os.Root) (time.Time, error) {
+	fi, err := room.Lstat(memoryNotesDir)
+	if errors.Is(err, fs.ErrNotExist) || (err == nil && (!fi.IsDir() || fi.Mode()&fs.ModeSymlink != 0)) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	d, err := room.Open(memoryNotesDir)
+	if err != nil {
+		return time.Time{}, err
+	}
+	entries, err := d.ReadDir(-1)
+	_ = d.Close()
+	if err != nil {
+		return time.Time{}, err
+	}
+	var oldest time.Time
+	for _, e := range entries {
+		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), memoryNoteSuffix) {
+			continue
+		}
+		info, ierr := e.Info()
+		if errors.Is(ierr, fs.ErrNotExist) {
+			continue // removed since the listing
+		}
+		if ierr != nil {
+			return time.Time{}, ierr
+		}
+		if t := info.ModTime(); oldest.IsZero() || t.Before(oldest) {
+			oldest = t
+		}
+	}
+	if oldest.IsZero() {
+		return oldest, nil
+	}
+	return oldest.Add(-time.Second), nil
 }
 
 // flush writes the pending done chunk (W5), then removes the temporary names
 // it covers (B5-14(4): never before).
 func (w *memoryWriteRun) flush() error {
+	for len(w.blocked) > 0 {
+		n := min(len(w.blocked), MaxReceiptChunkEntries)
+		if err := w.log.Done(w.blocked[:n]); err != nil {
+			return err
+		}
+		w.blocked = w.blocked[n:]
+	}
 	if len(w.pending) == 0 {
 		return nil
 	}
@@ -842,6 +1395,13 @@ func (memoryKind) Write(ctx context.Context, h Host, it *JournalItem, payload Pa
 		return err
 	}
 	defer w.room.Close()
+	var noteTime time.Time
+	if it.Action == ItemActionMerge {
+		if noteTime, err = memoryTimeBeforeNotes(w.room); err != nil {
+			return fmt.Errorf("omnpkg: %s: read the times of the notes here: %w", it.Ref, err)
+		}
+	}
+	w.times = memoryFileTimes(files, payload, noteTime)
 	defer func() {
 		// Links that succeeded are recorded even when a later step fails (a
 		// chunk is proof); a chunk that cannot be written leaves them to the
@@ -874,7 +1434,10 @@ func memoryWriteOne(h Host, it *JournalItem, w *memoryWriteRun, f memoryFile, pa
 		return rerr
 	}
 	if errors.Is(err, errWorkCollision) {
-		return nil // a folder of the path is something else here: kept yours
+		// A folder of the path is something else here. It stays as it is; the
+		// file is not here and not added, and the result says so.
+		w.blocked = append(w.blocked, memoryBlockedPrefix+f.rel)
+		return nil
 	}
 	if err != nil {
 		return err
@@ -903,6 +1466,9 @@ func memoryWriteOne(h Host, it *JournalItem, w *memoryWriteRun, f memoryFile, pa
 	}
 	if cerr := out.Close(); err == nil {
 		err = cerr
+	}
+	if at, has := w.times[f.rel]; err == nil && has {
+		err = w.room.Chtimes(tmp, at, at)
 	}
 	if err != nil {
 		_ = w.room.Remove(tmp) // made exclusively by this call a moment ago
@@ -1186,13 +1752,20 @@ func memorySameFile(room *os.Root, tmp, final string) (bool, error) {
 }
 
 // memoryGuardedRemove is the U2a guard over the memory store (B5-28(b)): one
-// check over the whole scope, then per chunk of at most 20 files: the chunk's
-// parts re-read (plus any part that appeared since, from newNames), checked,
-// marked absent, then removed. The memory store has no lock omnpkg can take,
-// so the check sits right before each removal (named limit L-U). Checking
-// only the chunk after the first full check gives the same outcome as
-// re-hashing the whole scope (lead Q6 A): no part is removed unchecked.
-func memoryGuardedRemove(room *os.Root, g *UndoGuard, rels map[string]string, live UndoParts, scope []string, newNames func() ([]string, error)) error {
+// check over the whole scope, then every part re-read (plus any part that
+// appeared since, from newNames) and checked before the first removal, so a
+// change found then keeps them all. After that, per chunk of at most 20
+// files: marked absent, then removed one by one through memoryRemoveChecked.
+// The memory store has no lock omnpkg can take: its writers replace a note
+// by renaming a new file onto its name, so each file is moved aside first
+// and compared once more where no writer reaches it (named limit L-U: a
+// change that arrives while the removals run keeps that note and the ones
+// after it, not the ones already removed). The caller puts back what an
+// interrupted undo left aside before it reads live (memoryReturnAsides);
+// keep lists a note that lost its name to another file meanwhile.
+func memoryGuardedRemove(room *os.Root, g *UndoGuard, rels map[string]string, live UndoParts, scope []string,
+	newNames func() ([]string, error), keep func(place string) error,
+) error {
 	if err := CheckUndoParts(g.Approved, g.Marks, live, scope); err != nil {
 		return err
 	}
@@ -1201,30 +1774,30 @@ func memoryGuardedRemove(room *os.Root, g *UndoGuard, rels map[string]string, li
 		names = append(names, p)
 	}
 	sort.Strings(names)
-	for i := 0; i < len(names); i += MaxReceiptChunkEntries {
-		chunk := names[i:min(i+MaxReceiptChunkEntries, len(names))]
-		now, chunkScope := UndoParts{}, append([]string(nil), chunk...)
-		for _, p := range chunk {
-			v, ok, err := memoryPartAt(room, rels[p])
-			if err != nil {
-				return err
-			}
-			if ok {
-				now[p] = v
-			}
-		}
-		if newNames != nil {
-			extra, err := newNames()
-			if err != nil {
-				return err
-			}
-			for _, n := range extra {
-				now[n], chunkScope = memoryNotAFile, append(chunkScope, n)
-			}
-		}
-		if err := CheckUndoParts(g.Approved, g.Marks, now, chunkScope); err != nil {
+	now, allScope := UndoParts{}, append([]string(nil), names...)
+	for _, p := range names {
+		v, ok, err := memoryPartAt(room, rels[p])
+		if err != nil {
 			return err
 		}
+		if ok {
+			now[p] = v
+		}
+	}
+	if newNames != nil {
+		extra, err := newNames()
+		if err != nil {
+			return err
+		}
+		for _, n := range extra {
+			now[n], allScope = memoryNotAFile, append(allScope, n)
+		}
+	}
+	if err := CheckUndoParts(g.Approved, g.Marks, now, allScope); err != nil {
+		return err
+	}
+	for i := 0; i < len(names); i += MaxReceiptChunkEntries {
+		chunk := names[i:min(i+MaxReceiptChunkEntries, len(names))]
 		ends := make(map[string]string, len(chunk))
 		for _, p := range chunk {
 			ends[p] = UndoEndAbsent
@@ -1233,12 +1806,176 @@ func memoryGuardedRemove(room *os.Root, g *UndoGuard, rels map[string]string, li
 			return fmt.Errorf("omnpkg: memory: mark undo parts: %w", err)
 		}
 		for _, p := range chunk {
-			if err := room.Remove(filepath.FromSlash(rels[p])); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return fmt.Errorf("omnpkg: memory: remove %s: %w", rels[p], err)
+			want, here := now[p]
+			if !here {
+				continue // absent at the check: nothing of it to remove
+			}
+			if err := memoryRemoveChecked(room, p, rels[p], want, keep); err != nil {
+				return err
 			}
 		}
 	}
 	return nil
+}
+
+// memoryAsideName is where the file rel waits while undo compares it once
+// more: at the top of the room, outside the folders whose files are memory
+// parts, so no reader of the memory takes it for a note.
+func memoryAsideName(rel string) string {
+	sum := sha256.Sum256([]byte(rel))
+	return ".undo-" + hex.EncodeToString(sum[:16])
+}
+
+// memoryKeptDir is the folder of the room that takes a note whose name was
+// taken again while it waited aside: <memoryKeptDir>/<its old path>, with
+// "-2", "-3" behind the folder name when that place is taken too. No reader of
+// the memory looks there; the undo lists each such file by its place.
+const memoryKeptDir = "undo-kept"
+
+// Moments of an undo a test can stop at (SetMemoryUndoStepForTest).
+const (
+	// MemoryUndoMovedAside: a note was just moved aside, not yet compared.
+	MemoryUndoMovedAside = "moved_aside"
+	// MemoryUndoPutBack: a note an interrupted undo had left aside was just
+	// put back (or given a place of its own); its item is not settled yet.
+	MemoryUndoPutBack = "put_back"
+)
+
+// testHookMemoryUndoStep runs at the moments above with the note's
+// room-relative path. Production code never sets it.
+var testHookMemoryUndoStep func(moment, rel string)
+
+// SetMemoryUndoStepForTest sets the hook run at the moments of an undo named
+// by MemoryUndoMovedAside and MemoryUndoPutBack, and returns the function that
+// clears it (safe to call twice). Production code never calls it.
+func SetMemoryUndoStepForTest(fn func(moment, rel string)) (restore func()) {
+	testHookMemoryUndoStep = fn
+	return func() { testHookMemoryUndoStep = nil }
+}
+
+func memoryUndoStep(moment, rel string) {
+	if testHookMemoryUndoStep != nil {
+		testHookMemoryUndoStep(moment, rel)
+	}
+}
+
+// memoryReturnAsides puts back every file of rels an interrupted undo left
+// aside. It runs before anything of the owner is compared, so a change of one
+// note can never leave another one hidden. taken holds the paths whose name
+// was taken again: those files got a place of their own and are listed through
+// keep, and the caller keeps the item. It can be interrupted at any step and
+// run again: the aside name goes last, when the file has its other name.
+func memoryReturnAsides(room *os.Root, rels []string, keep func(place string) error) (taken []string, err error) {
+	for _, rel := range rels {
+		aside := memoryAsideName(rel)
+		if _, lerr := room.Lstat(aside); errors.Is(lerr, fs.ErrNotExist) {
+			continue
+		} else if lerr != nil {
+			return taken, lerr
+		}
+		back, perr := memoryPutBack(room, aside, rel, keep)
+		if perr != nil {
+			return taken, perr
+		}
+		if !back {
+			taken = append(taken, rel)
+		}
+		memoryUndoStep(MemoryUndoPutBack, rel)
+	}
+	return taken, nil
+}
+
+// memoryPutBack gives the file at aside its name rel back, then removes the
+// aside name. It never overwrites: when something else has the name now (back
+// is false), the file gets a place of its own instead.
+func memoryPutBack(room *os.Root, aside, rel string, keep func(place string) error) (back bool, err error) {
+	back, err = memoryLinkFree(room, aside, rel)
+	if err != nil {
+		return false, fmt.Errorf("omnpkg: memory: put back %s (kept as %s): %w", rel, aside, err)
+	}
+	if !back {
+		if err = memoryKeepBeside(room, aside, rel, keep); err != nil {
+			return false, err
+		}
+	}
+	if err = room.Remove(aside); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return back, fmt.Errorf("omnpkg: memory: put back %s: remove %s: %w", rel, aside, err)
+	}
+	return back, nil
+}
+
+// memoryKeepBeside links the file at aside to its first free place under
+// memoryKeptDir and lists that place through keep. A place an interrupted run
+// already gave it is used again.
+func memoryKeepBeside(room *os.Root, aside, rel string, keep func(place string) error) error {
+	for n := 1; ; n++ {
+		dir := memoryKeptDir
+		if n > 1 {
+			dir += "-" + strconv.Itoa(n)
+		}
+		place := path.Join(dir, rel)
+		free, err := memoryLinkFree(room, aside, place)
+		if err != nil {
+			return fmt.Errorf("omnpkg: memory: keep %s beside the new file of that name (kept as %s): %w", rel, aside, err)
+		}
+		if free {
+			return keep(place)
+		}
+	}
+}
+
+// memoryLinkFree links from to the name rel, making the folders of rel that
+// are missing. ok is false when something else is there; a rel that already
+// is the same file as from is ok.
+func memoryLinkFree(room *os.Root, from, rel string) (ok bool, err error) {
+	_, err = ensureDirs(room, path.Dir(rel))
+	if errors.Is(err, errWorkCollision) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	err = room.Link(from, filepath.FromSlash(rel))
+	if errors.Is(err, fs.ErrExist) {
+		return memorySameFile(room, from, rel)
+	}
+	return err == nil, err
+}
+
+// memoryRemoveChecked removes the part at rel when it still is what the
+// check read (want). A regular file is moved aside, read once more there and
+// removed only when it is the same; otherwise it goes back to its name and
+// the part counts as changed. A file a writer puts at rel meanwhile stays, and
+// the moved one then gets a place of its own (memoryKeepBeside).
+func memoryRemoveChecked(room *os.Root, part, rel, want string, keep func(place string) error) error {
+	name := filepath.FromSlash(rel)
+	if want == memoryNotAFile || want == memoryNotAFolder {
+		if err := room.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("omnpkg: memory: remove %s: %w", rel, err)
+		}
+		return nil
+	}
+	aside := memoryAsideName(rel)
+	if err := room.Rename(name, aside); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("omnpkg: memory: remove %s: %w", rel, err)
+	}
+	memoryUndoStep(MemoryUndoMovedAside, rel)
+	got, ok, err := memoryPartAt(room, aside)
+	if err == nil && ok && got == want {
+		if rerr := room.Remove(aside); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+			return fmt.Errorf("omnpkg: memory: remove %s: %w", rel, rerr)
+		}
+		return nil
+	}
+	if _, perr := memoryPutBack(room, aside, rel, keep); perr != nil {
+		return perr
+	}
+	if err != nil {
+		return fmt.Errorf("omnpkg: memory: read %s again: %w", rel, err)
+	}
+	return &PartChangedError{Part: part}
 }
 
 // Undo is the one undo of a memory item, live and at start-up (B5-18(b, c),
@@ -1249,6 +1986,8 @@ func memoryGuardedRemove(room *os.Root, g *UndoGuard, rels map[string]string, li
 // the memory ref agent_memory:<owner ref> has no "/", so its entry is
 // unverified_addition:agent_memory:<owner ref>/<room path>. An added
 // owner's whole room is removed by CleanOwned (J2), never by a name here.
+// Under person undo it first puts back what an interrupted undo left aside; a
+// note whose name was taken again keeps the item.
 func (memoryKind) Undo(_ context.Context, h Host, it JournalItem) error {
 	if it.State == ItemStateUndone || it.State == ItemStateKept {
 		return nil
@@ -1268,6 +2007,22 @@ func (memoryKind) Undo(_ context.Context, h Host, it JournalItem) error {
 	if len(files) == 0 {
 		return finish()
 	}
+	room, closeRoom, err := openMemoryRoom(h, owner.Type, target)
+	if err != nil {
+		return err
+	}
+	defer closeRoom()
+	keep := func(place string) error { return memoryKeepUnverified(h, &it, []string{place}) }
+	var taken []string
+	if room != nil && h.Run().Guard != nil {
+		rels := make([]string, 0, len(files))
+		for _, f := range files {
+			rels = append(rels, f.rel)
+		}
+		if taken, err = memoryReturnAsides(room, rels, keep); err != nil {
+			return fmt.Errorf("omnpkg: %s: %w", it.Ref, err)
+		}
+	}
 	done, err := h.Run().Receipts(&it).Completed()
 	if err != nil {
 		// A chunk that cannot be read: every path of the item stays and is
@@ -1279,11 +2034,6 @@ func (memoryKind) Undo(_ context.Context, h Host, it JournalItem) error {
 		_ = h.Checkpoint(&it)
 		return fmt.Errorf("omnpkg: %s: memory receipts: %w", it.Ref, err)
 	}
-	room, closeRoom, err := openMemoryRoom(h, owner.Type, target)
-	if err != nil {
-		return err
-	}
-	defer closeRoom()
 	set, err := memoryEvidence(room, owner.Type, target, files, done)
 	if err != nil {
 		return err
@@ -1291,7 +2041,10 @@ func (memoryKind) Undo(_ context.Context, h Host, it JournalItem) error {
 	if err := memoryKeepUnverified(h, &it, set.unverified); err != nil {
 		return err
 	}
-	if err := memoryRemoveOwned(h, room, set); err != nil {
+	if len(taken) > 0 {
+		return &PartChangedError{Part: memoryPartName(owner.Type, target, taken[0])}
+	}
+	if err := memoryRemoveOwned(h, room, set, keep); err != nil {
 		return err
 	}
 	if err := memoryRemoveOwnDirs(h, &it, owner.Type, target); err != nil {
@@ -1300,7 +2053,8 @@ func (memoryKind) Undo(_ context.Context, h Host, it JournalItem) error {
 	return finish()
 }
 
-// memoryKeepUnverified reports each unproven temporary through
+// memoryKeepUnverified reports each unproven temporary, and each note that
+// lost its name to another file during an undo (memoryKeptDir), through
 // h.Run().KeepUnverified (CA rulings 78, 123), which saves it on the loop's
 // item at once, and mirrors the path into the kind's own copy (sorted,
 // without repeats, as the loop keeps it), so a later h.Checkpoint(it) of
@@ -1321,8 +2075,8 @@ func memoryKeepUnverified(h Host, it *JournalItem, paths []string) error {
 }
 
 // memoryRemoveOwned removes the proven finals (guarded under person undo)
-// and then their temporary names.
-func memoryRemoveOwned(h Host, room *os.Root, set memoryUndoSet) error {
+// and then their temporary names. keep lists a note that lost its name.
+func memoryRemoveOwned(h Host, room *os.Root, set memoryUndoSet, keep func(place string) error) error {
 	g := h.Run().Guard
 	if room == nil {
 		if g != nil && len(set.owned) > 0 {
@@ -1346,7 +2100,7 @@ func memoryRemoveOwned(h Host, room *os.Root, set memoryUndoSet) error {
 				live[p] = v
 			}
 		}
-		if err := memoryGuardedRemove(room, g, set.owned, live, scope, nil); err != nil {
+		if err := memoryGuardedRemove(room, g, set.owned, live, scope, nil, keep); err != nil {
 			return err
 		}
 	} else {
@@ -1508,11 +2262,29 @@ func (memoryKind) CleanOwned(_ context.Context, h Host, owner ElementRef, ownerT
 		return err
 	}
 	defer room.Close()
-	return memoryCleanGuarded(home, room, owner.Type, ownerTarget, guard)
+	// The loop lists it under the owner, whose folder holds the room.
+	keep := func(place string) error { return h.Run().KeepUnverified(memoryRoomDir + "/" + place) }
+	return memoryCleanGuarded(home, room, owner.Type, ownerTarget, guard, keep)
 }
 
-func memoryCleanGuarded(home, room *os.Root, ownerType, target string, g *UndoGuard) error {
+func memoryCleanGuarded(home, room *os.Root, ownerType, target string, g *UndoGuard, keep func(place string) error) error {
 	scope := memoryPartScope(ownerType, target)
+	// A file is marked before it is moved aside, so the marks name every
+	// file an interrupted run can have left there.
+	var marked []string
+	for p := range g.Marks {
+		if rel, ok := strings.CutPrefix(p, scope); ok {
+			marked = append(marked, rel)
+		}
+	}
+	sort.Strings(marked)
+	taken, err := memoryReturnAsides(room, marked, keep)
+	if err != nil {
+		return err
+	}
+	if len(taken) > 0 {
+		return &PartChangedError{Part: scope + taken[0]}
+	}
 	live, err := memoryRoomPartsOf(room, ownerType, target, true)
 	if err != nil {
 		return err
@@ -1537,7 +2309,7 @@ func memoryCleanGuarded(home, room *os.Root, ownerType, target string, g *UndoGu
 		}
 		return extra, nil
 	}
-	if err := memoryGuardedRemove(room, g, rels, live, []string{scope}, newNames); err != nil {
+	if err := memoryGuardedRemove(room, g, rels, live, []string{scope}, newNames, keep); err != nil {
 		return err
 	}
 	if err := room.RemoveAll(memoryIndexDir); err != nil {

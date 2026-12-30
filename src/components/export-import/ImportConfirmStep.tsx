@@ -97,6 +97,25 @@ interface ImportConfirmStepProps {
  * The lost-answer screen: the outcome read back with GET (B8R-16), else the
  * stored places; Open Team when a workspace is named.
  */
+/** Shown with Add as new for a file that holds nothing Add as new takes. */
+export const ONLY_BUILT_IN_MEMORY_TEXT =
+  "Add as new can't import this file: it holds only memories of built-in agents. Choose Replace or Merge to add them."
+
+/** Shown when the plan for this install holds no item and another mode is no help. */
+export const NOTHING_TO_IMPORT_TEXT =
+  'Nothing in this file can be imported this way. The lines above say what is left out and why.'
+
+/**
+ * A file whose every part belongs to an owner that is not in the file. Only the
+ * memories of built-in agents may travel without their owner, and Add as new
+ * leaves those out, so that mode would add nothing.
+ */
+function holdsOnlyBuiltInMemory(preview: PackageImportPreview): boolean {
+  const elements = preview.manifest.elements
+  const refs = new Set(elements.map((el) => el.ref))
+  return elements.length > 0 && elements.every((el) => el.owner !== undefined && !refs.has(el.owner))
+}
+
 function UnknownOutcome({
   stagingId,
   record,
@@ -217,6 +236,12 @@ export function ImportConfirmStep({
   const workspaceId = chosen !== null && workspaces.some((w) => w.id === chosen) ? chosen : preChosen
   const workspaceName = workspaces.find((w) => w.id === workspaceId)?.name ?? ''
 
+  // The server says whether anything of this plan needs a workspace chosen
+  // here. Its "no" counts for every file; without an answer (an older build)
+  // a workspace is asked for as before.
+  const onlyBuiltInMemory = holdsOnlyBuiltInMemory(preview)
+  const noWorkspace = plan?.needs_target_workspace === false
+
   function goToFile(notice?: string) {
     onToFile?.(notice)
     void navigate({ to: EXPORT_IMPORT_PATH, search: { wizard: 'import', step: 'file' } })
@@ -226,7 +251,7 @@ export function ImportConfirmStep({
     mutationFn: ({ wsId }: { wsId: string; wsName: string }) =>
       applyPackageImport(stagingId, {
           mode,
-          workspace_id: wsId,
+          ...(wsId ? { workspace_id: wsId } : {}),
           ...(plan?.plan_digest ? { plan_digest: plan.plan_digest } : {}),
           ...(decisionList.length > 0 ? { decisions: decisionList } : {}),
       }),
@@ -239,7 +264,7 @@ export function ImportConfirmStep({
       writeImportRecord({
         staging_id: stagingId,
         phase: 'apply_sent',
-        workspace_id: wsId,
+        workspace_id: wsId || undefined,
         workspace_name: wsName,
         ...(places.length > 0 ? { places } : {}),
       })
@@ -306,7 +331,7 @@ export function ImportConfirmStep({
       setOutcome({ kind: 'unknown' })
       return
     }
-    apply.mutate({ wsId: workspaceId, wsName: workspaceName })
+    apply.mutate(noWorkspace ? { wsId: '', wsName: '' } : { wsId: workspaceId, wsName: workspaceName })
   }
 
   function chooseMode(next: ImportMode) {
@@ -379,7 +404,17 @@ export function ImportConfirmStep({
   const busy = apply.isPending || !!cancelling
   const checking = planQuery.isFetching
   const items = plan?.items && plan.items.length > 0 ? plan.items : undefined
-  const changing = (plan?.items ?? []).filter((row) => row.action === 'replace' || row.action === 'merge').length
+  // Owned parts (memory, knowledge, work files) have no settings or instructions to overwrite.
+  const changing = (plan?.items ?? []).filter(
+    (row) => row.owner === undefined && (row.action === 'replace' || row.action === 'merge'),
+  ).length
+  const nothingAsNew = mode === 'new' && onlyBuiltInMemory
+  // Replace or Merge would not add the memory of an agent that isn't here either.
+  const noModeHelps =
+    nothingAsNew && !!plan && plan.warnings.length > 0 && plan.warnings.every((w) => w.code === 'builtin_memory_agent_missing')
+  // A plan without a single item imports nothing; its warnings say what is
+  // left out and why, so they show without rows too.
+  const nothingPlanned = mode !== 'new' && planQuery.isSuccess && !items
   // An answer without items (an older build) keeps the landed agents-only lines for Add as new.
   const legacy = mode === 'new' && !items
   // Rows with several matches wait for the person's choice before Import.
@@ -402,7 +437,7 @@ export function ImportConfirmStep({
           onRetry={() => void planQuery.refetch()}
         />
       )}
-      {items && plan && (
+      {plan && (items || ((nothingPlanned || nothingAsNew) && plan.warnings.length > 0)) && (
         <ItemRows
           status="ready"
           tense="planned"
@@ -437,23 +472,23 @@ export function ImportConfirmStep({
       )}
       <SeveralAgentsNotice count={willAdd.length} />
 
-      {workspacesQuery.isPending && (
+      {!noWorkspace && workspacesQuery.isPending && (
         <div className="flex items-center gap-[var(--space-2)]">
           <Spinner decorative />
           <BusyNotice>Loading workspaces…</BusyNotice>
         </div>
       )}
-      {workspacesQuery.isError && (
+      {!noWorkspace && workspacesQuery.isError && (
         <QueryErrorState
           layout="fill"
           message="The workspace list could not be loaded."
           onRetry={() => void workspacesQuery.refetch()}
         />
       )}
-      {workspacesQuery.isSuccess && workspaces.length === 0 && (
+      {!noWorkspace && workspacesQuery.isSuccess && workspaces.length === 0 && (
         <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]">Create a workspace first.</p>
       )}
-      {workspacesQuery.isSuccess && workspaces.length > 0 && (
+      {!noWorkspace && workspacesQuery.isSuccess && workspaces.length > 0 && (
         <div className="flex flex-col gap-[var(--space-1)]">
           <Label htmlFor="import-workspace">Workspace</Label>
           <Select value={workspaceId} onValueChange={chooseWorkspace} disabled={busy}>
@@ -471,6 +506,16 @@ export function ImportConfirmStep({
         </div>
       )}
 
+      {nothingAsNew && !noModeHelps && (
+        <Callout variant="warning">
+          <CalloutDescription>{ONLY_BUILT_IN_MEMORY_TEXT}</CalloutDescription>
+        </Callout>
+      )}
+      {(nothingPlanned || noModeHelps) && (
+        <Callout variant="warning">
+          <CalloutDescription>{NOTHING_TO_IMPORT_TEXT}</CalloutDescription>
+        </Callout>
+      )}
       <InlineError text={outcome?.kind === 'refused' ? outcome.text : null} />
       {cancelError && (
         <Callout variant="warning">
@@ -496,9 +541,9 @@ export function ImportConfirmStep({
             Cancel
           </Button>
         )}
-        {workspacesQuery.isSuccess && workspaces.length > 0 && !planQuery.isError && (
+        {(noWorkspace || (workspacesQuery.isSuccess && workspaces.length > 0)) && !planQuery.isError && (
           <Button
-            disabled={!workspaceId || busy || checking || !planQuery.isSuccess || undecided}
+            disabled={(!workspaceId && !noWorkspace) || busy || checking || !planQuery.isSuccess || undecided || nothingAsNew || nothingPlanned}
             onClick={sendImport}
           >
             {checking ? 'Checking…' : outcome?.kind === 'refused' && outcome.tryAgain ? 'Try again' : importLabel}
