@@ -120,8 +120,8 @@ func historyReadSuffix(ctx context.Context, s historyCapturedStream, offset int6
 		err = errors.Join(err, f.Close())
 		e.Phase = "record_closed"
 		e.Bytes = 0
-		if chatHistoryReadHook != nil {
-			err = errors.Join(err, chatHistoryReadHook(ctx, e))
+		if hook := historyPageReadHook(ctx); hook != nil {
+			err = errors.Join(err, hook(ctx, e))
 		}
 	}()
 	if err = historyReadEvent(ctx, e); err != nil {
@@ -308,19 +308,30 @@ func historyApplyMutations(t *chatHistoryIndexTree, cp *historyCheckpoint, items
 func (us *UnifiedStore) reconcileHistoryOwned(ctx context.Context, sid string) (chatHistoryReconcileResult, error) {
 	result := chatHistoryReconcileResult{}
 	dir := filepath.Join(us.baseDir, sid)
-	h := us.lockSession(sid)
 	cp, err := historyLoadCheckpoint(ctx, dir, sid)
 	if err != nil {
-		h.Unlock()
 		return result, err
 	}
-	a, err := us.archiveStore(sid)
+	a, err := us.openArchiveForUse(sid)
 	if err != nil {
-		h.Unlock()
 		return result, err
+	}
+	h := us.lockSession(sid)
+	catalog := cp
+	if runtime := runtimePageSave(ctx); runtime != nil {
+		us.saver.mu.Lock()
+		unsafe := runtime.state.accepted != runtime.state.confirmed || runtime.state.failure != nil
+		if catalog.CurrentKey == "" {
+			catalog.CurrentKey = runtime.state.firstDay
+		}
+		us.saver.mu.Unlock()
+		if unsafe {
+			h.Unlock()
+			return us.readPublishedPageRoot(ctx, sid)
+		}
 	}
 	a.mu.Lock()
-	streams, dispEnd, expired, current, captureErr := historyCaptureStreams(dir, cp)
+	streams, dispEnd, expired, current, captureErr := historyCaptureStreams(dir, catalog)
 	a.mu.Unlock()
 	h.Unlock()
 	if captureErr != nil {
@@ -414,8 +425,6 @@ func (us *UnifiedStore) reconcileHistoryOwned(ctx context.Context, sid string) (
 			return result, historyUnavailable("index_inconsistent", err)
 		}
 	}
-	h = us.lockSession(sid)
-	defer h.Unlock()
 	latest, err := historyLoadCheckpoint(ctx, dir, sid)
 	if err != nil {
 		return result, err
@@ -424,11 +433,14 @@ func (us *UnifiedStore) reconcileHistoryOwned(ctx context.Context, sid string) (
 		return result, historyUnavailable("index_inconsistent", errors.New("history root changed during reconciliation"))
 	}
 	operation := "reconcile"
+	if runtime := runtimePageSave(ctx); runtime != nil && runtime.background {
+		operation = "append"
+	}
 	if len(expired) > 0 {
 		operation = "retention"
 	}
 	if reuseOnly {
-		if err = t.file.Sync(); err == nil {
+		if err = historyPageSync(ctx, t.file); err == nil {
 			err = historyPublishRoot(dir, t, candidate, chatHistoryPublicationEvent{SessionID: sid, Operation: operation, IndexGeneration: candidate.Generation, Item: len(items)})
 		}
 	} else {
@@ -452,8 +464,11 @@ func (us *UnifiedStore) reconcileHistoryOwned(ctx context.Context, sid string) (
 	result.IndexGeneration = candidate.Generation
 	result.RetentionGeneration = candidate.RetentionGeneration
 	if len(expired) > 0 {
-		if err = us.historyOwner(sid).retire(filepath.Join(historyIndexPath(dir), "generations"), candidate.File); err != nil {
-			return result, historyUnavailable("storage_error", err)
+		h = us.lockSession(sid)
+		retireErr := us.historyOwner(sid).retire(filepath.Join(historyIndexPath(dir), "generations"), candidate.File)
+		h.Unlock()
+		if retireErr != nil {
+			return result, historyUnavailable("storage_error", retireErr)
 		}
 	}
 	return result, nil
