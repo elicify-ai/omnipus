@@ -510,7 +510,7 @@ func loadPage(
 	if hops.dialog.opened() != nil && ctx.Err() == nil {
 		return nil, nil //nolint:nilnil // the load goes on when the dialog is answered
 	}
-	overtaken := browserLoadErrorIs(err, "net::ERR_ABORTED") && hops.waitForOther(loadCtx)
+	overtaken := (browserLoadErrorIs(err, "net::ERR_ABORTED") || isPageGone(err)) && hops.waitForOther(loadCtx)
 	missing := change.wait()
 	switch {
 	case ctx.Err() != nil || hops.document() == "":
