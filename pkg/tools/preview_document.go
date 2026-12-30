@@ -269,21 +269,7 @@ func (t *PreviewDocumentTool) openSource(ctx context.Context, path string) (*pre
 		}
 	}
 	resolve := func(checkCtx context.Context) (*PathHandle, error) {
-		handle, resolveErr := ResolvePathAllowingPatterns(checkCtx, policy, readFileToolName, "", FSOpRead, path, t.patterns)
-		if resolveErr != nil {
-			return nil, resolveErr
-		}
-		if _, pinned := AutoPinFrom(checkCtx); pinned {
-			realPath, rpErr := handle.RealPath()
-			if rpErr == nil {
-				rpErr = RecheckAutoPin(checkCtx, t.Name(), policy, realPath, fspolicy.PathGrantAccessRead)
-			}
-			if rpErr != nil {
-				_ = handle.Close()
-				return nil, rpErr
-			}
-		}
-		return handle, nil
+		return ResolvePathAllowingPatterns(checkCtx, policy, readFileToolName, "", FSOpRead, path, t.patterns)
 	}
 	handle, err := resolve(ctx)
 	if err != nil {
