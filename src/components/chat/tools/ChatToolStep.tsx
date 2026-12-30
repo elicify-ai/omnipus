@@ -35,6 +35,7 @@ export function isGenericStepCall(tool: string, params: Record<string, unknown> 
 
 interface StepCall { // not-wire-format: render-only projection of an eligible call
   tool: string
+  activityDescription?: string
   running: boolean
   failed: boolean
   error?: string
@@ -51,16 +52,18 @@ export interface StepRow { // not-wire-format: render-only grouping input
 /** Select only eligible rows, in the order this surface renders them. */
 export function runningStepLabel(rows: readonly (Pick<StepRow, 'key' | 'call'> | null)[]): string | null {
   const running = new Set<string>()
-  let firstTool: string | undefined
+  let firstCall: StepCall | undefined
   for (const row of rows) {
     if (!row?.call?.running || running.has(row.key)) continue
     running.add(row.key)
-    firstTool ??= row.call.tool
+    firstCall ??= row.call
   }
-  if (firstTool === undefined) return null
+  if (!firstCall) return null
   const suffix = running.size > 1 ? ` +${running.size - 1} more` : ''
-  const name = humanizeToolName(firstTool).replace(/\s+/gu, ' ').trim() || 'Tool'
-  return `${Array.from(name).slice(0, 80 - suffix.length).join('').trimEnd()}${suffix}`
+  const label = firstCall.activityDescription?.trim()
+    || humanizeToolName(firstCall.tool).replace(/\s+/gu, ' ').trim()
+    || 'Tool'
+  return `${Array.from(label).slice(0, 80 - suffix.length).join('').trimEnd()}${suffix}`
 }
 
 function ChatToolStep({ rows }: { rows: readonly (StepRow & { call: StepCall })[] }) {

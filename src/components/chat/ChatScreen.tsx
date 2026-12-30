@@ -68,7 +68,8 @@ import { DelegationEventLineColumn, DelegationInlineProvider, DelegationLiveTail
 import { isGoalRecordEmpty } from '@/lib/goalSetupState'
 import { messageSetsGoal } from '@/lib/goalCommandMessage'
 import { getMessageStatusSuffix } from '@/lib/truncation'
-import { buildTerminalMessageStatus } from '@/lib/omnipus-runtime'
+import { buildTerminalMessageStatus, toolPartActivityDescription } from '@/lib/omnipus-runtime'
+import { retainToolCallMetadata } from '@/lib/api/sessions'
 import { GoalCommandMarker } from '@/components/chat/GoalCommandMarker'
 import { GoalSetupFailureLine } from './tools/GoalSetupFailureLine'
 import { fetchAgents, fetchCommands, fetchSkills } from '@/lib/api'
@@ -1070,8 +1071,12 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
     for (const call of (message.tool_calls ?? []) as PositionedToolCall[]) {
       const owner = toolCallOwners?.[call.id]
       const live = verboseChatEnabled || owner === undefined || owner === message.id ? toolCalls[call.id] : undefined
+      const sameOccurrence = !verboseChatEnabled && live?.tool === call.tool
       calls.set(call.id, live
-        ? stampToolCallOffset(call.id, live, textAtToolCallStart, call.textOffset)
+        ? stampToolCallOffset(
+          call.id, sameOccurrence ? retainToolCallMetadata(live, call) : live,
+          textAtToolCallStart, call.textOffset,
+        )
         : call)
     }
     for (const id of toolCallOrder) {
@@ -1177,7 +1182,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
     if (!isGenericStepCall(tc.tool, tc.params, tc.result) || (goalRecordEmpty && tc.status === 'error')) return row
     const failed = tc.status === 'error' || (tc.status !== 'running' && tc.status !== 'cancelled' && hasStepFailureResult(tc.result))
     return { ...row, call: {
-      tool: tc.tool, result: tc.result, error: tc.error, failed,
+      tool: tc.tool, activityDescription: tc.activity_description, result: tc.result, error: tc.error, failed,
       running: replyStreaming && running && !tc.savedFromHistory
         && isOwnedRunningCall(message.id, owner, toolCalls[callId], callId, isLastAssistant ? message : undefined),
       sessionId: activeSessionId ?? undefined,
@@ -1490,7 +1495,7 @@ function liveGenericStepCall(part: ToolCallMessagePart, liveRunning: boolean, go
   if (!isGenericStepCall(tool, args, result) || (goalRecordEmpty && isError)) return undefined
   const cancelled = status.type === 'incomplete' && status.reason === 'cancelled'
   return {
-    tool, result, error: resolvedToolPartError(artifact),
+    tool, activityDescription: toolPartActivityDescription(artifact), result, error: resolvedToolPartError(artifact),
     failed: isError || (status.type !== 'running' && !cancelled && hasStepFailureResult(result)),
     running: status.type === 'running' && liveRunning && !isError,
   }
