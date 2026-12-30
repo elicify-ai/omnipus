@@ -69,6 +69,7 @@ func TestUnifiedStoreGetMeta_CorruptMetaJSON_ReturnsNonNotExistError(t *testing.
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	closeLoopAndStoreAtCleanup(t, nil, store)
 
 	const sessionID = "corrupt-meta-session"
 	sessionDir := filepath.Join(baseDir, sessionID)
@@ -101,6 +102,7 @@ func TestUnifiedStoreGetMeta_MissingSession_ReturnsNotExistError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	closeLoopAndStoreAtCleanup(t, nil, store)
 
 	_, mErr := store.GetMeta("never-created-session")
 	if mErr == nil {

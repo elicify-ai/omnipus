@@ -43,6 +43,7 @@ func TestCodeQL2051_PersistNewSessionLockedRefusesTraversalSessionID(t *testing.
 			baseDir := t.TempDir()
 			us, err := NewUnifiedStore(baseDir)
 			require.NoError(t, err, "fixture: build the store")
+			closeStoreAtCleanup(t, us)
 
 			meta := newSessionMeta(id, SessionTypeChat, "", "agent-2051")
 			created, err := us.persistNewSessionLocked(id, meta)
@@ -134,6 +135,7 @@ func TestCodeQL2051_TranscriptCreateWarningEscapesLineBreaks(t *testing.T) {
 	logs := capture2051Slog(t)
 	us, err := NewUnifiedStore(t.TempDir())
 	require.NoError(t, err, "fixture: build the store")
+	closeStoreAtCleanup(t, us)
 
 	// The history baseline creates the empty transcript before identity
 	// publication. Remove only that empty file at the existing process-edge
