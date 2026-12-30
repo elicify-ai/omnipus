@@ -29,6 +29,7 @@ func newTestClassifierStores(t *testing.T) (*session.LifecycleStore, *session.Un
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	closeLoopAndStoreAtCleanup(t, nil, unified)
 	return lifecycle, unified
 }
 

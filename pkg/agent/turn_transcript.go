@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync/atomic"
@@ -128,7 +129,7 @@ func (ts *turnState) warnAbandonedTranscriptWrite(writer string) {
 //
 // The AgentID on the entry is the turn's own agent (a session has one immutable
 // owner and there is no mid-turn agent switch).
-func (ts *turnState) appendToolCallTranscript(tc session.ToolCall, archiveLine ...int) (err error) {
+func (ts *turnState) appendToolCallTranscript(tc session.ToolCall, archiveLine ...int) error {
 	if ts.abandoned.Load() {
 		abandonedWritesSuppressed.Add(1)
 		ts.warnAbandonedTranscriptWrite("appendToolCallTranscript")
@@ -137,6 +138,10 @@ func (ts *turnState) appendToolCallTranscript(tc session.ToolCall, archiveLine .
 		}
 		return nil
 	}
+	return ts.writeToolCallTranscript(tc, archiveLine...)
+}
+
+func (ts *turnState) writeToolCallTranscript(tc session.ToolCall, archiveLine ...int) (err error) {
 	if ts.transcriptStore == nil || ts.transcriptSessionID == "" {
 		return nil
 	}
@@ -147,6 +152,7 @@ func (ts *turnState) appendToolCallTranscript(tc session.ToolCall, archiveLine .
 				map[string]any{"session_id": ts.transcriptSessionID, "tool": tc.Tool, "error": err.Error()})
 		}
 	}()
+	ctx := ts.toolChatWriteContext(context.Background(), ts.transcriptSessionID)
 	var recordAddr func(session.ArchiveAddress) error
 	if len(archiveLine) > 0 {
 		store, snap, snapshotErr := ts.resultTranscriptSnapshot(tc, archiveLine[0])
@@ -164,7 +170,7 @@ func (ts *turnState) appendToolCallTranscript(tc session.ToolCall, archiveLine .
 	if tc.Status != toolCallStatusPending {
 		if _, hadPending := ts.askPendingToolCalls.LoadAndDelete(tc.ID); hadPending {
 			if rec, known := ts.callRecordFor(tc.ID); known {
-				if _, settleErr := ts.transcriptStore.SettleToolCall(ts.transcriptSessionID, rec.addr, toolCallStatusPending, tc); settleErr != nil {
+				if _, settleErr := ts.transcriptStore.SettleToolCallContext(ctx, ts.transcriptSessionID, rec.addr, toolCallStatusPending, tc); settleErr != nil {
 					return settleErr
 				}
 				ts.rememberCallRecord(tc, rec.addr)
@@ -181,7 +187,7 @@ func (ts *turnState) appendToolCallTranscript(tc session.ToolCall, archiveLine .
 	// no-op on read; a settle failure is returned, never a second record.
 	if tc.Status != toolCallStatusRunning {
 		if rec, known := ts.callRecordFor(tc.ID); known && rec.tc.Status == toolCallStatusRunning {
-			if _, settleErr := ts.transcriptStore.SettleToolCall(ts.transcriptSessionID, rec.addr, toolCallStatusRunning, tc); settleErr != nil {
+			if _, settleErr := ts.transcriptStore.SettleToolCallContext(ctx, ts.transcriptSessionID, rec.addr, toolCallStatusRunning, tc); settleErr != nil {
 				return settleErr
 			}
 			ts.rememberCallRecord(tc, rec.addr)
@@ -196,7 +202,7 @@ func (ts *turnState) appendToolCallTranscript(tc session.ToolCall, archiveLine .
 		AgentID: ts.resolveActiveAgentID(), Timestamp: time.Now().UTC(),
 		ToolCalls: []session.ToolCall{tc}, TurnID: ts.turnID, GoalID: ts.goalID,
 	}
-	addr, appendErr := ts.transcriptStore.AppendTranscriptAddressed(ts.transcriptSessionID, entry)
+	addr, appendErr := ts.transcriptStore.AppendTranscriptAddressedContext(ctx, ts.transcriptSessionID, entry)
 	if appendErr != nil {
 		return appendErr
 	}
@@ -290,6 +296,7 @@ func (ts *turnState) appendIntermediateAssistantTranscriptImpl(content, truncati
 	}
 	if err := ts.persistAssistantAccounting(entry); err != nil {
 		transcriptWriteFailures.Add(1)
+		ts.noteLateSaveRefusal("assistant", err)
 		logger.WarnCF("agent", "could not record intermediate assistant message to transcript",
 			map[string]any{"session_id": ts.transcriptSessionID, "error": err.Error()})
 	}
@@ -430,6 +437,7 @@ func (ts *turnState) appendAssistantTranscriptImpl(entryID, content string, allo
 	}
 	if err := ts.persistAssistantAccounting(entry); err != nil {
 		transcriptWriteFailures.Add(1)
+		ts.noteLateSaveRefusal("assistant", err)
 		logger.WarnCF("agent", "could not record assistant message to transcript",
 			map[string]any{"session_id": ts.transcriptSessionID, "error": err.Error()})
 	}
@@ -786,8 +794,9 @@ func (ts *turnState) persistErrorTranscript(kind, stage string, llm LLMError, co
 		// parsing the free-text Content.
 		Status: "error",
 	}
-	if err := ts.transcriptStore.AppendTranscriptStrict(ts.transcriptSessionID, entry); err != nil {
+	if err := ts.appendOwnTurnTranscript(entry); err != nil {
 		transcriptWriteFailures.Add(1)
+		ts.noteLateSaveRefusal("system", err)
 		logger.WarnCF("agent", "could not record error to transcript",
 			map[string]any{
 				"session_id": ts.transcriptSessionID,

@@ -15,6 +15,9 @@ import (
 func TestInputDisposition_LabelsOnlyTheDiscardedEntryAndLeavesArchiveBytes(t *testing.T) {
 	store, err := NewUnifiedStore(t.TempDir())
 	require.NoError(t, err)
+	// Close drains the store's save worker before TempDir removes the folder:
+	// the page publication writes under the session's .chat-history.
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	meta, err := store.NewSession(SessionTypeChat, "webchat", "mia")
 	require.NoError(t, err)
 	for _, e := range []TranscriptEntry{

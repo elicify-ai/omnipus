@@ -70,6 +70,7 @@ func u2bQueuedStopSessionIDs(t *testing.T, p *u2bLauncherProcess) []string {
 	t.Helper()
 	fresh, err := session.NewUnifiedStore(p.loop.GetSessionStore().BaseDir())
 	require.NoError(t, err)
+	closeLoopAndStoreAtCleanup(t, nil, fresh)
 	unreadable, err := fresh.UnreadableSessionIDs()
 	require.NoError(t, err)
 	require.Empty(t, unreadable, "instrument: an unreadable session cannot silently disappear from the no-new-session check")

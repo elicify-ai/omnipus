@@ -77,6 +77,7 @@ func TestCloseSession_SkipsRecapForDelegatedChild_ButRunsForRealChatSession(t *t
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	closeLoopAndStoreAtCleanup(t, al)
 	al.sharedSessionStore = store
 
 	const agentID = "defect1-agent"
