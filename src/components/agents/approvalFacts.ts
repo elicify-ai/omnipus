@@ -44,8 +44,8 @@ function isSavedLoginField(field: unknown): boolean {
 }
 
 /**
- * How far an approval of this card reaches, in one sentence, or null when the
- * card's own choices already say it. Follows the answers the server offers:
+ * The scope of the approval and the sentence that explains it, or null when
+ * the card's own choices already say it. Follows the answers the server offers:
  *   - a time choice or a version approval reaches further, and its button says so;
  *   - a saved website login without a time choice is approved for the task;
  *   - every other card that can only be approved once is about this request.
@@ -56,7 +56,7 @@ export function approvalReachNotice(card: {
   offeredActions: readonly ApprovalAction[]
   /** The one approval of this card installs a skill and approves its version. */
   approvesVersion?: boolean
-}): string | null {
+}): { kind: 'task-login' | 'one-request'; text: string } | null {
   const { toolName, args, offeredActions, approvesVersion = false } = card
   if (approvesVersion || !offeredActions.includes('allow_once')) return null
   const reachesFurther = offeredActions.some(
@@ -66,6 +66,6 @@ export function approvalReachNotice(card: {
   if (toolName === 'browser_type' && (
     typeof args.saved_login === 'string'
     || (Array.isArray(args.fields) && args.fields.some(isSavedLoginField))
-  )) return TASK_LOGIN_NOTICE
-  return ONE_REQUEST_NOTICE
+  )) return { kind: 'task-login', text: TASK_LOGIN_NOTICE }
+  return { kind: 'one-request', text: ONE_REQUEST_NOTICE }
 }

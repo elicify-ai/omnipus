@@ -174,6 +174,10 @@ function ToolApprovalCard({
   // F1 (#2051): the reason the server refused the last answer, shown on the card.
   const [refusedLine, setRefusedLine] = useState<string | undefined>(undefined)
   const { hasTimeLimit, hasExpired, timeLeft, progressPct } = useApprovalCountdown(expiresAt)
+  const reachNotice = approvalReachNotice({
+    toolName, args, offeredActions, approvesVersion: skillUnverifiedInstall,
+  })
+  const taskLogin = reachNotice?.kind === 'task-login'
   // Default-focus target: the Deny button (the safe default). Focusing Deny
   // means a stray Enter on open denies rather than approves.
   const denyButtonRef = useRef<HTMLButtonElement>(null)
@@ -308,7 +312,7 @@ function ToolApprovalCard({
               }
             }
           } else {
-            const reason = refusedAnswerMessage(err.status, err.body) ?? `Failed to submit approval: ${err.userMessage}`
+            const reason = refusedAnswerMessage(err.status, err.body, taskLogin) ?? `Failed to submit approval: ${err.userMessage}`
             setRefusedLine(refusedOnCardLine(reason))
             addToast({
               message: reason,
@@ -327,7 +331,7 @@ function ToolApprovalCard({
         setSubmitting(false)
       }
     },
-    [approvalId, dequeue, markResolved, addToast, submitting, answersPaused, isShellCommand, scope, resolvedAgentName, skillName],
+    [approvalId, dequeue, markResolved, addToast, submitting, answersPaused, isShellCommand, scope, resolvedAgentName, skillName, taskLogin],
   )
 
   // Safe-default handler for Escape / overlay-click / X close. The Dialog
@@ -354,9 +358,6 @@ function ToolApprovalCard({
   // tools (request_mount among them) never get a time choice.
   const offered = offeredActions
   const timeChoicesOffered = offered.includes('allow_for') || offered.includes('approve_version_allow_for')
-  const reachNotice = approvalReachNotice({
-    toolName, args, offeredActions, approvesVersion: skillUnverifiedInstall,
-  })
 
   const previewEntry = TOOL_APPROVAL_PREVIEWS[toolName]
   const replaceEntry = previewEntry?.mode === 'replace' ? previewEntry : undefined
@@ -374,7 +375,7 @@ function ToolApprovalCard({
   const dialogTitleText = replaceEntry
     ? (replaceEntry.title?.(previewCtx) ?? 'Tool Approval Required')
     : 'Tool Approval Required'
-  const primaryLabel = replaceEntry?.primaryLabel ?? 'Approve Once'
+  const primaryLabel = taskLogin ? 'Approve' : (replaceEntry?.primaryLabel ?? 'Approve Once')
   const secondaryLabel = replaceEntry?.secondaryLabel ?? 'Deny'
   // C-24 (F1, #2051): Cancel shows only when the server offers it.
   const showCancelButton = offered.includes('cancel') && (replaceEntry?.showCancel ?? true)
@@ -576,7 +577,7 @@ function ToolApprovalCard({
             data-testid="tool-approval-reach"
             className="px-[var(--space-3)] pb-[var(--space-2)] text-[length:var(--type-utility-xs-size)] text-[var(--color-secondary)]"
           >
-            {reachNotice}
+            {reachNotice.text}
           </p>
         )}
 

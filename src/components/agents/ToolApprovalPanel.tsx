@@ -140,6 +140,10 @@ function ToolApprovalCard({
   // and shows it; a refused answer never removes the card.
   const [refusedLine, setRefusedLine] = useState<string | undefined>(undefined)
   const { hasTimeLimit, hasExpired, timeLeft, progressPct } = useApprovalCountdown(expiresAt)
+  const reachNotice = approvalReachNotice({
+    toolName, args, offeredActions, approvesVersion: skillUnverifiedInstall,
+  })
+  const taskLogin = reachNotice?.kind === 'task-login'
 
   // ── ADR-092 D4: grant scope (exact vs. prefix) ────────────────────────────
   // Only a shell command has a meaningful "prefix" grant (a resolved
@@ -244,7 +248,7 @@ function ToolApprovalCard({
             }
           }
         } else {
-          const reason = refusedAnswerMessage(err.status, err.body) ?? `Failed to submit approval: ${err.userMessage}`
+          const reason = refusedAnswerMessage(err.status, err.body, taskLogin) ?? `Failed to submit approval: ${err.userMessage}`
           setRefusedLine(refusedOnCardLine(reason))
           addToast({
             message: reason,
@@ -271,9 +275,6 @@ function ToolApprovalCard({
   // tools (request_mount among them) never get a time choice.
   const offered = offeredActions
   const timeChoicesOffered = offered.includes('allow_for') || offered.includes('approve_version_allow_for')
-  const reachNotice = approvalReachNotice({
-    toolName, args, offeredActions, approvesVersion: skillUnverifiedInstall,
-  })
 
   // ── Per-tool readable-summary registry (Deliverables 1-3) ─────────────────
   // Agent display name (D-87): a permission prompt is exactly where the human
@@ -319,7 +320,7 @@ function ToolApprovalCard({
   const dialogTitleText = replaceEntry
     ? (replaceEntry.title?.(previewCtx) ?? 'Tool Approval Required')
     : 'Tool Approval Required'
-  const primaryLabel = replaceEntry?.primaryLabel ?? 'Approve Once'
+  const primaryLabel = taskLogin ? 'Approve' : (replaceEntry?.primaryLabel ?? 'Approve Once')
   const secondaryLabel = replaceEntry?.secondaryLabel ?? 'Deny'
   // C-24 (F1, #2051): Cancel is one of the server's offered actions like any
   // other; the card shows it only when the server offers it.
@@ -527,7 +528,7 @@ function ToolApprovalCard({
             data-testid="tool-approval-reach"
             className="px-[var(--space-3)] pb-[var(--space-2)] text-[length:var(--type-utility-xs-size)] text-[var(--color-secondary)]"
           >
-            {reachNotice}
+            {reachNotice.text}
           </p>
         )}
 
