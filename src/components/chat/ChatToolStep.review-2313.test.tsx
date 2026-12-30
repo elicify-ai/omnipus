@@ -118,6 +118,33 @@ describe('#2313 — Normal Step review regressions', () => {
     expect(reply.queryByText(preview, { exact: false })).not.toBeInTheDocument()
   })
 
+  it('shows masked inline JSON failure detail only after disclosure, without a full-output action', async () => {
+    const reason = 'Saved notes could not be indexed.'
+    const redaction = '[UNTRUSTED_CONTENT_REDACTED_FOR_SUMMARIZATION]'
+    const masked = 'This text is hidden because Protection is set to High.'
+    // An ordinary JSON object, not a result reference or a saved text envelope.
+    // The result frame signals failure by status alone, with no error string.
+    beginReply()
+    send(start('recall_memory', { query: 'notes' }), finish('recall_memory', 'error', { reason, text: redaction }))
+    const reply = renderFrameReply()
+    const article = screen.getByRole('article')
+    const step = expectAccessibleFailure(reply)
+    expect(article).not.toHaveTextContent(reason)
+    expect(article).not.toHaveTextContent(masked)
+    expect(article).not.toHaveTextContent(redaction)
+    expect(step).not.toHaveAccessibleName(/Saved notes/i)
+    expect(step).not.toHaveAccessibleDescription(/Saved notes/i)
+
+    const user = userEvent.setup()
+    await user.click(step)
+    expect(step).toHaveAttribute('aria-expanded', 'true')
+    expect(reply.getByText(reason, { exact: false })).toBeVisible()
+    expect(reply.getByText(masked, { exact: false })).toBeVisible()
+    expect(article).not.toHaveTextContent(redaction)
+    expect(reply.queryByRole('button', { name: /show full output/i })).not.toBeInTheDocument()
+    expect(reply.queryByRole('link', { name: /show full output/i })).not.toBeInTheDocument()
+  })
+
   it('keeps the fallback MessageItem Step neutral when a cancelled saved call retains a stale denial', async () => {
     const denial: PermissionDenied = {
       error: 'permission_denied',
