@@ -20,6 +20,7 @@ import (
 )
 
 const (
+	att875InitialAskID = "bash-875-before"
 	att875LaunchID     = "delegate-875-launch"
 	att875ResumedAskID = "bash-875-resumed"
 	att875ResumedText  = "finished after the hand-back"
@@ -82,15 +83,15 @@ func (h *att875HandBack) parentEvents() []Event {
 // delegate still runs in that initial turn. Joining the executor prevents
 // goal-loop retries from consuming the resumed Ask script; releasing the child
 // only afterwards makes its final start a fresh turn, not join a live one.
-func newAtt875HandBackTree(t *testing.T, title, auditDir string) (*att2181Fixture, *task.Task, string) {
+func newAtt875HandBackTree(t *testing.T, title, auditDir string, firstYes bool) (*att2181Fixture, *task.Task, string) {
 	t.Helper()
 	scenario := testutil.NewScenario().
 		WithToolCalls([]providers.ToolCall{
 			{ID: "claim-875-prepared", Function: &providers.FunctionCall{Name: "goal_claim",
 				Arguments: `{"status":"met","evidence":"Prepared helper request: do the helper part"}`}},
-			// An earlier genuine denial is an audit decoy: it must never satisfy
-			// the resumed-turn oracle, even for the same parent and tool.
-			{ID: "bash-875-before", Function: &providers.FunctionCall{Name: att2181AskTool,
+			// The person answers this first card. Neither answer is the
+			// automatic refusal expected after the finished run wakes.
+			{ID: att875InitialAskID, Function: &providers.FunctionCall{Name: att2181AskTool,
 				Arguments: `{"command":"` + att2181AskCommand + `"}`}},
 		}).
 		WithToolCalls([]providers.ToolCall{{ID: att875LaunchID, Function: &providers.FunctionCall{Name: "delegate",
@@ -103,6 +104,13 @@ func newAtt875HandBackTree(t *testing.T, title, auditDir string) (*att2181Fixtur
 	f := newAtt2181Fixture(t, scenario, func(cfg *config.Config) {
 		cfg.Agents.List = append(cfg.Agents.List, judgeAgentConfigForTaskTests(t))
 	})
+	answer := "deny"
+	if firstYes {
+		answer = "hold"
+	}
+	f.approver = newAtt2181Approver(answer)
+	t.Cleanup(f.approver.release2181)
+	f.al.SetToolApprover(f.approver)
 	judge := bindMetSoftTierJudge(t, f.al)
 	h := &att875HandBack{park: &att2181ParkedHelper{release: make(chan struct{})}}
 	f.handback = h
@@ -117,15 +125,30 @@ func newAtt875HandBackTree(t *testing.T, title, auditDir string) (*att2181Fixtur
 	}
 
 	oneAttempt := 1
-	tk := createTaskWithGoal(t, f.al, &task.Task{
+	draft := &task.Task{
 		Title: title, Prompt: "dispatch the helper", Description: "issue #875 hand-back fixture",
 		AgentID: testDefaultAgentID, Action: task.ActionLLM, Priority: 3,
 		WorkspaceID: att2181Workspace, Status: task.StatusNext, MaxAttempts: &oneAttempt,
 		// Task-owned goal criteria are supplied at creation, not authored by
 		// the session-owned set_goal tool during this run.
 		Criteria: []task.AcceptanceCriterion{planProseCriterion("the helper request is prepared")},
-	}, "the helper request is prepared")
+	}
+	require.NoError(t, json.Unmarshal([]byte(`{"ask_before_approval_steps":true}`), draft))
+	tk := createTaskWithGoal(t, f.al, draft, "the helper request is prepared")
+	stored, err := f.tasks.Get(tk.ID)
+	require.NoError(t, err)
+	requireTaskBoxOn2305(t, stored)
 	require.NoError(t, f.te.ExecuteTask(context.Background(), tk.ID, nil))
+	if firstYes {
+		require.Eventually(t, func() bool { return len(f.approver.recorded()) != 0 },
+			15*time.Second, 20*time.Millisecond, "the first Bash must ask before it can run")
+		requests := f.approver.recorded()
+		require.Len(t, requests, 1)
+		require.Equal(t, att875InitialAskID, requests[0].ToolCallID)
+		require.Equal(t, f.att2181RunSession(t, tk.ID), requests[0].SessionID)
+		require.Zero(t, f.stub.executionCount2181(), "the tool must not run before the first Yes")
+		f.approver.release2181() // Yes once, without an allowance.
+	}
 	require.Eventually(t, func() bool { return h.park.enteredCount() >= 1 },
 		15*time.Second, 20*time.Millisecond, "the delegated helper never reached its provider")
 	// Join the executor, not merely its intermediate task-status write.
@@ -170,6 +193,22 @@ func newAtt875HandBackTree(t *testing.T, title, auditDir string) (*att2181Fixtur
 	h.initialTurnID = initial[0].Meta.TurnID
 	require.NotEmpty(t, h.initialTurnID)
 	require.Equal(t, h.initialTurnID, initial[1].Meta.TurnID)
+	requests := f.approver.recorded()
+	require.Len(t, requests, 1, "the first turn must raise exactly one approval for the checked task")
+	require.Equal(t, h.parentID, requests[0].SessionID)
+	require.Equal(t, h.initialTurnID, requests[0].TurnID)
+	require.Equal(t, att875InitialAskID, requests[0].ToolCallID)
+	require.Equal(t, att2181AskTool, requests[0].ToolName)
+	if firstYes {
+		require.Equal(t, 1, f.stub.executionCount2181(), "the first Yes lets exactly one Bash execute")
+		result, seen := handbackToolReceipt2305(f.prov, att875InitialAskID)
+		require.True(t, seen, "the first approved result reaches the model")
+		require.Equal(t, "bash stub executed", result)
+	} else {
+		denial := requireHandBackBashRefused2305(t, f.prov, att875InitialAskID)
+		require.Equal(t, "user", denial["reason"], "the first refusal must be the person's No")
+		require.False(t, f.stub.wasCalled2181(), "Bash must not execute after the first No")
+	}
 	return f, tk, h.parentID
 }
 
@@ -228,5 +267,17 @@ func (f *att2181Fixture) driveAtt875HandBack(t *testing.T) {
 	require.True(t, ok, "issue #875: resumed parent end must carry a TurnEnd payload")
 	require.Equal(t, TurnEndStatusCompleted, resumedEnd.Status,
 		"issue #875: resumed parent turn must complete, not end on an exhausted script or error")
+	requireHandBackBashRefused2305(t, f.prov, att875ResumedAskID)
 	t.Logf("issue #875: hand-back child=%s parent=%s final=%s resumed_turn=%s completed", h.childID, h.parentID, h.finalID, h.resumedTurnID)
+}
+
+func requireHandBackBashRefused2305(t *testing.T, prov *testutil.ScenarioProvider, callID string) map[string]any {
+	t.Helper()
+	payload, seen := handbackToolReceipt2305(prov, callID)
+	require.True(t, seen, "the refusal for %s must reach the model", callID)
+	var denial map[string]any
+	require.NoError(t, json.Unmarshal([]byte(payload), &denial))
+	require.Equal(t, "permission_denied", denial["error"], "the result for %s must be a refusal", callID)
+	require.Equal(t, att2181AskTool, denial["tool"])
+	return denial
 }
