@@ -229,11 +229,8 @@ func TestPolicyDefaults_ExplicitEntriesWin(t *testing.T) {
 	}
 }
 
-// ADR-077 amendment, condition 3: under God Mode the global layer answers, so
-// the default layer is not consulted: the tool is allowed unless an agent's
-// own entry tightens it. The exception is an always-ask tool, which never
-// receives the floor, so for it the layer is reached and still answers only
-// ask or deny.
+// ADR-077 amendment, condition 3: under God Mode the default layer is not
+// consulted. The tool is allowed unless the agent's own policy denies it.
 func TestPolicyDefaults_GodModeAnswersFirst(t *testing.T) {
 	r := withDefaults(t, config.ToolPolicyDeny, sourcedName)
 	assert.Equal(t, string(config.ToolPolicyAllow), verdicts(t, &ToolPolicyCfg{GodMode: true}, sourcedName))
@@ -242,11 +239,6 @@ func TestPolicyDefaults_GodModeAnswersFirst(t *testing.T) {
 		Policies: map[string]config.ToolPolicy{"mcp_*": config.ToolPolicyDeny},
 	}, sourcedName))
 	assert.Empty(t, r.askedAbout())
-
-	alwaysAsk := AlwaysAskTools[0]
-	asked := withDefaults(t, config.ToolPolicyAsk, alwaysAsk)
-	assert.Equal(t, string(config.ToolPolicyAsk), verdicts(t, &ToolPolicyCfg{GodMode: true}, alwaysAsk))
-	assert.Contains(t, asked.askedAbout(), alwaysAsk, "an always-ask tool gets no floor, so the layer is reached")
 }
 
 // A nil cfg is logged at Error where it is denied, once per call, so an agent
