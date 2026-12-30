@@ -60,6 +60,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -697,7 +698,8 @@ func baseName(cmd string) string {
 //     one under a protected work dir, follows the normal tool policy.
 //  3. Shell wrapper (`sh -c <script>`) whose effective cwd is a protected repo,
 //     or whose script names a protected .git path with a mutating construct →
-//     deny.
+//     deny. "cd <name> && git …" is allowed for a plain git command in a
+//     project folder with its own repository (folderGitScript).
 //  4. Any command whose arguments name a path at/under a protected .git AND
 //     whose basename is a known file mutator → deny.
 //  5. Otherwise → allow.
@@ -725,6 +727,9 @@ func (g *GitGuard) InspectExec(argv []string, cwd string) ExecDecision {
 
 	// (3) Shell wrapper: scan `-c <script>`.
 	if _, isShell := shellNames[cmd]; isShell {
+		if cmd == "sh" && len(argv) == 3 && argv[1] == "-c" {
+			argv = []string{argv[0], "-c", g.folderGitScript(argv[2], cwd)}
+		}
 		if d := g.inspectShell(argv[1:], cwd); !d.Allowed {
 			return d
 		}
@@ -1101,9 +1106,13 @@ func (g *GitGuard) inspectShell(args []string, cwd string) ExecDecision {
 		if !decided {
 			for _, pat := range gitMutatingScriptPatterns() {
 				if strings.Contains(lower, pat) {
+					hint := plainGitCommandHint + " Or set cwd to that folder."
+					if pat == "git push" {
+						hint = pushHint
+					}
 					return ExecDecision{
 						Allowed:    false,
-						Reason:     "shell script runs a mutating git command in the protected evidence repo. " + plainGitCommandHint,
+						Reason:     "shell script runs a mutating git command in the protected evidence repo. " + hint,
 						PolicyRule: "git.sandbox.deny: shell wrapper mutates protected repo (pattern '" + pat + "')",
 					}
 				}
@@ -1133,6 +1142,38 @@ func (g *GitGuard) inspectShell(args []string, cwd string) ExecDecision {
 		}
 	}
 	return allowExec()
+}
+
+// pushHint stands in for plainGitCommandHint when the refused command is git
+// push, which is not one of the plain git commands.
+const pushHint = "To push a project that has its own git history, start git push in the project folder itself: set cwd to that folder."
+
+// folderThenGit matches a whole script of the shape "cd <name> && git …":
+// group 1 is the name, written plainly (letters, digits, ".", "_" and "-", no
+// "-" first), group 2 is what follows "git".
+var folderThenGit = regexp.MustCompile(`^[ \t]*cd[ \t]+([\p{L}\p{M}\p{N}._][\p{L}\p{M}\p{N}._-]*)[ \t]*&&[ \t]*git([ \t].*)$`)
+
+// folderGitScript returns "cd <name> && git …" as "git -C <name> …", which
+// runs git in the same folder: the guard allows "cd <project> && git …" when it
+// allows "git -C <project> …". That holds when the folder, with links followed,
+// has a repository of its own, the command names no further folder with -C and
+// the exact check (decidePlainGitScript) allows it. Every other script is
+// returned as it is.
+func (g *GitGuard) folderGitScript(script, cwd string) string {
+	m := folderThenGit.FindStringSubmatch(script)
+	if m == nil || m[1] == "." {
+		return script
+	}
+	if v, _ := g.classifyGitEntry(filepath.Join(cwd, m[1], ".git"), false); v != repoOther {
+		return script
+	}
+	inFolder := "git -C " + m[1] + m[2]
+	if words, plain := splitPlainGitScript(inFolder); plain && !slices.Contains(words[3:], "-C") {
+		if d, handled := g.decidePlainGitScript(words, cwd); handled && d.Allowed {
+			return inFolder
+		}
+	}
+	return script
 }
 
 // gitGlobalOptionRun matches the run of git GLOBAL options that may sit
