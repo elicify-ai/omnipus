@@ -1,8 +1,7 @@
 title: BrowserStatusFrame
 description: >
-  Server → client. Lifecycle / control status for the live browser connection.
-  state=controlling means this viewer holds interactive control; released means
-  control was dropped; error carries a human-readable message. See ADR-038.
+  Server → client. Lifecycle status for the live browser connection. error
+  carries a human-readable message. See ADR-038.
 type: object
 required:
   - type
@@ -17,53 +16,25 @@ properties:
     enum:
       - attached
       - idle
-      - controlling
-      - released
       - detached
       - error
   message:
     type: string
     maxLength: 512
-  controller:
-    type: string
-    maxLength: 128
-    description: >-
-      The controlling user's display name/username, when state=controlling
-      (the gateway sends the authenticated userID resolved for this
-      connection, NOT an internal viewer/connection id). May be an empty
-      string under token-based or dev-mode-bypass authentication, where no
-      per-user identity is resolved — an empty controller does not mean
-      nobody is in control.
-  controlled_by_other:
+  watch_only:
     type: boolean
     description: >-
-      Server-computed, per-connection: true when some OTHER connection on this
-      same session currently holds interactive control (the server compares the
-      session's controller viewerID against THIS connection's viewerID, so it is
-      unambiguous even when `controller` display name is empty). The SPA uses
-      this to keep every viewer of a shared session (docked panel + pop-out
-      window) in agreement about who is driving — a viewer with
-      controlled_by_other=true disables its Take-control affordance and shows
-      "Someone else is driving" instead of offering control it cannot get.
-      Absent/false means control is free or held by this very connection.
-  control_only:
-    type: boolean
-    description: >-
-      True on a frame whose SOLE purpose is to update control-ownership
-      (`controlled_by_other`) on the OTHER viewers of a session after a
-      take/release/detach — it carries no lifecycle/error meaning. The SPA
-      must apply only `controlled_by_other` from such a frame and leave its
-      status/error banner and lifecycle state untouched (a control-only frame
-      is NOT a real status change; treating it as one would wipe a still-valid
-      error message or reset the pill). Absent/false = an ordinary
-      lifecycle/error/attach frame, applied normally.
+      Sent with state=attached. True when this installation lets people watch
+      the live browser but not use it (tools.browser.take_control_enabled is
+      false): the server then refuses every input, tab and address command, and
+      the panel says so. Absent/false means that the viewer can use the browser,
+      also while an agent or another viewer does.
   session_id:
     type: string
   operation_only:
     type: boolean
     description: >-
       True only with state=error for a failed input or tab command. Show the
-      operation error without changing attachment, control ownership, capture
-      health or displayed-frame authorization. It does not assert browser death
-      and must not be combined with control_only. Absent/false retains ordinary
-      lifecycle status semantics.
+      operation error without changing attachment, capture health or
+      displayed-frame authorization. It does not assert browser death.
+      Absent/false retains ordinary lifecycle status semantics.

@@ -78,6 +78,11 @@ func (o *newTabsTest) must(t *testing.T, name string, args map[string]any) strin
 	return res.ForLLM
 }
 
+func (o *newTabsTest) listedID(t *testing.T, index int) string {
+	t.Helper()
+	return testListedTabIDAt(t, decodeJSON(t, o.must(t, "browser_list_tabs", nil)), "tabs", index)
+}
+
 func (o *newTabsTest) js(t *testing.T, js string) string {
 	t.Helper()
 	text, _ := decodeJSON(t, o.must(t, "browser_evaluate", map[string]any{"js": js}))["result"].(string)
@@ -130,9 +135,9 @@ func TestSavedLogin_NewTabOfAnImitatedPage(t *testing.T) {
 
 			// Both pages are still connected.
 			o.must(t, "browser_type", map[string]any{"selector": "#user", "text": "seen"})
-			o.must(t, "browser_switch_tab", map[string]any{"index": 0})
+			o.must(t, "browser_switch_tab", map[string]any{"tab_id": o.listedID(t, 0)})
 			require.Equal(t, "seen", o.js(t, "opened.document.querySelector('#user').value"))
-			o.must(t, "browser_switch_tab", map[string]any{"index": 1})
+			o.must(t, "browser_switch_tab", map[string]any{"tab_id": o.listedID(t, 1)})
 
 			typed, text := o.typesPassword(t)
 			require.False(t, typed, text)
@@ -145,9 +150,9 @@ func TestSavedLogin_NewTabOfAnImitatedPage(t *testing.T) {
 			require.Contains(t, text, notTheRealWebsite)
 
 			// Now both are real.
-			o.must(t, "browser_switch_tab", map[string]any{"index": 0})
+			o.must(t, "browser_switch_tab", map[string]any{"tab_id": o.listedID(t, 0)})
 			o.must(t, "browser_navigate", map[string]any{"url": o.start, "answers": []any{}})
-			o.must(t, "browser_switch_tab", map[string]any{"index": 1})
+			o.must(t, "browser_switch_tab", map[string]any{"tab_id": o.listedID(t, 1)})
 			typed, _ = o.typesPassword(t)
 			require.False(t, typed, "this page was open while the first one was made up")
 			o.must(t, "browser_navigate", map[string]any{"url": o.form})
@@ -182,9 +187,10 @@ func (o *newTabsTest) switchToForm(t *testing.T) {
 	var list string
 	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
 		list = o.must(t, "browser_list_tabs", nil)
-		all, _ := decodeJSON(t, list)["tabs"].([]any)
+		listed := decodeJSON(t, list)
+		all, _ := listed["tabs"].([]any)
 		for i := range all {
-			o.do(t, "browser_switch_tab", map[string]any{"index": i}) // it can be gone by now
+			o.do(t, "browser_switch_tab", map[string]any{"tab_id": testListedTabIDAt(t, listed, "tabs", i)}) // it can be gone by now
 			res := o.do(t, "browser_evaluate", map[string]any{"js": "document.querySelector('#pw') ? 'the form' : ''"})
 			if !res.IsError && strings.Contains(res.ForLLM, "the form") {
 				return
@@ -204,9 +210,9 @@ func TestSavedLogin_NewTabOfARealPage(t *testing.T) {
 
 	// The page that opened it gets made-up content later.
 	o.must(t, "browser_navigate", map[string]any{"url": o.form})
-	o.must(t, "browser_switch_tab", map[string]any{"index": 0})
+	o.must(t, "browser_switch_tab", map[string]any{"tab_id": o.listedID(t, 0)})
 	o.openMadeUp(t)
-	o.must(t, "browser_switch_tab", map[string]any{"index": 1})
+	o.must(t, "browser_switch_tab", map[string]any{"tab_id": o.listedID(t, 1)})
 	typed, text = o.typesPassword(t)
 	require.False(t, typed, text)
 }
