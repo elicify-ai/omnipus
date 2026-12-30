@@ -10,6 +10,7 @@ package omnpkg
 // never listed).
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -109,10 +110,33 @@ func customAgents(h Host) []config.AgentConfig {
 	return out
 }
 
+// agentUnlistedReasons are the plain reasons of an agent the export refuses,
+// by refusal code.
+var agentUnlistedReasons = map[string]string{
+	CodeAgentPromptMissing:     "This agent has no prompt. Add one to export it.",
+	CodeElementNotCreatable:    "This agent has no description. Add one to export it.",
+	CodeAgentFileUnreadable:    "A file of this agent could not be read. Its prompt and instructions must be ordinary files of at most 1 MB.",
+	CodeCoreAgentNotExportable: "Built-in agents can't be exported.",
+}
+
+// agentUnlistedReason is the plain reason for the refusal err of an agent.
+// It never carries the error's own text (a path or stored text).
+func agentUnlistedReason(err error) string {
+	var pe *PackageError
+	if errors.As(err, &pe) {
+		if s, ok := agentUnlistedReasons[pe.Code]; ok {
+			return s
+		}
+	}
+	return "The settings of this agent could not be read, so it can't be exported now."
+}
+
 // catalogAgents are the agent rows of the catalog (CA ruling 209 CQ1): every
 // custom agent, sorted by folded name then ID, with its agent kind and the
 // refs every registered kind's Dependencies names for it (skills, MCP
-// servers). A failed Dependencies call fails the catalog.
+// servers). An agent the export would refuse (collectAgentFiles, the export's
+// own check) is listed as not exportable with a plain reason and without
+// refs. A failed Dependencies call of any other agent fails the catalog.
 func catalogAgents(h Host) ([]CatalogItem, error) {
 	agents := customAgents(h)
 	out := make([]CatalogItem, 0, len(agents))
@@ -120,6 +144,18 @@ func catalogAgents(h Host) ([]CatalogItem, error) {
 	for _, a := range agents {
 		ref := ElementRef{Type: ElementTypeAgent, ID: a.ID}
 		requires := []string{}
+		name := strings.TrimSpace(a.Name)
+		if name == "" {
+			name = a.ID
+		}
+		if _, err := collectAgentFiles(h, a.ID); err != nil {
+			out = append(out, CatalogItem{
+				Ref: refText(ref), Kind: ElementTypeAgent, ID: a.ID, Name: name,
+				Reason: agentUnlistedReason(err), AgentKind: agentRowKind(a), Requires: requires,
+				ExcludeEffect: agentExcludeEffect,
+			})
+			continue
+		}
 		seen := map[string]bool{}
 		for _, k := range kinds {
 			deps, err := k.Dependencies(h, []ElementRef{ref})
@@ -134,10 +170,6 @@ func catalogAgents(h Host) ([]CatalogItem, error) {
 				seen[s] = true
 				requires = append(requires, s)
 			}
-		}
-		name := strings.TrimSpace(a.Name)
-		if name == "" {
-			name = a.ID
 		}
 		out = append(out, CatalogItem{
 			Ref: refText(ref), Kind: ElementTypeAgent, ID: a.ID, Name: name,

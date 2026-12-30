@@ -203,6 +203,15 @@ func NewImportLoop(h Host, kinds []ItemKind, payload PayloadSource, items []Jour
 // Items returns a copy of the items with their current states.
 func (l *ImportLoop) Items() []JournalItem { return append([]JournalItem(nil), l.items...) }
 
+// ItemsNewestFirst returns the current states in reverse apply order for reporting.
+func (l *ImportLoop) ItemsNewestFirst() []JournalItem {
+	items := make([]JournalItem, 0, len(l.items))
+	for _, i := range l.newestFirst() {
+		items = append(items, l.items[i])
+	}
+	return items
+}
+
 // Wrote reports that a side effect was started (an item reached applying
 // with its Write called).
 func (l *ImportLoop) Wrote() bool { return l.wrote }

@@ -1,7 +1,7 @@
 // ImportResultStep — the import's result (spec "Import · Result"): the
 // summary at once, the server's warnings and secrets to enter again, Open
-// Team and Import another. Several agents (B2A-21, added form): "<N> agents
-// were added to <workspace>." with every final name and the one-after-another
+// Team and Import another. Several agents show the shared workspace or the
+// number of distinct workspaces, with every final name and the one-after-another
 // notice; the chat action is offered for a one-agent import only, several
 // agents are opened from the Team. The chat action needs the new agent's type, so it
 // is looked up once (a plain effect, never retried): a Main agent gets "Open
@@ -18,6 +18,7 @@ import {
   type PackageImportRemovedAgent,
   type PackageImportResult,
   type PackageImportUndoResult,
+  type PackageImportUndoneDetails,
 } from '@/lib/api/packages'
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutDescription } from '@/components/ui/callout'
@@ -25,8 +26,9 @@ import { Spinner } from '@/components/ui/spinner'
 import { StepHeading } from './shared'
 import { MessageList, SecretList, SeveralAgentsNotice } from './ImportPreviewStep'
 import { ItemRows } from './ItemRows'
+import { addedAgentsText, addedWorkspaceCount } from './importPlacement'
 import { toItemMessages, toItemRows } from './itemRowsAdapter'
-import { undoOutcomeText, undoUntilText, ITEM_ROWS_TEXT } from './itemRowsText'
+import { undoKeptFilesText, undoOutcomeText, undoUntilText, ITEM_ROWS_TEXT } from './itemRowsText'
 
 interface ImportResultStepProps {
   result: PackageImportResult
@@ -52,6 +54,7 @@ export function ImportResultStep({ result, workspaceName, onOpenTeam, onImportAn
   // Every kind is in items (base 2.2); an answer without them keeps the landed form.
   const items = result.items && result.items.length > 0 ? result.items : undefined
   const several = result.created.length > 1
+  const summary = addedAgentsText(result.created[0]?.name ?? '', result.created.length, addedWorkspaceCount(result.created), workspaceName)
   // The chat action and its lookup belong to a one-agent import only.
   const created = several ? undefined : result.created[0]
   const active = result.activation === 'active'
@@ -85,16 +88,11 @@ export function ImportResultStep({ result, workspaceName, onOpenTeam, onImportAn
   return (
     <section className="flex flex-col gap-[var(--space-3)]">
       <StepHeading>Result</StepHeading>
-      {created && (
-        <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
-          {`${created.name} was added to ${workspaceName}.`}
-        </p>
+      {summary && (
+        <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">{summary}</p>
       )}
       {several && (
         <>
-          <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
-            {`${result.created.length} agents were added to ${workspaceName}.`}
-          </p>
           <ul className="flex list-disc flex-col gap-[var(--space-1)] pl-[var(--space-4)] text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
             {result.created.map((row) => (
               <li key={row.new_id}>{row.name}</li>
@@ -183,24 +181,26 @@ export function removedWorkText(row: PackageImportRemovedAgent): string {
 }
 
 interface ImportUndoneResultProps {
-  /** The agents the undo removed (details.removed_with_work), in the answer's order. */
-  removed: PackageImportRemovedAgent[]
+  details: PackageImportUndoneDetails | undefined
   onStartOver: () => void
 }
 
-/**
- * The Result step's undone forms (B2A-21): "undone" and "undone with work
- * removed". Each removed agent is named; an agent removed with its work
- * carries its own cascade counts.
- */
-export function ImportUndoneResult({ removed, onStartOver }: ImportUndoneResultProps) {
-  const withWork = removed.some(removedWork)
+/** Shows what automatic rollback removed and which files it kept. */
+export function ImportUndoneResult({ details, onStartOver }: ImportUndoneResultProps) {
+  const removed = details?.removed_with_work ?? []
+  const keptFiles = undoKeptFilesText(details?.leftovers, details?.leftover_count, details?.removed_items ?? [])
+  const lead = keptFiles ? PACKAGE_TEXT.importWasUndone : packageErrorText.import_rolled_back
   return (
     <section className="flex flex-col gap-[var(--space-3)]">
       <StepHeading>Result</StepHeading>
       <Callout variant="error">
-        <CalloutDescription>{withWork ? PACKAGE_TEXT.undoneWithWork : packageErrorText.import_rolled_back}</CalloutDescription>
+        <CalloutDescription>{removed.some(removedWork) ? `${lead} ${PACKAGE_TEXT.undoRemovedWork}` : lead}</CalloutDescription>
       </Callout>
+      {keptFiles && (
+        <Callout variant="warning">
+          <CalloutDescription>{keptFiles}</CalloutDescription>
+        </Callout>
+      )}
       {removed.length > 0 && (
         <ul className="flex list-disc flex-col gap-[var(--space-2)] pl-[var(--space-4)]">
           {removed.map((row) => {
@@ -230,11 +230,12 @@ interface ImportUndoOutcomeProps {
 
 /**
  * The outcome of "Undo this import" (B8R-27): what was put back, every kept
- * item named (never hidden), what the undo could not finish, and the removed
- * and restored rows. Focus goes to the heading.
+ * item and file with its place, undo warnings, and the removed and restored rows.
+ * Focus goes to the heading.
  */
 export function ImportUndoOutcome({ result, onStartOver }: ImportUndoOutcomeProps) {
   const kept = result.kept_items.map((item) => item.name)
+  const keptFiles = undoKeptFilesText(result.leftovers, result.leftover_count, [...result.kept_items, ...result.removed_items])
   const warnings = result.warnings ?? []
   return (
     <section className="flex flex-col gap-[var(--space-3)]">
@@ -242,6 +243,11 @@ export function ImportUndoOutcome({ result, onStartOver }: ImportUndoOutcomeProp
       <Callout variant={kept.length > 0 ? 'warning' : 'info'}>
         <CalloutDescription>{undoOutcomeText(result.removed_items.length, kept)}</CalloutDescription>
       </Callout>
+      {keptFiles && (
+        <Callout variant="warning">
+          <CalloutDescription>{keptFiles}</CalloutDescription>
+        </Callout>
+      )}
       {warnings.length > 0 && (
         <Callout variant="warning" data-testid="import-undo-warnings">
           <MessageList rows={warnings} />

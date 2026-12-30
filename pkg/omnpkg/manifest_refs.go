@@ -1,6 +1,6 @@
 package omnpkg
 
-// checkManifestRefs applies the format 3 ref rules (base BASE-02, S2) to a
+// checkManifestRefs applies the ref rules of format 3 and 4 (base BASE-02, S2) to a
 // parsed manifest, before any other manifest rule and before any payload
 // byte is read. Formats 1 and 2 are not checked. Every defect is 422
 // manifest_mismatch with details.reason and details.element (the element's
@@ -10,7 +10,9 @@ package omnpkg
 //   - ref_mismatch: ref is not "<type>:<source_id>" (the ref splits at the
 //     first colon, so a source ID may itself contain a colon);
 //   - dangling_owner: the owner names no element of the bundle, or an owned
-//     kind (non-empty OwnerTypes) carries no owner;
+//     kind (non-empty OwnerTypes) carries no owner. Format 4 allows one
+//     missing owner: a built-in agent that has a memory, for its memory only
+//     (mayMissOwner);
 //   - owner_not_allowed: the owner's type is not one the element's kind
 //     allows (a root kind allows none);
 //   - dangling_requires: a requires entry names no element of the bundle.
@@ -39,7 +41,7 @@ func checkManifestRefs(m *Manifest) error {
 		typeOf[el.Ref] = el.Type
 	}
 	for _, el := range m.Elements {
-		if err := checkElementOwner(el, typeOf); err != nil {
+		if err := checkElementOwner(m.FormatVersion, el, typeOf); err != nil {
 			return err
 		}
 		for _, req := range el.Requires {
@@ -53,7 +55,7 @@ func checkManifestRefs(m *Manifest) error {
 }
 
 // checkElementOwner applies the owner rules of one element.
-func checkElementOwner(el ManifestElement, typeOf map[string]string) error {
+func checkElementOwner(format int, el ManifestElement, typeOf map[string]string) error {
 	k, known := KindOf(el.Type)
 	var allowed []string
 	if known {
@@ -66,6 +68,9 @@ func checkElementOwner(el ManifestElement, typeOf map[string]string) error {
 		return nil
 	}
 	ownerType, ok := typeOf[el.Owner]
+	if !ok && mayMissOwner(format, el) {
+		return nil
+	}
 	if !ok {
 		return newErr(CodeManifestMismatch, "reason", ManifestReasonDanglingOwner,
 			"element", elementRef(el), "ref", el.Owner)

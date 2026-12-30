@@ -133,6 +133,11 @@ func packageExportSelection(req gen.PackageExportRequest) (sel omnpkg.Selection,
 	return sel, "", true
 }
 
+// oneStepExportTooLarge names the limit this route refuses at: its own, which
+// is lower than the limit of the reviewed download.
+const oneStepExportTooLarge = "the bundle would be larger than 64 MB, the most this export sends in one step; " +
+	"export fewer agents at a time, or use Start export on the Export & Import page, which sends up to 8 GB"
+
 // writeSelectionExport is the export of sel through the one export function
 // (omnpkg.ExportToFile, large files DLJ-1; base S5 and B4C-06: the same
 // capture as the review): wait for the package slot, build the bundle in a
@@ -161,11 +166,12 @@ func (a *restAPI) writeSelectionExport(w http.ResponseWriter, r *http.Request, s
 		src, sel, dir, omnpkg.ExportOptions{PlanDigest: bind.digest, Now: now, Ledger: a.packageLedger(),
 			SizeEstimate: bind.estimate})
 	if err != nil {
-		writePackageErr(w, "export", err)
+		a.writeExportErr(w, "export", err)
 		return
 	}
 	if ef.Size > omnpkg.MaxExportBundleBytes {
-		writePackageError(w, packageErr(omnpkg.CodeExportTooLarge, "limit", strconv.Itoa(omnpkg.MaxExportBundleBytes)), nil)
+		writePackageErrorText(w, packageErr(omnpkg.CodeExportTooLarge, "limit", strconv.Itoa(omnpkg.MaxExportBundleBytes)),
+			oneStepExportTooLarge, nil)
 		return
 	}
 	f, err := os.Open(ef.Path)

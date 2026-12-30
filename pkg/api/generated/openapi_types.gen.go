@@ -24813,6 +24813,9 @@ type PackageCatalog struct {
 		// Bytes Size in bytes, when cheap to know.
 		Bytes *int64 `json:"bytes,omitempty"`
 
+		// EverythingOnly True for an owned part that only a full backup (scope "everything") carries, today the shared memory of a workspace that holds nothing but end-of-chat summaries of built-in agents. The full backup's overview counts it under its part and leaves it out with that part; picking single items does not offer it. Absent means false.
+		EverythingOnly *bool `json:"everything_only,omitempty"`
+
 		// ExcludeEffect Plain text saying what happens on the other install when this item is left out.
 		ExcludeEffect *string `json:"exclude_effect,omitempty"`
 
@@ -24985,7 +24988,7 @@ type PackageExportPlan struct {
 	// Items Every reviewed item of every kind (action export), agents first in element order, then the other kinds in display order, owned parts right after their owner. Optional in the schema; always written by this build.
 	Items *[]PackageItemRow `json:"items,omitempty"`
 
-	// LeftOut What does not travel, and why, in a fixed order: the bundle-wide rows first (agent_memory, session, work_files, team; no source_id), then each agent's rows in element order (skill, connector, agent_setting; with source_id). type and reason are open strings because later slices add values. Types: skill, connector, agent_memory, session, work_files, team, agent_setting, workspace, knowledge, workspace_data. Reasons: type_not_exportable, host_path, secret_value, not_carried, not_restored, excluded_by_user, builtin_skill, builtin_agent, not_installed, not_configured, query_removed, path_segment_removed, arg_removed, chat_history_not_chosen, version_history, link, special_file, too_large, unreadable, wrong_format, agent_not_in_bundle, member_unaccounted. A row about one item carries its ref.
+	// LeftOut What does not travel, and why, in a fixed order: the bundle-wide rows first (agent_memory, session, work_files, team; no source_id), then each agent's rows in element order (skill, connector, agent_setting; with source_id). type and reason are open strings because later slices add values. Types: skill, connector, agent_memory, session, work_files, team, agent_setting, workspace, knowledge, workspace_data. Reasons: type_not_exportable, host_path, secret_value, not_carried, not_restored, excluded_by_user, builtin_skill, builtin_agent, not_installed, not_configured, query_removed, path_segment_removed, arg_removed, chat_history_not_chosen, version_history, link, special_file, too_large, unreadable, wrong_format, agent_not_in_bundle, summary_too_large, member_unaccounted. A row about one item carries its ref.
 	LeftOut []struct {
 		// ExcludeEffect For an excluded_by_user row, plain text saying what happens on the other install without the item.
 		ExcludeEffect *string `json:"exclude_effect,omitempty"`
@@ -25164,7 +25167,7 @@ type PackageImportPreview struct {
 	// Items Every item of every kind (action add, replace, merge or skip), agents first in manifest order, then the other kinds in display order, owned parts right after their owner. Optional in the schema; always written by this build.
 	Items *[]PackageItemRow `json:"items,omitempty"`
 
-	// Manifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection. Format 3 (epic #1094 landing 1, base S1 and S2) adds ref, owner, requires and executable on each element and the kinds skill, connector, agent_memory, workspace, work_files and knowledge. Readers check ref, owner and requires on format 3 only (manifest_mismatch with details.reason ref_mismatch, duplicate_ref, dangling_owner, owner_not_allowed or dangling_requires).
+	// Manifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection. Format 3 (epic #1094 landing 1, base S1 and S2) adds ref, owner, requires and executable on each element and the kinds skill, connector, agent_memory, workspace, work_files and knowledge. Readers check ref, owner and requires on formats 3 and 4 (manifest_mismatch with details.reason ref_mismatch, duplicate_ref, dangling_owner, owner_not_allowed or dangling_requires). Format 4 is format 3 with one rule relaxed: a full backup carries the memory of built-in agents without the agents, so the owner of an agent_memory element may be a built-in agent that is not in the bundle. Every other missing owner is still dangling_owner. A bundle without such a memory stays at format 3.
 	Manifest PackageImportPreview_Manifest `json:"manifest"`
 
 	// Mode Echo of the preview's mode (the upload previews new; POST .../preview replans in a mode).
@@ -25185,7 +25188,7 @@ type PackageImportPreview struct {
 		UsedByRef *string `json:"used_by_ref,omitempty"`
 	} `json:"needs_secrets"`
 
-	// NeedsTargetWorkspace Whether at least one agent is taken in by no bundled workspace, so the Confirm step asks for a workspace. Optional in the schema; always written by this build.
+	// NeedsTargetWorkspace Whether at least one agent is taken in by no bundled workspace, so the Confirm step asks for a workspace. Written on every plan. The first preview of a file with agents leaves it out; missing means "not planned yet", not "no".
 	NeedsTargetWorkspace *bool `json:"needs_target_workspace,omitempty"`
 
 	// PlanDigest Digest of exactly this preview's plan (sha256 over the canonical package_sha256, mode and rows sorted by ref: ref, action, target_id, target_revision, proposed_name). Always written by this build; sent back on the apply (required for replace and merge).
@@ -25263,7 +25266,7 @@ type PackageImportPreview_Manifest_Elements_Item struct {
 	// Name The element's display name (equals the agent record's name).
 	Name string `json:"name"`
 
-	// Owner Format 3. Ref of the owning element, for owned kinds; the owner's type must be one the kind allows.
+	// Owner Format 3. Ref of the owning element, for owned kinds; the owner's type must be one the kind allows. In format 4 the owner of an agent_memory element may be a built-in agent that is not in the bundle.
 	Owner *string `json:"owner,omitempty"`
 
 	// Ref Format 3. "<type>:<source_id>", unique in the bundle.
@@ -25289,12 +25292,12 @@ type PackageImportPreviewManifestFormat string
 // PackageImportPreviewManifestScope What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents; format 3 writes agents, pick, workspace or everything.
 type PackageImportPreviewManifestScope string
 
-// PackageImportPreview_Manifest_Selection Format 2 and 3: what was selected for export, written as scope and agent_ids (in element order); format 3 adds roots, exclude and types (the request's values). Readers ignore it.
+// PackageImportPreview_Manifest_Selection Format 2 and 3: what was selected for export, written as scope and agent_ids (in element order); format 3 adds roots and types (the request's values). What the request excluded is not written. Readers ignore it.
 type PackageImportPreview_Manifest_Selection struct {
 	// AgentIds The selected agents' source IDs.
 	AgentIds *[]string `json:"agent_ids,omitempty"`
 
-	// Exclude Format 3. The items left out on purpose as refs.
+	// Exclude Format 3. Written by earlier builds, the items left out on purpose as refs. No longer written.
 	Exclude *[]string `json:"exclude,omitempty"`
 
 	// Roots Format 3. The chosen roots as "<type>:<id>" refs.
@@ -25308,7 +25311,7 @@ type PackageImportPreview_Manifest_Selection struct {
 	AdditionalProperties map[string]interface{} `json:"-"`
 }
 
-// PackageImportPreview_Manifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection. Format 3 (epic #1094 landing 1, base S1 and S2) adds ref, owner, requires and executable on each element and the kinds skill, connector, agent_memory, workspace, work_files and knowledge. Readers check ref, owner and requires on format 3 only (manifest_mismatch with details.reason ref_mismatch, duplicate_ref, dangling_owner, owner_not_allowed or dangling_requires).
+// PackageImportPreview_Manifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection. Format 3 (epic #1094 landing 1, base S1 and S2) adds ref, owner, requires and executable on each element and the kinds skill, connector, agent_memory, workspace, work_files and knowledge. Readers check ref, owner and requires on formats 3 and 4 (manifest_mismatch with details.reason ref_mismatch, duplicate_ref, dangling_owner, owner_not_allowed or dangling_requires). Format 4 is format 3 with one rule relaxed: a full backup carries the memory of built-in agents without the agents, so the owner of an agent_memory element may be a built-in agent that is not in the bundle. Every other missing owner is still dangling_owner. A bundle without such a memory stays at format 3.
 type PackageImportPreview_Manifest struct {
 	// Counts Number of elements per element type (keys are element types, for example agent, skill, connector, agent_memory, workspace, work_files, knowledge).
 	Counts map[string]int `json:"counts"`
@@ -25331,7 +25334,7 @@ type PackageImportPreview_Manifest struct {
 	// Format Always "omnpkg".
 	Format PackageImportPreviewManifestFormat `json:"format"`
 
-	// FormatVersion Package format version, 1, 2 or 3. Format 3 (items of every kind) is written and read once the landing-1 writer and reader switch together; until then this build writes 2. Readers refuse a version higher than they know (package_too_new).
+	// FormatVersion Package format version, 1, 2, 3 or 4. This build writes 3 (items of every kind) and reads 1 to 4. Format 4 is written only when the bundle carries the memory or an end-of-chat summary of a built-in agent without the agent. Readers refuse a version higher than they know (package_too_new).
 	FormatVersion int `json:"format_version"`
 
 	// IncludesSessions Whether the package carries chat sessions; S1 writes false.
@@ -25376,7 +25379,7 @@ type PackageImportPreview_Manifest struct {
 	// Scope What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents; format 3 writes agents, pick, workspace or everything.
 	Scope PackageImportPreviewManifestScope `json:"scope"`
 
-	// Selection Format 2 and 3: what was selected for export, written as scope and agent_ids (in element order); format 3 adds roots, exclude and types (the request's values). Readers ignore it.
+	// Selection Format 2 and 3: what was selected for export, written as scope and agent_ids (in element order); format 3 adds roots and types (the request's values). What the request excluded is not written. Readers ignore it.
 	Selection *PackageImportPreview_Manifest_Selection `json:"selection,omitempty"`
 
 	// SourceBuild Version of the Omnipus build that made the package.
@@ -25473,7 +25476,7 @@ type PackageImportResult struct {
 	// UndoUntil Until when "Undo this import" is offered: the apply time plus the server's UndoWindow of 7 days (founder Q139).
 	UndoUntil *time.Time `json:"undo_until,omitempty"`
 
-	// Warnings Items the import changed or left out. code is a free string; each warning carries a plain-language message written by the server. Codes emitted today - changed_since_preview: the install changed after the preview, the import used the current state; main_chat_pending: an imported agent's main chat could not be created yet; audit_off: audit logging was switched off when the import ran, so nothing was written to the audit log; audit_failed: audit logging was on but the write failed (never both, CA ruling 70); skill_bound_local: an agent uses the skill of the same name already installed here; skill_dropped: an agent's skill is neither in the package nor installed here, so it is left out; skill_renamed: a skill was added under a new name because the name was taken here; skill_kept_yours: the skill installed here differs from the package and is kept as it is; connector_renamed: a connector was added under a new name because the name was taken here; mcp_binding_dropped: connector assignments are not imported; tool_policy_dropped: tool policies for tools this install does not have were left out; tool_policy_tightened: an allow on an always-ask tool became ask; provider_not_configured: the agent's model provider is not set up here; field_not_carried: a legacy field was left out; runtime_settings_removed: a worker's environment overrides and extra CLI arguments were not imported; memory_kept_yours: memory files already here were kept as they are; member_not_available: team members not on this install were left out with their delegation lines; member_not_allowed: team members not allowed on this workspace's team were left out with their delegation lines; member_unaccounted: team members not part of this import were left out with their delegation lines; heartbeats_off: team members' heartbeats arrive turned off; delegation_depth_lowered: delegation lines deeper than this install allows were shortened to its limit; after_commit_failed: the import is complete but a finishing step for an item did not run; result_unavailable: an item's result could not be read, the list shows the plan.
+	// Warnings Items the import changed or left out. code is a free string; each warning carries a plain-language message written by the server. Codes emitted today - changed_since_preview: the install changed after the preview, the import used the current state; main_chat_pending: an imported agent's main chat could not be created yet; audit_off: audit logging was switched off when the import ran, so nothing was written to the audit log; audit_failed: audit logging was on but the write failed (never both, CA ruling 70); skill_bound_local: an agent uses the skill of the same name already installed here; skill_dropped: an agent's skill is neither in the package nor installed here, so it is left out; skill_renamed: a skill was added under a new name because the name was taken here; skill_kept_yours: the skill installed here differs from the package and is kept as it is; connector_renamed: a connector was added under a new name because the name was taken here; mcp_binding_dropped: connector assignments are not imported; tool_policy_dropped: tool policies for tools this install does not have were left out; tool_policy_tightened: an allow on an always-ask tool became ask; provider_not_configured: the agent's model provider is not set up here; field_not_carried: a legacy field was left out; runtime_settings_removed: a worker's environment overrides and extra CLI arguments were not imported; memory_kept_yours: memory files already here were kept as they are; memory_folder_blocked: memory files were not added because something that is no folder stands where their folder belongs; memory_summary_too_long: end-of-chat summaries over the size limit were left out; member_not_available: team members not on this install were left out with their delegation lines; member_not_allowed: team members not allowed on this workspace's team were left out with their delegation lines; member_unaccounted: team members not part of this import were left out with their delegation lines; heartbeats_off: team members' heartbeats arrive turned off; delegation_depth_lowered: delegation lines deeper than this install allows were shortened to its limit; after_commit_failed: the import is complete but a finishing step for an item did not run; result_unavailable: an item's result could not be read, the list shows the plan.
 	Warnings []struct {
 		// Code Machine-readable warning code.
 		Code string `json:"code"`
@@ -25730,7 +25733,7 @@ type PackageItemRowAgentKind string
 // PackageItemRowOpenTarget Preview and result. Where the item lives on this install: on a result row, where the "Open" action goes; on a preview row, the place the outcome-unknown text names (base GB-14, B6 RQ5). Absent means no action and no place.
 type PackageItemRowOpenTarget string
 
-// PackageManifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection. Format 3 (epic #1094 landing 1, base S1 and S2) adds ref, owner, requires and executable on each element and the kinds skill, connector, agent_memory, workspace, work_files and knowledge. Readers check ref, owner and requires on format 3 only (manifest_mismatch with details.reason ref_mismatch, duplicate_ref, dangling_owner, owner_not_allowed or dangling_requires).
+// PackageManifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection. Format 3 (epic #1094 landing 1, base S1 and S2) adds ref, owner, requires and executable on each element and the kinds skill, connector, agent_memory, workspace, work_files and knowledge. Readers check ref, owner and requires on formats 3 and 4 (manifest_mismatch with details.reason ref_mismatch, duplicate_ref, dangling_owner, owner_not_allowed or dangling_requires). Format 4 is format 3 with one rule relaxed: a full backup carries the memory of built-in agents without the agents, so the owner of an agent_memory element may be a built-in agent that is not in the bundle. Every other missing owner is still dangling_owner. A bundle without such a memory stays at format 3.
 type PackageManifest struct {
 	// Counts Number of elements per element type (keys are element types, for example agent, skill, connector, agent_memory, workspace, work_files, knowledge).
 	Counts map[string]int `json:"counts"`
@@ -25753,7 +25756,7 @@ type PackageManifest struct {
 	// Format Always "omnpkg".
 	Format PackageManifestFormat `json:"format"`
 
-	// FormatVersion Package format version, 1, 2 or 3. Format 3 (items of every kind) is written and read once the landing-1 writer and reader switch together; until then this build writes 2. Readers refuse a version higher than they know (package_too_new).
+	// FormatVersion Package format version, 1, 2, 3 or 4. This build writes 3 (items of every kind) and reads 1 to 4. Format 4 is written only when the bundle carries the memory or an end-of-chat summary of a built-in agent without the agent. Readers refuse a version higher than they know (package_too_new).
 	FormatVersion int `json:"format_version"`
 
 	// IncludesSessions Whether the package carries chat sessions; S1 writes false.
@@ -25798,7 +25801,7 @@ type PackageManifest struct {
 	// Scope What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents; format 3 writes agents, pick, workspace or everything.
 	Scope PackageManifestScope `json:"scope"`
 
-	// Selection Format 2 and 3: what was selected for export, written as scope and agent_ids (in element order); format 3 adds roots, exclude and types (the request's values). Readers ignore it.
+	// Selection Format 2 and 3: what was selected for export, written as scope and agent_ids (in element order); format 3 adds roots and types (the request's values). What the request excluded is not written. Readers ignore it.
 	Selection *PackageManifest_Selection `json:"selection,omitempty"`
 
 	// SourceBuild Version of the Omnipus build that made the package.
@@ -25820,7 +25823,7 @@ type PackageManifest_Elements_Item struct {
 	// Name The element's display name (equals the agent record's name).
 	Name string `json:"name"`
 
-	// Owner Format 3. Ref of the owning element, for owned kinds; the owner's type must be one the kind allows.
+	// Owner Format 3. Ref of the owning element, for owned kinds; the owner's type must be one the kind allows. In format 4 the owner of an agent_memory element may be a built-in agent that is not in the bundle.
 	Owner *string `json:"owner,omitempty"`
 
 	// Ref Format 3. "<type>:<source_id>", unique in the bundle.
@@ -25846,12 +25849,12 @@ type PackageManifestFormat string
 // PackageManifestScope What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents; format 3 writes agents, pick, workspace or everything.
 type PackageManifestScope string
 
-// PackageManifest_Selection Format 2 and 3: what was selected for export, written as scope and agent_ids (in element order); format 3 adds roots, exclude and types (the request's values). Readers ignore it.
+// PackageManifest_Selection Format 2 and 3: what was selected for export, written as scope and agent_ids (in element order); format 3 adds roots and types (the request's values). What the request excluded is not written. Readers ignore it.
 type PackageManifest_Selection struct {
 	// AgentIds The selected agents' source IDs.
 	AgentIds *[]string `json:"agent_ids,omitempty"`
 
-	// Exclude Format 3. The items left out on purpose as refs.
+	// Exclude Format 3. Written by earlier builds, the items left out on purpose as refs. No longer written.
 	Exclude *[]string `json:"exclude,omitempty"`
 
 	// Roots Format 3. The chosen roots as "<type>:<id>" refs.
