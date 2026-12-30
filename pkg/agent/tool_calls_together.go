@@ -263,16 +263,19 @@ func (b *toolReply) launch(i int, call providers.ToolCall, frame *agentLoopRunTu
 	body.LogStarted()
 	result := make(chan tools.ToolBodyResult, 1)
 	b.slots[i] = toolReplySlot{frame: frame, body: body, result: result, cancel: cancel, access: access}
-	go invokeReplyToolBody(ctx, frame.started.enter, body, result)
+	go invokeReplyToolBody(ctx, frame.started.enter, body, result, i, b.rx.rr.rq.ri.rf.rt.al.onToolReplyBodyReady)
 	return agentLoopRunTurnToolsExecuteNext
 }
 
 // The worker is given only its prepared call and its private result buffer. A
 // Stop that wins the entry fence needs no wait on the worker.
-func invokeReplyToolBody(ctx context.Context, enter func(context.Context) bool, body *tools.PreparedToolExecution, result chan<- tools.ToolBodyResult) {
+func invokeReplyToolBody(ctx context.Context, enter func(context.Context) bool, body *tools.PreparedToolExecution, result chan<- tools.ToolBodyResult, position int, bodyReady func(int)) {
 	defer close(result)
 	if enter(ctx) {
 		result <- body.Invoke(nil)
+		if bodyReady != nil {
+			bodyReady(position)
+		}
 	}
 }
 

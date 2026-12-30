@@ -10,11 +10,6 @@ import (
 	"time"
 )
 
-type attachContextResult struct {
-	controlled bool
-	err        error
-}
-
 func newAttachContextRegistry(t *testing.T) (*BrowserManager, *LiveViewRegistry) {
 	t.Helper()
 	m := newTestManagerWithFakeTabs(t)
@@ -47,7 +42,7 @@ func TestAttachContextPreCanceledDoesNotCreateOrRegister(t *testing.T) {
 	m, r := newAttachContextRegistry(t)
 	caller, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := r.AttachContext(caller, testSessionID, "viewer", nil, nil, nil)
+	err := r.AttachContext(caller, testSessionID, "viewer", nil, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("pre-canceled attach error=%v", err)
 	}
@@ -67,13 +62,13 @@ func TestAttachContextCanceledAdmissionReturnsWithoutRegistration(t *testing.T) 
 		t.Fatal(err)
 	}
 	caller, cancel := context.WithCancel(context.Background())
-	done := make(chan attachContextResult, 1)
+	done := make(chan error, 1)
 	go func() {
-		controlled, err := r.AttachContext(caller, testSessionID, "viewer", nil, nil, nil)
-		done <- attachContextResult{controlled, err}
+		err := r.AttachContext(caller, testSessionID, "viewer", nil, nil)
+		done <- err
 	}()
 	cancel()
-	var got attachContextResult
+	var got error
 	prompt := false
 	select {
 	case got = <-done:
@@ -84,20 +79,20 @@ func TestAttachContextCanceledAdmissionReturnsWithoutRegistration(t *testing.T) 
 	if !prompt {
 		got = <-done
 	}
-	if !prompt || !errors.Is(got.err, context.Canceled) {
-		t.Errorf("queued attach prompt=%t error=%v", prompt, got.err)
+	if !prompt || !errors.Is(got, context.Canceled) {
+		t.Errorf("queued attach prompt=%t error=%v", prompt, got)
 	}
 	assertAttachContextMembership(t, m, r, "viewer", false, 0)
 }
 
 func TestAttachContextInitialCallbackCancellationCleansOnlyNewViewer(t *testing.T) {
 	m, r := newAttachContextRegistry(t)
-	if _, err := r.Attach(testSessionID, "sibling", nil, nil, nil); err != nil {
+	if err := r.Attach(testSessionID, "sibling", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	caller, cancel := context.WithCancel(context.Background())
 	callbacks := 0
-	_, err := r.AttachContext(caller, testSessionID, "new", nil, nil, func(tabs []Tab, active int) {
+	err := r.AttachContext(caller, testSessionID, "new", nil, func(tabs []Tab, active int) {
 		callbacks++
 		if len(tabs) != 1 || active != 0 {
 			t.Errorf("initial tabs=%d active=%d", len(tabs), active)
@@ -114,7 +109,7 @@ func TestAttachContextInitialCallbackCancellationCleansOnlyNewViewer(t *testing.
 func TestAttachContextAcceptedViewerSurvivesOperationCancellation(t *testing.T) {
 	m, r := newAttachContextRegistry(t)
 	caller, cancel := context.WithCancel(context.Background())
-	_, err := r.AttachContext(caller, testSessionID, "viewer", nil, nil, nil)
+	err := r.AttachContext(caller, testSessionID, "viewer", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,14 +150,14 @@ func TestAttachContextCancellationReachesPendingColdLaunch(t *testing.T) {
 	t.Cleanup(func() { once.Do(func() { close(release) }); coord.Shutdown(); coord.waitStartupDrain() })
 	caller, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := make(chan attachContextResult, 1)
+	done := make(chan error, 1)
 	go func() {
-		controlled, err := r.AttachContext(caller, testSessionID, "viewer", nil, nil, nil)
-		done <- attachContextResult{controlled, err}
+		err := r.AttachContext(caller, testSessionID, "viewer", nil, nil)
+		done <- err
 	}()
 	launchCtx := <-entered
 	cancel()
-	var got attachContextResult
+	var got error
 	prompt := false
 	select {
 	case got = <-done:
@@ -179,8 +174,8 @@ func TestAttachContextCancellationReachesPendingColdLaunch(t *testing.T) {
 	if !prompt {
 		got = <-done
 	}
-	if !prompt || !propagated || !errors.Is(got.err, context.Canceled) {
-		t.Errorf("cold attach prompt=%t launchCanceled=%t error=%v", prompt, propagated, got.err)
+	if !prompt || !propagated || !errors.Is(got, context.Canceled) {
+		t.Errorf("cold attach prompt=%t launchCanceled=%t error=%v", prompt, propagated, got)
 	}
 	assertAttachContextMembership(t, m, r, "viewer", false, 0)
 }
@@ -199,7 +194,7 @@ func TestAttachContextRegistrationSerializesTargetSwitch(t *testing.T) {
 	var callbacks atomic.Int32
 	attached := make(chan error, 1)
 	go func() {
-		_, err := r.AttachContext(context.Background(), testSessionID, "viewer", nil, nil, func(tabs []Tab, active int) {
+		err := r.AttachContext(context.Background(), testSessionID, "viewer", nil, func(tabs []Tab, active int) {
 			if callbacks.Add(1) == 1 {
 				if len(tabs) != 2 || active != 1 {
 					t.Errorf("initial tabs=%d active=%d", len(tabs), active)
@@ -255,7 +250,7 @@ func TestAttachContextAdmissionRetainsPageTimeout(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := r.AttachContext(context.Background(), testSessionID, "viewer", nil, nil, nil)
+		err := r.AttachContext(context.Background(), testSessionID, "viewer", nil, nil)
 		done <- err
 	}()
 	var got error

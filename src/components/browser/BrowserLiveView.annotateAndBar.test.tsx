@@ -13,14 +13,16 @@
 // gracefully surfaces a "could not capture" toast when canvas is
 // unavailable, without crashing or leaving the UI in a stuck state.
 
-import { installBrowserFrameCallbacks, confirmBrowserFrame } from './browserFrameTestUtils'
+import { confirmBrowserFrame } from '../../../tests/browser-live-picture-fixture'
+import { tabId, tabOperand } from '../../../tests/browser-live-tab-operand'
+import { installBrowserFrameCallbacks } from './browserFrameTestUtils'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { act } from 'react'
 import type { BrowserLiveWsCallbacks } from '@/lib/browserLiveWs'
 import { useUiStore } from '@/store/ui'
 
-const { mockSocketSendInput, mockSendControl, mockDedicatedSendInput, mockConnect, mockDetach, mockClose, callbacksRef } = vi.hoisted(() => ({
+const { mockSocketSendInput, mockSendControl, mockDedicatedSendInput, mockConnect, mockDetach, mockClose, callbacksRef, reportInputReady } = vi.hoisted(() => ({
   mockSocketSendInput: vi.fn(() => true),
   mockSendControl: vi.fn(() => true),
   mockDedicatedSendInput: vi.fn<(input: unknown) => boolean>(() => true),
@@ -28,6 +30,7 @@ const { mockSocketSendInput, mockSendControl, mockDedicatedSendInput, mockConnec
   mockDetach: vi.fn(),
   mockClose: vi.fn(),
   callbacksRef: { current: null as BrowserLiveWsCallbacks | null },
+  reportInputReady: { current: null as (() => void) | null },
 }))
 
 // D5: importOriginal so the real translateBrowserErrorMessage (now imported
@@ -57,7 +60,12 @@ vi.mock('@/lib/browserLiveWs', async (importOriginal) => {
 vi.mock('@/lib/browserInputWebRTC', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/browserInputWebRTC')>()
   const { dedicatedInputSessionStub } = await import('./dedicatedInputTestUtils')
-  return { ...actual, BrowserInputWebRTCSession: dedicatedInputSessionStub(mockDedicatedSendInput) }
+  return { ...actual, BrowserInputWebRTCSession: class extends dedicatedInputSessionStub(mockDedicatedSendInput) {
+    constructor(options: ConstructorParameters<typeof actual.BrowserInputWebRTCSession>[0]) {
+      super()
+      reportInputReady.current = () => options.onState('ready')
+    }
+  } }
 })
 
 import { BrowserLiveView } from './BrowserLiveView'
@@ -78,6 +86,7 @@ function fakeMediaStream(id = 'stream-1'): MediaStream {
 function connectAndFrame() {
   act(() => {
     callbacksRef.current?.onConnected?.()
+    callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
   })
   const video = screen.getByTestId('browser-live-video') as HTMLVideoElement
   act(() => {
@@ -88,15 +97,19 @@ function connectAndFrame() {
   })
 }
 
-function takeControl() {
-  act(() => {
-    callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
-  })
+function stubFrameRect() {
+  const frame = screen.getByTestId('browser-live-frame')
+  vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue({
+    left: 0, top: 0, width: 1280, height: 720, right: 1280, bottom: 720, x: 0, y: 0,
+    toJSON() { return {} },
+  } as DOMRect)
+  return frame
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
   callbacksRef.current = null
+  reportInputReady.current = null
   useUiStore.setState({ toasts: [] })
 })
 
@@ -110,26 +123,23 @@ describe('BrowserLiveView — omnibox (ADR-039 D-A2, ADR-040 D5 — always visib
   it('renders the address bar once the viewer takes control too', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    takeControl()
     expect(screen.getByRole('textbox', { name: /address bar/i })).toBeInTheDocument()
   })
 
   it('normalizes a bare hostname and sends a navigate input frame on submit', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    takeControl()
 
     const input = screen.getByRole('textbox', { name: /address bar/i })
     fireEvent.change(input, { target: { value: 'example.com' } })
     fireEvent.submit(screen.getByRole('textbox', { name: /address bar/i }).closest('form')!)
 
-    expect(mockSocketSendInput).toHaveBeenCalledWith({ kind: 'navigate', url: 'https://example.com' })
+    expect(mockSocketSendInput).toHaveBeenCalledWith({ kind: 'navigate', ...tabOperand(tabId.a), url: 'https://example.com' })
   })
 
   it('does not send when the address bar is empty (no Go button — Enter submits)', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    takeControl()
 
     // No Go button anymore; submitting an empty bar is a no-op (resolveOmniboxInput returns falsy).
     fireEvent.submit(screen.getByRole('textbox', { name: /address bar/i }).closest('form')!)
@@ -139,13 +149,12 @@ describe('BrowserLiveView — omnibox (ADR-039 D-A2, ADR-040 D5 — always visib
   it('leaves an explicit https:// URL untouched', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    takeControl()
 
     const input = screen.getByRole('textbox', { name: /address bar/i })
     fireEvent.change(input, { target: { value: 'https://example.com/path' } })
     fireEvent.submit(screen.getByRole('textbox', { name: /address bar/i }).closest('form')!)
 
-    expect(mockSocketSendInput).toHaveBeenCalledWith({ kind: 'navigate', url: 'https://example.com/path' })
+    expect(mockSocketSendInput).toHaveBeenCalledWith({ kind: 'navigate', ...tabOperand(tabId.a), url: 'https://example.com/path' })
   })
 
   // ADR-040 D5: multi-word / no-dot input routes to a Google search instead
@@ -155,7 +164,6 @@ describe('BrowserLiveView — omnibox (ADR-039 D-A2, ADR-040 D5 — always visib
   it('routes a search-like phrase to a Google search navigate', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    takeControl()
 
     const input = screen.getByRole('textbox', { name: /address bar/i })
     fireEvent.change(input, { target: { value: 'cheap flights to tokyo' } })
@@ -163,6 +171,7 @@ describe('BrowserLiveView — omnibox (ADR-039 D-A2, ADR-040 D5 — always visib
 
     expect(mockSocketSendInput).toHaveBeenCalledWith({
       kind: 'navigate',
+      ...tabOperand(tabId.a),
       url: 'https://www.google.com/search?q=cheap%20flights%20to%20tokyo',
     })
   })
@@ -174,7 +183,6 @@ describe('BrowserLiveView — omnibox (ADR-039 D-A2, ADR-040 D5 — always visib
   it('clears a stale error banner when a new navigate is submitted', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    takeControl()
 
     act(() => {
       callbacksRef.current?.onStatus?.({
@@ -189,13 +197,12 @@ describe('BrowserLiveView — omnibox (ADR-039 D-A2, ADR-040 D5 — always visib
     fireEvent.change(input, { target: { value: 'example.com' } })
     fireEvent.submit(screen.getByRole('textbox', { name: /address bar/i }).closest('form')!)
 
-    expect(mockSocketSendInput).toHaveBeenCalledWith({ kind: 'navigate', url: 'https://example.com' })
+    expect(mockSocketSendInput).toHaveBeenCalledWith({ kind: 'navigate', ...tabOperand(tabId.a), url: 'https://example.com' })
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  // ADR-040 D5 "must-handle": submitting while NOT currently driving takes
-  // the wheel first (sendControl('take')) before dispatching the navigate.
-  it('requests ownership before navigating', () => {
+  // The address bar sends its navigation directly.
+  it('sends exactly one address command without taking ownership', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
 
@@ -203,15 +210,13 @@ describe('BrowserLiveView — omnibox (ADR-039 D-A2, ADR-040 D5 — always visib
     fireEvent.change(input, { target: { value: 'example.com' } })
     fireEvent.submit(screen.getByRole('textbox', { name: /address bar/i }).closest('form')!)
 
-    expect(mockSendControl).toHaveBeenCalledWith('take')
-    expect(mockSendControl.mock.invocationCallOrder[0]).toBeLessThan(mockSocketSendInput.mock.invocationCallOrder[0])
-    expect(mockSocketSendInput).toHaveBeenCalledWith({ kind: 'navigate', url: 'https://example.com' })
+    expect(mockSendControl).not.toHaveBeenCalled()
+    expect(mockSocketSendInput).toHaveBeenCalledExactlyOnceWith({ kind: 'navigate', ...tabOperand(tabId.a), url: 'https://example.com' })
   })
 
-  it('does not send control:take again when submitted while already driving', () => {
+  it('sends an address without an ownership request after the panel attaches', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    takeControl()
     mockSendControl.mockClear()
 
     const input = screen.getByRole('textbox', { name: /address bar/i })
@@ -219,14 +224,14 @@ describe('BrowserLiveView — omnibox (ADR-039 D-A2, ADR-040 D5 — always visib
     fireEvent.submit(screen.getByRole('textbox', { name: /address bar/i }).closest('form')!)
 
     expect(mockSendControl).not.toHaveBeenCalled()
-    expect(mockSocketSendInput).toHaveBeenCalledWith({ kind: 'navigate', url: 'https://example.com' })
+    expect(mockSocketSendInput).toHaveBeenCalledWith({ kind: 'navigate', ...tabOperand(tabId.a), url: 'https://example.com' })
   })
 
-  it('allows navigation while another viewer is marked as controlling', () => {
+  it('still sends exactly one address command after a fresh attached status', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached', controlled_by_other: true })
+      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
     })
 
     const input = screen.getByRole('textbox', { name: /address bar/i })
@@ -235,9 +240,8 @@ describe('BrowserLiveView — omnibox (ADR-039 D-A2, ADR-040 D5 — always visib
     expect(form).not.toBeNull()
     fireEvent.submit(form!)
 
-    expect(mockSendControl).toHaveBeenCalledWith('take')
-    expect(mockSendControl.mock.invocationCallOrder[0]).toBeLessThan(mockSocketSendInput.mock.invocationCallOrder[0])
-    expect(mockSocketSendInput).toHaveBeenCalledWith({ kind: 'navigate', url: 'https://example.com' })
+    expect(mockSendControl).not.toHaveBeenCalled()
+    expect(mockSocketSendInput).toHaveBeenCalledExactlyOnceWith({ kind: 'navigate', ...tabOperand(tabId.a), url: 'https://example.com' })
   })
 
   // Reviewer finding: the previous hand-rolled omnibox guard never accounted
@@ -265,24 +269,31 @@ describe('BrowserLiveView — Annotate mode ⟷ driving mutual exclusion (ADR-03
   // mutual exclusion is now enforced by the pointer handlers branching on
   // `annotateMode` BEFORE ever consulting the driving state, so a click on
   // the frame while annotating must never implicitly take the wheel.
-  it('a click on the frame does not implicitly take the wheel while annotate mode is active', () => {
+  it('keeps a frame press local while annotate mode is active', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} canAnnotate />)
     connectAndFrame()
 
     fireEvent.click(screen.getByRole('button', { name: /annotate a region/i }))
     mockSendControl.mockClear()
-    const container = screen.getByTestId('browser-live-frame')
+    const container = stubFrameRect()
     fireEvent.pointerDown(container, { clientX: 10, clientY: 10 })
-    expect(mockSendControl).not.toHaveBeenCalledWith('take')
+    expect(mockDedicatedSendInput).not.toHaveBeenCalled()
+    expect(mockSendControl).not.toHaveBeenCalled()
   })
 
-  it('releases control automatically when entering annotate mode while driving', () => {
+  it('releases the held key exactly once on entering annotate mode', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} canAnnotate />)
     connectAndFrame()
-    takeControl()
+    const frame = screen.getByTestId('browser-live-frame')
+    fireEvent.keyDown(frame, { key: 'a', code: 'KeyA', keyCode: 65 })
 
     fireEvent.click(screen.getByRole('button', { name: /annotate a region/i }))
-    expect(mockSendControl).toHaveBeenCalledWith('release')
+    fireEvent.keyUp(frame, { key: 'a', code: 'KeyA', keyCode: 65 })
+    expect(mockDedicatedSendInput.mock.calls).toEqual([
+      [expect.objectContaining({ kind: 'key_down', key: 'a' })],
+      [expect.objectContaining({ kind: 'key_up', key: 'a' })],
+    ])
+    expect(mockSendControl).not.toHaveBeenCalled()
   })
 
   // Reviewer finding (CRITICAL race): sendControl('release') is async — the
@@ -296,10 +307,9 @@ describe('BrowserLiveView — Annotate mode ⟷ driving mutual exclusion (ADR-03
   // (release-before-entering + Take-control disabled + pointer handlers
   // branching on annotateMode first), so annotate mode must actually engage
   // here, well before any browser_status('released') round-trip.
-  it('actually enters annotate mode on the first click while driving, despite the async release gap', () => {
+  it('enters annotate mode on the first click without waiting for another browser status', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} canAnnotate />)
     connectAndFrame()
-    takeControl()
 
     fireEvent.click(screen.getByRole('button', { name: /annotate a region/i }))
 
@@ -318,13 +328,10 @@ describe('BrowserLiveView — Annotate mode ⟷ driving mutual exclusion (ADR-03
     fireEvent.click(screen.getByRole('button', { name: /exit annotate mode/i }))
 
     mockSendControl.mockClear()
-    const container = screen.getByTestId('browser-live-frame')
-    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({
-      left: 0, top: 0, width: 1280, height: 720, right: 1280, bottom: 720, x: 0, y: 0,
-      toJSON() { return {} },
-    } as DOMRect)
+    const container = stubFrameRect()
     fireEvent.pointerDown(container, { clientX: 20, clientY: 20 })
-    expect(mockSendControl).not.toHaveBeenCalledWith('take')
+    expect(mockDedicatedSendInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'mouse_down', x: 20, y: 20 }))
+    expect(mockSendControl).not.toHaveBeenCalled()
   })
 
   it('sets a crosshair cursor over the frame while annotating', () => {
@@ -428,26 +435,20 @@ describe('BrowserLiveView — Annotate visibility gate (ADR-039 D-B1/B2, UAT FE-
   })
 })
 
-// UAT finding FE-6: `controlled_by_other` on BrowserStatusFrame is set true
-// by the backend on a viewer whenever a DIFFERENT connection of the same
-// browser session holds control (e.g. the docked panel and a pop-out both
-// watching the same agent).
-describe('BrowserLiveView — controlled_by_other (ADR-038, UAT FE-6, carried into ADR-040 D2)', () => {
-  // Rewritten 2026-08-03. This previously asserted that controlled_by_other
-  // BLOCKED the local user's click ("blocks click-to-drive"). That was the
-  // operator-reported dead-input bug encoded as expected behaviour: any second
-  // viewer — another panel, a pop-out, a stale automation session — silently
-  // disabled the real human's mouse and keyboard. Control is shared now: the
-  // chip is informational only, and the click must still act.
-  it('still lets the local user act when another viewer is also present', () => {
+// FE-6's retired ownership flag no longer distinguishes a second viewer.
+// This case protects local input after another status; the secondViewer
+// suite separately exercises the second viewer's own attachment and input.
+describe('BrowserLiveView — shared local input (FE-6)', () => {
+  it('still sends the local click after a fresh attached status', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached', controlled_by_other: true })
+      reportInputReady.current?.()
+      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
     })
 
-    // Informational, not a lock-out.
-    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent(/also viewing/i)
+    expect(screen.getByTestId('browser-live-video')).toBeVisible()
+    expect(screen.getByTestId('browser-live-frame').closest('[data-input-mode]')).toHaveAttribute('data-input-state', 'ready')
 
     mockSendControl.mockClear()
     mockDedicatedSendInput.mockClear()
@@ -461,14 +462,14 @@ describe('BrowserLiveView — controlled_by_other (ADR-038, UAT FE-6, carried in
     expect(mockDedicatedSendInput).toHaveBeenCalledWith(expect.objectContaining({ kind: 'mouse_down', x: 20, y: 20 }))
   })
 
-  it('shows "Click to drive" and allows click-to-drive when controlled_by_other is false/absent', () => {
+  it('accepts the first click without an ownership chip', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     act(() => {
       callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
     })
 
-    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent(/click to drive/i)
+    expect(screen.queryByTestId('browser-live-status-chip')).not.toBeInTheDocument()
 
     const container = screen.getByTestId('browser-live-frame')
     vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({
@@ -476,6 +477,7 @@ describe('BrowserLiveView — controlled_by_other (ADR-038, UAT FE-6, carried in
       toJSON() { return {} },
     } as DOMRect)
     fireEvent.pointerDown(container, { clientX: 20, clientY: 20 })
+    expect(mockDedicatedSendInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'mouse_down', x: 20, y: 20 }))
     expect(mockSendControl).not.toHaveBeenCalledWith('take')
   })
 })
