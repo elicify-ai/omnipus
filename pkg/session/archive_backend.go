@@ -664,12 +664,8 @@ func (b *archiveBackend) viewLocked(key string) (WindowView, error) {
 	if err != nil {
 		return WindowView{}, err
 	}
-	if meta.Count != n {
-		meta.Count = n
-		if saveErr := b.saveMetaLocked(key, meta); saveErr != nil {
-			return WindowView{}, saveErr
-		}
-	}
+	repairCount := meta.Count != n
+	meta.Count = n
 	if meta.Skip < 0 || meta.Skip > n {
 		return WindowView{}, errors.New("archive_backend: invalid context window cursor")
 	}
@@ -721,6 +717,13 @@ func (b *archiveBackend) viewLocked(key string) (WindowView, error) {
 			return WindowView{}, err
 		}
 		view.Anchor = &slot
+	}
+	if repairCount {
+		// Confirm the replacement before publishing it. Neither the cursor nor
+		// protected exclusions and projections are inferred from the row count.
+		if err := b.writeMetaLocked(key, meta, fileutil.WriteFileAtomicSyncDir); err != nil {
+			return WindowView{}, err
+		}
 	}
 	return view, nil
 }
@@ -854,6 +857,10 @@ func (b *archiveBackend) loadMetaLocked(key string) (archiveBackendMeta, error) 
 }
 
 func (b *archiveBackend) saveMetaLocked(key string, m archiveBackendMeta) error {
+	return b.writeMetaLocked(key, m, fileutil.WriteFileAtomic)
+}
+
+func (b *archiveBackend) writeMetaLocked(key string, m archiveBackendMeta, write func(string, []byte, os.FileMode) error) error {
 	store, err := b.store(key)
 	if err != nil {
 		return err
@@ -866,7 +873,7 @@ func (b *archiveBackend) saveMetaLocked(key string, m archiveBackendMeta) error 
 	if err != nil {
 		return fmt.Errorf("archive_backend: encode meta: %w", err)
 	}
-	if err := fileutil.WriteFileAtomic(filepath.Join(dir, archiveBackendMetaFile), data, 0o600); err != nil {
+	if err := write(filepath.Join(dir, archiveBackendMetaFile), data, 0o600); err != nil {
 		return fmt.Errorf("archive_backend: write meta: %w", err)
 	}
 	return nil

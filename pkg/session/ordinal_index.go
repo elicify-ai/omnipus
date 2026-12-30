@@ -455,10 +455,9 @@ func (r ArchiveRecord) holdsModelSlot() bool {
 }
 
 // AppendIndexed appends rec and, when it takes a model slot, publishes its
-// ordinal row. The archive append comes first: a crash before the row leaves a
-// retained-but-excluded record that no window can reach (never a published
-// slot without content). It returns the record address and, for a model slot,
-// its published row (nil otherwise).
+// ordinal row. The archive append comes first: a crash before the row leaves
+// a retained record for first-open repair. It returns the record address and,
+// for a model slot, its published row (nil otherwise).
 func (s *ArchiveDayStore) AppendIndexed(rec ArchiveRecord) (ArchiveAddress, *ordinalRow, error) {
 	addr, row, err := s.appendIndexed(rec)
 	if addr.EntryID != "" && s.historyAccepted != nil {
@@ -467,21 +466,29 @@ func (s *ArchiveDayStore) AppendIndexed(rec ArchiveRecord) (ArchiveAddress, *ord
 	return addr, row, err
 }
 
-func (s *ArchiveDayStore) appendIndexed(rec ArchiveRecord) (ArchiveAddress, *ordinalRow, error) {
+func (s *ArchiveDayStore) resolveOrdinalSource(rec ArchiveRecord) (*ArchiveRecord, error) {
 	var src *ArchiveRecord
 	if rec.ModelRef != nil {
 		ref, ok := rec.ReferenceAddress()
 		if !ok {
-			return ArchiveAddress{}, nil, errors.New("archive: model_ref without an address")
+			return nil, errors.New("archive: model_ref without an address")
 		}
 		resolved, err := s.ReadAt(ref)
 		if err != nil {
-			return ArchiveAddress{}, nil, fmt.Errorf("archive: resolve model_ref source: %w", err)
+			return nil, fmt.Errorf("archive: resolve model_ref source: %w", err)
 		}
 		if resolved.ModelMessage == nil {
-			return ArchiveAddress{}, nil, fmt.Errorf("archive: model_ref source %s carries no model payload", ref.EntryID)
+			return nil, fmt.Errorf("archive: model_ref source %s carries no model payload", ref.EntryID)
 		}
 		src = &resolved
+	}
+	return src, nil
+}
+
+func (s *ArchiveDayStore) appendIndexed(rec ArchiveRecord) (ArchiveAddress, *ordinalRow, error) {
+	src, err := s.resolveOrdinalSource(rec)
+	if err != nil {
+		return ArchiveAddress{}, nil, err
 	}
 	line, err := encodeArchiveLine(rec)
 	if err != nil {
@@ -498,6 +505,14 @@ func (s *ArchiveDayStore) appendIndexed(rec ArchiveRecord) (ArchiveAddress, *ord
 	if !rec.holdsModelSlot() {
 		return addr, nil, nil
 	}
+	published, err := s.appendOrdinalRowLocked(rowForArchiveRecord(addr, rec, src))
+	if err != nil {
+		return addr, nil, err
+	}
+	return addr, &published, nil
+}
+
+func rowForArchiveRecord(addr ArchiveAddress, rec ArchiveRecord, src *ArchiveRecord) ordinalRow {
 	row := ordinalRow{Slot: addr}
 	payload := rec.ModelMessage
 	ts := rec.Timestamp
@@ -517,9 +532,5 @@ func (s *ArchiveDayStore) appendIndexed(rec ArchiveRecord) (ArchiveAddress, *ord
 	if !ts.IsZero() {
 		row.TS = ts.Unix()
 	}
-	published, err := s.appendOrdinalRowLocked(row)
-	if err != nil {
-		return addr, nil, err
-	}
-	return addr, &published, nil
+	return row
 }

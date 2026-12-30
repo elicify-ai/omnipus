@@ -1110,18 +1110,24 @@ func readUnifiedMeta(sessionDir string) (*UnifiedMeta, error) {
 // use. Every append to the session directory's archive goes through it.
 func (us *UnifiedStore) archiveStore(sessionID string) (*ArchiveDayStore, error) {
 	us.archiveMu.Lock()
-	defer us.archiveMu.Unlock()
 	if s, ok := us.archives[sessionID]; ok {
-		return s, nil
+		us.archiveMu.Unlock()
+		<-s.opened
+		return s, s.openErr
 	}
 	s, err := NewArchiveDayStore(us.baseDir, sessionID)
 	if err != nil {
+		us.archiveMu.Unlock()
 		return nil, err
 	}
 	if us.archiveNow != nil {
 		s.now = us.archiveNow
 	}
 	s.historyAccepted = func(addr ArchiveAddress, rec ArchiveRecord) { us.historyAccepted(sessionID, addr, rec) }
+	s.opened = make(chan struct{})
 	us.archives[sessionID] = s
-	return s, nil
+	us.archiveMu.Unlock()
+	s.openErr = s.repairChatOnOpen()
+	close(s.opened)
+	return s, s.openErr
 }

@@ -66,6 +66,10 @@ type ArchiveDayStore struct {
 	onRead func(kind string, addr ArchiveAddress)
 	// Indexed model writers notify after the canonical fsync and after mu is released.
 	historyAccepted func(ArchiveAddress, ArchiveRecord)
+	// UnifiedStore reserves a new archive before repairing it. Closing this
+	// channel publishes the repair result without holding the registry lock.
+	opened  chan struct{}
+	openErr error
 }
 
 // NewArchiveDayStore binds a store to one session directory. The session id must
