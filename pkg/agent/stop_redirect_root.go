@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
@@ -107,13 +108,15 @@ func (al *AgentLoop) ordinaryRedirectMessage(sessionID, instruction, userID, rep
 			agentID = rec.AgentID
 		}
 	}
+	provenance := redirectProvenance(replyChannel, instanceID)
 	msg := bus.InboundMessage{
 		Channel: channel, ChatID: chatID, InstanceID: instanceID, SessionID: sessionID, Content: instruction,
 		Sender: bus.SenderInfo{CanonicalID: userID}, GatewayUserID: userID, UserInitiated: true,
 		// The redirect has no field for a model, so the person could not pick
 		// one here: the chat's pick stays.
-		ContinuesChat: true,
-		Provenance:    redirectProvenance(replyChannel, instanceID),
+		ContinuesChat:    true,
+		Provenance:       provenance,
+		WebPersonMessage: provenance == joborigin.Web,
 	}
 	if agentID != "" {
 		msg.Metadata = map[string]string{"agent_id": agentID}
@@ -277,7 +280,7 @@ func (al *AgentLoop) reportUndeliveredOrdinaryRedirect(msg bus.InboundMessage, c
 // redirectProvenance is the provenance of a person's redirect (I-2
 // producers): typed in a channel conversation it is that connection's;
 // otherwise it was typed in the web chat.
-func redirectProvenance(replyChannel, instanceID string) bus.Provenance {
+func redirectProvenance(replyChannel, instanceID string) joborigin.Value {
 	channel := strings.TrimSpace(replyChannel)
 	instance := strings.TrimSpace(instanceID)
 	if channel != "" && channel != "web" && channel != "webchat" {
@@ -287,10 +290,10 @@ func redirectProvenance(replyChannel, instanceID string) bus.Provenance {
 		if instance == "" {
 			instance = channel
 		}
-		return bus.NewProvenance(bus.ConnectorOrigin(instance))
+		return joborigin.Connector(instance)
 	}
 	if channel != "" && instance != "" {
-		return bus.NewProvenance(bus.ConnectorOrigin(instance))
+		return joborigin.Connector(instance)
 	}
-	return bus.NewProvenance(bus.OriginWeb)
+	return joborigin.Web
 }

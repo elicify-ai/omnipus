@@ -88,10 +88,9 @@ const pgPersonRefusal = "this action requires a signed-in person"
 
 // Programs and agents share the /api/v1 server base (contracts/openapi.yaml::servers).
 const (
-	pgSaveRoute     = "/api/v1/programs/github/credential"
-	pgListRoute     = "/api/v1/programs"
-	pgSettingsRoute = "/api/v1/programs/settings"
-	pgAgentsRoute   = "/api/v1/agents/dev"
+	pgSaveRoute   = "/api/v1/programs/github/credential"
+	pgListRoute   = "/api/v1/programs"
+	pgAgentsRoute = "/api/v1/agents/dev"
 )
 
 // pgGateFixture is this pack's gateway: a real agent loop with a seeded dev
@@ -562,8 +561,8 @@ func TestProgramsREST_PersonSessionOnly(t *testing.T) {
 
 		canary := programstore.SeedCanary(t, f.store)
 		before := programstore.Snapshot(t, f.store, canary)
-		w, read := pgServe(t, f, http.MethodPut, pgSettingsRoute,
-			[]byte(`{"web_chat_allowed":true,"revision":1}`), "", true, false)
+		w, read := pgServe(t, f, http.MethodPost, pgListRoute,
+			[]byte(pgCustomGuardPayload), "", true, false)
 		require.Equal(t, withoutCSRF.Code, w.Code,
 			"refused by the existing CSRF middleware with its own status: got %d %s", w.Code, w.Body.String())
 		require.Equal(t, withoutCSRF.Body.String(), w.Body.String(),

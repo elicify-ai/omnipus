@@ -213,8 +213,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   S('sandbox', 'Filesystem model', 'Confined or open.'),
   S('sandbox', 'Shell workspace limit', 'Where shell commands may run.'),
   S('sandbox', 'Allowed folders', 'Folders agents may use outside their working folder.'),
-  S('sandbox', 'Internal network addresses', 'Private addresses agents may reach (SSRF protection).'),
-  S('sandbox', 'Network proxy for shell commands', 'Routes network calls from shell commands through the address rules.'),
+  S('sandbox', 'Internal network addresses', 'This list applies to web search, page fetches, browsing, skill installs and connected servers.'),
   S('keys', 'Stored keys', 'Keys and secrets for agents and connectors.'),
   S('keys', 'Master key', 'Encrypts every stored key.'),
   // Programs keeps S1's layout and behaviour; its three setting rows carry
@@ -222,7 +221,6 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   // web-chat card.
   S('programs', 'Connected programs', 'Connect a command-line program such as gh or fly, paste its token or disconnect it.'),
   S('programs', 'Custom programs', 'Add a command-line program that is not in the list.'),
-  S('programs', 'Programs in web chat', 'Whether agents may use connected programs for work that comes from the web chat.'),
   S('signin', 'Signed-in browsers', 'Browsers signed in to your account.'),
   S('signin', 'Sign out other browsers', 'End every sign-in except this browser.'),
   S('gateway', 'Bind address', 'Which network interfaces the gateway listens on.'),

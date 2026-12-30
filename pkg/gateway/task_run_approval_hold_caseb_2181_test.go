@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"testing"
 	"time"
 
@@ -14,10 +15,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/task"
 )
 
-// #2181 F-O1D-1, B4 case (b): a task run started from a person's chat raises
-// its helper's card in THAT person chat, not in the run's own chat. While the
-// card waits, the run's goal loop must hold exactly as in case (a): no new
-// goal turn (zero model calls) and no try spent, and the run stays live.
+// Waiting for an answer in the person's chat must not consume a task try.
 func TestTaskRunApprovalHold2181_CaseB_CardInPersonChat_SpendsNoTries(t *testing.T) {
 	leaf := l11263Script(l11263Write())
 	h := newL11263Harness(t, false, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Leaf: leaf})
@@ -38,6 +36,8 @@ func TestTaskRunApprovalHold2181_CaseB_CardInPersonChat_SpendsNoTries(t *testing
 	turns := countParentTurns(t, h, root.release)
 
 	created := h.createTask(t, "")
+	setting := patchTask(t, h.api, created.Id, `{"ask_before_approval_steps":true}`)
+	require.Equal(t, http.StatusOK, setting.Code, "turn on approvals for this task: %s", setting.Body.String())
 	caller := l11263Script(l11263Call("start-task", "run_task", map[string]any{"task_id": created.Id}))
 	mia, ok := h.api.agentLoop.GetRegistry().GetAgent("mia")
 	require.True(t, ok)
@@ -69,7 +69,10 @@ func TestTaskRunApprovalHold2181_CaseB_CardInPersonChat_SpendsNoTries(t *testing
 
 	entry := h.awaitOneAskApprovalFor(t, "write_file")
 	require.Equal(t, l11263Leaf, entry.AgentID, "SETUP: the card is the delegated helper's")
-	h.requireApprovalFrameTargets(t, entry, chatMeta.ID, "SETUP: B4 case (b): the helper's card is raised in the person chat")
+	waiting, err := h.api.agentLoop.GetSessionStore().GetMeta(entry.SessionID)
+	require.NoError(t, err)
+	require.Equal(t, runSession, waiting.ParentSessionID, "the request belongs to the helper of this run")
+	h.requireApprovalFrameTargets(t, entry, chatMeta.ID, "the helper card is shown in the person's chat")
 	// Baselines while the card is pending and the parent's first turn has not
 	// ended: its closing model call (call 2) is held at endGate — and the
 	// test now ASSERTS that premise, state-based, before it reads anything:
@@ -90,17 +93,16 @@ func TestTaskRunApprovalHold2181_CaseB_CardInPersonChat_SpendsNoTries(t *testing
 
 	// A fixed window, not an event wait: "the card is still waiting" is an
 	// ongoing state with no event that ends it, so the hold is checked over a
-	// span far longer than the fake parent needs to spend tries (CA ruling
-	// #cross-team 1583489720610983968).
+	// span long enough for an unblocked run to spend a try.
 	deadline := time.Now().Add(holdHoldTime)
 	for time.Now().Before(deadline) {
-		require.Equal(t, rootTurns, turns.n(), "F-O1D-1 case (b): while the card waits in the person chat, the parent starts no new goal turn")
-		require.Equal(t, rootCalls, root.count(), "F-O1D-1 case (b): and makes no model call")
-		require.Equal(t, 0, holdGoalTriesUsed(t, h, created.Id), "F-O1D-1 case (b): no goal try is spent while the card waits")
+		require.Equal(t, rootTurns, turns.n(), "while the card waits in the person chat, the parent starts no new goal turn")
+		require.Equal(t, rootCalls, root.count(), "and makes no model call")
+		require.Equal(t, 0, holdGoalTriesUsed(t, h, created.Id), "no goal try is spent while the card waits")
 		current, err := h.api.taskStore.Get(created.Id)
 		require.NoError(t, err)
-		require.Equal(t, task.StatusInProgress, current.Status, "F-O1D-1 case (b): the run stays live while the card waits")
-		require.Equal(t, runSession, current.SessionID, "F-O1D-1 case (b): the run is not restarted in a new session")
+		require.Equal(t, task.StatusInProgress, current.Status, "the run stays live while the card waits")
+		require.Equal(t, runSession, current.SessionID, "the run is not restarted in a new session")
 		time.Sleep(50 * time.Millisecond)
 	}
 }
