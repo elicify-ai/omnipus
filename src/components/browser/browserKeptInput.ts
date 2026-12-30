@@ -1,0 +1,73 @@
+import type { BrowserFrameGate } from '@/lib/browserFrameGate'
+import { mapClientToBrowserCss } from '@/lib/browserFrameCoords'
+import type { RectLike } from '@/lib/browserLiveCoords'
+import type { BrowserInputFrame } from '@/lib/api/generated/asyncapi-types'
+
+type Input = Omit<BrowserInputFrame, 'type' | 'tab_id'>
+type Size = { width: number; height: number }
+export type KeptPointer = {
+  input: Input
+  pointerId: number
+  x: number
+  y: number
+  rect: RectLike
+  video: Size
+}
+type Click = { rtp: number; down: KeptPointer; held: boolean; events: (Input | KeptPointer)[] }
+
+// The move/wheel pacer only holds the latest position (and cannot hold presses).
+// This is one short-lived ordered batch, before anything enters the transport.
+export class BrowserKeptInput {
+  readonly deadline = performance.now() + 1_000
+  private clicks: Click[] = []
+  private count = 0
+  private timer: ReturnType<typeof setTimeout>
+
+  constructor(readonly tab: string, readonly gate: BrowserFrameGate, readonly stream: MediaStream, expire: () => void) {
+    this.timer = setTimeout(expire, 1_000)
+  }
+
+  get pointerHeld(): boolean { return this.clicks.at(-1)?.held ?? false }
+
+  press(rtp: number, event: KeptPointer): boolean {
+    if (this.pointerHeld || this.count >= 512) return false
+    this.clicks.push({ rtp, down: event, held: true, events: [event] })
+    this.count++
+    return true
+  }
+
+  append(event: Input | KeptPointer): boolean {
+    const click = this.clicks.at(-1)
+    if (!click || this.count >= 512) return false
+    if ('input' in event && event.input.kind === 'mouse_up') {
+      if (event.pointerId !== click.down.pointerId || event.input.button !== click.down.input.button) return true
+      click.held = false
+    }
+    click.events.push(event)
+    this.count++
+    return true
+  }
+
+  clear(): void { clearTimeout(this.timer) }
+
+  /** Map everything before sending the first press, so it has a valid release. */
+  prepare(css: Size): { inputs: Input[]; dropped: boolean } {
+    const inputs: Input[] = []
+    let dropped = false
+    for (const click of this.clicks) {
+      if (!this.gate.matchesBoundary(click.rtp)) {
+        dropped = true
+        continue
+      }
+      const mapped = click.events.map((event) => {
+        if (!('input' in event)) return event
+        const { input, x, y, rect, video } = event
+        const point = mapClientToBrowserCss(x, y, rect, video.width, video.height, css.width, css.height, input.kind !== 'mouse_down')
+        return point && { ...input, ...point, capture_width: css.width, capture_height: css.height }
+      })
+      if (mapped.some((input) => input === null)) dropped = true
+      else for (const input of mapped) if (input) inputs.push(input)
+    }
+    return { inputs, dropped }
+  }
+}
