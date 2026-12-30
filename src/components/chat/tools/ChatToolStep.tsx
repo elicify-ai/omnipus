@@ -26,6 +26,9 @@ export function hasStepFailureResult(result: unknown): boolean {
 // L6 compact rows qualify only when they are generic, not when a dedicated
 // renderer or a saved-result preview owns the call's presentation.
 export function isGenericStepCall(tool: string, params: Record<string, unknown> | undefined, result: unknown): boolean {
+  // S-65 keeps a delegate status poll as its own name-only line. Questions stay
+  // independently actionable (AC-1), including a failed question's own notice.
+  if (tool === 'ask_user_question' || (tool === 'delegate' && params?.action === 'status')) return false
   return rendersCompactToolLine(tool, 'normal', params)
     && !isBashToolName(tool)
     && tool !== 'connect_channel'
