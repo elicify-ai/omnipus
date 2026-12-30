@@ -68,6 +68,9 @@ func videoHealthFrame(event browser.VideoHealthEvent) generated.BrowserVideoHeal
 	if event.Frame.TargetID != "" {
 		frame.TargetId = &event.Frame.TargetID
 	}
+	if event.Frame.TabID != "" {
+		frame.TabId = &event.Frame.TabID
+	}
 	if event.Frame.Width > 0 && event.Frame.Height > 0 {
 		frame.CssWidth, frame.CssHeight = &event.Frame.Width, &event.Frame.Height
 		if event.Frame.Ready {
