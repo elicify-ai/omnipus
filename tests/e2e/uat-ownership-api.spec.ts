@@ -105,6 +105,23 @@ async function csrf(request: APIRequestContext): Promise<Record<string, string>>
   return { 'X-CSRF-Token': token, Origin: new URL(res.url()).origin };
 }
 
+/** The active tab's id in a browser_tabs frame, or null when the frame names none. */
+function activeTabIdOf(frame: Frame): string | null {
+  if (frame.type !== 'browser_tabs' || !Array.isArray(frame.tabs)) return null;
+  const tabs = frame.tabs as Array<Record<string, unknown>>;
+  const active =
+    typeof frame.active_index === 'number' && frame.active_index >= 0
+      ? tabs[frame.active_index]
+      : tabs.find((t) => t.active === true);
+  return active && typeof active.id === 'string' && active.id.length > 0 ? active.id : null;
+}
+
+/** Fill an input frame's tab_id from this connection's own active tab. */
+function withActiveTab(frame: Frame, activeTabId: string): Frame {
+  if (frame.type !== 'browser_input') return frame;
+  return { ...frame, tab_id: activeTabId };
+}
+
 /**
  * Open a WebSocket to the gateway from Node, auth, send `frames` on a schedule,
  * and return everything received. Runs in the test process (not the page) so it
@@ -128,12 +145,43 @@ async function wsExchange(
         /* socket gone; the collected frames still tell the story */
       }
     };
-    const timer = setTimeout(() => {
+    const close = (): void => {
       try {
         ws.close();
       } catch {
         /* already closed */
       }
+    };
+    let attachedSeen = false;
+    let activeTabId: string | null = null;
+    let attachedFramesScheduled = false;
+    const attachedFrames = frames.filter((f) => f.afterAttachedMs !== undefined);
+    // Input frames need the tab_id of the active tab on THIS connection and are
+    // only legal once the panel is attached: the server refuses a browser_input
+    // without its tab_id and answers an early control frame with
+    // "browser_control: attach first", and a cold Chrome start can take 5s+.
+    // The SPA gates its controls the same way, so this harness does too: both
+    // "attached" and a browser_tabs message with an active tab must have
+    // arrived, then the frames go out timed off the wire, never off a guessed
+    // delay, with tab_id filled in from that tab list.
+    const sendAttachedFrames = (): void => {
+      if (attachedFramesScheduled || !attachedSeen || activeTabId === null) return;
+      attachedFramesScheduled = true;
+      for (const f of attachedFrames) {
+        setTimeout(() => send(withActiveTab(f.frame, activeTabId as string)), f.afterAttachedMs);
+      }
+    };
+    const timer = setTimeout(() => {
+      if (attachedSeen && attachedFrames.length > 0 && activeTabId === null) {
+        close();
+        reject(
+          new Error(
+            `no browser_tabs message with an active tab arrived on ${channel} within ${collectMs}ms — browser_input frames cannot be sent without their tab_id`,
+          ),
+        );
+        return;
+      }
+      close();
       resolve();
     }, collectMs);
     ws.onopen = () => {
@@ -142,12 +190,6 @@ async function wsExchange(
         if (f.afterMs !== undefined) setTimeout(() => send(f.frame), f.afterMs);
       }
     };
-    // Control and input frames are only legal once the panel is attached — the
-    // server answers an early one with "browser_control: attach before
-    // requesting control", and a cold Chrome start can take 5s+. The SPA gates
-    // its own controls on browser_status(attached), so this harness does too:
-    // timing off the wire, never off a guessed delay.
-    let attachedSeen = false;
     ws.onmessage = (ev) => {
       let parsed: Frame;
       try {
@@ -156,15 +198,19 @@ async function wsExchange(
         return; /* non-JSON frame: not part of this contract */
       }
       received.push(parsed);
+      const active = activeTabIdOf(parsed);
+      if (active !== null) {
+        activeTabId = active;
+        sendAttachedFrames();
+      }
       if (!attachedSeen && parsed.type === 'browser_status' && parsed.state === 'attached') {
         attachedSeen = true;
-        for (const f of frames) {
-          if (f.afterAttachedMs !== undefined) setTimeout(() => send(f.frame), f.afterAttachedMs);
-        }
+        sendAttachedFrames();
       }
     };
     ws.onerror = () => {
       clearTimeout(timer);
+      close();
       reject(new Error(`BLOCKED: WebSocket error on ${channel}`));
     };
   });
@@ -188,13 +234,13 @@ async function attach(
   const statuses = frames.filter((f) => f.type === 'browser_status');
   const tabFrames = frames.filter((f) => f.type === 'browser_tabs');
   const last = tabFrames[tabFrames.length - 1] as { tabs?: Array<{ url?: string; title?: string }> } | undefined;
-  // A failed attach is followed by "browser_control: attach before requesting
-  // control" for every queued control frame. Reporting THAT as the error hides
-  // the real cause (typically the memory ceiling) and makes a blocked run look
-  // like a product defect — so the root refusal wins over the echo.
+  // A failed attach is followed by the server's refusal ("browser_control:
+  // attach first") for any queued control frame. Reporting THAT as the error
+  // hides the real cause (typically the memory ceiling) and makes a blocked
+  // run look like a product defect — so the root refusal wins over the echo.
   const errors = statuses.filter((f) => f.state === 'error').map((f) => String(f.message ?? ''));
   const memory = errors.find((m) => /low on memory/i.test(m));
-  const substantive = errors.find((m) => !/attach before requesting control/i.test(m));
+  const substantive = errors.find((m) => !/attach (?:before requesting control|first)/i.test(m));
   return {
     tabs: last?.tabs ?? [],
     statuses,
@@ -477,9 +523,7 @@ test.afterAll(async ({ playwright }) => {
  */
 test('UAT-CTRL a chat reaches its own workspace browser and can drive it', async ({}, testInfo) => {
   const opened = await attachRetryingMemory(fx.chatA1, fx.agentA, [
-    { afterAttachedMs: 500, frame: { type: 'browser_control', action: 'take' } },
     { afterAttachedMs: 1_500, frame: { type: 'browser_input', kind: 'navigate', url: PAGE_A } },
-    { afterAttachedMs: 12_000, frame: { type: 'browser_control', action: 'release' } },
   ], 28_000);
 
   await note(testInfo, 'attach result', JSON.stringify(opened));
@@ -535,9 +579,7 @@ test('UAT-02 the same chat on a different agent shows the same single tab', asyn
  */
 test('UAT-09 a second workspace gets its own browser, profile and process', async ({}, testInfo) => {
   const b = await attachRetryingMemory(fx.chatB1, fx.agentB, [
-    { afterAttachedMs: 500, frame: { type: 'browser_control', action: 'take' } },
     { afterAttachedMs: 1_500, frame: { type: 'browser_input', kind: 'navigate', url: PAGE_B } },
-    { afterAttachedMs: 12_000, frame: { type: 'browser_control', action: 'release' } },
   ], 24_000);
   await note(testInfo, 'workspace B tab strip', JSON.stringify(b.tabs));
   if (isMemoryRefusal(b.error)) throw new Error(`BLOCKED by the memory ceiling: ${b.error}`);
@@ -569,20 +611,17 @@ test('UAT-09b a cookie set in one workspace is absent from the other', async ({}
     await note(testInfo, 'deterministic cookie fixture', `origin=${fixture.origin}; disposable gateway=${fixture.baseURL}`);
     const cookieRead = `${fixture.origin}/cookies`;
     const a = await attachRetryingMemory(fixture.chatA, fixture.agentA, [
-      { afterAttachedMs: 500, frame: { type: 'browser_control', action: 'take' } },
       { afterAttachedMs: 1_500, frame: { type: 'browser_input', kind: 'navigate', url: `${fixture.origin}/cookies/set?uatws=ownA` } },
-      { afterAttachedMs: 12_000, frame: { type: 'browser_control', action: 'release' } },
     ], 22_000, 3, fixture);
     if (isMemoryRefusal(a.error)) throw new Error(`BLOCKED by the memory ceiling: ${a.error}`);
     // The dispatch deadline is not the oracle. ownA on A's page is, and it is
     // only present once the cookie-set navigation has committed.
     a.error = await errorUnlessPageShows(a, fixture.agentA, 'ownA', testInfo, 'workspace A after cookie set', fixture);
     expect(a.error).toBeNull();
+    await note(testInfo, 'workspace A cookie jar after set', await pageText(fixture.agentA, fixture));
 
     const b = await attachRetryingMemory(fixture.chatB, fixture.agentB, [
-      { afterAttachedMs: 500, frame: { type: 'browser_control', action: 'take' } },
       { afterAttachedMs: 1_500, frame: { type: 'browser_input', kind: 'navigate', url: cookieRead } },
-      { afterAttachedMs: 12_000, frame: { type: 'browser_control', action: 'release' } },
     ], 22_000, 3, fixture);
     if (isMemoryRefusal(b.error)) throw new Error(`BLOCKED by the memory ceiling: ${b.error}`);
     b.error = await errorUnlessPageShows(b, fixture.agentB, 'cookies', testInfo, 'workspace B after cookie read', fixture);
@@ -606,9 +645,7 @@ test('UAT-09b a cookie set in one workspace is absent from the other', async ({}
     expect(JSON.parse(inB), 'workspace B must have a genuine empty cookie echo').toEqual({ cookies: {} });
 
     const backInA = await attachRetryingMemory(fixture.chatA, fixture.agentA, [
-      { afterAttachedMs: 500, frame: { type: 'browser_control', action: 'take' } },
       { afterAttachedMs: 1_500, frame: { type: 'browser_input', kind: 'navigate', url: cookieRead } },
-      { afterAttachedMs: 12_000, frame: { type: 'browser_control', action: 'release' } },
     ], 20_000, 3, fixture);
     if (isMemoryRefusal(backInA.error)) throw new Error(`BLOCKED by the memory ceiling: ${backInA.error}`);
     const inA = await pageText(fixture.agentA, fixture);
@@ -646,20 +683,23 @@ test('UAT-SEC an agent not on the chat workspace never reaches that workspace br
   // tab caught showing a leftover page from an earlier test). Matching
   // UAT-CTRL's window gives the same slow-navigation class the same runway.
   const markA = await attachRetryingMemory(fx.chatA1, fx.agentA, [
-    { afterAttachedMs: 500, frame: { type: 'browser_control', action: 'take' } },
     { afterAttachedMs: 1_500, frame: { type: 'browser_input', kind: 'navigate', url: PAGE_A } },
-    { afterAttachedMs: 12_000, frame: { type: 'browser_control', action: 'release' } },
   ], 28_000);
+  await note(testInfo, 'workspace A tab strip before crossing', JSON.stringify(markA.tabs));
   if (isMemoryRefusal(markA.error)) throw new Error(`BLOCKED by the memory ceiling: ${markA.error}`);
   expect(markA.tabs.map((t) => t.url).join(','), 'workspace A must be marked before the crossing').toContain('example.org');
 
   const markB = await attachRetryingMemory(fx.chatB1, fx.agentB, [
-    { afterAttachedMs: 500, frame: { type: 'browser_control', action: 'take' } },
     { afterAttachedMs: 1_500, frame: { type: 'browser_input', kind: 'navigate', url: PAGE_B } },
-    { afterAttachedMs: 12_000, frame: { type: 'browser_control', action: 'release' } },
   ], 28_000);
+  await note(testInfo, 'workspace B tab strip before crossing', JSON.stringify(markB.tabs));
   if (isMemoryRefusal(markB.error)) throw new Error(`BLOCKED by the memory ceiling: ${markB.error}`);
   expect(markB.tabs.map((t) => t.url).join(','), 'workspace B must be marked before the crossing').toContain('example.com');
+  await note(
+    testInfo,
+    'both pages marked before the crossing',
+    JSON.stringify({ workspaceA: markA.tabs.map((t) => t.url), workspaceB: markB.tabs.map((t) => t.url) }),
+  );
 
   const crossed = await attach(fx.chatA1, fx.agentB, [], 15_000);
   await note(testInfo, "agent B attaching to workspace A's chat", JSON.stringify(crossed));
