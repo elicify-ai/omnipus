@@ -57,7 +57,10 @@ func makeLoopWithSharedStore(t *testing.T) (*AgentLoop, *session.UnifiedStore) {
 			List: []config.AgentConfig{{ID: "mia", Home: workspace}},
 		},
 	}
-	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})
+	msgBus := bus.NewMessageBus()
+	al := mustNewAgentLoop(t, cfg, msgBus, &mockProvider{})
+	t.Cleanup(msgBus.Close)
+	closeLoopAndStoreAtCleanup(t, al)
 	require.NotNil(t, al.sharedSessionStore, "sharedSessionStore must be initialized by NewAgentLoop")
 	return al, al.sharedSessionStore
 }
