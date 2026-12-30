@@ -906,9 +906,8 @@ func (al *AgentLoop) runGoalAdjudicationOutcome(
 		ClaimText:       claimText, // empty for the claimless idle path (G-3)
 		GoalSessionID:   aa.ag.sessionID,
 		WorkspaceID:     workspaceID,
-		// FR-041 (S1 F1): the assignee's machine checks run under the goal's
-		// saved origin, the same one its woken turn gets; missing stays unresolved.
-		CheckProvenance: aa.ag.al.goalWakeProvenance(aa.ag.sessionID, aa.ag.rec.GoalID),
+		// Machine checks use the same origin as the goal's woken turn.
+		CheckProvenance: goalWakeProvenance(aa.ag.rec.GoalID),
 	})
 
 	// UAT E-14 (JUDGE-FR-082, spec edge case E-34): the goal can end while the
@@ -1987,7 +1986,7 @@ func (al *AgentLoop) dispatchGoalAsyncFollowUpReserved(sessionID, goalID, source
 		Content:             content,
 		// I-2 / S-109: a goal wake carries the goal's recorded origin,
 		// joined with the session's stored lineage.
-		Provenance: al.goalWakeProvenance(sessionID, goalID),
+		Provenance: goalWakeProvenance(goalID),
 		Metadata:   metadata,
 	}); err != nil {
 		logger.WarnCF("agent", "goal: follow-up turn dispatch failed",
@@ -2125,7 +2124,7 @@ func (al *AgentLoop) handleBareGoalClaim(
 				Content:   goalStatusBareClaimSteer,
 				SessionID: sessionID, SessionKey: opts.SessionKey,
 				ContinuesChat: true,
-				Provenance:    tools.ToolTurnProvenance(ctx),
+				Provenance:    tools.ToolJobOrigin(ctx),
 			})
 		}
 		al.emitGoalStatusFrame(sessionID, rec.GoalID, rec.Prompt, rec.Round, rec.MaxRounds,
@@ -2207,7 +2206,7 @@ func (al *AgentLoop) handleBareGoalClaim(
 				rec.Prompt, newRound, maxRounds),
 			SessionID: sessionID, SessionKey: opts.SessionKey,
 			ContinuesChat: true,
-			Provenance:    tools.ToolTurnProvenance(ctx),
+			Provenance:    tools.ToolJobOrigin(ctx),
 		})
 	}
 	return true
@@ -2261,7 +2260,7 @@ func (al *AgentLoop) dispatchSteeredGoalFollowUp(sessionID, goalID, sourceKind, 
 		Content:             content,
 		// I-2 / S-109: a goal wake carries the goal's recorded origin,
 		// joined with the session's stored lineage.
-		Provenance: al.goalWakeProvenance(sessionID, goalID),
+		Provenance: goalWakeProvenance(goalID),
 		Metadata: map[string]any{
 			"steer_message_id": messageID,
 			"steer_generation": rec.Generation,

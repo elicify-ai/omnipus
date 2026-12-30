@@ -2,12 +2,10 @@
 // variables a gateway-spawned child process may inherit (FR-239; #155 item 3).
 //
 // It is a leaf package on purpose: the allowlist has exactly one definition,
-// and two packages that must both apply it — pkg/sandbox (ScrubGatewayEnv,
-// the hardened-exec and tool spawn path) and pkg/security (the exec proxy's
-// nil-environment fallback) — cannot import each other (pkg/sandbox's egress
-// proxy imports pkg/security for the SSRF checker, so the reverse edge is an
-// import cycle). Both expose the allowlist through their own public surface;
-// this package owns the data and the filter so the two can never drift.
+// and every package that applies it — pkg/sandbox (ScrubGatewayEnv, the
+// hardened-exec and tool spawn path) and pkg/programs (the program check) —
+// can import it without an import cycle. This package owns the data and the
+// filter so its users can never drift.
 //
 // The allowlist itself is unchanged since #155 item 3 moved the child
 // environment from a 3-key denylist to this closed allowlist; FR-239 (WU-19)
@@ -84,7 +82,7 @@ var allowedEnvKeys = map[string]struct{}{
 	// Standard proxy variables. Forwarded so operator-set or
 	// EgressProxy-injected proxies route child traffic correctly. Values
 	// are operator-controlled (egress proxy address) or operator-inherited
-	// from the parent, never secrets. Required by TestExecProxy_*.
+	// from the parent, never secrets.
 	"HTTP_PROXY":  {},
 	"HTTPS_PROXY": {},
 	"NO_PROXY":    {},
@@ -220,9 +218,7 @@ func AllowedKey(name string) bool {
 // Malformed entries (no '=', or '=' at index 0) are dropped — those are
 // kernel-injected curiosities like `BASH_FUNC_foo%%=...` that no child needs.
 //
-// This is the function behind sandbox.ScrubGatewayEnv; pkg/security's exec
-// proxy applies it directly because importing pkg/sandbox would be an import
-// cycle (see the package comment).
+// This is the function behind sandbox.ScrubGatewayEnv.
 func Filter() []string {
 	parent := os.Environ()
 	out := make([]string, 0, len(parent))

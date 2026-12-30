@@ -2,10 +2,9 @@ package tools
 
 import (
 	"context"
-	"reflect"
 	"testing"
 
-	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/task"
 )
 
@@ -36,7 +35,7 @@ func seedResolvedWebTask(t *testing.T, store *task.Store) *task.Task {
 		CreatedByAgentID: "agent-a", // the creating AGENT: update_task authorises definition edits (max_attempts) by it alone
 		WorkspaceID:      "ws-1",
 		Status:           task.StatusNext,
-		Provenance:       []string{"web"},
+		Provenance:       joborigin.Web,
 		MaxAttempts:      &one,
 	}
 	if err := store.Create(tk); err != nil {
@@ -46,7 +45,7 @@ func seedResolvedWebTask(t *testing.T, store *task.Store) *task.Task {
 	if err != nil {
 		t.Fatalf("seedResolvedWebTask: get: %v", err)
 	}
-	if want := []string{"web"}; !reflect.DeepEqual(got.Provenance, want) {
+	if want := joborigin.Web; got.Provenance != want {
 		t.Fatalf("instrument: the seed must record %v, got %v", want, got.Provenance)
 	}
 	if !got.CreatedByAgent("agent-a") {
@@ -57,7 +56,7 @@ func seedResolvedWebTask(t *testing.T, store *task.Store) *task.Task {
 
 func telegramWriterCtx() context.Context {
 	origin := NewTurnOrigin()
-	origin.AddProvenance(bus.NewProvenance(bus.ConnectorOrigin("telegram")))
+	origin.SetProgramOrigin(joborigin.Connector("telegram"))
 	return WithTurnOrigin(WithAgentID(context.Background(), "agent-a"), origin)
 }
 
@@ -82,7 +81,7 @@ func TestTaskUpdate_RejectedReassignmentLeavesResolvedProvenanceUntouched(t *tes
 	if got.AgentID != "agent-a" {
 		t.Fatalf("instrument: the assignee must be unchanged, got %q", got.AgentID)
 	}
-	if want := []string{"web"}; !reflect.DeepEqual(got.Provenance, want) {
+	if want := joborigin.Web; got.Provenance != want {
 		t.Fatalf("a rejected reassignment must not join the writer: provenance = %v, want %v", got.Provenance, want)
 	}
 }
@@ -106,32 +105,32 @@ func TestTaskUpdate_SameAgentResendWithStatusOnlyLeavesResolvedProvenanceUntouch
 	if got.Status != task.StatusFailed {
 		t.Fatalf("instrument: the status change must be applied, got %q", got.Status)
 	}
-	if want := []string{"web"}; !reflect.DeepEqual(got.Provenance, want) {
+	if want := joborigin.Web; got.Provenance != want {
 		t.Fatalf("a same-agent resend with a status-only change must not join the writer: provenance = %v, want %v", got.Provenance, want)
 	}
 }
 
 // F9 at the tool layer: the retry limit is a definition field.
-func TestTaskUpdate_RetryLimitOnlyEditJoinsTheTurnsProvenance(t *testing.T) {
-	telegram := bus.NewProvenance(bus.ConnectorOrigin("telegram"))
+func TestTaskUpdate_RetryLimitOnlyEditRecordsTheWritingTurnsOrigin(t *testing.T) {
+	telegram := joborigin.Connector("telegram")
 	rows := []struct {
 		name   string
 		args   map[string]any
-		writer bus.Provenance
-		want   []string
+		writer joborigin.Value
+		want   joborigin.Value
 	}{
-		{"max_attempts-only edit from a Telegram turn", map[string]any{"max_attempts": float64(2)}, telegram, []string{"connector:telegram", "web"}},
-		{"clear_max_attempts-only edit from a Telegram turn", map[string]any{"clear_max_attempts": true}, telegram, []string{"connector:telegram", "web"}},
-		{"max_attempts-only edit from an unresolved turn", map[string]any{"max_attempts": float64(2)}, bus.UnresolvedProvenance(), nil},
-		{"clear_max_attempts-only edit from an unresolved turn", map[string]any{"clear_max_attempts": true}, bus.UnresolvedProvenance(), nil},
-		{"control: priority-only edit from a Telegram turn joins nothing", map[string]any{"priority": float64(1)}, telegram, []string{"web"}},
+		{"max_attempts-only edit from a Telegram turn", map[string]any{"max_attempts": float64(2)}, telegram, joborigin.Connector("telegram")},
+		{"clear_max_attempts-only edit from a Telegram turn", map[string]any{"clear_max_attempts": true}, telegram, joborigin.Connector("telegram")},
+		{"max_attempts-only edit from a turn with a damaged saved origin", map[string]any{"max_attempts": float64(2)}, joborigin.Damaged, joborigin.Damaged},
+		{"clear_max_attempts-only edit from a turn with a damaged saved origin", map[string]any{"clear_max_attempts": true}, joborigin.Damaged, joborigin.Damaged},
+		{"control: priority-only edit from a Telegram turn joins nothing", map[string]any{"priority": float64(1)}, telegram, joborigin.Web},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
 			store := task.New(t.TempDir())
 			tk := seedResolvedWebTask(t, store)
 			origin := NewTurnOrigin()
-			origin.AddProvenance(row.writer)
+			origin.SetProgramOrigin(row.writer)
 			args := map[string]any{"task_id": tk.ID}
 			for k, v := range row.args {
 				args[k] = v
@@ -152,7 +151,7 @@ func TestTaskUpdate_RetryLimitOnlyEditJoinsTheTurnsProvenance(t *testing.T) {
 			if _, ok := row.args["clear_max_attempts"]; ok && got.MaxAttempts != nil {
 				t.Fatalf("instrument: max_attempts not cleared, got %v", *got.MaxAttempts)
 			}
-			if !reflect.DeepEqual(got.Provenance, row.want) {
+			if got.Provenance != row.want {
 				t.Fatalf("task provenance after the edit = %v, want %v", got.Provenance, row.want)
 			}
 		})

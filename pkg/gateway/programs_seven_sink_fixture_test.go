@@ -23,6 +23,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
@@ -110,14 +111,14 @@ func newProgramsSentinelFixture(t *testing.T, god bool, configure ...func(*confi
 	cfg.Sandbox.AuditLog = true
 	cfg.Sandbox.GodMode = god
 	cfg.Tools.FilterSensitiveData = false
-	cfg.Programs.WebChatAllowed = true
+
 	for _, apply := range configure {
 		apply(cfg) // Test-only configuration, before constructing the real tools.
 	}
 	require.NoError(t, workspace.SaveRecord(home, workspace.Workspace{ID: "sales", Name: "Sales", Status: "active", CoreTeam: []string{"dev"}}))
 	_, err := agentstore.New(home).CreateState("dev", &cfg.Agents.List[0], programsSinkSoul)
 	require.NoError(t, err)
-	p := &programsPeerProvider{wu5GatewayProvider: newWU5GatewayProvider(), origins: map[string][]bus.Provenance{}}
+	p := &programsPeerProvider{wu5GatewayProvider: newWU5GatewayProvider(), origins: map[string][]joborigin.Value{}}
 	b := bus.NewMessageBus()
 	t.Cleanup(b.Close)
 	al := mustAgentLoop(t, cfg, b, p)

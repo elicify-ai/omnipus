@@ -15,6 +15,7 @@ import (
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 )
 
 // signin.go — the second step of a website sign-in: a card with which
@@ -148,6 +149,7 @@ func (c *SignInCard) Close(end SignInEnd) SignInEnd {
 
 // SignInRequest is what one call asks for.
 type SignInRequest struct {
+	JobOrigin                               joborigin.Value
 	SessionID, AgentID, ChatID, OriginLabel string
 
 	Site  string // scheme, host and port of the page that asks
@@ -181,7 +183,7 @@ func (r *Registry) OpenSignInCard(ctx context.Context, ask SignInRequest) (*Sign
 		return EndedSignInCard(end, ask.Limit), nil
 	}
 	rec, err := r.createLocked(ctx, ask.SessionID, ask.AgentID, ask.ChatID, ask.OriginLabel,
-		Input{Purpose: ask.Words, SignInSite: ask.Site, SignInField: ask.Field})
+		Input{Purpose: ask.Words, SignInSite: ask.Site, SignInField: ask.Field, JobOrigin: ask.JobOrigin})
 	switch {
 	case errors.Is(err, errCardPending):
 		return EndedSignInCard(SignInAlreadyOpen, ask.Limit), nil
@@ -215,8 +217,9 @@ func (r *Registry) PersonWrote(sessionID string) {
 	}
 }
 
-// SignInWaits lists the sessions with an open card that a Stop of sessionID ends:
-// that session, and the helpers in its chat.
+// SignInWaits lists the sessions with an open card that a Stop of sessionID can
+// end: that session, and every session whose card stands in its chat. Among the
+// latter the caller leaves the run of a task alone when the Stop does not mean it.
 func (r *Registry) SignInWaits(sessionID string) []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -227,6 +230,17 @@ func (r *Registry) SignInWaits(sessionID string) []string {
 		}
 	}
 	return waits
+}
+
+// SignInOwners lists the sessions with an open sign-in card.
+func (r *Registry) SignInOwners() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	owners := make([]string, 0, len(r.signIns))
+	for id := range r.signIns {
+		owners = append(owners, r.entries[id].Card.SessionId)
+	}
+	return owners
 }
 
 // StopSignIn ends the open card of a session whose turn is stopped. The waiting
