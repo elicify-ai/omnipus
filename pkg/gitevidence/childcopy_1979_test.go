@@ -724,7 +724,8 @@ func TestChildCopy1979_EngineGitRunsNoSourceCallbacks(t *testing.T) {
 
 	control := filepath.Join(filepath.Dir(dir), "control")
 	ccGit(t, dir, "worktree", "add", "-q", "-b", "control", control, base)
-	writeFile(t, control, "b.txt", "beta changed\n")
+	// Keep the same length so Git has to read the content.
+	writeFile(t, control, "b.txt", "BETA\n")
 	ccGit(t, control, "status", "--porcelain")
 	got, err := os.ReadFile(marker)
 	if err != nil {

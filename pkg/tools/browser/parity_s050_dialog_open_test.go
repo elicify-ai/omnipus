@@ -411,7 +411,7 @@ func TestParity_S050_21_Unattended_TheRunsOwnLeaveQuestion_AcceptLeaves(t *testi
 			nextURL := pages.serveAt(t, "/s050-next", s050NextHTML)
 			parityNavigate(t, registry, pages.serveAt(t, "/s05021-leave", s050LeaveHTML))
 			// Unattended: this run has nobody to approve anything.
-			unattended := tools.WithAutoDenyAsk(context.Background(), true)
+			unattended := tools.WithScheduledRun(context.Background(), true)
 
 			typed := parityExecCtx(t, registry, "browser_type", unattended, map[string]any{"selector": "#note", "text": "draft text"})
 			require.False(t, typed.IsError, "the text is typed first; got: %s", typed.ForLLM)
@@ -458,7 +458,7 @@ func TestParity_S050_22_Unattended_PageRaisedConfirm_AcceptRefused(t *testing.T)
 	pages := a16PageServer(t)
 	parityNavigate(t, registry, pages.serveAt(t, "/s05022-confirm", s050ConfirmHTML))
 	// Unattended: this run has nobody to approve anything.
-	unattended := tools.WithAutoDenyAsk(context.Background(), true)
+	unattended := tools.WithScheduledRun(context.Background(), true)
 
 	click := parityExecCtx(t, registry, "browser_click", unattended, map[string]any{"selector": "#leave"})
 	require.False(t, click.IsError, "the click is done and names its dialog; got: %s", click.ForLLM)
@@ -486,7 +486,7 @@ func TestParity_S050_23_Unattended_TimerRaisedLeaveQuestion_AcceptRefusedDismiss
 	parityNavigate(t, registry, pages.serveAt(t, "/s05023-timer", s050LeaveTimerHTML))
 	pages.serveAt(t, "/s050-next", s050NextHTML)
 	// Unattended: this run has nobody to approve anything.
-	unattended := tools.WithAutoDenyAsk(context.Background(), true)
+	unattended := tools.WithScheduledRun(context.Background(), true)
 
 	typed := parityExecCtx(t, registry, "browser_type", unattended, map[string]any{"selector": "#note", "text": "timer draft"})
 	require.False(t, typed.IsError, "the text is typed first; got: %s", typed.ForLLM)

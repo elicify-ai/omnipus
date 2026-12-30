@@ -15,7 +15,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
-	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
@@ -248,11 +247,6 @@ func (rec *recording) makeFolder() *tools.ToolResult {
 		}
 		rec.place, err = handle.RealPath()
 		if err == nil {
-			// A call that ran without a question may only write where it was allowed to.
-			if moved := tools.RecheckAutoPin(rec.ctx, recordingTool, policy, rec.place, fspolicy.PathGrantAccessWrite); moved != nil {
-				_ = handle.Close()
-				return tools.PermissionDeniedResult(recordingTool, moved, moved.Error())
-			}
 			err = handle.MkdirAll(0o755)
 		}
 		_ = handle.Close()
