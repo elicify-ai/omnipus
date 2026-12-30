@@ -593,6 +593,8 @@ func (w *liveDocumentWatch) paintAndCaptureDocument(ctx context.Context, work *l
 	if err := w.lv.runCDP(ctx, documentPaintTimeout, paint); err != nil {
 		return CaptureFrameState{}, err
 	}
+	work.token.paintPicture, work.token.paintSampled = work.cs.sampleDocumentPictureFloor(work.token)
+	work.token.paintAt = time.Now()
 	var measured CaptureFrameState
 	_, err := w.lv.withViewportAdmission(ctx, w.target, func(operation context.Context) (bool, error) {
 		if !w.owns(work) {
