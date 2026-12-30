@@ -111,7 +111,7 @@ test('preferences: the Profile section, the rows and locks, auto-save, the works
     const origin = gateway.baseURL
     await page.context().addCookies([{ name: 'csrf', value: 'prefs-journey-fixture', url: origin }])
 
-    await page.routeWebSocket('**/api/v1/chat/ws', (socket) => {
+    await page.routeWebSocket(url => url.pathname === '/api/v1/chat/ws', (socket) => {
       // Idle transport edge: never forward to a server or invent chat frames
       // (the suite's process-edge convention, providers-toast.spec.ts).
       // Without this route the SPA's real WebSocket reaches the fresh
