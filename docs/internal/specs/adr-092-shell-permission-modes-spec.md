@@ -10,6 +10,8 @@ Status: Draft
 - **Repo rule honoured throughout:** greenfield — no migration, no shims. `file::symbol` citations, never line numbers.
 - **Revision note:** this pass resolves 14 confirmed blockers from two independent grills (`/tmp/squads/grill-spec-opus.md`, 9 findings + 5 confirmed second-pass; and the untracked `adr-092-shell-permission-modes-spec-review.md`, 49 findings) plus the highest-value MAJOR/minor findings from both. Where the two disagreed, the architect's own code re-verification (cited inline) is followed. The untracked review file is scratch, not a deliverable, and is deleted at the end of this pass.
 
+**Correction 2026-12-28:** `ExecProxy`, named in FR-044 next to `SSRFChecker`, was removed. FR-044 does not change otherwise.
+
 ---
 
 ## 1. Purpose and scope
@@ -392,6 +394,8 @@ Grouped by FR; each carries `Traces to:`. Scenarios unchanged from the first dra
 | C8 | `rm /etc/foo` | write (delete is a write op on the containing dir + target) | |
 
 ### 5.5 Network pre-flight (new, FR-043/FR-044)
+
+**Replaced by #2305** (`fewer-permission-questions-2305-spec.md`, section 2): under Auto every command may reach outside addresses for its one call, without a question, and nothing is guessed from its text. The table shows the earlier behaviour.
 
 | # | Command | Expected | Traces to |
 |---|---|---|---|
