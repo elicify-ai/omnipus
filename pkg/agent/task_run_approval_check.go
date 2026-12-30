@@ -210,11 +210,11 @@ func (te *TaskExecutor) readTaskAfterRunTurn(ctx context.Context, t *task.Task, 
 			if retry {
 				place := te.agentLoop.runPlaceOf(execution, te.dispatchSema)
 				place.giveBack()
-				current, ok := te.afterApprovalHold(ctx, t, taskSessionID, run)
-				return current, nil, ok
+				after, ok := te.afterApprovalHold(ctx, t, taskSessionID, run)
+				return after, nil, ok
 			}
 			if te.settleApprovalTaskProblem(t, taskSessionID, run, check.failure()) {
-				return nil, nil, false
+				return current, nil, false
 			}
 			return current, nil, true
 		}

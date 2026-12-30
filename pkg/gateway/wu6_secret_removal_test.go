@@ -710,8 +710,9 @@ func TestWU6RemoveSecret_AutoDegradesEveryConsumerAndAuditsOnce(t *testing.T) {
 	require.NoError(t, w.store.Set(wu6AutoRemovalNeighbor, wu6AutoRemovalNeighborValue))
 
 	var report struct {
-		Outcome, Reference string
-		Consumers          []string
+		Outcome   string   `json:"outcome"`
+		Reference string   `json:"reference"`
+		Consumers []string `json:"consumers"`
 	}
 	result := w.runAutoRemovalTurnFor("omnipus", ref)
 	require.NoError(t, json.Unmarshal([]byte(result), &report), "the removal must return a structured result")

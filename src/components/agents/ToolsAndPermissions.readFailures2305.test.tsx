@@ -40,7 +40,7 @@ describe('How far a form approval reaches', () => {
     (first, second) => {
       expect(approvalReachNotice({
         toolName: 'browser_type', args: { fields: [first, second] }, offeredActions: ['allow_once', 'deny'],
-      })).toBe(TASK_LOGIN)
+      })).toEqual({ kind: 'task-login', text: TASK_LOGIN })
     },
   )
 
@@ -52,7 +52,7 @@ describe('How far a form approval reaches', () => {
     { fields: [{ ...PASSWORD, index: 0.5 }] },
     { fields: [UNTYPED, { selector: '#other', saved_login: 'unknown' }] },
   ])('keeps one-request wording for non-login or malformed fields (%#)', (args) => {
-    expect(approvalReachNotice({ toolName: 'browser_type', args, offeredActions: ['allow_once', 'deny'] })).toBe(ONE_REQUEST)
+    expect(approvalReachNotice({ toolName: 'browser_type', args, offeredActions: ['allow_once', 'deny'] })).toEqual({ kind: 'one-request', text: ONE_REQUEST })
   })
 
   it('lets the timed choice speak for itself', () => {

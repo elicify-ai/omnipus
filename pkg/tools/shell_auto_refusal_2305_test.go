@@ -3,6 +3,7 @@
 package tools
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -137,8 +138,8 @@ func shellAutoShmFile2305(t *testing.T) string {
 	require.NoError(t, err, "the Linux runner must provide writable /dev/shm for this test")
 	path := file.Name()
 	t.Cleanup(func() {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			t.Errorf("clean up owned file %s: %v", path, err)
+		if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			t.Errorf("clean up owned file %s: %v", path, removeErr)
 		}
 	})
 	_, err = file.WriteString(shellAutoPersonContent2305)

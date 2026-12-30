@@ -1061,7 +1061,7 @@ func prepareNativeD10Install(t *testing.T, h *nativeSkillHarness, in d10RawInput
 		ceiling[key] = config.ToolPolicy(value)
 	}
 	ceiling["install_skill"] = config.ToolPolicy(in.installPolicy)
-	inst.StoreToolPolicy(&tools.ToolPolicyCfg{GlobalPolicies: ceiling})
+	inst.StoreToolPolicy(&tools.ToolPolicyCfg{Policies: map[string]config.ToolPolicy{"install_skill": config.ToolPolicy(in.installPolicy)}, GlobalPolicies: ceiling})
 	h.script.tool, h.script.args = "install_skill", map[string]any{"slug": "fresh-helper", "registry": "d10-local"}
 }
 func assertNativeD10Stored(t *testing.T, h *nativeSkillHarness, key, value string) {

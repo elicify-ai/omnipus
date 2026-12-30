@@ -47,7 +47,7 @@ if (typeof HTMLElement !== 'undefined') {
 }
 if (typeof globalThis.ResizeObserver === 'undefined') {
   globalThis.ResizeObserver = class {
-    constructor(_callback: ResizeObserverCallback) {}
+    constructor(_callback: ResizeObserverCallback) { void _callback }
     observe() {}
     unobserve() {}
     disconnect() {}

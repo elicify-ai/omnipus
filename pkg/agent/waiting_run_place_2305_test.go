@@ -429,8 +429,8 @@ func waitingRunTaskFile2305(t *testing.T, mode string) {
 	require.NotErrorIs(t, err, task.ErrNotFound, "an unreadable file is not a deleted task")
 	if mode == "one-bad-read" {
 		require.Eventually(t, func() bool {
-			body, err := os.ReadFile(logPath)
-			return err == nil && strings.Contains(string(body), "the run reads it once more")
+			body, readErr := os.ReadFile(logPath)
+			return readErr == nil && strings.Contains(string(body), "the run reads it once more")
 		}, waitingRunDeadline2305, 10*time.Millisecond, "the wait must notice the first failed read without ending")
 		require.NoError(t, os.Rename(path, path+".unreadable"))
 		require.NoError(t, os.Rename(backup, path))
