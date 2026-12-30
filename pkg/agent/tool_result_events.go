@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
@@ -12,6 +13,10 @@ func (ex *agentLoopRunTurnToolsExecute) emitAdmittedToolResult() {
 	var openTarget *tools.LibraryOpenTarget
 	if !ex.toolResult.IsError {
 		openTarget = ex.toolResult.OpenInLibrary
+	}
+	var displayText string
+	if ex.toolName == tools.ToolNameWebServe {
+		displayText, _ = ex.tcRecord.Result["display_text"].(string)
 	}
 	ex.rx.rr.rq.ri.rf.rt.al.emitEvent(
 		EventKindToolExecEnd,
@@ -31,9 +36,23 @@ func (ex *agentLoopRunTurnToolsExecute) emitAdmittedToolResult() {
 			Cancelled:         ex.tcRecord.Status == "cancelled",
 			Async:             ex.toolResult.Async,
 			Result:            ex.contentForLLM,
+			DisplayText:       displayText,
 			ParentSpawnCallID: session.ToolCallID(ex.rx.rr.rq.ri.rf.rt.ts.parentSpawnCallID),
 			AgentID:           ex.rx.rr.rq.ri.rf.rt.ts.resolveActiveAgentID(), // Bug 1: runtime-current agent
 			OpenInLibrary:     openTarget,
 		},
 	)
+}
+
+// previewCardText is separate from the model's admitted result. Keep the
+// same masked text in the live frame and the saved tool card.
+func (ex *agentLoopRunTurnToolsExecute) previewCardText() string {
+	if ex.toolName != tools.ToolNameWebServe || !ex.toolResult.IsError || ex.toolResult.ForUser == "" {
+		return ""
+	}
+	display := programs.MaskTokens(ex.toolResult.ForUser)
+	if cfg := ex.rx.rr.rq.ri.rf.rt.al.GetConfig(); cfg != nil {
+		display = cfg.FilterSensitiveData(display)
+	}
+	return display
 }
