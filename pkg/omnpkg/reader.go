@@ -124,9 +124,9 @@ func parseManifest(raw []byte) (*Manifest, error) {
 	if m.FormatVersion < 1 {
 		return nil, newErr(CodeNotAPackage, "reason", "manifest format_version is missing or below 1")
 	}
-	// Readers accept formats 1 to 3 and refuse 4 and above (base BASE-01,
+	// Readers accept formats 1 to 4 and refuse 5 and above (base BASE-01,
 	// I20: this switch and the writer's are one commit).
-	if m.FormatVersion > FormatVersionItems {
+	if m.FormatVersion > FormatVersionBuiltInMemory {
 		return nil, newErr(CodePackageTooNew, "format_version", fmt.Sprint(m.FormatVersion))
 	}
 	if err := checkManifestRefs(&m); err != nil {
@@ -217,6 +217,9 @@ func ReadPackage(r io.Reader) (*Manifest, map[string][]byte, error) {
 	}
 	payload, err := readPayload(s, tr, m)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err = checkMemoryFileSizes(m, payload); err != nil {
 		return nil, nil, err
 	}
 	if err = checkAgentLayouts(m); err != nil {
