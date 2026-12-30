@@ -16,6 +16,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 )
@@ -123,7 +124,8 @@ func devLogSince(log *sandbox.BackgroundLog) (string, devOutputExcerpt) {
 	}
 	cut := len(tail) > webServeDevLogTail
 	if cut {
-		boundary := bytes.IndexByte(tail, '\n')
+		// A trailing line break does not leave any output to show.
+		boundary := bytes.IndexByte(bytes.TrimRightFunc(tail, unicode.IsSpace), '\n')
 		if boundary < 0 {
 			boundary = bytes.IndexByte(tail, ' ')
 		}

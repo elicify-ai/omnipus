@@ -76,7 +76,7 @@ If Omnipus crashes or is forcibly closed, the old preview link stops working, bu
 
 Omnipus publishes the link only if the preview’s registration is still active, the command is still running and the turn that started it has not been stopped.
 
-When a signal ends the command, the error names the signal. The error shows only output from this start, even when two starts ran in the same folder. If only the end of the output fits, it starts at the next line, or at the next word if there is no line break. If neither fits, the card says the output was too long to show.
+When a signal ends the command, the error names the signal. The error shows only output from this start, even when two starts ran in the same folder. If only the end of the output fits, it starts after the next line break that leaves some text to show. A final line break doesn’t count, so if there’s no usable line break, the excerpt starts at the next word. If there’s no complete word to show, the card says the output was too long to show.
 
 A few details behind the table:
 
