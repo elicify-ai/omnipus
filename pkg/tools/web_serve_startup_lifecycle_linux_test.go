@@ -192,7 +192,7 @@ func TestPreviewStartup_ReportsOnlyTailFromCurrentStart(t *testing.T) {
 	t.Run("long_output_ends_at_last_2000_bytes", func(t *testing.T) {
 		// 1997 ASCII bytes plus a three-byte UTF-8 character, not 2000 runes.
 		tail := strings.Repeat("x", 1997) + "雪"
-		assertPreviewCurrentLog(t, work, agentHome, "third-start", "discard-this-current-prefix"+tail, tail)
+		assertPreviewCurrentLog(t, work, agentHome, "third-start", "discard-this-current-prefix\n"+tail, tail)
 	})
 	t.Run("three_output_lines_stay_separate", func(t *testing.T) {
 		const output = "starting server\nmissing configuration\nstart aborted"

@@ -74,7 +74,9 @@ Deleting a chat does not stop a development preview that was already published. 
 
 If Omnipus crashes or is forcibly closed, the old preview link stops working, but the development command can keep running with no Omnipus time limit. It can keep the port until someone ends the command or the computer restarts. On the next start, Omnipus reports a chosen port as unavailable if something is already listening on it. If Omnipus is choosing the port, it skips occupied ports or reports that none are free. It does not publish a link to a program that was already listening when it checked.
 
-Omnipus publishes the link only if the preview’s registration is still active, the command is still running and the turn that started it has not been stopped. When the command was ended by a signal, the error names the signal. The error shows the output of this start only, also when two starts ran in the same folder.
+Omnipus publishes the link only if the preview’s registration is still active, the command is still running and the turn that started it has not been stopped.
+
+When a signal ends the command, the error names the signal. The error shows only output from this start, even when two starts ran in the same folder. If only the end of the output fits, it starts at the next line, or at the next word if there is no line break. If neither fits, the card says the output was too long to show.
 
 A few details behind the table:
 

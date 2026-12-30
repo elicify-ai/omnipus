@@ -5,6 +5,7 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -97,20 +98,49 @@ func devLogRoot(h *PathHandle) (root string, release func()) {
 	}
 }
 
-// devLogSince returns the end of what the program wrote since its start, as
-// the middle part of an error text: it starts with a space and ends ready for
-// the closing sentence. It reads through log only, never through the log's
-// path, and log holds only this start's output.
-func devLogSince(log *sandbox.BackgroundLog) (agentText, lastOutput string) {
-	tail, ok := log.Tail(webServeDevLogTail)
+const devOutputTooLong = "The command’s output was too long to show."
+
+type devOutputExcerpt struct {
+	text    string
+	omitted bool
+}
+
+func (e devOutputExcerpt) result(agentText, sentence string) *ToolResult {
+	if e.omitted {
+		sentence += " " + devOutputTooLong
+	}
+	return devErrorResult(agentText, sentence, e.text)
+}
+
+// devLogSince reads only this start's output, through its open log. It returns
+// the middle of the agent's diagnostic and the excerpt shown on the card.
+func devLogSince(log *sandbox.BackgroundLog) (string, devOutputExcerpt) {
+	// The extra byte tells us the output was cut and lets a delimiter just
+	// before the visible byte limit count as the start of a complete excerpt.
+	tail, ok := log.Tail(webServeDevLogTail + 1)
 	if !ok {
-		return webServeDevLogUnread, ""
+		return webServeDevLogUnread, devOutputExcerpt{}
+	}
+	cut := len(tail) > webServeDevLogTail
+	if cut {
+		boundary := bytes.IndexByte(tail, '\n')
+		if boundary < 0 {
+			boundary = bytes.IndexByte(tail, ' ')
+		}
+		if boundary < 0 {
+			tail = nil
+		} else {
+			tail = tail[boundary+1:]
+		}
 	}
 	out := strings.TrimSpace(strings.ToValidUTF8(string(tail), ""))
 	if out == "" {
-		return " It wrote no output. ", ""
+		if cut {
+			return " " + devOutputTooLong + " ", devOutputExcerpt{omitted: true}
+		}
+		return " It wrote no output. ", devOutputExcerpt{}
 	}
-	return " Its last output:\n" + out + "\n", out
+	return " Its last output:\n" + out + "\n", devOutputExcerpt{text: out}
 }
 
 // devOutput is one start's output for its error texts. The output is read
@@ -122,7 +152,7 @@ type devOutput struct {
 	log        *sandbox.BackgroundLog
 	logIssue   sandbox.BackgroundLogIssue
 	last       string
-	lastOutput string
+	lastOutput devOutputExcerpt
 	closed     bool
 	finished   chan struct{} // closed by finish
 }
@@ -133,20 +163,20 @@ func newDevOutput(log *sandbox.BackgroundLog, issue sandbox.BackgroundLogIssue) 
 
 // readLog explains a known loss of output, or reads only this start's log.
 // The caller holds o.mu.
-func (o *devOutput) readLog() (agentText, lastOutput string) {
+func (o *devOutput) readLog() (string, devOutputExcerpt) {
 	switch o.logIssue {
 	case sandbox.BackgroundLogFolderInUse:
 		return " Another dev server was running in the same folder, so this start's output was not kept. " +
-			"To see it, start again when the other one has ended. ", ""
+			"To see it, start again when the other one has ended. ", devOutputExcerpt{}
 	case sandbox.BackgroundLogNotOrdinary:
-		return webServeDevLogUnread + "Remove " + webServeDevLogName + " before trying again; it is not an ordinary file. ", ""
+		return webServeDevLogUnread + "Remove " + webServeDevLogName + " before trying again; it is not an ordinary file. ", devOutputExcerpt{}
 	default:
 		return devLogSince(o.log)
 	}
 }
 
 // text returns the output so far, or all of it after finish.
-func (o *devOutput) text() (agentText, lastOutput string) {
+func (o *devOutput) text() (string, devOutputExcerpt) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.closed {
@@ -198,11 +228,11 @@ func (t *WebServeTool) awaitDevStart(ctx context.Context, s devStarted) *ToolRes
 		s.awaitCollected(stopErr)
 		output, tail := s.out.text()
 		if stopErr != nil {
-			return devErrorResult(devStartTimeoutNotStoppedText(s.port, output, stopErr),
-				devStopFailureMessage("The development server didn’t answer in time", stopErr), tail)
+			return tail.result(devStartTimeoutNotStoppedText(s.port, output, stopErr),
+				devStopFailureMessage("The development server didn’t answer in time", stopErr))
 		}
-		return devErrorResult(devStartTimeoutText(s.port, output),
-			"I stopped the development server because it didn’t answer in time.", tail)
+		return tail.result(devStartTimeoutText(s.port, output),
+			"I stopped the development server because it didn’t answer in time.")
 	}
 
 	// The port answers. One more look, in one step against the registry: the
@@ -263,30 +293,30 @@ func (t *WebServeTool) devEndedResult(s devStarted, when string) *ToolResult {
 	output, tail := s.out.text()
 	how := devEndedHow(s.child)
 	if stopErr != nil {
-		return devErrorResult(devStartEndedNotStoppedText(when, s.port, how, output, stopErr),
-			devStopFailureMessage("The development command ended", stopErr), tail)
+		return tail.result(devStartEndedNotStoppedText(when, s.port, how, output, stopErr),
+			devStopFailureMessage("The development command ended", stopErr))
 	}
-	return devErrorResult(devStartEndedText(when, s.port, how, output),
-		"The development command ended before I could open the preview.", tail)
+	return tail.result(devStartEndedText(when, s.port, how, output),
+		"The development command ended before I could open the preview.")
 }
 
 func (t *WebServeTool) devTurnStoppedResult(s devStarted) *ToolResult {
 	stopErr := t.devReg.StopStartedPreview(s.token, s.child)
 	_, tail := s.out.text()
 	if stopErr != nil {
-		return devErrorResult(devStartStoppedNotStoppedText(s.port, stopErr),
-			devStopFailureMessage("I stopped the preview start", stopErr), tail)
+		return tail.result(devStartStoppedNotStoppedText(s.port, stopErr),
+			devStopFailureMessage("I stopped the preview start", stopErr))
 	}
-	return devErrorResult(devStartStoppedText, "I stopped the preview before it was ready.", tail)
+	return tail.result(devStartStoppedText, "I stopped the preview before it was ready.")
 }
 
 func (s devStarted) revokedResult(stopErr error) *ToolResult {
 	_, tail := s.out.text()
 	if stopErr != nil {
-		return devErrorResult(devStartUntrackedNotStoppedText(s.port, stopErr),
-			devStopFailureMessage("I stopped the preview start", stopErr), tail)
+		return tail.result(devStartUntrackedNotStoppedText(s.port, stopErr),
+			devStopFailureMessage("I stopped the preview start", stopErr))
 	}
-	return devErrorResult(devStartUntrackedText, "The preview was stopped before it was ready.", tail)
+	return tail.result(devStartUntrackedText, "The preview was stopped before it was ready.")
 }
 
 func devStopFailureMessage(outcome string, stopErr error) string {
