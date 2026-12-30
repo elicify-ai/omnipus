@@ -339,7 +339,20 @@ export class GatewayProcess {
    * only visible here. Read before the home is deleted.
    */
   private panicLogTail(lines = OUTPUT_TAIL_LINES): string {
-    const file = path.join(this.homeDir, 'logs', 'gateway_panic.log');
+    return this.scrubbedLogTail(path.join(this.homeDir, 'logs', 'gateway_panic.log'), lines);
+  }
+
+  /** Bounded, scrubbed diagnostics for a running test gateway. */
+  diagnosticTail(logFile: string, frameSummary: string): string {
+    return [
+      '--- received gateway frame metadata ---', this.scrub(frameSummary),
+      '--- gateway log ---', this.scrubbedLogTail(logFile, 40),
+      '--- gateway stdout/stderr ---', reportTail(this.scrub(this.output), 20, this.outputCut) || '(empty)',
+      '--- gateway panic log ---', this.panicLogTail(20),
+    ].join('\n');
+  }
+
+  private scrubbedLogTail(file: string, lines: number): string {
     let fd: number | undefined;
     try {
       fd = fs.openSync(file, 'r');
@@ -353,7 +366,7 @@ export class GatewayProcess {
       const text = this.scrub(buf.toString('utf8'));
       return reportTail(text, lines, len < size) || '(empty)';
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return '(no panic log: the gateway did not get that far)';
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return '(log file unavailable)';
       return `(could not read ${file}: ${err instanceof Error ? err.message : String(err)})`;
     } finally {
       if (fd !== undefined) fs.closeSync(fd);
