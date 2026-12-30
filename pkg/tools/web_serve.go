@@ -700,7 +700,7 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 	// always auto-picked PortRange[0]). The reservation is confirmed with the
 	// child PID on success, or released via Unregister on any failure below.
 	token, exposePort, reserveErr := t.devReg.ReserveWorkspaceStart(
-		agentID, ToolWorkspaceID(ctx), wantPort, t.devCfg.PortRange[0], t.devCfg.PortRange[1], int(t.devCfg.MaxConcurrent),
+		agentID, previewWorkspaceID(ctx), wantPort, t.devCfg.PortRange[0], t.devCfg.PortRange[1], int(t.devCfg.MaxConcurrent),
 	)
 	if reserveErr != nil {
 		var capErr sandbox.GatewayCapError
