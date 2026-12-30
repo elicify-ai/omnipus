@@ -13,25 +13,25 @@ import (
 // It owns only a dispatched call, never the remaining advertised/queued calls.
 // Normal model admission and its generation/abandonment fences remain separate.
 type startedToolOutcome struct {
-	// mu orders the writes of the call's record. It can be held for as long as
-	// the disk takes, so nothing is published while it is held, and a hard cut
-	// ends the contexts of the turn before it takes it.
-	mu        sync.Mutex
-	ts        *turnState
-	al        *AgentLoop
-	call      session.ToolCall
-	startedAt time.Time
-	settled   bool
-	cancelled bool
+	// mu only orders ownership of the start write and the single terminal
+	// write. A terminal writer follows an in-flight start outside the lock.
+	mu           sync.Mutex
+	ts           *turnState
+	al           *AgentLoop
+	call         session.ToolCall
+	startedAt    time.Time
+	startWritten chan struct{}
+	writeDone    chan struct{}
+	settled      bool
+	cancelled    bool
 
 	// showMu orders the live start and the live end of a cancelled call. It
 	// guards memory only.
 	showMu     sync.Mutex
 	startShown bool
 	showEnd    func() // the end that was ready before the start was out
-	// cancelDone is closed when the cancelled end is out, or its save failure
-	// is reported.
-	cancelDone chan struct{}
+	// cancelShown is closed after the live end; writeDone is separate.
+	cancelShown chan struct{}
 }
 
 func (ex *agentLoopRunTurnToolsExecute) beginStartedTool(tc providers.ToolCall, at time.Time) bool {
@@ -61,7 +61,8 @@ func (ex *agentLoopRunTurnToolsExecute) reserveStartedTool(tc providers.ToolCall
 			Parameters:       cloneEventArguments(ex.recordArgs),
 			ParentToolCallID: session.ToolCallID(ts.parentSpawnCallID),
 		},
-		cancelDone: make(chan struct{}),
+		writeDone:   make(chan struct{}),
+		cancelShown: make(chan struct{}),
 	}
 	ts.startedTool = o
 	ex.started = o
@@ -97,33 +98,26 @@ func (o *startedToolOutcome) showAfterStart(showEnd func()) {
 // writeStartedReceipt writes the running record of a reserved call, unless a
 // cancel has already written the record of the call.
 func (o *startedToolOutcome) writeStartedReceipt() {
-	ts := o.ts
 	o.mu.Lock()
-	if o.settled {
+	if o.settled || o.startWritten != nil {
 		o.mu.Unlock()
 		return
 	}
-	// 6c UAT U-D1-6 / AC-D1-6: the call's transcript record is written now, at
-	// dispatch, so its saved position is the live order (A, tool, a steer
-	// accepted while it runs, B). Its outcome settles this record in place.
-	// Holding mu across the write makes a racing cancel() settle that record
-	// instead of adding a second one.
+	startWritten := make(chan struct{})
+	o.startWritten = startWritten
+	o.mu.Unlock()
+
 	running := o.call
 	running.Status = toolCallStatusRunning
-	err := ts.appendToolCallTranscript(running)
-	o.mu.Unlock()
+	err := o.ts.appendToolCallTranscript(running)
+	close(startWritten)
 	if err != nil {
-		// 6c CHECK F1: a refused dispatch receipt is reported through the same
-		// visible session-save channel as cancel(), outside o.mu like there.
-		// The tool still runs: its execution is unaffected, and its outcome is
-		// then appended as a fresh record, so the call is never lost.
-		o.al.reportSessionSaveFailure(ts, &messageNotSavedError{role: "tool", cause: err})
+		o.al.reportSessionSaveFailure(o.ts, &messageNotSavedError{role: "tool", cause: err})
 	}
 }
 
-// cancelStartedTool settles the turn's started call as cancelled. It waits for
-// a write of the call's record that is under way, so a hard cut ends the
-// contexts of the turn first.
+// cancelStartedTool selects the cancelled outcome without joining the drive
+// or the tool. The writer owns the selected outcome from then on.
 func (ts *turnState) cancelStartedTool() {
 	if o := ts.currentStartedTool(); o != nil {
 		o.cancel()
@@ -151,7 +145,8 @@ func (ts *turnState) settleCancelledTool() {
 	cancelled := o.cancelled
 	o.mu.Unlock()
 	if cancelled {
-		<-o.cancelDone
+		<-o.cancelShown
+		<-o.writeDone
 	}
 }
 
@@ -162,44 +157,57 @@ func (o *startedToolOutcome) cancel() {
 		return
 	}
 	o.settled, o.cancelled = true, true
-	call := o.call
-	call.Status = "cancelled"
-	duration := time.Since(o.startedAt)
-	call.DurationMS = duration.Milliseconds()
-	// No archive line/model admission is invented. This reuses the addressed
-	// append/guarded pending settlement used by ordinary display receipts.
-	err := o.ts.appendToolCallTranscript(call)
+	startWritten := o.startWritten
 	o.mu.Unlock()
-	if err != nil {
-		defer close(o.cancelDone)
-		// Surface failure through the existing failed-turn/save-error channel,
-		// not only a log, and never publish a successful durability claim.
-		o.al.reportSessionSaveFailure(o.ts, &messageNotSavedError{role: "tool", cause: err})
-		return
-	}
+
+	duration := time.Since(o.startedAt)
+	go o.saveCancelled(startWritten, duration)
+	// Cancellation is a live execution outcome, not a claim that the
+	// transcript is saved. It follows the live start independently of disk.
 	o.showAfterStart(func() {
-		defer close(o.cancelDone)
+		defer close(o.cancelShown)
 		o.al.emitEvent(EventKindToolExecEnd, o.ts.eventMeta("runTurn", "turn.tool.cancelled"), ToolExecEndPayload{
-			ToolCallID: call.ID, Tool: call.Tool, ChatID: o.ts.chatID,
+			ToolCallID: o.call.ID, Tool: o.call.Tool, ChatID: o.ts.chatID,
 			SessionID: u9ToolExecSessionIDs(o.ts), Duration: duration,
-			IsError: true, Cancelled: true, ParentSpawnCallID: call.ParentToolCallID,
+			IsError: true, Cancelled: true, ParentSpawnCallID: o.call.ParentToolCallID,
 			AgentID: o.ts.resolveActiveAgentID(),
 		})
 	})
 }
 
+func (o *startedToolOutcome) saveCancelled(startWritten <-chan struct{}, duration time.Duration) {
+	defer close(o.writeDone)
+	if startWritten != nil {
+		<-startWritten
+	}
+	call := o.call
+	call.Status = "cancelled"
+	call.DurationMS = duration.Milliseconds()
+	// The cancellation controller owns this dispatched call even if the
+	// old turn was detached while the start write was in flight.
+	if err := o.ts.writeToolCallTranscript(call); err != nil {
+		o.al.reportSessionSaveFailure(o.ts, &messageNotSavedError{role: "tool", cause: err})
+	}
+}
+
 func (o *startedToolOutcome) complete(write func() error) error {
 	o.mu.Lock()
-	defer o.mu.Unlock()
 	if o.cancelled || o.ts.hardAbortRequested() || o.ts.abandoned.Load() {
+		o.mu.Unlock()
 		return context.Canceled
 	}
 	if o.settled {
+		o.mu.Unlock()
 		return nil
 	}
-	if err := write(); err != nil {
-		return err
-	}
+	// Claim before writing: a failure can happen after part of the terminal
+	// record was admitted, so it must not let another writer try a second end.
 	o.settled = true
-	return nil
+	startWritten := o.startWritten
+	o.mu.Unlock()
+	defer close(o.writeDone)
+	if startWritten != nil {
+		<-startWritten
+	}
+	return write()
 }

@@ -46,12 +46,24 @@ func Test6cUAT_F1_DispatchWriteFailurePublishesSessionSaveError(t *testing.T) {
 	ex := f.execution()
 	al := ex.rx.rr.rq.ri.rf.rt.al
 	al.eventBus = NewEventBus()
+	var mu sync.Mutex
 	var visible []ErrorPayload
+	saveFailureSeen := make(chan ErrorPayload, 1)
+	notifySaveFailure := false
 	al.SetEventSyncTap(func(event Event) {
 		if event.Kind == EventKindError {
 			payload, ok := event.Payload.(ErrorPayload)
 			require.True(t, ok, "instrument: gateway error event has its real typed payload")
+			mu.Lock()
 			visible = append(visible, payload)
+			notify := notifySaveFailure
+			mu.Unlock()
+			if notify {
+				select {
+				case saveFailureSeen <- payload:
+				default:
+				}
+			}
 		}
 	})
 	t.Cleanup(func() { al.SetEventSyncTap(nil) })
@@ -75,10 +87,24 @@ func Test6cUAT_F1_DispatchWriteFailurePublishesSessionSaveError(t *testing.T) {
 
 	// Positive instrument control: the SAME real bus and broken store observe
 	// cancel()'s established save-failure path. No synthetic error is published.
+	// cancel() now saves the cancelled receipt in the background, so the
+	// synchronized observer waits for the real notification while the
+	// obstruction is still installed.
+	mu.Lock()
 	visible = nil
+	notifySaveFailure = true
+	mu.Unlock()
 	require.NotNil(t, ex.started, "instrument: real dispatch installed its outcome")
 	ex.started.cancel()
-	require.Equal(t, want, visible, "instrument: cancel's genuine save failure reaches this exact observer")
+	select {
+	case <-saveFailureSeen:
+	case <-time.After(10 * time.Second):
+		t.Fatal("instrument: cancel's genuine save failure never reached the synchronized observer")
+	}
+	mu.Lock()
+	got := append([]ErrorPayload(nil), visible...)
+	mu.Unlock()
+	require.Equal(t, want, got, "instrument: cancel's genuine save failure reaches this exact observer")
 	restore()
 	assert.Equal(t, []string{uat6cA}, uat6cIDs(f.entries(t)), "a refused write did not fabricate a durable tool receipt")
 }
