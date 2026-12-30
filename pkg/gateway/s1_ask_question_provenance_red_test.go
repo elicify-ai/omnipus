@@ -1,27 +1,6 @@
 package gateway
 
-// #1960 / S1 #1991, Chief Architect ruling 2026-11-29, addendum 12:18Z item 4B
-// (decisions/2026-11-29-ca-s1-secret-resume-provenance.md): the question-card
-// resume dispatcher stamps bus.UnresolvedProvenance() ("The answer set records
-// no provenance of the asking turn"), so the resumed turn loses the asking
-// turn's origin. Ruling: store the asking turn's origins on the pending set
-// (provenanceOrigins) at creation and stamp them back on resume
-// (storedProvenance); a missing or empty stored value stays unresolved. The
-// stored field is server-side only — no new key on any wire/Card/openapi type.
-//
-// These rows drive the PRODUCTION askUserResumeDispatcher.DispatchResume at
-// the publish seam (the same shape TestAskUserResumeDispatcher_PublishesToBus
-// uses): a real bus, the real dispatcher, no loop. The asking-turn capture and
-// the loop-side chain are the pkg/agent pack
-// (programs_helper_question_resume_provenance_red_test.go).
-//
-// The stored field is askuser.PendingSet.ProvenanceOrigins ([]string, json
-// "provenance_origins" — the file's own tag style: routing_session_key,
-// transcript_session_id, origin_label). Sets are planted through that JSON key
-// (a serialized set is the durable form the registry persists and reloads), so
-// these rows compile — and fail for their stated reason — before the field
-// exists; if the implementation spells the key differently the rows stay red
-// at their stated assert with "got unresolved, want web".
+// Drive the real question-card dispatcher over a reloaded server-side origin.
 import (
 	"encoding/json"
 	"os"
@@ -34,6 +13,7 @@ import (
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/askuser"
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -93,7 +73,7 @@ func s1AskDispatchResume(t *testing.T, set *askuser.PendingSet) bus.InboundMessa
 func TestS1AskQuestionProvenance_ResumePublishesStoredWebOrigin(t *testing.T) {
 	set := s1AskPlantedSet(t, []string{"web"})
 	got := s1AskDispatchResume(t, set)
-	require.Equal(t, bus.NewProvenance(bus.OriginWeb), got.Provenance,
+	require.Equal(t, joborigin.Web, got.Provenance,
 		"the resume publishes the asking turn's stored web origin, not unresolved")
 	require.Equal(t, "webchat", got.Channel, "instrument: the resume still routes on the SPA channel")
 	require.Equal(t, "session_owner_1", got.SessionID, "instrument: the resume still reaches the owner session")
@@ -112,8 +92,8 @@ func TestS1AskQuestionProvenance_ResumeWithoutStoredOriginStaysUnresolved(t *tes
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			got := s1AskDispatchResume(t, row.set)
-			require.True(t, got.Provenance.IsUnresolved(),
-				"a missing or empty stored origin fails closed")
+			require.Empty(t, got.Provenance, "a missing or empty stored origin is not web")
+			require.False(t, got.WebPersonMessage, "a card answer is not a new person chat message")
 		})
 	}
 }
@@ -145,7 +125,7 @@ func TestS1AskQuestionProvenance_PersistedSetKeepsOriginAcrossRestart(t *testing
 	require.True(t, ok, "instrument: the reloaded registry serves the pending set")
 
 	got := s1AskDispatchResume(t, reloaded)
-	require.Equal(t, bus.NewProvenance(bus.OriginWeb), got.Provenance,
+	require.Equal(t, joborigin.Web, got.Provenance,
 		"the persisted origin survives the restart and the resumed turn keeps it")
 }
 
@@ -157,7 +137,7 @@ func TestS1AskQuestionProvenance_StoredOriginIsServerSideOnly(t *testing.T) {
 	set := s1AskPlantedSet(t, []string{"web"})
 	durable, err := json.Marshal(set)
 	require.NoError(t, err)
-	require.Contains(t, string(durable), `"provenance_origins":["web"]`,
+	require.Contains(t, string(durable), `"provenance_origins":"web"`,
 		"BLOCKED: the planted key must round-trip on the set's own JSON — if the durable form spells it differently, this pack's key must move with it")
 
 	card := toAskUserCard(set, 30*time.Minute)

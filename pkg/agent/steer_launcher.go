@@ -25,6 +25,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/goal"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/skills"
@@ -256,10 +257,11 @@ func (l *SteerLauncher) Launch(ctx context.Context, req steer.LaunchRequest) (st
 		}
 		return l.launchOrdinaryRoot(sessions, lifecycle, req, title, sessionType, targetIs3P, skillPreload)
 	}
-	// #891: the launching tool's ctx carries AutoDenyAsk when the parent runs
-	// unattended (task/trigger/headless). The child's turn is rebuilt later from
-	// its lifecycle record on a detached context, so the posture is persisted
-	// ON that record, in the launch's own write (reconstructSteeredTurn reads it).
+	// #891: the launching tool's ctx carries AutoDenyAsk when the parent's
+	// approvals are refused at once; a task run that waits for a person carries
+	// none. The child's turn is rebuilt later from its lifecycle record on a
+	// detached context, so the posture is persisted ON that record, in the
+	// launch's own write (reconstructSteeredTurn reads it).
 	result, err := l.launchSteered(ctx, sessions, lifecycle, req, title, sessionType, tools.ToolAutoDenyAsk(ctx), targetIs3P, skillPreload)
 	if err == nil {
 		l.inheritDelegatePermissions(lifecycle, req.SteeringSessionID, result.SessionID)
@@ -318,7 +320,21 @@ func (l *SteerLauncher) inheritDelegatePermissions(lifecycle *session.LifecycleS
 			})
 		return
 	}
+	if rec.Origin != nil && rec.Origin.Kind == session.OriginKindTask {
+		// A task run follows its task, not the Auto-approve button of the chat
+		// it hangs from; that chat's approvals still carry over.
+		l.al.ApprovalGrants().InheritFrom(parentSessionID, rec.ParentAgentID, childSessionID, rec.AgentID)
+		return
+	}
 	l.al.inheritSessionPermissions(parentSessionID, rec.ParentAgentID, childSessionID, rec.AgentID)
+	// A parent switched off after the child's first write reaches the child
+	// only here: store it too, or a restart would forget it.
+	if autoApprove, chosen := l.al.SessionModes().Get(childSessionID); chosen && !autoApprove {
+		if err := l.al.SetSessionAutoApprove(childSessionID, &autoApprove); err != nil {
+			logger.ErrorCF("agent", "steer: launch: the helper asks before steps that need approval, but that could not be saved for a restart",
+				map[string]any{"parent_session_id": parentSessionID, "child_session_id": childSessionID, "error": err.Error()})
+		}
+	}
 }
 
 // MaxSubagentTaskLabelUnits is the SubagentStartFrame wire cap for task_label
@@ -475,13 +491,9 @@ func (l *SteerLauncher) launchOrdinaryRoot(
 		WorkspaceID:    req.WorkspaceID,
 		AgentID:        req.TargetAgentID,
 		Origin:         &origin,
-		// FR-050: mode written once at creation. This launch has no turn
-		// provenance in scope: a task root is stamped from its task record
-		// (S-77); any other lineage root stores none (unresolved, fail
-		// closed); a standing conversation stores none by design.
-		ProvenanceMode: session.ClassifyProvenanceMode(session.ProvenanceModeEvidence{Origin: origin.Kind}),
-		Provenance:     taskLaunchProvenance(req),
-		InitiatedBy:    cloneInitiatedBy(req.Initiator),
+		// A root launch captures the saved instruction writer, if supplied.
+		Provenance:  req.Provenance,
+		InitiatedBy: cloneInitiatedBy(req.Initiator),
 		// Stamped from the target's resolved executor kind, not a
 		// report-only re-check: this record IS the session's identity for
 		// every later 3P refusal and lifecycle projection.
@@ -688,11 +700,10 @@ func (l *SteerLauncher) launchSteered(
 				// I-2: a steered child is lineage, stamped from the launching
 				// turn (unresolved when the launch carries no turn origin); a
 				// task run is stamped from its task record instead (S-77).
-				ProvenanceMode: session.ProvenanceModeLineage,
-				Provenance:     steeredLaunchProvenance(ctx, req),
-				SteeredBy:      steeredBy,
-				Unattended:     unattended,
-				InitiatedBy:    cloneInitiatedBy(req.Initiator),
+				Provenance:  steeredLaunchProvenance(ctx, req),
+				SteeredBy:   steeredBy,
+				Unattended:  unattended,
+				InitiatedBy: cloneInitiatedBy(req.Initiator),
 				// Stamped from the target's resolved executor kind — the
 				// durable identity every 3P refusal and lifecycle projection
 				// reads, fixed for this child across reload, queued
@@ -900,8 +911,22 @@ func (l *SteerLauncher) writeChildMetaAndHistory(
 	if steeringSessionID != "" {
 		patch.ParentSessionID = &steeringSessionID
 	}
+	asks, err := l.childAsksBeforeApproval(steeringSessionID, req.Origin)
+	if err != nil {
+		return fmt.Errorf("steer: launch: %w: %w", steer.ErrStoreWrite, err)
+	}
+	if asks {
+		patch.AutoApproveOff = &asks
+	}
 	if setErr := sessions.SetMeta(childID, patch); setErr != nil {
+		if asks {
+			return fmt.Errorf("steer: launch: %w: the new chat must ask before steps that need approval, "+
+				"and this could not be saved: %w", steer.ErrStoreWrite, setErr)
+		}
 		return fmt.Errorf("steer: launch: %w: owner/workspace/title: %w", steer.ErrStoreWrite, setErr)
+	}
+	if asks {
+		l.al.SessionModes().Set(childID, false)
 	}
 
 	if req.Task != "" {
@@ -924,6 +949,18 @@ func (l *SteerLauncher) writeChildMetaAndHistory(
 		}
 	}
 	return nil
+}
+
+// childAsksBeforeApproval reports whether a chat about to be launched starts
+// with a stored per-chat Auto-approve OFF: the chat of a task run when its task
+// asks before steps that need approval, whatever the parent chat has set, and
+// a helper when its parent chat has Auto-approve off.
+func (l *SteerLauncher) childAsksBeforeApproval(steeringSessionID string, origin steer.Origin) (bool, error) {
+	if origin.Kind == steer.OriginKindTask {
+		return l.al.taskAsksBeforeApproval(origin.TaskID)
+	}
+	autoApprove, chosen := l.al.SessionModes().Get(steeringSessionID)
+	return chosen && !autoApprove, nil
 }
 
 // withSkillPreload returns req with the requested skill's instructions
@@ -1485,20 +1522,11 @@ func isMainTaskChildLaunch(req steer.LaunchRequest) bool {
 	return ok && req.Origin.Kind == steer.OriginKindTask && agent == req.TargetAgentID
 }
 
-// taskLaunchProvenance is the stored provenance a task-origin launch carries
-// from its task record (FR-041, S-77); nil (unresolved) for any other launch.
-func taskLaunchProvenance(req steer.LaunchRequest) []string {
-	if req.Origin.Kind != steer.OriginKindTask || len(req.Provenance) == 0 {
-		return nil
-	}
-	return append([]string(nil), req.Provenance...)
-}
-
 // steeredLaunchProvenance is a steered child's starting lineage: its task
 // record's provenance for a task run, otherwise the launching turn's.
-func steeredLaunchProvenance(ctx context.Context, req steer.LaunchRequest) []string {
+func steeredLaunchProvenance(ctx context.Context, req steer.LaunchRequest) joborigin.Value {
 	if req.Origin.Kind == steer.OriginKindTask {
-		return taskLaunchProvenance(req)
+		return req.Provenance
 	}
-	return provenanceOrigins(tools.ToolTurnProvenance(ctx))
+	return tools.ToolJobOrigin(ctx)
 }

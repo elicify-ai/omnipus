@@ -26,6 +26,7 @@
  */
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { ArrowsClockwise, CheckCircle } from '@phosphor-icons/react'
 import {
   Dialog,
@@ -138,6 +139,7 @@ export function GatewayRestartModal({ open, onClose, labels, onRestarted, onClos
   const returnFocus = useReturnFocus()
   const shell = useSettingsShell()
   const { addToast } = useUiStore()
+  const queryClient = useQueryClient()
   // `entries` may be absent from a partial hook stand-in; treat that as no waiting changes.
   const { entries = [], refetch: refetchPending } = usePendingRestart()
   const [phase, setPhase] = useState<RestartPhase>('idle')
@@ -198,6 +200,11 @@ export function GatewayRestartModal({ open, onClose, labels, onRestarted, onClos
       setErrorMsg('The gateway did not come back within 60 seconds. Check that it is running and read its log, then try again.')
       return
     }
+    // The sandbox answers held by the page came from the process that ended:
+    // the mode it ran and what it applied. Read them again, also when their
+    // section is not open now.
+    void queryClient.invalidateQueries({ queryKey: ['sandbox-config'] })
+    void queryClient.invalidateQueries({ queryKey: ['sandbox-status'] })
     // The new process answers; done once a pending-restart read succeeds and
     // no longer lists the restarted keys. Running out of time without that
     // read is not a success (FR-063): the change is not confirmed in use.
@@ -236,7 +243,7 @@ export function GatewayRestartModal({ open, onClose, labels, onRestarted, onClos
       if (abortRef.current) return
       onClose()
     }, 1_200)
-  }, [entries, change, addToast, refetchPending, onClose, onRestarted])
+  }, [entries, change, addToast, queryClient, refetchPending, onClose, onRestarted])
 
   // FR-035 / S-02 / T-03: after a finished restart focus goes to the open
   // section's heading, not back to the opener. Radix runs this once the

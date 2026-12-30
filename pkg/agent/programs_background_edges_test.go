@@ -14,6 +14,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/stretchr/testify/assert"
@@ -117,7 +118,7 @@ func TestProgramMasking_ActualSuppressedError(t *testing.T) {
 		})
 		const call = "s73-background-error"
 		f.provider.setScript(sid, []providers.LLMResponse{{ToolCalls: []providers.ToolCall{{ID: call, Type: "function", Name: "bash", Arguments: map[string]any{"command": "sleep 1; echo $GH_TOKEN; exit 3", "run_in_background": true}}}}, wu5Stop("error child started")})
-		msg := bus.InboundMessage{Channel: "webchat", ChatID: sid, SessionID: sid, Content: "start the error-output probe", Provenance: bus.NewProvenance(bus.OriginWeb)}
+		msg := bus.InboundMessage{Channel: "webchat", ChatID: sid, SessionID: sid, Content: "start the error-output probe", Provenance: joborigin.Web}
 		_, agent, err := f.al.resolveMessageRoute(msg)
 		require.NoError(t, err)
 		pm := &agentLoopProcessMessage{al: f.al, ctx: context.Background(), msg: msg, sessionKey: "agent:dev:session:" + sid, transcriptSessionID: sid, transcriptStore: f.al.GetSessionStore(), workspaceID: "sales"}

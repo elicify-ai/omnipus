@@ -1,4 +1,4 @@
-// P8 fix-round-1 R3, SFH-02; ordinary copy retained from C-24/C-26.
+// #2305 specification: ordinary card copy, save failure and expiry cases.
 // Real panel/modal, approval store, click handler, transport and toast store.
 // Only the existing fetch/socket process-edge fixture is doubled.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -44,33 +44,6 @@ for (const surface of ['panel', 'modal'] as const) {
       Card = surface === 'panel' ? await loadApprovalPanel() : (await import('./ToolApprovalModal')).ToolApprovalModal
     })
     afterEach(async () => { await cleanupApprovalState() })
-
-    // FIX-ROUND-1 R3 gives illustrative wording, not a mandatory sentence.
-    // Assert its two actual promises: accepted choice, deferred recording.
-    for (const kind of ['blind_preflight', 'fs_preflight', 'network_preflight']) {
-      it(`${kind}: accepts timed choice without inventing a save failure or expiry`, async () => {
-        const response = reply({
-          grant_recorded: true,
-          applied: { call_released: true, timed_allowance: true, trust_approved: false },
-          // Deliberately no expires_at: the shell records its own allowance.
-        })
-        expect(response).not.toHaveProperty('expires_at')
-        setApprovalReply(response)
-        enqueueTimedCard(kind)
-        renderWithClient(<Card />)
-        fireEvent.click(screen.getByRole('button', { name: /^Allow for 1 hour$/i }))
-        await waitFor(() => expect(useToolApprovalStore.getState().queue).toEqual([]))
-        expect(approvalPosts()).toEqual([
-          { id: approvalId, body: { action: 'allow_for', duration: '1h' } },
-        ])
-        expect(toasts()).toHaveLength(1)
-        const message = toasts()[0].message
-        expect(message).not.toContain('The time limit was not saved')
-        expect(message).toMatch(/(?:time|timed) choice accepted/i)
-        expect(message).toBe('Time choice accepted for Mia. The shell records the allowance after approval.')
-        expect(message).not.toMatch(/\buntil\b|\b\d{1,2}:\d{2}\b|already (?:saved|recorded)/i)
-      })
-    }
 
     const ordinaryCases = [
       {

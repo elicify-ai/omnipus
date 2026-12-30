@@ -211,6 +211,7 @@ func (pe *PlanEngine) AppendCorrection(ctx context.Context, planID string, calle
 	revID := pe.newRevisionID(planID)
 	tailAddIDs := make([]string, 0, len(req.TailMembers))
 	for i := range req.TailMembers {
+		req.TailMembers[i].Provenance = req.Provenance
 		tailAddIDs = append(tailAddIDs, req.TailMembers[i].ID)
 	}
 	now := pe.clock.Now().UTC()
@@ -232,6 +233,9 @@ func (pe *PlanEngine) AppendCorrection(ctx context.Context, planID string, calle
 	recPatch := plan.IntentRecordPatch{
 		ClearLastUnmetTerminalSignature: true,
 		PlanPhase:                       plan.PhaseDispatching,
+	}
+	if req.Verb == CorrectionAppend || req.Verb == CorrectionSupersede {
+		recPatch.Provenance = req.Provenance
 	}
 	if req.Verb == CorrectionAbandon {
 		recPatch = plan.IntentRecordPatch{}
@@ -925,10 +929,11 @@ func (pe *PlanEngine) buildCorrectionApplyFunc(planID string, req CorrectionRequ
 		// Patch the plan record (clear unmet signature, set phase).
 		dispatching := plan.PhaseDispatching
 		clearSig := ""
-		if _, err := pe.planStore.Update(planID, plan.Patch{
-			PlanPhase:                  &dispatching,
-			LastUnmetTerminalSignature: &clearSig,
-		}); err != nil {
+		patch := plan.Patch{PlanPhase: &dispatching, LastUnmetTerminalSignature: &clearSig}
+		if rec.Patch.Provenance != "" {
+			patch.Provenance = &rec.Patch.Provenance
+		}
+		if _, err := pe.planStore.Update(planID, patch); err != nil {
 			return fmt.Errorf("patch plan phase: %w", err)
 		}
 		return nil
