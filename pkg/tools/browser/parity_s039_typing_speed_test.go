@@ -484,6 +484,44 @@ func TestParity_S039_7_Slowly_TimeUp_M102_CountNamed_StaysInField(t *testing.T) 
 	require.False(t, tabs.IsError, "the tab still answers (spec S-039.7); got: %s", tabs.ForLLM)
 }
 
+func TestParity_S039_7_Slowly_PersonStopReportsCanceled(t *testing.T) {
+	srv := parityPages(t)
+	registry, _ := parityRegistry(t)
+	parityNavigate(t, registry, srv.MainURL("/keys"))
+
+	// Stop cancels the caller's turn. Wait for an input event from real
+	// Chrome so cancellation happens during typing, not before admission.
+	turn, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(5 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-turn.Done():
+				return
+			case <-ticker.C:
+				if s039Edits(srv, "input", "area") > 0 {
+					stop()
+					return
+				}
+			}
+		}
+	}()
+	defer func() {
+		stop()
+		<-done
+	}()
+
+	res := parityExecCtx(t, registry, "browser_type", turn,
+		map[string]any{"selector": "#area", "text": strings.Repeat("x", 20000), "slowly": true})
+	require.ErrorIs(t, turn.Err(), context.Canceled, "fixture: Stop was issued during typing")
+	ref := refusalOf(t, res)
+	require.Contains(t, ref, `browser_type: element "#area": context canceled.`)
+	require.NotContains(t, ref, "the time was up after")
+}
+
 // TestParity_S039_8_SlowlyWithSavedLogin_M13_NothingTyped — a login stored
 // on /login's site; typing saved_login with slowly: true is refused with
 // M-13, alone and inside fields, and nothing is typed (spec S-039.8). RED

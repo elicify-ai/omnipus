@@ -3,6 +3,7 @@ package browser
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/chromedp/cdproto/page"
 	"github.com/stretchr/testify/require"
@@ -31,4 +32,28 @@ func TestFormFill_DialogBeforeTheFirstKey_OneFullStop(t *testing.T) {
 			require.Regexp(t, `[^.]\.$`, got.ForLLM)
 		})
 	}
+}
+
+func TestFormFill_CommandCanceledAfterCallDeadlineReportsTimeUp(t *testing.T) {
+	call, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	watch, stop := context.WithCancelCause(call)
+	defer stop(nil)
+	// The dialog-aware command path can report cancellation even though its
+	// parent call has expired. Pin that ordering without racing Chrome's timers.
+	command, cancelCommand := context.WithCancel(t.Context())
+	cancelCommand()
+	ff := &formFill{
+		tool: "browser_type", single: true,
+		fields:   []*formField{{what: "text", text: "Anna", typed: 2, sent: true, state: fieldFailed}},
+		c:        tabCall{call: command},
+		dialog:   dialogWatch{ctx: watch},
+		stopped:  command.Err(),
+		handOver: func(error) *tools.ToolResult { return nil },
+	}
+
+	got := ff.singleResult()
+	require.True(t, got.IsError)
+	require.Equal(t, "browser_type: the time was up after 2 of 4 characters. "+
+		"They are in the field; type the rest in another call, without clear.", got.ForLLM)
 }

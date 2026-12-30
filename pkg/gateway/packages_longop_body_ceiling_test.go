@@ -13,9 +13,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
@@ -29,13 +29,11 @@ import (
 type ceilingBodyWriter struct {
 	*httptest.ResponseRecorder
 	conn    net.Conn
-	entry   time.Time
-	entered sync.Once
 	headers chan struct{}
+	cut     chan error
 }
 
 func (w *ceilingBodyWriter) SetWriteDeadline(d time.Time) error {
-	w.entered.Do(func() { w.entry = time.Now() })
 	return w.conn.SetWriteDeadline(d)
 }
 
@@ -49,7 +47,11 @@ func (w *ceilingBodyWriter) WriteHeader(status int) {
 }
 
 func (w *ceilingBodyWriter) Write(p []byte) (int, error) {
-	return w.conn.Write(p)
+	n, err := w.conn.Write(p)
+	if err != nil {
+		w.cut <- err
+	}
+	return n, err
 }
 
 func TestPackageLongOpBodyCeilingCutsSlowReaderAndFreesSlot(t *testing.T) {
@@ -74,13 +76,26 @@ func TestPackageLongOpBodyCeilingCutsSlowReaderAndFreesSlot(t *testing.T) {
 	t.Cleanup(func() { longOpRoutes[longOpExport] = old })
 	shortLongOp(t, time.Second, 250*time.Millisecond)
 	mux := packageRouteMux(t, api)
+	synctest.Test(t, func(t *testing.T) {
+		checkPackageBodyCeiling(t, api, mux, ceiling)
+	})
+}
+
+func checkPackageBodyCeiling(t *testing.T, api *restAPI, mux *http.ServeMux, ceiling time.Duration) {
+	t.Helper()
 	server, client := net.Pipe()
-	w := &ceilingBodyWriter{ResponseRecorder: httptest.NewRecorder(), conn: server, headers: make(chan struct{})}
+	w := &ceilingBodyWriter{
+		ResponseRecorder: httptest.NewRecorder(), conn: server,
+		headers: make(chan struct{}), cut: make(chan error, 1),
+	}
 	done := make(chan struct{})
+	handlerReturned := make(chan struct{})
+	started := time.Now()
 	go func() {
 		defer close(done)
 		defer server.Close()
 		mux.ServeHTTP(w, pinRouteRequest(api, "/api/v1/packages/export", strings.NewReader(`{"agent_ids":["`+specSourceID+`"]}`)))
+		close(handlerReturned)
 	}()
 	var received atomic.Int64
 	clientDone := make(chan struct{})
@@ -112,36 +127,36 @@ func TestPackageLongOpBodyCeilingCutsSlowReaderAndFreesSlot(t *testing.T) {
 	total, err := strconv.ParseInt(w.Header().Get("Content-Length"), 10, 64)
 	require.NoError(t, err)
 	require.Greater(t, total, int64(8*(32<<10)), "fixture: the body needs more than eight paced client reads")
-	before := time.Until(w.entry.Add(ceiling - time.Millisecond))
+	// The virtual clock advances only while the goroutines are blocked. The
+	// pipe must still be moving before the ceiling, then its pending write
+	// must time out at the ceiling. Handler cleanup is a separate observation.
+	before := time.Until(started.Add(ceiling - time.Nanosecond))
 	require.Positive(t, before, "fixture: body began before the route ceiling")
 	time.Sleep(before)
+	synctest.Wait()
 	select {
-	case <-done:
-		t.Error("moving slow reader was cut before the route ceiling; the stall window must not be the cutoff instrument")
+	case err := <-w.cut:
+		t.Fatalf("moving slow reader was cut before the route ceiling: %v", err)
+	case <-handlerReturned:
+		t.Fatal("moving slow reader was cut before the route ceiling")
 	default:
 	}
 	require.Positive(t, received.Load(), "fixture: client has genuinely read body bytes, not stalled")
-	// 100 ms is scheduling allowance, not an extra body lifetime. This is
-	// much shorter than the client's next 300 ms read or the 1 s window.
-	untilCutoff := time.Until(w.entry.Add(ceiling + 100*time.Millisecond))
-	if untilCutoff > 0 {
-		timer := time.NewTimer(untilCutoff)
-		select {
-		case <-done:
-			if !timer.Stop() {
-				<-timer.C
-			}
-		case <-timer.C:
-		}
-	}
-	cut := false
+
+	time.Sleep(2 * time.Nanosecond) // just past the ceiling, before the next paced read
+	synctest.Wait()
 	select {
-	case <-done:
-		cut = true
+	case err := <-w.cut:
+		require.ErrorIs(t, err, os.ErrDeadlineExceeded, "the route ceiling times out the pending pipe write")
 	default:
+		t.Fatal("CA F1: a continuously moving export body must stop at the route ceiling, not keep renewing its write window")
 	}
-	assert.True(t, cut, "CA F1: a continuously moving export body must stop at the route ceiling, not keep renewing its write window")
 	assert.Less(t, received.Load(), total, "ceiling cutoff truncates this deliberately slow transfer")
+	select {
+	case <-handlerReturned:
+	default:
+		t.Fatal("the export handler did not finish at the body cutoff")
+	}
 
 	// Keep the first transport alive until AFTER this probe: closing it first
 	// would artificially free the slot and manufacture a passing slot check.
