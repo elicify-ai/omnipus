@@ -124,9 +124,11 @@ func (al *AgentLoop) reconstructSteeredTurnWithRevival(rec *session.LifecycleRec
 		// session. Mark it as user-originated for the session-owned goal loop;
 		// wakes/re-entries carry their own origin and are not initial claims.
 		UserInitiated: wake == nil,
-		// Issue #891: a child of an unattended parent inherits AutoDenyAsk —
-		// the posture persisted on its record at launch (durable across a
+		// Issue #891: a child of a turn that refuses approvals inherits that,
+		// from the mark persisted on its record at launch (durable across a
 		// restart or an idle close, unlike any in-memory per-session store).
+		// The mark alone does not refuse in a task run that is still going:
+		// applyTurnAttendance decides.
 		AutoDenyAsk: rec.Unattended,
 		// #2181 B4: a wake is a system-originated entry (a helper's report,
 		// a steer, a goal follow-up or a resume, all through the "system"
@@ -140,10 +142,7 @@ func (al *AgentLoop) reconstructSteeredTurnWithRevival(rec *session.LifecycleRec
 		continuesChat: true,
 	}
 	if wake == nil {
-		// FR-041 / S-75: the instruction this turn consumes was written by
-		// the launching (or steering) turn, whose provenance is the
-		// session's stored lineage; it is never an unresolved input.
-		opts.InputOrigin = launchInputOrigin(rec)
+		opts.InputOrigin.provenance = rec.Provenance
 		// A queued promotion consumes ALL wake content in arrival order. Take
 		// the current list (not the earlier Load snapshot) and clear it in a
 		// single durable mutation BEFORE the turn can start. If that write
@@ -210,7 +209,7 @@ func (al *AgentLoop) reconstructSteeredTurnWithRevival(rec *session.LifecycleRec
 		turnAgent = agentInstanceWithToolExclusions(agentInst, rec.SteeredBy.ToolExclusions)
 	}
 	// #1263 R1/R5: a re-entered or revived session keeps its chain's
-	// attendance — rec.Unattended above, tightened by the root origin.
+	// attendance: rec.Unattended above and the root origin.
 	al.applyTurnAttendance(&opts)
 	ts := newTurnState(turnAgent, opts, al.newTurnEventScope(agentInst.ID, opts.SessionKey))
 	ts.generation = rec.Generation

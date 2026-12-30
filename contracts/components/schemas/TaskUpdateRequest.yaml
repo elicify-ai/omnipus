@@ -28,6 +28,13 @@ properties:
       chat, for either role (session-core FR-017); false clears it. Omitted
       leaves it unchanged.
     example: false
+  ask_before_approval_steps:
+    type: boolean
+    description: >
+      Optional. True: every step set to Ask waits for a person in the runs of
+      this task; false clears it; see `Task.ask_before_approval_steps`. Counts
+      from the next run. Omitted leaves it unchanged.
+    example: true
   description:
     type: string
     maxLength: 2000
