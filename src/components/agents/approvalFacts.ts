@@ -32,6 +32,17 @@ export function commandWarning(args: Record<string, unknown>): CommandWarning | 
 const ONE_REQUEST_NOTICE = 'This approval applies to this one request.'
 const TASK_LOGIN_NOTICE = 'If you approve, this task may use this website login now and in later runs of this task.'
 
+// A browser_type form can fill a field from the saved username or password.
+// This recognises the reference for display; the server validates the form.
+function isSavedLoginField(field: unknown): boolean {
+  if (!field || typeof field !== 'object' || Array.isArray(field)) return false
+  const { selector, role, name, index, text, option, checked, saved_login } = field as Record<string, unknown>
+  return (saved_login === 'username' || saved_login === 'password')
+    && [selector, role, name].some((value) => typeof value === 'string' && value !== '')
+    && (index == null || Number.isInteger(index))
+    && text == null && option == null && checked == null
+}
+
 /**
  * How far an approval of this card reaches, in one sentence, or null when the
  * card's own choices already say it. Follows the answers the server offers:
@@ -52,6 +63,9 @@ export function approvalReachNotice(card: {
     (action) => action === 'allow_for' || action === 'approve_version' || action === 'approve_version_allow_for',
   )
   if (reachesFurther) return null
-  if (toolName === 'browser_type' && typeof args.saved_login === 'string') return TASK_LOGIN_NOTICE
+  if (toolName === 'browser_type' && (
+    typeof args.saved_login === 'string'
+    || (Array.isArray(args.fields) && args.fields.some(isSavedLoginField))
+  )) return TASK_LOGIN_NOTICE
   return ONE_REQUEST_NOTICE
 }
