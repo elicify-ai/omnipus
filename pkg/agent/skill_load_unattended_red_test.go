@@ -36,15 +36,15 @@ import (
 const unattendedSkillSentinel = "S12-DEEP-RESEARCH-INSTRUCTIONS-9Z"
 const unattendedSkillRefusal = "Not run: needs approval, and nobody can be asked in this run."
 
-func TestSkillLoad_AskUnattendedRefused(t *testing.T) {
-	// Plan/oracles: D1#10 Ask/Auto off refuses; D1#11 Auto settles Ask;
+func TestSkillLoad_AskCheckedTaskWaits(t *testing.T) {
+	// Plan/oracles: D1#10 checked Ask waits and loads after Yes; D1#11 Auto settles Ask;
 	// S-13 Allow loads without consent. All are granted and trust Allow so
 	// neither a grant refusal nor a trust card can masquerade as this gate.
 	for _, row := range []struct {
 		name, policy string
 		auto, loads  bool
 	}{
-		{"D1#10 Ask Auto off refuses without a card", "ask", false, false},
+		{"D1#10 checked Ask waits and loads after Yes", "ask", false, false},
 		{"D1#11 Ask Auto on loads without a card", "ask", true, true},
 		{"S-13 granted Allow loads without a card", "allow", false, true},
 	} {
@@ -85,10 +85,22 @@ func TestSkillLoad_AskUnattendedRefused(t *testing.T) {
 			mia.ContextBuilder.WithSkillAllowlist(granted.Skills).WithSkillBindings(granted.SkillGrants)
 			_, resolved := mia.ContextBuilder.ResolveSkillFullForWorkspace("", "deep-research")
 			require.True(t, resolved, "fixture: real installed generation is granted, not merely a name")
-			approver := &autoRecordingApprover{approve: false}
+			approver := newTaskApprovalAnswers2305(t)
 			al.SetToolApprover(approver)
-			sessionID := runRealUnattendedTask(t, al, "mia", "Load deep-research.")
-			assert.Empty(t, approver.requests(), "S-12/S-13: no card may be requested")
+			waits := !row.loads
+			var answer func(string)
+			if waits {
+				answer = func(id string) {
+					for _, request := range provider.AllRequests() {
+						raw, marshalErr := json.Marshal(request)
+						require.NoError(t, marshalErr)
+						require.NotContains(t, string(raw), unattendedSkillSentinel, "no instructions before Yes")
+					}
+					settleLegacyTaskCard2305(t, al, approver, id, "Skill", true)
+				}
+			}
+			sessionID := runLegacyTaskWithAnswer2305(t, al, "mia", "Load deep-research.", answer, waits)
+			require.Empty(t, approver.requests, "no extra card and no card for the resolved controls")
 
 			requests := provider.AllRequests()
 			require.GreaterOrEqual(t, len(requests), 2, "fixture: actual tool result reached a later model request")
@@ -102,7 +114,6 @@ func TestSkillLoad_AskUnattendedRefused(t *testing.T) {
 			entries, err := al.GetSessionStore().ReadTranscript(sessionID)
 			require.NoError(t, err)
 			var transcript strings.Builder
-			var deniedSkillTexts []string
 			for _, entry := range entries {
 				transcript.WriteString(entry.Content)
 				transcript.WriteByte('\n')
@@ -113,25 +124,10 @@ func TestSkillLoad_AskUnattendedRefused(t *testing.T) {
 					}
 					transcript.WriteString(text)
 					transcript.WriteByte('\n')
-					if call.Tool == "Skill" && call.Status == "denied" {
-						deniedSkillTexts = append(deniedSkillTexts, text)
-					}
 				}
 			}
-			if row.loads {
-				assert.Contains(t, toolResults[0].Content, unattendedSkillSentinel, "the real load returned its instructions")
-				assert.NotContains(t, transcript.String(), unattendedSkillRefusal, "a successful load is not refused")
-			} else {
-				assert.NotContains(t, toolResults[0].Content, unattendedSkillSentinel, "refused instructions never reach the model")
-				assert.Contains(t, transcript.String(), unattendedSkillRefusal, "S-12: exact transcript refusal, not a fabricated reply")
-				assert.Equal(t, []string{unattendedSkillRefusal}, deniedSkillTexts,
-					"S-12: the one real persisted denial of the one Skill call carries the exact spec sentence")
-				for _, request := range requests {
-					encoded, marshalErr := json.Marshal(request)
-					require.NoError(t, marshalErr)
-					assert.NotContains(t, string(encoded), unattendedSkillSentinel, "no request may contain refused instructions")
-				}
-			}
+			assert.Contains(t, toolResults[0].Content, unattendedSkillSentinel, "the real Skill call returned its instructions")
+			assert.NotContains(t, transcript.String(), unattendedSkillRefusal)
 			encoded, err := json.Marshal(cfg.Sandbox)
 			require.NoError(t, err)
 			var stored map[string]json.RawMessage
