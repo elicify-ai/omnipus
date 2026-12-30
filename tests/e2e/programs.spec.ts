@@ -7,7 +7,7 @@
 import type { Locator, Page, Route, TestInfo } from '@playwright/test';
 import type { ProgramConnection } from '../../src/lib/api/generated/openapi-types';
 import { z } from 'zod';
-import { Agent, ErrorResponse, ProgramList, ProgramSettingsUpdate, SecretNameEntry } from '../../src/lib/api/generated/schemas';
+import { Agent, ErrorResponse, ProgramList, SecretNameEntry } from '../../src/lib/api/generated/schemas';
 import { test, expect } from './fixtures/programs-s1';
 import { openTeamListGroupForAgent, teamListKindOf } from './fixtures/skills-tools-native';
 import { programsR63 } from '../helpers/settings-programs-r63';
@@ -166,7 +166,6 @@ test.describe('Programs — private real gateway', () => {
 // Settings merge #1519, C-6/FR-001 and the Programs UI-states row. Expectations
 // below were recorded in r61/plan.md from the merged spec before reading this
 // section's implementation. These are browser integration rows, not CHECK.
-const WEB_CHAT = 'Agents may use connected programs for work that comes from the web chat';
 const SECTION_NAMES = [
   'Providers', 'Memory & recaps', 'System agents', 'Third-party agents', 'Limits',
   'Protection', 'Sandbox & network', 'Keys & secrets', 'Programs', 'Sign-in',
@@ -176,10 +175,6 @@ const SECTION_NAMES = [
 // Sandbox & network, Keys & secrets, Programs, Sign-in.
 const SECURITY_NAMES = ['Protection', 'Sandbox & network', 'Keys & secrets', 'Programs', 'Sign-in'];
 const PROGRAMS_READ = '**/api/v1/programs';
-// Settings C-6 corrected by 5cfdb112d: the switch saves through S1's
-// /programs/settings endpoint. The exact browser request-path assertion
-// below remains independent of this response-holding seam.
-const PROGRAMS_WRITE = '**/api/v1/programs/settings';
 
 async function programsEvidence(page: Page, info: TestInfo, label: string) {
   await page.screenshot({ path: info.outputPath(`${label}.png`), fullPage: true });
@@ -190,14 +185,6 @@ async function readPrograms(gateway: import('./fixtures/gateway-process').Gatewa
   const result = await gateway.apiFetch('GET', '/api/v1/programs');
   expect(result.status, 'the real Programs read establishes the loaded revision').toBe(200);
   return ProgramList.parse(result.body);
-}
-
-async function webChatInitiallyOn(gateway: import('./fixtures/gateway-process').GatewayProcess) {
-  const loaded = await readPrograms(gateway);
-  // S1 FR-009/S-41: fresh web-chat permission is on. No setup write may
-  // hide the actual request made by the real switch.
-  expect(loaded.web_chat_allowed, 'S1 FR-009: web-chat use starts on').toBe(true);
-  return loaded;
 }
 
 async function expectPresetRows(section: Locator) {
@@ -214,7 +201,6 @@ async function expectPresetRows(section: Locator) {
   }
   await expect(section.getByText('No custom programs', { exact: true })).toBeVisible();
   await expect(section.getByRole('button', { name: 'Add a custom program', exact: true })).toBeVisible();
-  await expect(section.getByRole('switch', { name: WEB_CHAT, exact: true })).toBeVisible();
 }
 
 for (const layout of [
@@ -255,7 +241,7 @@ for (const layout of [
   });
 }
 
-test.describe('Settings Programs — address, search and immediate saving', () => {
+test.describe('Settings Programs — address and search', () => {
   test('FR-001: ?tab=programs opens it, reload keeps it, and exact Programs search reaches it from Gateway', async ({ page, programsS1: f }, info) => {
     await page.goto(`${f.gateway.baseURL}/#/settings?tab=programs`);
     await expect(page.getByRole('heading', { name: 'Programs', exact: true, level: 2 })).toBeVisible();
@@ -278,86 +264,6 @@ test.describe('Settings Programs — address, search and immediate saving', () =
     await expect(page.getByTestId('programs-section')).toBeVisible();
   });
 
-  test('C-6: switch sends its revisioned PUT immediately; leaving before its response asks nothing and creates no Save bar or restart', async ({ page, programsS1: f }, info) => {
-    const loaded = await webChatInitiallyOn(f.gateway);
-    const pending = await f.gateway.apiFetch('GET', '/api/v1/config/pending-restart');
-    expect(pending.status).toBe(200);
-    await page.goto(`${f.gateway.baseURL}/#/settings?tab=programs`);
-    await expect(page.getByRole('heading', { name: 'Programs', exact: true, level: 2 })).toBeVisible();
-    const toggle = page.getByRole('switch', { name: WEB_CHAT, exact: true });
-    await expect(toggle).toBeChecked();
-    await expect(page.getByTestId('settings-save-bar')).toHaveCount(0);
-    const dialogs: string[] = [];
-    page.on('dialog', async (dialog) => { dialogs.push(dialog.type()); await dialog.dismiss(); });
-    // Track even a short-lived Save bar or leave question, not just the final DOM.
-    await page.evaluate(() => {
-      const seen: string[] = [];
-      Object.assign(window, { programsUnexpectedUi: seen });
-      const observer = new MutationObserver(() => {
-        if (document.querySelector('[data-testid="settings-save-bar"]')) seen.push('Save bar');
-        if (document.querySelector('[role="alertdialog"]')) seen.push('leave question');
-      });
-      observer.observe(document.body, { childList: true, subtree: true });
-    });
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => { release = resolve; });
-    let handled: Promise<void> | undefined;
-    const holdReply = (route: Route) => {
-      handled = (async () => {
-        const reply = await route.fetch(); // real write/storage; hold only its answer
-        await held;
-        await route.fulfill({ response: reply });
-      })();
-      return handled;
-    };
-    await page.route(PROGRAMS_WRITE, holdReply);
-    try {
-      const sent = page.waitForRequest((r) => r.method() === 'PUT' && new URL(r.url()).pathname.includes('programs'));
-      const answered = page.waitForResponse((r) => r.request().method() === 'PUT' && new URL(r.url()).pathname.includes('programs'));
-      await toggle.click();
-      const request = await sent;
-      expect(ProgramSettingsUpdate.parse(request.postDataJSON())).toEqual({ web_chat_allowed: false, revision: loaded.revision });
-      await expect(toggle).not.toBeChecked();
-      await expect(toggle.locator('xpath=ancestor::*[@aria-busy][1]')).toHaveAttribute('aria-busy', 'true');
-      await expect(page.getByTestId('settings-save-bar')).toHaveCount(0);
-      await expect(page.getByTestId('programs-section').getByText('Needs restart', { exact: true })).toHaveCount(0);
-      await programsEvidence(page, info, 'web-chat-busy-no-save-bar');
-      await info.attach('web-chat-request', { body: JSON.stringify({
-        path: new URL(request.url()).pathname, body: request.postDataJSON(),
-      }), contentType: 'application/json' });
-      // Actual app link out of Settings, while the PUT answer is still held.
-      await page.getByRole('button', { name: 'Show sidebar', exact: true }).click();
-      await page.getByRole('link', { name: 'Connectors', exact: true }).click();
-      await expect(page).toHaveURL(/#\/connectors(?:\?|$)/);
-      await expect(page.getByRole('heading', { name: 'Connectors', exact: true, level: 1 })).toBeVisible();
-      await expect(page.getByRole('alertdialog')).toHaveCount(0);
-      expect(dialogs, 'no native leave question while the reply is pending').toEqual([]);
-      expect(await page.evaluate(() => Reflect.get(window, 'programsUnexpectedUi'))).toEqual([]);
-      release();
-      expect((await answered).status()).toBe(200);
-      expect((await readPrograms(f.gateway)).web_chat_allowed).toBe(false);
-      expect((await f.gateway.apiFetch('GET', '/api/v1/config/pending-restart')).body).toEqual(pending.body);
-      await page.goto(`${f.gateway.baseURL}/#/settings?tab=programs`);
-      await expect(page.getByRole('switch', { name: WEB_CHAT, exact: true })).not.toBeChecked();
-      // M-1: this fresh document needs user activation before a native leave
-      // question could appear. The independent beforeunload control below
-      // proves this exact activated-reload instrument can see that failure.
-      await page.getByRole('heading', { name: 'Programs', exact: true, level: 2 }).click();
-      expect(await page.evaluate(() => navigator.userActivation.hasBeenActive)).toBe(true);
-      await page.reload(); // activated native departure after save asks nothing too
-      await expect(page.getByRole('switch', { name: WEB_CHAT, exact: true })).not.toBeChecked();
-      expect(dialogs).toEqual([]);
-      await expect(page.getByTestId('settings-save-bar')).toHaveCount(0);
-      expect(new URL(request.url()).pathname,
-        'C-6 (corrected spec 5cfdb112d): the real switch must use exactly PUT /programs/settings')
-        .toBe('/api/v1/programs/settings');
-    } finally {
-      release();
-      // A failure must still drain the owned route before page teardown.
-      if (handled) await handled;
-      await page.unroute(PROGRAMS_WRITE, holdReply);
-    }
-  });
 });
 
 test.describe('Settings Programs — retained S1 section states', () => {
@@ -458,44 +364,11 @@ test.describe('Settings Programs — retained S1 section states', () => {
     }
   });
 
-  test('C-6: a failed immediate switch returns on with Not confirmed and Retry, then saves without a Save bar', async ({ page, programsS1: f }, info) => {
-    const loaded = await webChatInitiallyOn(f.gateway);
-    await page.goto(`${f.gateway.baseURL}/#/settings?tab=programs`);
-    await expect(page.getByRole('heading', { name: 'Programs', exact: true, level: 2 })).toBeVisible();
-    const toggle = page.getByRole('switch', { name: WEB_CHAT, exact: true });
-    await expect(toggle).toBeChecked();
-    const writes: unknown[] = [];
-    await page.route(PROGRAMS_WRITE, async (route) => {
-      writes.push(ProgramSettingsUpdate.parse(route.request().postDataJSON()));
-      if (writes.length === 1) return route.fulfill({ status: 503, json: { error: 'Test Programs setting unavailable.' } });
-      return route.continue();
-    });
-    await toggle.click();
-    const section = page.getByTestId('programs-section');
-    await expect(section.getByText('Not confirmed', { exact: true })).toBeVisible();
-    await expect(toggle).toBeChecked();
-    expect(writes).toEqual([{ web_chat_allowed: false, revision: loaded.revision }]);
-    expect((await readPrograms(f.gateway)).web_chat_allowed).toBe(true);
-    await expect(section.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled();
-    await expect(page.getByTestId('settings-save-bar')).toHaveCount(0);
-    await programsEvidence(page, info, 'programs-switch-not-confirmed');
-    const saved = page.waitForResponse((r) => r.request().method() === 'PUT' && new URL(r.url()).pathname === '/api/v1/programs/settings');
-    await section.getByRole('button', { name: 'Retry', exact: true }).click();
-    expect((await saved).status()).toBe(200);
-    await expect(toggle).not.toBeChecked();
-    await expect(section.getByText('Not confirmed', { exact: true })).toHaveCount(0);
-    expect(writes).toEqual(Array(2).fill({ web_chat_allowed: false, revision: loaded.revision }));
-    expect((await readPrograms(f.gateway)).web_chat_allowed).toBe(false);
-    await expect(page.getByTestId('settings-save-bar')).toHaveCount(0);
-    await page.getByRole('link', { name: 'Providers', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Providers', exact: true, level: 2 })).toBeVisible();
-    await expect(page.getByRole('alertdialog')).toHaveCount(0);
-  });
 });
 
 // Part 63, FR-075: the literal commissioned labels are the oracle. Never
 // generate cases from entries with a row: missing rows are the reported bug.
-test('FR-075: all three Programs search results scroll their own setting into view and mark it current in both motion modes', async ({ page, programsS1: f }, info) => {
+test('FR-075: both Programs search results scroll their own setting into view and mark it current in both motion modes', async ({ page, programsS1: f }, info) => {
   await page.setViewportSize({ width: 1280, height: 600 });
   const catalog = await readPrograms(f.gateway);
   // HTTP-edge fixture only: enough real rendered rows to put the last settings
@@ -517,9 +390,9 @@ test('FR-075: all three Programs search results scroll their own setting into vi
   await expect(page.getByRole('searchbox', { name: 'Search settings', exact: true })).toBeVisible();
   for (const reduce of [false, true]) {
     await page.emulateMedia({ reducedMotion: reduce ? 'reduce' : 'no-preference' });
-    for (const label of ['Connected programs', 'Custom programs', 'Programs in web chat']) {
+    for (const label of ['Connected programs', 'Custom programs']) {
       await test.step(`${label}; reduce=${reduce}`, async () => {
-        // Real section navigation on one live document, not six fresh app boots.
+        // Real section navigation on one live document, not four fresh app boots.
         await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'Gateway', exact: true }).click();
         await expect(page.getByRole('heading', { name: 'Gateway', level: 2, exact: true })).toBeVisible();
         await page.getByRole('searchbox', { name: 'Search settings', exact: true }).fill(label);
@@ -551,9 +424,7 @@ test('FR-075: all three Programs search results scroll their own setting into vi
         await expect(page.getByRole('heading', { name: 'Programs', exact: true, level: 2 })).toBeVisible();
         const witness = label === 'Connected programs'
           ? page.getByRole('heading', { name: label, exact: true })
-          : label === 'Custom programs'
-            ? page.getByRole('button', { name: 'Add a custom program', exact: true })
-            : page.getByRole('switch', { name: WEB_CHAT, exact: true });
+          : page.getByRole('button', { name: 'Add a custom program', exact: true });
         await expect(witness).toBeVisible();
         await expect.soft(page.locator('[data-settings-row-target]'), `FR-075 ${label}: one current row, not section-only navigation`)
           .toHaveCount(1, { timeout: 3000 });
@@ -666,8 +537,8 @@ for (const operation of ['delete', 'add'] as const) {
 }
 
 test('M-1 instrument: an activated real Chromium reload exposes beforeunload to the dialog listener', async ({ page }) => {
-  // Controlled page, not a production fault/mutation. Same reload + listener
-  // used by C-6, with a known leave question to prove a nonvacuous instrument.
+  // Controlled page, not a production fault/mutation. A known leave question proves that the
+  // reload listener can detect it after user activation.
   await page.route('https://r63.invalid/beforeunload', (route) => route.fulfill({ contentType: 'text/html', body:
     '<!doctype html><a href="#activated">Activate reload control</a><script>addEventListener("beforeunload",(event)=>{event.preventDefault();event.returnValue="";});</script>' }));
   const dialogs: string[] = [];
@@ -676,55 +547,9 @@ test('M-1 instrument: an activated real Chromium reload exposes beforeunload to 
   await page.getByRole('link', { name: 'Activate reload control', exact: true }).click();
   expect(await page.evaluate(() => navigator.userActivation.hasBeenActive)).toBe(true);
   await page.reload();
-  expect(dialogs, 'known beforeunload must be detected by the instrument used in the no-question test').toEqual(['beforeunload']);
+  expect(dialogs, 'known beforeunload must be detected after user activation').toEqual(['beforeunload']);
 });
 
-test('M-4 C-6: pending Programs save can move directly to Providers with no leave question, and keeps the saved value', async ({ page, programsS1: f }) => {
-  const loaded = await webChatInitiallyOn(f.gateway);
-  await page.goto(`${f.gateway.baseURL}/#/settings?tab=programs`);
-  await expect(page.getByRole('heading', { name: 'Programs', exact: true, level: 2 })).toBeVisible();
-  const toggle = page.getByRole('switch', { name: WEB_CHAT, exact: true });
-  await expect(toggle).toBeChecked();
-  const dialogs: string[] = [];
-  page.on('dialog', async (dialog) => { dialogs.push(dialog.type()); await dialog.dismiss(); });
-  await page.evaluate(() => {
-    const seen: string[] = [];
-    Reflect.set(window, 'r63PendingUi', seen);
-    new MutationObserver(() => {
-      if (document.querySelector('[data-testid="settings-save-bar"]')) seen.push('Save bar');
-      if (document.querySelector('[role="alertdialog"]')) seen.push('leave question');
-    }).observe(document.body, { childList: true, subtree: true });
-  });
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => { release = resolve; });
-  let handled: Promise<void> | undefined;
-  const hold = (route: Route) => {
-    handled = (async () => { const response = await route.fetch(); await held; await route.fulfill({ response }); })();
-    return handled;
-  };
-  await page.route(PROGRAMS_WRITE, hold);
-  try {
-    const sent = page.waitForRequest((request) => request.method() === 'PUT' && new URL(request.url()).pathname === '/api/v1/programs/settings');
-    let answered = false;
-    const reply = page.waitForResponse((response) => response.request().method() === 'PUT' && new URL(response.url()).pathname === '/api/v1/programs/settings')
-      .then((response) => { answered = true; return response; });
-    await toggle.click();
-    expect(ProgramSettingsUpdate.parse((await sent).postDataJSON())).toEqual({ web_chat_allowed: false, revision: loaded.revision });
-    await expect(toggle.locator('xpath=ancestor::*[@aria-busy][1]')).toHaveAttribute('aria-busy', 'true');
-    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'Providers', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Providers', level: 2, exact: true })).toBeVisible();
-    expect(answered, 'premise: section navigation must finish BEFORE the Programs reply').toBe(false);
-    await expect(page.getByRole('alertdialog')).toHaveCount(0);
-    expect(dialogs).toEqual([]);
-    expect(await page.evaluate(() => Reflect.get(window, 'r63PendingUi'))).toEqual([]);
-    release();
-    expect((await reply).status()).toBe(200);
-    expect((await readPrograms(f.gateway)).web_chat_allowed).toBe(false);
-    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'Programs', exact: true }).click();
-    await expect(toggle).not.toBeChecked();
-    await expect(page.getByTestId('settings-save-bar')).toHaveCount(0);
-  } finally { release(); if (handled) await handled; await page.unroute(PROGRAMS_WRITE, hold); }
-});
 
 test.describe('Programs phone touch and reduced motion — FR-070/075', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
@@ -774,7 +599,6 @@ test.describe('Programs phone touch and reduced motion — FR-070/075', () => {
         for (const name of ['Replace token', 'Check again', 'Disconnect', 'Paste a token', 'Edit', 'Delete', 'Add a custom program']) {
           await expect(section.getByRole('button', { name, exact: true }).first(), `phone action ${name}`).toBeVisible();
         }
-        await expect(section.getByRole('switch', { name: WEB_CHAT, exact: true })).toBeVisible();
         const controls = await section.evaluate(measureFr070TouchTargets);
         const geometry = await section.evaluate((root, controls) => {
           return {
