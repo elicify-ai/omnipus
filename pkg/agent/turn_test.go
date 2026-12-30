@@ -232,6 +232,7 @@ func TestTurnState_Abandoned_SuppressesAppendToolCallTranscript(t *testing.T) {
 	dir := t.TempDir()
 	store, err := session.NewUnifiedStore(dir)
 	require.NoError(t, err)
+	closeLoopAndStoreAtCleanup(t, nil, store)
 
 	meta, err := store.NewSession(session.SessionTypeChat, "", "test-agent")
 	require.NoError(t, err)
@@ -591,6 +592,7 @@ func newRateLimitTranscript(t *testing.T, ts *turnState) (*session.UnifiedStore,
 	require.NoError(t, err)
 	meta, err := store.NewSession(session.SessionTypeChat, "test", ts.agentID)
 	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	ts.transcriptStore = store
 	ts.transcriptSessionID = meta.ID
 	return store, ts.transcriptSessionID

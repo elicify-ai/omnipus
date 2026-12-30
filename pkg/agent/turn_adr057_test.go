@@ -61,6 +61,7 @@ func u3NewRealStore(t *testing.T) *session.UnifiedStore {
 	t.Helper()
 	store, err := session.NewUnifiedStore(t.TempDir())
 	require.NoError(t, err)
+	closeLoopAndStoreAtCleanup(t, nil, store)
 	return store
 }
 

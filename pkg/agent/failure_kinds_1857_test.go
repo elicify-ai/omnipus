@@ -1114,6 +1114,7 @@ func new1857ExternalStore(t *testing.T, home string) (*session.UnifiedStore, str
 	dir := filepath.Join(home, "sessions")
 	st, err := session.NewUnifiedStore(dir)
 	require.NoError(t, err)
+	closeLoopAndStoreAtCleanup(t, nil, st)
 	meta, err := st.NewSession(session.SessionTypeChat, "", "ext-agent")
 	require.NoError(t, err)
 	return st, meta.ID

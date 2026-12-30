@@ -129,6 +129,7 @@ func TestNewChatKey_ColdOpenRetainsKeyAcrossIdentityUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SETUP: first store: %v", err)
 	}
+	closeStoreAtCleanup(t, first)
 	meta := newChatKeyTestMeta(t, sessionID)
 	if _, err = first.persistNewSessionLocked(sessionID, meta); err != nil {
 		t.Fatalf("SETUP: persist fixture session: %v", err)
@@ -139,6 +140,7 @@ func TestNewChatKey_ColdOpenRetainsKeyAcrossIdentityUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cold open #1: %v", err)
 	}
+	closeStoreAtCleanup(t, cold1)
 	loaded1, err := cold1.GetMeta(sessionID)
 	if err != nil {
 		t.Fatalf("cold open #1: GetMeta: %v", err)
@@ -159,6 +161,7 @@ func TestNewChatKey_ColdOpenRetainsKeyAcrossIdentityUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cold open #2: %v", err)
 	}
+	closeStoreAtCleanup(t, cold2)
 	loaded2, err := cold2.GetMeta(sessionID)
 	if err != nil {
 		t.Fatalf("cold open #2: GetMeta: %v", err)
