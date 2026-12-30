@@ -36,19 +36,36 @@ func (a *restAPI) taskCredentialStore() (*credentials.Store, bool, error) {
 	return a.credStore, true, nil
 }
 
-// approvedLogins turns the references a person ticked into approvals dated
-// now. There can be task.MaxApprovedLogins of them, and every reference must be
-// a current login of agentID in workspaceID.
-// Otherwise it writes the refusal and reports false: nothing may be saved.
+// approvedLogins is checkedLogins for a request that ticks logins. When they
+// can't be approved it writes the refusal and reports false: nothing may be
+// saved.
 func (a *restAPI) approvedLogins(
 	w http.ResponseWriter, references []string, agentID, workspaceID string,
 ) ([]task.ApprovedLogin, bool) {
+	logins, err := a.checkedLogins(references, agentID, workspaceID)
+	switch {
+	case err == nil:
+		return logins, true
+	case errors.Is(err, task.ErrTooManyLogins), errors.Is(err, task.ErrLoginNotUsable):
+		jsonErr(w, http.StatusBadRequest, err.Error())
+	default:
+		slog.Error("rest: the encrypted store can't be read; the task's website logins were not saved", "error", err)
+		jsonErr(w, http.StatusServiceUnavailable, "the secret store could not be read. Nothing was saved.")
+	}
+	return nil, false
+}
+
+// checkedLogins turns the references a person approved into approvals dated
+// now. There can be task.MaxApprovedLogins of them (task.ErrTooManyLogins), and
+// every reference must be a current login of agentID in workspaceID
+// (task.ErrLoginNotUsable). Any other error means that the encrypted store
+// can't be read.
+func (a *restAPI) checkedLogins(references []string, agentID, workspaceID string) ([]task.ApprovedLogin, error) {
 	if len(references) == 0 {
-		return nil, true
+		return nil, nil
 	}
 	if len(references) > task.MaxApprovedLogins {
-		jsonErr(w, http.StatusBadRequest, task.ErrTooManyLogins.Error())
-		return nil, false
+		return nil, task.ErrTooManyLogins
 	}
 	store, _, err := a.taskCredentialStore()
 	var current []credentials.CardInventoryEntry
@@ -56,9 +73,7 @@ func (a *restAPI) approvedLogins(
 		current, err = store.CurrentWebsiteLogins(workspaceID, agentID)
 	}
 	if err != nil {
-		slog.Error("rest: the encrypted store can't be read; the task's website logins were not saved", "error", err)
-		jsonErr(w, http.StatusServiceUnavailable, "the secret store could not be read. Nothing was saved.")
-		return nil, false
+		return nil, err
 	}
 	usable := make(map[string]credentials.CardRecipient, len(current))
 	for _, login := range current {
@@ -72,14 +87,13 @@ func (a *restAPI) approvedLogins(
 		}
 		login, ok := usable[reference]
 		if !ok {
-			jsonErr(w, http.StatusBadRequest, task.ErrLoginNotUsable.Error())
-			return nil, false
+			return nil, task.ErrLoginNotUsable
 		}
 		logins = append(logins, task.ApprovedLogin{
 			Reference: reference, Site: login.Site, Label: login.Label, ApprovedAt: approvedAt,
 		})
 	}
-	return logins, true
+	return logins, nil
 }
 
 // buildLoginApprovals checks the request's logins against the agent the task

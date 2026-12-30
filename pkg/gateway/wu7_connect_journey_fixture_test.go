@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
@@ -26,12 +27,30 @@ type wu7LiveFixture struct {
 	reloadWaits atomic.Int64
 	// Test-only completion receipts for the actual owning reload cycle.
 	reloadJoins *orderingReloadJoins
+	autoApprove bool
 }
 
 func newWU7LiveFixture(t *testing.T) *wu7LiveFixture {
 	t.Helper()
-	f := &wu7LiveFixture{wu6Fixture: newWU6Fixture(t), reloadJoins: newOrderingReloadJoins()}
+	return newWU7LiveFixtureWithAuto(t, false)
+}
+
+func newWU7LiveFixtureWithAuto(t *testing.T, autoApprove bool) *wu7LiveFixture {
+	t.Helper()
+	f := &wu7LiveFixture{
+		wu6Fixture:  newWU6FixtureWithAutoOff(t, !autoApprove),
+		reloadJoins: newOrderingReloadJoins(),
+		autoApprove: autoApprove,
+	}
 	w := f.wu6Fixture
+	require.Equal(t, autoApprove, w.al.GetConfig().Sandbox.AutoApprove)
+	if autoApprove {
+		// Retain terminal entries beyond the journey's bounded waits, so a
+		// brief approval request cannot disappear before the final assertion.
+		w.reg.mu.Lock()
+		w.reg.terminalRetention = 3 * time.Minute
+		w.reg.mu.Unlock()
+	}
 	load := newReloadConfigLoader(w.f1277.configPath, w.f1277.home, w.store, w.svc)
 	w.svc.loadConfigForSwap = load
 	w.svc.reloadTrigger = newReloadTrigger(w.svc, w.al)

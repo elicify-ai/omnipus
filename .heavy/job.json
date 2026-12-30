@@ -1,0 +1,1 @@
+{"v":1,"job":"20261230T181809Z-e5cacf","team":"a","root":"/workspace/wt/a-2305-full-1435","cwd":"","argv":["go","test","-mod=readonly","-tags","goolm,stdjson,s1seams","-race","-count=20","-p","1","-run","^TestBackgroundLoginRefusedAfterEnd2305$","./pkg/tools/"],"timeout_s":7200}
