@@ -10,7 +10,7 @@ import (
 
 // type-design T6 / architect M02: "clamped" reports what will run. With God
 // Mode active the global layer is floored at allow, so a global ask no longer
-// clamps an agent's allow; an agent's own deny/ask still applies. With God
+// clamps an agent's Allow; its own Deny still applies and its own Ask is lifted. With God
 // Mode off the same stored values are clamped (control).
 func TestWU3ClampReportFollowsActiveGodMode(t *testing.T) {
 	for _, tc := range []struct {
