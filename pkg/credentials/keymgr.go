@@ -158,8 +158,8 @@ func Unlock(store *Store) error {
 		}
 		// #nosec G706 -- keyFile is passed as a discrete slog field (operator-
 		// set env var, not attacker input either way); both log sinks escape
-		// control bytes in string field values (see the sink detail noted on
-		// execproxy.go's SSRF-blocked log lines), so no forgery surface.
+		// control bytes in string field values (see the sink detail in
+		// pkg/sandbox/egress_proxy.go::handleConnect), so no forgery surface.
 		slog.Debug("credentials: unlocked via OMNIPUS_KEY_FILE", "path", keyFile)
 		return nil
 	}
@@ -328,7 +328,7 @@ func unlockFromDeliveredKey(store *Store, sourcePath, defaultKeyPath string) err
 		// whose key was delivered correctly. Say plainly what the cost is.
 		//
 		// #nosec G706 -- path/error are discrete slog fields, escaped by both
-		// log sinks (see the sink detail on execproxy.go's SSRF-blocked lines).
+		// log sinks (see the sink detail in egress_proxy.go::handleConnect).
 		slog.Warn("credentials: could not consume delivered master key",
 			"path", sourcePath,
 			"error", rmErr.Error(),
@@ -633,7 +633,7 @@ func emitMasterKeyAuditRule(path string, success bool, detail, policyRule string
 		// constant two lines up (used as both message and message struct's
 		// slog.Info first-arg by convention), not tainted; path/detail are
 		// discrete slog fields, escaped by both log sinks (see the sink
-		// detail noted on execproxy.go's SSRF-blocked log lines).
+		// detail in pkg/sandbox/egress_proxy.go::handleConnect).
 		slog.Info(event,
 			"event", event,
 			"decision", decision,
