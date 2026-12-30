@@ -1,0 +1,1 @@
+{"v":1,"job":"20261230T011035Z-92c12a","team":"a","root":"/workspace/wt/a-2305-fix-4","cwd":"","argv":["bash","-c","sha256sum pkg/sandbox/hardened_exec.go pkg/sandbox/egress_proxy.go; df -h /tmp \"$PWD\"; CGO_ENABLED=0 go test -p 1 -tags goolm,stdjson,s1seams -count=1 -timeout 8m -v ./pkg/sandbox"],"timeout_s":7200}

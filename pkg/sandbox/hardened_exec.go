@@ -190,10 +190,8 @@ func emitRestrictFailure(callsite string, err error) {
 
 // isAllowedChildEnvKey reports whether name passes the allowlist for the
 // hardened-exec child environment. The allowlist itself lives in
-// pkg/childenv (a leaf package) so pkg/security's exec proxy can apply the
-// same closed set without an import cycle — pkg/sandbox's egress proxy
-// imports pkg/security for its SSRF checker, so the reverse edge cannot
-// exist. See the childenv package comment.
+// pkg/childenv (a leaf package) so other packages can apply the same closed
+// set without an import cycle. See the childenv package comment.
 func isAllowedChildEnvKey(name string) bool {
 	return childenv.AllowedKey(name)
 }
@@ -282,19 +280,12 @@ type Limits struct {
 	// is NOT covered. Documented as a trusted-prompt-feature limitation.
 	EgressProxyAddr string
 
-	// EgressProxyToken (D-13 fix, 2026-09-24 security review) is an opaque
-	// per-run or per-session credential, embedded as the proxy URL's
-	// userinfo (`http://<token>@host:port`), that a D8 network-preflight
-	// approval mints so the child's traffic is recognised as the SPECIFIC
-	// approved run/session by EgressProxy.hostAllowed's Proxy-Authorization
-	// check (pkg/sandbox/egress_proxy.go) — the fix for an approved D8
-	// escalation only widening the KERNEL port rule while the egress
-	// proxy's own, separate host allow-list still 403'd every request.
-	// Empty for every non-bash caller of BuildLimits/ResolveLimits (web_
-	// serve, environment_setup, …) and for a bash call with no approved
-	// hosts — those continue to rely solely on the proxy's static,
-	// operator-configured cfg.Sandbox.EgressAllowList, exactly as before
-	// this fix.
+	// EgressProxyToken is the opaque credential of one bash command, carried
+	// in the child's proxy address (ChildProxyURL) so the egress proxy
+	// recognises the command's traffic. Empty for every non-bash caller of
+	// BuildLimits/ResolveLimits (web_serve, environment_setup, …): for those the
+	// proxy applies only its static, operator-configured
+	// cfg.Sandbox.EgressAllowList.
 	EgressProxyToken string
 
 	// Programs is the connected-programs set for the child Run builds
@@ -538,6 +529,27 @@ func runOnCurrentThread(ctx context.Context, argv []string, env []string, lim Li
 		defer cancel()
 	}
 
+	// Bounded stdout/stderr capture. We use bytes.Buffer with manual length
+	// checks rather than io.LimitWriter because we want a clear truncation
+	// notice in the captured output rather than a silent cut.
+	// testseam.CaptureCap/CaptureWriter return their input unchanged outside
+	// the s1seams test build (#1960 S1, seam H44).
+	var stdoutBuf, stderrBuf cappedBuffer
+	stdoutBuf.cap = testseam.CaptureCap("stdout", outputCap)
+	stderrBuf.cap = testseam.CaptureCap("stderr", outputCap)
+	// Program attachment supplies environment and masking writers only. Prepare
+	// those fields on a value that has no executable, before creating the child.
+	prepared := &exec.Cmd{
+		Env:    mergeEnv(env, lim),
+		Stdout: testseam.CaptureWriter("stdout", &stdoutBuf),
+		Stderr: testseam.CaptureWriter("stderr", &stderrBuf),
+	}
+	if lim.Programs != nil {
+		if err := lim.Programs.AttachTo(prepared); err != nil {
+			return Result{}, fmt.Errorf("hardened_exec: attach program variables: %w", err)
+		}
+	}
+
 	// #nosec G204 -- argv is the sandboxed exec/dev-server tool's command-line,
 	// authorized upstream by the agent's explicit tool policy (Hard Constraint
 	// #6). This function is the hardened enforcement point itself: argv reaches
@@ -549,31 +561,14 @@ func runOnCurrentThread(ctx context.Context, argv []string, env []string, lim Li
 	if lim.WorkspaceDir != "" {
 		cmd.Dir = lim.WorkspaceDir
 	}
-	cmd.Env = mergeEnv(env, lim)
-
-	// Bounded stdout/stderr capture. We use bytes.Buffer with manual length
-	// checks rather than io.LimitWriter because we want a clear truncation
-	// notice in the captured output rather than a silent cut.
-	// testseam.CaptureCap/CaptureWriter return their input unchanged outside
-	// the s1seams test build (#1960 S1, seam H44).
-	var stdoutBuf, stderrBuf cappedBuffer
-	stdoutBuf.cap = testseam.CaptureCap("stdout", outputCap)
-	stderrBuf.cap = testseam.CaptureCap("stderr", outputCap)
-	cmd.Stdout = testseam.CaptureWriter("stdout", &stdoutBuf)
-	cmd.Stderr = testseam.CaptureWriter("stderr", &stderrBuf)
+	// The proxy credential-helper setting comes after the program's git settings.
+	cmd.Env = withoutChildCDPath(withProxyLoginNotStored(prepared.Env, lim))
+	cmd.Stdout, cmd.Stderr = prepared.Stdout, prepared.Stderr
 	// Stdin: bind to an empty in-memory reader so os/exec does not open
 	// /dev/null on our behalf. Landlock at the gateway level does not grant
 	// access to /dev, and an empty reader yields the same EOF semantics as
 	// /dev/null without traversing the device tree.
 	cmd.Stdin = bytes.NewReader(nil)
-	if lim.Programs != nil {
-		if err := lim.Programs.AttachTo(cmd); err != nil {
-			return Result{}, fmt.Errorf("hardened_exec: attach program variables: %w", err)
-		}
-	}
-	// After the program variables, which add their own git settings: the
-	// run's proxy login is not given to a credential helper to keep.
-	AddProxyLoginNotStored(cmd, lim)
 
 	// Apply platform-specific hardening (Setpgid+Pdeathsig+prlimit on
 	// Linux, rlimit on darwin, Job Object on windows). Failure to apply
@@ -670,6 +665,19 @@ func runOnCurrentThread(ctx context.Context, argv []string, env []string, lim Li
 	}, nil
 }
 
+// withoutChildCDPath removes CDPATH after all child environment additions, so a
+// relative cd starts in the working directory the git guard checked.
+func withoutChildCDPath(env []string) []string {
+	kept := env[:0]
+	for _, entry := range env {
+		if !strings.HasPrefix(entry, "CDPATH=") {
+			kept = append(kept, entry)
+		}
+	}
+	clear(env[len(kept):])
+	return kept
+}
+
 // mergeEnv merges the gateway's (scrubbed) environment, the caller's env,
 // and platform-injected vars. Order: gateway env, caller env, injected
 // proxy/cache vars. POSIX exec(3) gives later entries precedence on
@@ -703,17 +711,10 @@ func mergeEnv(env []string, lim Limits) []string {
 	// honored (npm/node use lowercase, curl uses uppercase, Go's
 	// http.Transport uses both via httpproxy.FromEnvironment).
 	if lim.EgressProxyAddr != "" {
-		proxyURL := "http://" + lim.EgressProxyAddr
+		proxyURL := ChildProxyURL(lim.EgressProxyAddr, lim.EgressProxyToken)
 		if lim.EgressProxyToken != "" {
-			// D-13 fix: userinfo on the proxy URL becomes a Basic
-			// Proxy-Authorization header (RFC 7617) that curl, wget, npm,
-			// and Go's own http.ProxyFromEnvironment all send automatically
-			// — no child-side configuration needed beyond the env var it
-			// was already reading. The empty password (":@") keeps git from
-			// asking for one, and GIT_HTTP_PROXY_AUTHMETHOD=basic makes git
-			// send the header with its first request instead of waiting for
-			// a 407 challenge the proxy never sends (#1979).
-			proxyURL = "http://" + lim.EgressProxyToken + ":@" + lim.EgressProxyAddr
+			// git then sends the token with its first request instead of
+			// waiting for a 407 challenge the proxy never sends (#1979).
 			merged = append(merged, "GIT_HTTP_PROXY_AUTHMETHOD=basic")
 		}
 		merged = append(merged,

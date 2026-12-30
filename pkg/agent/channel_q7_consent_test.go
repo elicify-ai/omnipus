@@ -92,6 +92,6 @@ func TestQ7T35_OtherToolsKeepExactAndInheritedGrants_PositiveControl(t *testing.
 func TestQ7T35_GodModeNoteHasOnlyTheSpecifiedException(t *testing.T) {
 	// FR-036 preserves the founder's existing wording apart from this one
 	// inserted clause; this is literal spec copy, not Replace(actual,...).
-	const want = "God Mode is active: approvals are skipped — post the plan summary as an ordinary message and proceed without the Go question and without tool approvals — except set_channel_outbound, which always asks for approval —, including changes another agent asked for. Clarification questions for genuinely missing information still appear. You can write anywhere on this machine and use the network, and programs you start see the gateway environment, including API keys. Omnipus's internal files stay protected."
-	require.Equal(t, want, omnipusGodModeNote, "FR-036/Q22 B: add exactly the always-ask exception, preserving every other word")
+	const want = "God Mode is active: approvals are skipped — post the plan summary as an ordinary message and proceed without the Go question and without tool approvals, including changes another agent asked for. Clarification questions for genuinely missing information still appear. You can write anywhere on this machine and use the network, and programs you start see the gateway environment, including API keys. Omnipus's internal files stay protected."
+	require.Equal(t, want, omnipusGodModeNote, "#2305 §1: remove exactly the always-ask exception, preserving every other word")
 }
