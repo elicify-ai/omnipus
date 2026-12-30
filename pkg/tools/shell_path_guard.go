@@ -263,9 +263,7 @@ func (t *ExecTool) guardCommandClassified(ctx context.Context, command, cwd stri
 	// which WOULD allow it — ever runs, so the guard's own message described a
 	// mount check the function never performed. Resolve mount roots from that
 	// one authoritative source. On resolve error, fall back to NO mount
-	// exemption: the guard then stays exactly as strict as before, and (unlike
-	// the kernel path, which fails closed by ABORTING the spawn) it never aborts
-	// a command over a transient mount-resolution hiccup.
+	// exemption outside Auto. Auto refuses while the policy cannot be read.
 	//
 	// The KERNEL sandbox remains the authoritative boundary, not this text scan.
 	// This guard is deliberately COARSER than the kernel for the mount exemption:
@@ -326,6 +324,9 @@ func (t *ExecTool) guardCommandClassified(ctx context.Context, command, cwd stri
 		turnPolicy = authored
 		readPolicyOK = true
 	} else {
+		if t.resolveShellMode(ctx) == ShellModeAuto {
+			return shellFolderRulesError{ferr}.Error(), false
+		}
 		// The fail-closed direction is right, but silence is not: with no
 		// policy the agent loses BOTH its mounts and the ADR-068 read
 		// exemption, so an operator sees writes to a folder they demonstrably

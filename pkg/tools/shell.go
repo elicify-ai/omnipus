@@ -709,6 +709,10 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 		kernelPolicy, kpErr := t.turnKernelPolicy(ctx, cwd, rtLayer, docLayer, perm)
 		if kpErr != nil {
 			t.emitAudit(ctx, command, cwd, audit.DecisionDeny)
+			var folderErr shellFolderRulesError
+			if errors.As(kpErr, &folderErr) && perm != nil && perm.mode == ShellModeAuto {
+				return ErrorResult(folderErr.Error())
+			}
 			return ErrorResult(fmt.Sprintf("sandbox policy error: %v", kpErr))
 		}
 		lim.KernelPolicy = kernelPolicy
@@ -931,7 +935,8 @@ func escapeSweepMountsUnresolvedNote() string {
 // a granted Auto call the egress proxy's actual listener port is also
 // reachable (#1044).
 func (t *ExecTool) turnKernelPolicy(ctx context.Context, cwd string, rt environmentsetup.RuntimeEnv, doc documentEnvLayer, perm *shellPermissionResult) (*sandbox.SandboxPolicy, error) {
-	if !sandbox.TurnPolicyBaseInstalled() {
+	locked := sandbox.TurnPolicyBaseInstalled()
+	if !locked && (perm == nil || perm.mode != ShellModeAuto) {
 		return nil, nil
 	}
 	// restrict is t.restrictToWorkspace, not the hardcoded true that cwd
@@ -941,7 +946,10 @@ func (t *ExecTool) turnKernelPolicy(ctx context.Context, cwd string, rt environm
 	// writes through the work dir, which is identical either way (FR-2.5).
 	authored, err := ResolveTurnFSPolicy(ctx, t.workingDir, t.restrictToWorkspace, perm.grants())
 	if err != nil {
-		return nil, fmt.Errorf("resolve turn filesystem policy: %w", err)
+		return nil, shellFolderRulesError{err}
+	}
+	if !locked {
+		return nil, nil
 	}
 	// Amendment §2 D3 (fix round 1): the A5/A6 runtime allowances ride into
 	// the denial as TurnPolicyInput.AllowRoots — before it is computed, never
@@ -1017,6 +1025,9 @@ func (t *ExecTool) resolveCWD(ctx context.Context, args map[string]any, baseDir 
 		ctx, baseDir, "", true, config.OmnipusHomeDir(), ToolAgentID(ctx), ToolWorkspaceID(ctx),
 	)
 	if err != nil {
+		if t.resolveShellMode(ctx) == ShellModeAuto {
+			return "", shellFolderRulesError{err}
+		}
 		return "", fmt.Errorf("workspace dir not resolvable: %w", err)
 	}
 
