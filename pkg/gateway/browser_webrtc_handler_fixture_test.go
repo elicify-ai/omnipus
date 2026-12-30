@@ -34,7 +34,7 @@ func prepareWebRTCHandlerFixture(t *testing.T, h *BrowserWSHandler, al *agent.Ag
 	panel := "handler-fixture:" + sessionID
 	if al.GetConfig().Tools.Browser.CDPURL != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_, err := mgr.Live().AttachContext(ctx, panel, "handler-fixture-viewer", nil, nil, nil)
+		err := mgr.Live().AttachContext(ctx, panel, "handler-fixture-viewer", nil, nil)
 		cancel()
 		if err != nil {
 			t.Fatalf("attach handler CDP fixture: %v", err)
