@@ -11,6 +11,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/tests/browserpages"
 )
 
@@ -52,17 +53,21 @@ func TestSavedLogin_DialogThatRepeatsThePassword(t *testing.T) {
 			w.al.GetConfig().Tools.FilterSensitiveData = true // as shipped
 			w.al.GetConfig().Agents.List[0].Name = "Mia"      // a card names its agent
 			logged := parityFireLogCapture(t)
-			w.allow(t, "browser_navigate", "browser_type")
+			w.allow(t, "browser_navigate", "browser_type", "goal_claim")
 			readAudit := parityS022Audit(t, w.al)
 			const taskID = "saved-login-dialog"
-			sessionID := w.taskSession(t, taskID)
+			criteria := []task.AcceptanceCriterion{behaviorCriterion("the saved login was typed", "browser_type")}
+			w.taskWithGoal(t, taskID, criteria, criteria)
 			w.approveLogin(t, taskID, saved.save(t, w), site)
+			sessionID := w.startTask(t, taskID)
 			w.provider.setScript(sessionID, []providers.LLMResponse{
 				{ToolCalls: []providers.ToolCall{autoToolCall("dialog-open", "browser_navigate", fmt.Sprintf(`{"url":%q}`, server.URL))}},
 				{ToolCalls: []providers.ToolCall{autoToolCall("dialog-type", "browser_type", `{"selector":"#pw","saved_login":"password"}`)}},
+				{ToolCalls: []providers.ToolCall{autoToolCall("dialog-claim", "goal_claim",
+					`{"status":"blocked","evidence":"the saved login was typed and the dialog was checked"}`)}},
 				{Content: "done", FinishReason: "stop"},
 			})
-			w.fire(t, taskID, sessionID, "sign in")
+			_ = waitForUnattendedRunEnd(t, w.al, taskID)
 
 			result := w.provider.resultForCall(sessionID, "dialog-type")
 			parityFireNoSecretIn(t, "the result of browser_type", result, browserpages.LoginPassword)

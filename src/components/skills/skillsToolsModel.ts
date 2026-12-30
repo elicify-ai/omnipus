@@ -66,9 +66,6 @@ export function toolGroup(category: string): { id: string; label: string } {
   return { id: words.toLowerCase(), label: words.charAt(0).toUpperCase() + words.slice(1) }
 }
 
-/** Tools that ask for every call and so can never be Allow (FR-036). */
-export const ALWAYS_ASK_NO_ALLOW: readonly string[] = ['set_channel_outbound']
-
 export const DISCOVERY_SENTENCE = 'Always available for discovery. The tools it finds still follow their own permissions.'
 export const SKILL_TOOL_SENTENCE = 'Permissions are set per skill on the Skills tab.'
 export const LOCKED_LEVEL_SENTENCE = 'Always loaded: agents need this to work, so its level cannot be changed.'
@@ -93,8 +90,6 @@ export interface CatalogItem {
   levelLocked: boolean
   /** The level the server reports when nothing is stored. */
   defaultLevel: ModelVisibility
-  /** Values this row may not take (always-ask tools never Allow). */
-  refused: readonly ToolPolicy[]
   /** Why the server could not read this skill (S-80, FR-063). */
   loadError?: string
   /** A skill row's own facts (S-34, ADR-072 D3.1, C-14). */
@@ -133,7 +128,6 @@ export function toolItems(tools: readonly ToolRegistryEntry[]): CatalogItem[] {
         : {}),
       levelLocked: tool.visibility_locked,
       defaultLevel: tool.visibility,
-      refused: ALWAYS_ASK_NO_ALLOW.includes(tool.name) ? ['allow'] : [],
     }
   })
 }
@@ -150,7 +144,6 @@ export function skillItems(skills: readonly Skill[]): CatalogItem[] {
       levelSection: 'skill_visibility',
       levelLocked: false,
       defaultLevel: 'name_and_description',
-      refused: [],
       ...(skill.load_error ? { loadError: skill.load_error } : {}),
       skill: {
         verified: skill.verified,
