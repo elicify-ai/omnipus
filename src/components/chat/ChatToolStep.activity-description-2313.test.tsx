@@ -153,6 +153,7 @@ it('retains the same description when the runtime selects a metadata-free live c
   useChatStore.setState((state) => {
     const bucket = state.sessionsById[SESSION]
     const owner = bucket.messagesById[REPLY]
+    if (owner?.role !== 'assistant') throw new Error('Expected the seeded assistant reply')
     const baked = { id: CALL, tool: TOOL, status: 'running' as const, params: {}, activity_description: DESCRIPTION }
     const messages = [{ ...owner, tool_calls: [baked] }]
     const index = makeBucketMessages(messages)
