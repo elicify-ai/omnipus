@@ -76,6 +76,7 @@ func pagingProjectionProbe(t *testing.T, mode string) {
 			}
 		}
 		require.NoError(t, s.FlushSessionStats(sid))
+		settleChatPages(t, s, sid)
 		before := pagingProjectionTree(t, home)
 		offloadBefore := tools.offloadFailureTotal.Load()
 		prepared, err := r.Read(context.Background(), s)
