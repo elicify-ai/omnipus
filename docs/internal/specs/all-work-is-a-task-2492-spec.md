@@ -476,3 +476,44 @@ Every decided main row and carried H/P/A row is named below. R48's settled subse
 | R59, R65, R66, R67, R68, R69, R70, H07, P10 | Conditional: I2465/I2435/I2431/I1083, U01/U02/U04/U05/U06/U08, J01/J03/J05/J07/J09/J12, HN1–HN5 |
 
 Acceptance is separate on two lines: code correct and tested on the exact candidate; and reachable by a person or agent with the expected permission. Neither has been established by this text.
+
+## 13. User documentation in the same landing
+
+| Page | Update |
+|---|---|
+| `docs/tasks.md` | Show handoff, common form, check default, questions, Next versus Inbox, task lifecycle, and whole-task retention using the approved R70/R48 choices. |
+| `docs/plans.md` → `docs/workflows.md` | Introduce the new name and existing home, Execute/Stop/Play, member behavior and criteria choice; map integration routes and renamed tools without renaming package export. |
+| `docs/goals.md` | Explain one acceptance list, suggestions, optional commands and what Check off means; show current and historical goal cards without a separate Definition of Done. |
+| `docs/calendar.md` | Explain missed dates while a run stays open, occurrence-to-chat navigation and the approved recurring-chat option. |
+| `docs/using-omnipus-ui.md` | Show Tasks/Workflows in Activity, direct children versus the Sessions tree, idle entry, keyboard focus and the Stopped label. |
+| `docs/agents.md` | Teach handing over, finding prior work, messaging it, policy/permission differences and the new names for shipped and user-installed integrations. |
+| `docs/notifications.md` | Show ordinary questions versus approvals, their recipients and valid response paths, and how settlement/deletion updates a second view. |
+| `docs/settings.md` | Explain shared capacity and task retention, the existing independent rule for ordinary chats and exactly what the approved cleanup can remove. |
+| `docs/export-import.md` | If R54 is approved, explain offline old-backup conversion and recovery; leave package Export plan instructions and semantics intact. |
+
+## 14. Questions before the affected section can be built
+
+1. **Exact runtime and API boundaries (§§2–4, 7–9).** What is the durable continuation/dispatch identity for a late follow-up to a settled task, and which failed/stopped tasks may continue in their existing chat rather than opening a fresh run? Confirm the exact model-input acknowledgement boundary for B2, how callers inspect refusal after acceptance, and the wait badge for an agent-recipient question. Confirm one ordinary-answer transport and shared failure envelope; there is no evidence the existing AskUserQuestion payload alone supports it.
+2. **Field mutability and retired writes (§§2, 7–9).** Confirm parent changes, check-off/clear timing, reassignment, Git-copy/skill/reference edits after start, stable criterion IDs and list revision boundaries, checklist edit paths, workflow description/rationale/bounds writes, chat-goal amendments, and approved residual Board stage/status, evidence and timestamp writes. Confirm connection management scope without self-grants. These are contract choices, not permission to change product rules under R39–R41. `PlanCreateRequest` and `PlanUpdateRequest` don't declare `description` even though `src/lib/api/plans.ts` describes it; confirm intended parity before adding a path.
+3. **Policy consolidation and rename limits (§§5, 7–8).** Confirm the folded operation scope for `delegate` reads and `clear_goal` versus the retained independent task verbs; honor the strictly merged setting and list losses explicitly. Confirm guided-setup nested key, internal fixed supervisor ID/address treatment, old-wire compatibility versus historical read-only decode, saved visibility mapping, and safe legacy criterion exit-expectation conversion. Keep support for package Export plan unchanged. Decide M12 eligibility and what is merely old history before making it unfindable through tools.
+4. **Waiting, retries and cleanup (§§2–6, 11).** Decide R46/R48–R52/R54/R65–R69 as applicable. What is the precise empty-claim/Stop budget across attempts? If a reporting chat is gone, should final results go up to the nearest eligible ancestor or to the person? Do not confuse that with the decided question fallback R45. What happens when manual deletion contests a live run or a workflow reference, and which lifecycle/evidence/loose artifacts are genuinely task-owned? Confirm how boot distinguishes a fresh home from an old unmarked home and the CLI registration/command used for the approved offline conversion.
+5. **Current behavior and projections (§§3, 8–10).** Keep Next auto-start and person Save to Inbox; R70 asks only about the ordinary local agent save-for-later path. Confirm how #2025's fresh-start failure is reported through the retained PATCH-to-start binding, what precise task-removal frame the authorized views observe, and whether workflow-level judging through the retained coordinator changes alongside R37. Confirm R14 and P10 independently of running-count rule H02.
+6. **Delivery and scope (§§10–12).** Confirm the full same-file issue bundle, the prior prerequisites at the actual build base, responsibility for any changed paths not covered by the ownership inventory and the agreed elapsed-time calculation. Do not start a build step that depends on an open row. No issue is closed by this document.
+
+### Brief coverage
+
+| Point | Draft status |
+|---|---|
+| 1 — Open rows | Complete; current R70 included. |
+| 2 — Task state | Complete for the draft, with undecided behaviors explicitly gated. |
+| 3 — Four runtime jobs | Complete. |
+| 4 — Answer to turn | Complete; B2 test included and R46 kept open. |
+| 5 — Conversion | Partly resolved: procedure and B3 proof complete; legacy mapping/address choices open. |
+| 6 — Cleanup | Complete for the draft; undecided scope explicitly gated. |
+| 7 — Tools and parity | Complete for the draft; undecided parity rows explicitly listed. |
+| 8 — Contracts | Partly resolved: surface inventory included; exact unresolved bindings/compatibility choices above. |
+| 9 — Screens | Complete for the draft, conditional on the named open decisions. |
+| 10 — One owner per file | Partly resolved: disjoint scope map included; concrete rename/build-only manifest and final overlap check not yet available. |
+| 11 — Issue proofs | Complete as a plan, no closure verdicts. |
+| 12 — Three test layers | Complete as a plan, no runs claimed. |
+| 13 — Nine documentation pages | Complete as a list of updates, no user-doc edits in this draft. |
