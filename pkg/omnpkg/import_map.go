@@ -20,7 +20,6 @@ import (
 type ImportTarget interface {
 	InstalledSkill(slug string) bool
 	KnownTool(name string) bool
-	AlwaysAskTool(name string) bool
 	ProviderConfigured(name string) bool
 	GlobalMaxToolIterations() int
 	SeedToolPolicies(agentType string) map[string]string
@@ -51,7 +50,6 @@ const (
 	WarnSkillDropped          = "skill_dropped"
 	WarnMCPBindingDropped     = "mcp_binding_dropped"
 	WarnToolPolicyDropped     = "tool_policy_dropped"
-	WarnToolPolicyTightened   = "tool_policy_tightened"
 	WarnProviderNotConfigured = "provider_not_configured"
 	WarnFieldNotCarried       = "field_not_carried"
 	// WarnRuntimeSettingsRemoved: an external worker's environment overrides
@@ -415,16 +413,11 @@ func (im *importMapper) mapPolicies(policies map[string]any, agentType string) {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	var dropped, tightened []string
+	var dropped []string
 	for _, name := range names {
 		if !im.target.KnownTool(name) {
 			delete(policies, name)
 			dropped = append(dropped, name)
-			continue
-		}
-		if policies[name] == "allow" && im.target.AlwaysAskTool(name) {
-			policies[name] = "ask"
-			tightened = append(tightened, name)
 		}
 	}
 	for name, value := range im.target.SeedToolPolicies(agentType) {
@@ -434,9 +427,6 @@ func (im *importMapper) mapPolicies(policies map[string]any, agentType string) {
 	}
 	if len(dropped) > 0 {
 		im.warn(WarnToolPolicyDropped, "Tool policies for tools this install does not have were left out.", dropped)
-	}
-	if len(tightened) > 0 {
-		im.warn(WarnToolPolicyTightened, "Allow on an always-ask tool became ask.", tightened)
 	}
 }
 

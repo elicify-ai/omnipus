@@ -20,7 +20,8 @@ export interface SettingsShellApi { // not-wire-format: React context contract i
    * just stored. Round U (U-01 to U-03): the server's pending-restart list,
    * read after the Save, decides for every key the same way (see
    * restartOfferLabels). `notApplied` (the write's own answer says a saved
-   * value is not in use yet) opens the window at once. `saved` says the whole
+   * value is not in use yet) opens the window in every case: with all items
+   * when the list cannot be read or names none of them. `saved` says the whole
    * Save succeeded, so opening the window also announces "Changes saved. Some
    * need a gateway restart."
    */
