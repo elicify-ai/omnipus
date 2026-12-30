@@ -73,6 +73,8 @@ type browserCall struct {
 	personActs uint64
 	// before is the last look of the chat when the call got its tab.
 	before lastLook
+	// switchedSet is the group a successful switch moved to. Recording follows it.
+	switchedSet string
 	// inUse are the tabs that the call works in.
 	inUse []context.Context
 	// opened says that the page of an address was opened in that tab.
