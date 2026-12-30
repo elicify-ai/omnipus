@@ -17,15 +17,16 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
 
-// RequestMountTool lets an agent ask for write access to a real folder on the
-// operator's machine (ADR-063 FR-7.2).
+// RequestMountTool lets an agent connect a real folder on the operator's
+// machine to its workspace (ADR-063 FR-7.2). Whether the operator is asked
+// first is the setting of this tool: Ask asks while Auto-approve is off, Deny
+// forbids it.
 //
 // # Why this is a TOOL rather than a bespoke consent flow
 //
 // Omnipus already has one consent mechanism: the tool-approval modal, whose
 // defaults were designed for exactly this weight of decision — focus lands on
-// Deny, Escape denies, nothing auto-approves, and the request expires rather
-// than waiting forever. Making a mount request an ordinary tool call means the
+// Deny and Escape denies. Making a mount request an ordinary tool call means the
 // operator sees WHY the agent wants the folder (the surrounding conversation)
 // and approves it in the place they already approve everything else. A second,
 // parallel consent path would be a second thing to get subtly wrong.
@@ -43,7 +44,7 @@ import (
 // It cannot browse. An agent enumerating the operator's disk to find something
 // worth asking for inverts the relationship: the operator decides what exists
 // to be granted. The agent names a path it already has reason to believe in
-// (from the conversation, from a file it was given) and the operator judges it.
+// (from the conversation, from a file it was given).
 type RequestMountTool struct {
 	BaseTool
 	// homePath is $OMNIPUS_HOME, needed to enforce the one hard boundary.
@@ -69,11 +70,12 @@ func NewRequestMountTool(homePath string) *RequestMountTool {
 func (t *RequestMountTool) Name() string { return "request_mount" }
 
 func (t *RequestMountTool) Description() string {
-	return "Ask the operator for write access to a folder on their computer, " +
-		"mounted into this workspace. Requires their explicit approval. Use it when a task " +
+	return "Connect a folder on the operator's computer to this workspace, so that you can write there. " +
+		"Depending on the settings the operator is asked first, or the folder is connected at once. " +
+		"It stays connected until the operator unmounts it, so choose the smallest folder that does the job. Use it when a task " +
 		"genuinely needs to work in a specific existing folder — name the exact path and say " +
-		"why in your message, because that reason is what they are judging. Everything outside " +
-		"your workspace is already readable; ask only when you need to WRITE. The mount name is " +
+		"why in your message, because the operator sees that reason when they are asked. Everything outside " +
+		"your workspace is already readable; use it only when you need to WRITE. The mount name is " +
 		"derived automatically from the folder's basename (you do not choose it) and appears at " +
 		"work/<name>."
 }
@@ -94,7 +96,7 @@ func (t *RequestMountTool) Parameters() map[string]any {
 			"reason": map[string]any{
 				"type": "string",
 				"description": "One sentence on what you need to do there. Shown to the " +
-					"operator with the request — it is the main thing they weigh.",
+					"operator when they are asked.",
 			},
 		},
 		// host_path is NOT listed here even though it (or its alias, path) is
@@ -115,12 +117,11 @@ func (t *RequestMountTool) Scope() ToolScope { return ScopeCore }
 
 func (t *RequestMountTool) Category() ToolCategory { return CategoryFilesystem }
 
-// Execute performs the mount, having already been approved.
+// Execute connects the folder.
 //
-// Reaching here means the operator said yes: the approval gate runs before
-// dispatch. This still re-checks the target rather than trusting the approved
-// arguments, because the check is cheap and the alternative is a path that was
-// valid when shown and is not when used.
+// Reaching here means the tool's permission let the call through: the operator
+// said yes, or the settings ask nobody. The target is checked here in every
+// case, against the same rules.
 func (t *RequestMountTool) Execute(ctx context.Context, args map[string]any) *ToolResult {
 	hostPath := requestMountHostPath(args)
 	if hostPath == "" {
@@ -183,10 +184,29 @@ func (t *RequestMountTool) Execute(ctx context.Context, args map[string]any) *To
 		mount.HostPath, mount.Name)
 	if warning != "" {
 		// A broad grant is allowed but must never be quiet, including in the
-		// agent's own view of what it just received.
-		msg += "\n\nNote: " + warning
+		// agent's own view of what it just received. The warning itself is
+		// worded for the person who picks the folder.
+		msg += "\n\nNote: " + mountNoteForAgent(resolved, t.homePath)
 	}
 	return NewToolResult(msg)
+}
+
+// mountNoteForAgent words, for the agent, why the folder it just connected
+// needs care. It decides by the checks behind CheckMountTarget's warning, not
+// by the text of that warning.
+func mountNoteForAgent(resolved, homePath string) string {
+	const large = "This folder is large, and you can now change files in all of it. " +
+		"Change only what the task needs. If a smaller folder would have been enough, " +
+		"tell the user, who can unmount this one."
+	switch containsHome := workspace.MountTargetContainsHome(resolved, homePath); {
+	case !containsHome:
+		return large
+	case workspace.IsBroadMountTarget(resolved):
+		return large + " It also contains the data folder of Omnipus itself: leave that alone."
+	default:
+		return "This folder contains the data folder of Omnipus itself: leave that alone. " +
+			"Change only what the task needs."
+	}
 }
 
 // CheckBeforeApproval refuses a request for an Omnipus program folder before
