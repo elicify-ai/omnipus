@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 )
 
 // CaptureFrameState binds a displayed picture to one capture, target and layout.
@@ -12,6 +13,7 @@ type CaptureFrameState struct { // not-wire-format: internal capture observer ev
 	CaptureID  string
 	Generation uint64
 	TargetID   string
+	TabID      string // the short id of that tab, see Tab.ID
 	Width      int
 	Height     int
 	Scale      float64
@@ -19,7 +21,16 @@ type CaptureFrameState struct { // not-wire-format: internal capture observer ev
 	Ready      bool
 }
 
+// shownTabID is the short id of the panel's tab with that target. cs.mu must not be held.
+func (cs *CaptureSession) shownTabID(targetID string) string {
+	if cs.mgr == nil {
+		return ""
+	}
+	return cs.mgr.tabIDOf(cs.panelTabSet(), targetID)
+}
+
 func (cs *CaptureSession) BeginFrameTransition(targetID string, width, height int, scale float64) (CaptureFrameState, error) {
+	tabID := cs.shownTabID(targetID)
 	cs.mu.Lock()
 	if cs.stopped {
 		state := cs.frameStateLocked()
@@ -27,7 +38,7 @@ func (cs *CaptureSession) BeginFrameTransition(targetID string, width, height in
 		return state, fmt.Errorf("capture session is stopped")
 	}
 	before := cs.frames.snapshot().Generation
-	frame, err := cs.frames.begin(captureFrameGeometry{TargetID: targetID, Width: width, Height: height, Scale: scale})
+	frame, err := cs.frames.begin(captureFrameGeometry{TargetID: targetID, TabID: tabID, Width: width, Height: height, Scale: scale})
 	var event VideoHealthEvent
 	if err == nil && frame.Generation != before {
 		if cs.documentTransition != nil && targetID != cs.documentTransition.targetID {
@@ -68,10 +79,20 @@ func (cs *CaptureSession) SetOnFrameState(fn func(CaptureFrameState)) {
 func (cs *CaptureSession) CommitFrameBoundary(generation uint64, targetID string, timestamp uint32) bool {
 	cs.mu.Lock()
 	first := !cs.frames.snapshot().Ready
+	floor := cs.documentPictureFloor
+	slog.Info("browser floor commit", "first", first, "have", floor != nil, "generation", generation, "offer", cs.ingestOfferID, "timestamp", timestamp, "pending", cs.documentPendingLocked())
+	if first && floor != nil && floor.generation == generation && floor.targetID == targetID &&
+		(!cs.ingestContextBound || cs.ingestBindingCtx != nil && cs.ingestBindingCtx.Err() == nil && cs.ingestOfferID == floor.oldOffer+1) &&
+		int32(timestamp-floor.lastPicture) > 0 {
+		// The floor is inclusive for viewers. Exclude the sampled picture
+		// itself, including when adding one wraps the RTP timestamp to zero.
+		timestamp = floor.lastPicture + 1
+	}
 	if cs.stopped || cs.documentPendingLocked() || !cs.frames.commit(generation, targetID, timestamp) {
 		cs.mu.Unlock()
 		return false
 	}
+	cs.documentPictureFloor = nil
 	state := cs.frameStateLocked()
 	fn := cs.onFrameState
 	var event VideoHealthEvent
@@ -110,6 +131,7 @@ func (cs *CaptureSession) frameStateLocked() CaptureFrameState {
 		CaptureID:  hex.EncodeToString(digest[:]),
 		Generation: frame.Generation,
 		TargetID:   frame.Geometry.TargetID,
+		TabID:      frame.Geometry.TabID,
 		Width:      frame.Geometry.Width,
 		Height:     frame.Geometry.Height,
 		Scale:      frame.Geometry.Scale,
