@@ -160,7 +160,11 @@ func (a *restAPI) packageReadbackResult(j omnpkg.JournalFile, until *time.Time) 
 		res.Created[i].Type = omnpkg.ElementTypeAgent
 		res.Created[i].SourceId = src
 		res.Created[i].NewId = id
-		res.Created[i].WorkspaceId = j.WorkspaceID
+		ws := j.AgentWorkspaces[id]
+		if ws == "" {
+			ws = j.WorkspaceID // Older journals only record the selected workspace.
+		}
+		res.Created[i].WorkspaceId = ws
 		cfg, err := store.Get(id)
 		if errors.Is(err, entity.ErrNotFound) {
 			// Not published (still pending, or deleted since): no live name.

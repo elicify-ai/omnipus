@@ -131,9 +131,15 @@ func (a *restAPI) applyPackageImport(w http.ResponseWriter, r *http.Request) {
 		jsonErrField(w, http.StatusBadRequest, packageDecisionActionMsg, "decisions")
 		return
 	}
-	reg := a.packageRegistry()
 	actor, mode := a.packageActor(r), string(req.Mode)
-	if err := reg.BeginApply(stagingID); err != nil {
+	if !packageUndoMu.TryLock() {
+		err := packageErr(omnpkg.CodeImportInProgress)
+		a.auditApplyRefused(actor, stagingID, mode, nil, err)
+		writePackageErr(w, "apply", err)
+		return
+	}
+	defer packageUndoMu.Unlock()
+	if err := a.packageRegistry().BeginApply(stagingID); err != nil {
 		a.auditApplyRefused(actor, stagingID, mode, nil, err)
 		writePackageErr(w, "apply", err)
 		return
@@ -148,6 +154,9 @@ func (a *restAPI) applyPackageImport(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = run.checkPlanDigest(req.PlanDigest)
 	}
+	if err == nil {
+		err = run.refuseNothingToImport()
+	}
 	if err != nil {
 		run.close()
 		a.abortPackageApply(stagingID)
@@ -158,6 +167,22 @@ func (a *restAPI) applyPackageImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	run.execute(w)
+}
+
+// refuseNothingToImport refuses an import whose plan is empty because all the
+// file holds are memories of built-in agents this import leaves out: it would
+// end as a success that added nothing. The staging stays ready, so the person
+// can choose another way to import the same file.
+func (p *packageApplyRun) refuseNothingToImport() error {
+	if len(p.agents) > 0 || !p.kinds.empty() || p.kinds == nil {
+		return nil
+	}
+	for _, kp := range p.kinds.plan.Kinds {
+		if pe := omnpkg.BuiltInMemoryOnlyRefusal(kp.Plan.Warnings); pe != nil {
+			return pe
+		}
+	}
+	return nil
 }
 
 // auditApplyRefused writes the one package_import entry of an apply refused
@@ -386,8 +411,15 @@ func (p *packageApplyRun) prepare(workspaceID *string, decisions []omnpkg.Decisi
 	if p.packageSHA, err = fileSHA256(path); err != nil {
 		return err
 	}
+	// No default workspace is only a refusal when something of the file has
+	// to join it (needsTargetWorkspace, checked once the plan is known).
+	var noDefault error
 	if !p.replan {
-		if p.workspaceID, err = p.a.packageTargetWorkspace(workspaceID); err != nil {
+		p.workspaceID, err = p.a.packageTargetWorkspace(workspaceID)
+		if omnpkg.CodeOf(err) == packageCodeDefaultWSMissing {
+			noDefault, err = err, nil
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -469,7 +501,23 @@ func (p *packageApplyRun) prepare(workspaceID *string, decisions []omnpkg.Decisi
 		g.workspaceID = p.kinds.joinTarget(el.SourceID, p.workspaceID)
 		p.agents = append(p.agents, g)
 	}
+	if noDefault != nil && p.needsTargetWorkspace() {
+		return noDefault
+	}
 	return nil
+}
+
+// needsTargetWorkspace reports that an agent of the plan has no workspace to
+// join: no bundled workspace takes it in and no destination is known.
+func (p *packageApplyRun) needsTargetWorkspace() bool {
+	for _, g := range p.agents {
+		if g.workspaceID == "" {
+			return true
+		}
+	}
+	// A replaced or merged agent that no workspace of the file names joins
+	// the destination workspace.
+	return p.kinds.joinsDestination() && p.kinds.host.Run().DestinationWorkspaceID == ""
 }
 
 // addAgentRowFacts puts on every added agent's row, in every mode, the
@@ -574,6 +622,12 @@ func onlyIn(a, b []string) []string {
 func (p *packageApplyRun) journal(state omnpkg.JournalState) error {
 	j := omnpkg.NewImportJournal(state, p.stagingID, p.workspaceID, p.ids())
 	j.AgentSources = p.agentSources()
+	if len(p.agents) > 0 {
+		j.AgentWorkspaces = make(map[string]string, len(p.agents))
+		for _, g := range p.agents {
+			j.AgentWorkspaces[g.id()] = g.workspaceID
+		}
+	}
 	j.CommittedAt = p.committedAt
 	if items := p.kinds.items(); len(items) > 0 {
 		// Base S8: a bundle with other kinds writes the version-2 journal

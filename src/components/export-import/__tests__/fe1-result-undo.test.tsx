@@ -59,12 +59,12 @@ function result(): PackageImportResult {
     needs_secrets: [],
     activation: 'active',
     undo_until: UNTIL,
-    items: [item('agent:w', 'Writer', 'replace'), item('agent:r', 'Researcher', 'replace'), item('skill:pdf', 'pdf', 'add')],
+    items: [item('agent:w', 'Writer', 'replace'), item('agent:r', 'Researcher', 'replace'), item('skill:pdf', 'PDF Reader', 'add')],
   }
 }
 
 function undone(): PackageImportUndoResult {
-  return { staging_id: 'S1', removed_items: [item('skill:pdf', 'pdf', 'removed')], kept_items: [] }
+  return { staging_id: 'S1', removed_items: [item('skill:pdf', 'PDF Reader', 'removed')], kept_items: [] }
 }
 
 const onUndone = vi.fn()
@@ -120,6 +120,7 @@ describe('Undo this import from the Result (B8R-22, B8R-27)', () => {
     expect(screen.queryByLabelText(/password/i)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Undo 3 items' }))
     expect(await screen.findByRole('heading', { name: 'Import undone' })).toBeInTheDocument()
+    expect(screen.queryByText(/kept too/)).not.toBeInTheDocument()
     expect(mockUndo).toHaveBeenCalledTimes(1)
     expect(mockUndo.mock.calls[0]).toEqual(['S1'])
     expect(onUndone).toHaveBeenCalledTimes(1)
@@ -258,5 +259,90 @@ describe('What the undo could not finish is said on its outcome', () => {
     startUndo()
     expect(await screen.findByRole('heading', { name: 'Import undone' })).toBeInTheDocument()
     expect(screen.queryByTestId('import-undo-warnings')).not.toBeInTheDocument()
+  })
+})
+
+describe('Kept files on the undo outcome (FR-19)', () => {
+  it('shows the kept-files warning callout for a kept item', async () => {
+    mockUndo.mockResolvedValue({
+      ...undone(),
+      kept_items: [{ ref: 'agent:w', kind: 'agent', name: 'Writer', reason: 'changed_since_import' }],
+      leftovers: ['unverified_addition:agent:w/notes/plan.md'],
+      leftover_count: 1,
+    } satisfies PackageImportUndoResult)
+    renderIt()
+    startUndo()
+    expect(await screen.findByRole('heading', { name: 'Import undone' })).toBeInTheDocument()
+    const sentence = `This file was kept too: notes/plan.md (Writer). Check it, and delete it yourself if you don't need it.`
+    const text = screen.getByText(sentence)
+    expect(text).toBeVisible()
+    expect(text.closest('[data-variant]')?.getAttribute('data-variant')).toBe('warning')
+  })
+
+  it('names items listed in removed_items on their kept files', async () => {
+    mockUndo.mockResolvedValue({
+      ...undone(),
+      kept_items: [{ ref: 'agent:w', kind: 'agent', name: 'Writer', reason: 'changed_since_import' }],
+      leftovers: [
+        'unverified_addition:skill:pdf/notes/plan.md',
+        'unverified_addition:agent:w/notes/writer.md',
+      ],
+      leftover_count: 2,
+    } satisfies PackageImportUndoResult)
+    renderIt()
+    startUndo()
+    expect(await screen.findByRole('heading', { name: 'Import undone' })).toBeInTheDocument()
+    // The removed skill's display name differs from its ref suffix ("pdf"),
+    // so a renderer that uses the ID cannot pass.
+    expect(screen.getByText(
+      `These files were kept too: notes/plan.md (PDF Reader), notes/writer.md (Writer). Check them, and delete the ones you don't need yourself.`,
+      { exact: true },
+    )).toBeVisible()
+  })
+
+  it('lists 50 of 53 kept files on manual Undo and reports the 3 remaining files', async () => {
+    const paths = Array.from({ length: 50 }, (_, i) => `notes/kept-${i + 1}.md`)
+    mockUndo.mockResolvedValue({
+      ...undone(),
+      leftovers: paths.map((path) => `unverified_addition:skill:pdf/${path}`),
+      leftover_count: 53,
+    } satisfies PackageImportUndoResult)
+    renderIt()
+    startUndo()
+    expect(await screen.findByRole('heading', { name: 'Import undone' })).toBeInTheDocument()
+    const named = paths.map((path) => `${path} (PDF Reader)`).join(', ')
+    expect(screen.getByText(
+      `These files were kept too: ${named} and 3 more. Check them, and delete the ones you don't need yourself.`,
+      { exact: true },
+    )).toBeVisible()
+  })
+
+  it('lists exactly 50 of 50 kept files on manual Undo without a remainder', async () => {
+    const paths = Array.from({ length: 50 }, (_, i) => `notes/kept-${i + 1}.md`)
+    mockUndo.mockResolvedValue({
+      ...undone(),
+      leftovers: paths.map((path) => `unverified_addition:skill:pdf/${path}`),
+      leftover_count: 50,
+    } satisfies PackageImportUndoResult)
+    renderIt()
+    startUndo()
+    expect(await screen.findByRole('heading', { name: 'Import undone' })).toBeInTheDocument()
+    const named = paths.map((path) => `${path} (PDF Reader)`).join(', ')
+    expect(screen.getByText(
+      `These files were kept too: ${named}. Check them, and delete the ones you don't need yourself.`,
+      { exact: true },
+    )).toBeVisible()
+    expect(screen.queryByText(/and \d+ more/)).not.toBeInTheDocument()
+  })
+
+  it('shows no actual warning region when manual Undo keeps no files', async () => {
+    mockUndo.mockResolvedValue(undone())
+    const { container } = renderIt()
+    startUndo()
+    expect(await screen.findByRole('heading', { name: 'Import undone' })).toBeInTheDocument()
+    expect(screen.queryByText(/kept too/)).not.toBeInTheDocument()
+    expect(screen.queryAllByRole('alert')).toHaveLength(0)
+    expect(screen.queryByTestId('import-undo-warnings')).not.toBeInTheDocument()
+    expect(container.querySelectorAll('[data-slot="callout"][data-variant="warning"]')).toHaveLength(0)
   })
 })

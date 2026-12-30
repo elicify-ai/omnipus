@@ -1,8 +1,11 @@
 // Import File step — spec order 24 (issue #1967 B1).
-// Oracles: spec scenarios "Upload refusals" (exact mapped texts, stays on the
-// File step) and "Size check before upload" (67,108,864 sent; 67,108,865 not
-// sent, with the too-large text). Package API module mocked.
+// Oracles: the upload refusal texts and the #1094 boundary shared with the server.
+// The package API is mocked so the boundary only needs a file's declared length.
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import React from 'react'
+import { MAX_BUNDLE_BYTES } from '@/lib/api/packages'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -98,10 +101,11 @@ function renderPage() {
   )
 }
 
-async function chooseFile(bytes = 128, name = 'bundle.omnpkg') {
+async function chooseFile(bytes = 128, name = 'bundle.omnpkg', sizeOnly = false) {
   const input = document.querySelector('input[type="file"]') as HTMLInputElement | null
   expect(input, 'the File step renders a bundle-file input before the change event fires').not.toBeNull()
-  const file = new File([new Uint8Array(bytes)], name, { type: 'application/octet-stream' })
+  const file = new File([new Uint8Array(sizeOnly ? 1 : bytes)], name, { type: 'application/octet-stream' })
+  if (sizeOnly) Object.defineProperty(file, 'size', { value: bytes })
   await act(async () => {
     fireEvent.change(input!, { target: { files: [file] } })
   })
@@ -186,21 +190,34 @@ describe('Import File step (US-4.1)', () => {
   })
 
   describe('Size check before upload (US-5.3, D2-10/11)', () => {
-    it('a file of exactly 67,108,864 bytes is sent', async () => {
+    it('a file of exactly 8,589,934,592 bytes is sent', async () => {
       mockUpload.mockResolvedValue(preview)
       renderPage()
-      await chooseFile(67108864)
+      const file = await chooseFile(8_589_934_592, 'bundle.omnpkg', true)
       await screen.findByText('Will be added')
+      expect(file.size).toBe(8_589_934_592)
       expect(mockUpload).toHaveBeenCalledTimes(1)
+      expect(mockUpload.mock.calls[0]?.[0]).toBe(file)
     })
 
-    it('a file of 67,108,865 bytes is not sent and shows the too-large text', async () => {
+    it('a file of 8,589,934,593 bytes is not sent and shows the too-large text', async () => {
       renderPage()
-      await chooseFile(67108865)
+      const file = await chooseFile(8_589_934_593, 'bundle.omnpkg', true)
+      expect(file.size).toBe(8_589_934_593)
       expect(
-        screen.getByText('This bundle is too large for this version (most is 64 MB, 256 MB unpacked).'),
+        screen.getByText('This bundle is too large for this version (most is 8 GB, 32 GB unpacked).'),
       ).toBeInTheDocument()
       expect(mockUpload, 'nothing above the limit reaches the server').not.toHaveBeenCalled()
+    })
+
+    it('uses the same 8 GiB limit in the import screen and the server', () => {
+      const here = dirname(fileURLToPath(import.meta.url))
+      const caps = readFileSync(resolve(here, '../../../pkg/omnpkg/caps.go'), 'utf8')
+      const declaration = caps.match(/^\s*CapBundleBytes\s+int64\s*=\s*([\d_]+)(?:\s*<<\s*(\d+))?\s*(?:\/\/[^\n]*)?$/m)
+      if (!declaration) throw new Error('Expected the server bundle cap declaration in caps.go')
+      const serverCap = Number(declaration[1].replaceAll('_', '')) * 2 ** Number(declaration[2] ?? '0')
+      expect(serverCap).toBe(8_589_934_592)
+      expect(MAX_BUNDLE_BYTES).toBe(8_589_934_592)
     })
   })
 })

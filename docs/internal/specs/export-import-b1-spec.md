@@ -365,7 +365,7 @@ A person who picks the wrong file, waits too long, reloads, or collides with ano
 
 1. **Given** a file that is not a bundle, **When** the person chooses it, **Then** the message says it is not an Omnipus bundle and they stay on the file step.
 2. **Given** a bundle made by a newer Omnipus, **When** the person chooses it, **Then** the message says to update this install first.
-3. **Given** a file over 64 MB, **When** the person chooses it, **Then** it is refused before uploading, with the limit named.
+3. **Given** a file over the upload limit (8 GB since the large-files spec), **When** the person chooses it, **Then** it is refused before uploading, with the limit named.
 4. **Given** the upload has expired, **When** the person selects **Import**, **Then** they return to the file step with a notice to choose the file again, and nothing was added.
 5. **Given** another import is running, **When** the person selects **Import**, **Then** a message says so and offers **Try again**, and they stay on the confirm step.
 6. **Given** the page is reloaded on the preview or confirm step **while no import is in flight for it** (Import not yet selected, or selected and refused with a known answer that returned the record to `previewed`), **When** it opens again, **Then** the earlier upload is cancelled, the file step shows a notice to choose the file again, and that upload no longer counts against the upload limit.
@@ -527,7 +527,7 @@ Error flows:
 Boundary conditions:
 - When the person has no agents of their own, the system shows an empty state and no review is possible.
 - When no agent is chosen, the system does not allow a review.
-- When a file is larger than 64 MB, the system refuses it before uploading.
+- When a file is larger than the upload limit (8 GB since the large-files spec), the system refuses it before uploading.
 - When the install has no default workspace, the system pre-chooses no workspace.
 - When the edition is desktop or hosted, the system shows no entry, no Quick Export button, and the page says it is unavailable.
 
@@ -608,7 +608,7 @@ Boundary conditions:
 | `not_a_package` | "This file is not an Omnipus bundle." |
 | `package_too_new` | "This bundle was made by a newer Omnipus. Update this install to import it." |
 | `element_schema_too_new` | "Part of this bundle was made by a newer Omnipus. Update this install to import it." |
-| `package_too_large` | "This bundle is too large for this version (most is 64 MB, 256 MB unpacked)." |
+| `package_too_large` | "This bundle is too large for this version (most is 8 GB, 32 GB unpacked)." (8 GB since the large-files spec) |
 | `checksum_mismatch`, `manifest_mismatch` | "This bundle is damaged: a file does not match its record. Export it again." |
 | `unsafe_path`, `unsafe_entry_type` | "This bundle contains something unsafe and was refused." |
 | `no_supported_element`, `element_type_not_supported` | "This bundle contains nothing this version can import." |
@@ -994,10 +994,12 @@ Stated limit: the review re-read and the export are two requests, and the export
 - **When** the person chooses a file of `<bytes>` bytes
 - **Then** the upload is `<sent>`
 
+The upload limit is 8,589,934,592 bytes (8 GB since the large-files spec).
+
 | bytes | sent |
 |---|---|
-| 67,108,864 | sent |
-| 67,108,865 | not sent; text "This bundle is too large for this version (most is 64 MB, 256 MB unpacked)." |
+| 8,589,934,592 | sent |
+| 8,589,934,593 | not sent; text "This bundle is too large for this version (most is 8 GB, 32 GB unpacked)." |
 
 #### Scenario: Expired upload at confirm
 **Traces to**: User Story 5, Acceptance Scenario 4
