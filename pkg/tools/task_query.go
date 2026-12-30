@@ -109,6 +109,10 @@ type taskListRow struct {
 	CreatedAt   string   `json:"created_at,omitempty"`
 	UpdatedAt   string   `json:"updated_at,omitempty"`
 	CompletedAt string   `json:"completed_at,omitempty"`
+
+	// AskBeforeApprovalSteps is present only when it is on, as on the REST
+	// surface and get_task.
+	AskBeforeApprovalSteps bool `json:"ask_before_approval_steps,omitempty"`
 }
 
 // taskListResponse is the list_tasks envelope. `matched` and `truncated` exist
@@ -290,6 +294,8 @@ func projectTaskListRow(tk *task.Task) taskListRow {
 		CreatedAt:   tk.CreatedAt,
 		UpdatedAt:   tk.UpdatedAt,
 		CompletedAt: tk.CompletedAt,
+
+		AskBeforeApprovalSteps: tk.AskBeforeApprovalSteps,
 	}
 }
 
