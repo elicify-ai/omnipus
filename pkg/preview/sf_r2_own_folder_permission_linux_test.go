@@ -108,7 +108,7 @@ func TestSFR2_1_UnreadableOwnAncestorKeepsThePermissionCause(t *testing.T) {
 	t.Run("registration-reports-the-cause", func(t *testing.T) {
 		regHome := t.TempDir()
 		_, err := component.RegisterRenderer(component.RegisterOptions{
-			Home: regHome, Folder: registerFolder, Operator: "sf-r2-1", GOOS: "linux",
+			Home: regHome, Folder: registerFolder, Operator: "sf-r2-1", GOOS: "linux", Program: bin,
 		})
 		require.Error(t, err, "SF-R2-1: the registration must be refused while its own folder cannot be resolved")
 		require.True(t, strings.HasPrefix(err.Error(), "could not check Omnipus's own folder "+own+" ("),
@@ -196,12 +196,8 @@ func TestSFR2_1_UnreadableOwnAncestorKeepsThePermissionCause(t *testing.T) {
 		// folder keeps OF-4's refusal — the registered root cannot be inside
 		// a folder that does not exist, and the cause there is ENOENT, not
 		// the permission error, so the fix cannot keep the permission cause
-		// by refusing every own-folder failure as damaged. The share
-		// traversal lock would mask the missing-OWN scenario, so it is
-		// lifted for this control world only (and re-applied at cleanup, in
-		// case a later subtest is ever added after this one).
-		require.NoError(t, os.Chmod(share, 0o700))
-		t.Cleanup(func() { _ = os.Chmod(share, 0o000) })
+		// by refusing every own-folder failure as damaged. This control's
+		// own installation leaves the parent test's share directory locked.
 		_, ctrlBin, ctrlOwn := t131StageProgramWorld(t)
 		ctrlHome := t.TempDir()
 		ctrlRoot := t131PlantedRenderer(t, ctrlHome, ctrlOwn)

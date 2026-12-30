@@ -676,6 +676,9 @@ type formFill struct {
 
 	// stopped is what kept the call from ending well, nil when nothing did.
 	stopped error
+	// again is set when the call goes on after a person approved a login. Fields
+	// that are filled already stay as they are.
+	again bool
 	// after is what the look after the last field adds to the result.
 	after map[string]any
 	// opened is the dialog that ended the call after something was filled in.
@@ -686,7 +689,7 @@ type formFill struct {
 // that fails, and when the page opens a dialog: the call is done then. An error
 // means that no field was touched.
 func (ff *formFill) run() error {
-	if !ff.single {
+	if !ff.single && !ff.again {
 		for i, f := range ff.fields {
 			_, done, err := findElements(ff.c, ff.tool, f.loc, lookToAct, elementAbsentTimeout)
 			done()
@@ -696,6 +699,9 @@ func (ff *formFill) run() error {
 		}
 	}
 	for _, f := range ff.fields {
+		if f.state == fieldFilled {
+			continue
+		}
 		if ff.stop() {
 			ff.stopped = errPersonActed
 			return nil
