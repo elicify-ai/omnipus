@@ -1,4 +1,6 @@
-# #2313 Part 2 — Helper and plan Activity (#1083 / #2093)
+# #2313 historical Part 2 draft — Helper and plan Activity (#1083 / #2093)
+
+> **Scope amendment — December 30, 2026:** #2093 and the helper portion of #1083 move to #2492, [All work is a task: handover](handover-2313-to-2492.md). The agreed behaviors carry forward; #2492 may adapt Agent/Task terminology. Below, H1, plan P1/P2, the plan contract, and their review and recovery questions are historical inputs to #2492, not authorization to build them in #2313. The idle Activity entry, sheet focus, and stale-verdict repair remain #2313 Part 1 work under their existing checks. #2313 Part 2 now covers only #991 and #1460; helper, task, and plan rows stay unchanged. The original draft, including its now-superseded rollout instructions, is retained below.
 
 **Discussion draft only.** Shortens the Part 2 spec at `da2992d97c` following Chief Architect feedback. The narrower plan design does not clear the review findings. Both parts ship in one PR to `release/v0.1.1`.
 
