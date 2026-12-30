@@ -29,7 +29,7 @@ func TestU2bAsyncOnce_CrashAfterDispatchReturns_ReplaysOnceThenNoMore(t *testing
 	p2 := bootU2bAsyncProcess(t, home, clk)
 	runs := p2.runs(t, fire.taskID)
 	original, replay := requireU2bAsyncReplay(t, fire, runs)
-	require.Equal(t, "abandoned: gateway restarted mid-execution", original.Result,
+	require.Equal(t, "Omnipus restarted before this run was finished, so it was stopped.", original.Result,
 		"F1: physical boot closes the dead process's actual open run as abandoned")
 	require.Equal(t, u2bAsyncEvidence, replay.Result)
 	// Approved option (a): replay must come from the original retained job,

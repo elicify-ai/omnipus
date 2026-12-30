@@ -110,7 +110,7 @@ func TestSignInHint_NamesTheNextCall(t *testing.T) {
 func TestSignInHint_WithoutACard(t *testing.T) {
 	s := newSignInTest(t, loginForm)
 	site := s.pages.url
-	alone := tools.WithAutoDenyAsk(context.Background(), true)
+	alone := tools.WithScheduledRun(context.Background(), true)
 
 	require.Equal(t, fmt.Sprintf(lineLoginNoCard, site), s.read(t, context.Background()), "the agent may not ask for a login")
 	s.card.mayAsk = true

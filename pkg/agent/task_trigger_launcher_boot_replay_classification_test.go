@@ -186,7 +186,7 @@ func TestU2bBootReplay_LateWiredBoot_DefaultLauncherPath_KeepsRuntimeClassificat
 	}
 	require.Equal(t, fire.run.RunID, original.RunID, "boot retains the original run's identity")
 	require.Equal(t, task.StatusFailed, original.Status)
-	require.Equal(t, "abandoned: gateway restarted mid-execution", original.Result)
+	require.Equal(t, "Omnipus restarted before this run was finished, so it was stopped.", original.Result)
 
 	// THE classification oracle (deterministic in both race outcomes): the
 	// replayed session must have a persisted runtime classification. Its record
@@ -383,7 +383,7 @@ func TestU2bBootReplay_HalfWiredWindow_FireWaitsForPlane_ThenExecutesOnce_NoThir
 		original, replay = replay, original
 	}
 	require.Equal(t, fire.run.RunID, original.RunID, "boot retains the original run's identity")
-	require.Equal(t, "abandoned: gateway restarted mid-execution", original.Result)
+	require.Equal(t, "Omnipus restarted before this run was finished, so it was stopped.", original.Result)
 
 	// THE classification oracle: the replayed session must have a persisted
 	// runtime classification — a dispatch the wired enforcement can observe is
@@ -472,7 +472,7 @@ func TestU2bBootReplay_IsolatedTask_WiredBoot_ReplaysExactlyOnce(t *testing.T) {
 	p2 := bootU2bLauncherProcess(t, home, clk)
 	runs := p2.runs(t, fire.taskID)
 	original, replay := requireU2bAsyncReplay(t, fire, runs)
-	require.Equal(t, "abandoned: gateway restarted mid-execution", original.Result)
+	require.Equal(t, "Omnipus restarted before this run was finished, so it was stopped.", original.Result)
 	rec, err := p2.loop.GetSessionLifecycleStore().Load(replay.SessionID)
 	require.NoError(t, err, "the isolated replay also persists its runtime classification")
 	require.NotNil(t, rec)
@@ -573,7 +573,7 @@ func TestU2bBootReplay_HeldFire_SchedulerStopsFirst_KeptAndReplayedOnceAtNextBoo
 	p3 := bootU2bLauncherProcess(t, home, clk)
 	runs := p3.runs(t, fire.taskID)
 	original, replay := requireU2bAsyncReplay(t, fire, runs)
-	require.Equal(t, "abandoned: gateway restarted mid-execution", original.Result)
+	require.Equal(t, "Omnipus restarted before this run was finished, so it was stopped.", original.Result)
 	rec, err := p3.loop.GetSessionLifecycleStore().Load(replay.SessionID)
 	require.NoError(t, err,
 		"C1: the next boot's replay must carry a persisted runtime classification")
@@ -928,7 +928,7 @@ func TestU2bBootReplay_HeldFire_SchedulerStoppedThenPlaneWired_KeptForNextBoot(t
 	p3 := bootU2bLauncherProcess(t, home, clk)
 	runs := p3.runs(t, fire.taskID)
 	original, replay := requireU2bAsyncReplay(t, fire, runs)
-	require.Equal(t, "abandoned: gateway restarted mid-execution", original.Result)
+	require.Equal(t, "Omnipus restarted before this run was finished, so it was stopped.", original.Result)
 	rec, err := p3.loop.GetSessionLifecycleStore().Load(replay.SessionID)
 	require.NoError(t, err, "C1b: the next boot's replay must carry a persisted runtime classification")
 	require.NotNil(t, rec)
@@ -1216,7 +1216,7 @@ func TestU2bBootReplay_HeldFire_TransientReadError_JobKept_Audited_ReplayedAtNex
 	p3 := bootU2bLauncherProcess(t, home, clk)
 	runs := p3.runs(t, fire.taskID)
 	originalRun, replay := requireU2bAsyncReplay(t, fire, runs)
-	require.Equal(t, "abandoned: gateway restarted mid-execution", originalRun.Result)
+	require.Equal(t, "Omnipus restarted before this run was finished, so it was stopped.", originalRun.Result)
 	rec, err := p3.loop.GetSessionLifecycleStore().Load(replay.SessionID)
 	require.NoError(t, err, "W5(a): the next boot's replay carries a persisted runtime classification")
 	require.NotNil(t, rec)
