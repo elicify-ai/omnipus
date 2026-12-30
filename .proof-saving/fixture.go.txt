@@ -1,0 +1,332 @@
+package gateway
+
+import (
+ "context"
+ "encoding/json"
+ "fmt"
+ "os"
+ "path/filepath"
+ "sort"
+ "strconv"
+ "strings"
+ "sync"
+ "sync/atomic"
+ "testing"
+ "time"
+
+ "github.com/elicify-ai/omnipus/internal/counttrace"
+ "github.com/elicify-ai/omnipus/pkg/agentstore"
+ "github.com/elicify-ai/omnipus/pkg/api/generated"
+ "github.com/elicify-ai/omnipus/pkg/config"
+ "github.com/elicify-ai/omnipus/pkg/providers"
+ "github.com/elicify-ai/omnipus/pkg/session"
+ systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
+ "github.com/elicify-ai/omnipus/pkg/workspace"
+ "github.com/gorilla/websocket"
+ "github.com/stretchr/testify/require"
+)
+
+const countModel = "count-scripted-model"
+const countDone = "Count measurement finished."
+var countNames = []string{"get_agent","read_file","list_directory"}
+
+var countProgress int64
+var countDumpOnce sync.Once
+
+func countMarkProgress() { atomic.StoreInt64(&countProgress, time.Now().UnixNano()) }
+func countDump(tag string) { countDumpOnce.Do(func(){ counttrace.Goroutines(tag) }) }
+
+func countWatchdog(done <-chan struct{}, finished chan<- struct{}) {
+ defer close(finished)
+ ticker:=time.NewTicker(time.Second); defer ticker.Stop()
+ var dumpedAt int64
+ for {
+  select {
+  case <-done: return
+  case now:=<-ticker.C:
+   last:=atomic.LoadInt64(&countProgress)
+   if last==0 { last=now.UnixNano() }
+   if now.UnixNano()-last >= int64(20*time.Second) && (dumpedAt==0 || last>dumpedAt) {
+    seconds:=(now.UnixNano()-last)/int64(time.Second)
+    fmt.Printf("COUNT STALL seconds=%d no_progress_for=%ds\n", seconds, seconds)
+    counttrace.Diag("stall", "", fmt.Sprintf("seconds=%d", seconds))
+    countDump(fmt.Sprintf("stall-%ds", seconds))
+    dumpedAt=now.UnixNano()
+   }
+  }
+ }
+}
+
+func countMachineSync(t *testing.T, home string) {
+ t.Helper()
+ path:=filepath.Join(home,"machine-sync.bin")
+ f,err:=os.OpenFile(path,os.O_CREATE|os.O_RDWR|os.O_APPEND,0600);require.NoError(t,err)
+ defer f.Close()
+ buf:=[]byte(strings.Repeat("x",4096))
+ ds:=make([]float64,32)
+ for i:=range ds {
+  _,werr:=f.Write(buf);require.NoError(t,werr)
+  start:=time.Now(); serr:=f.Sync(); ds[i]=float64(time.Since(start))/float64(time.Millisecond); require.NoError(t,serr)
+ }
+ sort.Float64s(ds)
+ median:=ds[len(ds)/2]
+ p90:=ds[(9*len(ds)+9)/10-1]
+ fmt.Printf("COUNT MACHINE_SYNC n=%d bytes=%d median_ms=%.3f p90_ms=%.3f\n", len(ds), len(buf), median, p90)
+}
+
+type countBurst struct {
+ reached int
+ need int
+ gate chan struct{}
+}
+type countRequest struct {
+ burst *countBurst
+ calls []providers.ToolCall
+ sent bool
+}
+type countProvider struct {
+ mu sync.Mutex
+ requests map[string]*countRequest
+}
+func (*countProvider) GetDefaultModel() string { return countModel }
+func (p *countProvider) Chat(ctx context.Context, messages []providers.Message, offered []providers.ToolDefinition, _ string, _ map[string]any) (*providers.LLMResponse, error) {
+ for i:=len(messages)-1;i>=0;i-- {
+  m:=messages[i]
+  if m.Role!="user" {continue}
+  key:=m.Content
+  countMarkProgress()
+  p.mu.Lock()
+  req:=p.requests[key]
+  if req==nil {p.mu.Unlock();continue}
+  counttrace.Diag("provider_seen", key, "")
+  if req.sent {
+   p.mu.Unlock()
+   for _, call:=range req.calls {
+    seen:=false
+    for _, got:=range messages[i+1:] { if got.Role=="tool" && got.ToolCallID==call.ID {seen=true;break} }
+    if !seen {return nil,fmt.Errorf("model received no result for %s",call.ID)}
+   }
+   counttrace.Diag("provider_done", key, "")
+   countMarkProgress()
+   return &providers.LLMResponse{Content:countDone,FinishReason:"stop",Usage:&providers.UsageInfo{}},nil
+  }
+  for _, call:=range req.calls {
+   seen:=false
+   for _, def:=range offered {if def.Function.Name==call.Name {seen=true;break}}
+   if !seen {p.mu.Unlock();return nil,fmt.Errorf("expected real tool %s was not offered",call.Name)}
+  }
+  req.sent=true
+  req.burst.reached++
+  if req.burst.reached==req.burst.need {close(req.burst.gate)}
+  p.mu.Unlock()
+  select {
+  case <-req.burst.gate:
+   counttrace.Diag("provider_tool_calls", key, "")
+   countMarkProgress()
+   return &providers.LLMResponse{ToolCalls:req.calls,FinishReason:"tool_calls",Usage:&providers.UsageInfo{}},nil
+  case <-ctx.Done():return nil,ctx.Err()
+  case <-time.After(45*time.Second):return nil,fmt.Errorf("not all %d agents reached the model together",req.burst.need)
+  }
+ }
+ return nil,fmt.Errorf("script missed the measured user request")
+}
+
+type countPeer struct { sid, agent string; conn *websocket.Conn }
+
+func countEnvInts(t *testing.T, name, fallback string) []int {
+ t.Helper()
+ s:=os.Getenv(name);if s=="" {s=fallback}
+ var result []int
+ for _,x:=range strings.Split(s,",") {i,err:=strconv.Atoi(x);require.NoError(t,err); result=append(result,i)}
+ return result
+}
+
+func countHistory(t *testing.T, h *historyD16Harness, sid, agentID string, mib int) {
+ t.Helper()
+ countMarkProgress()
+ // A chat+model record stores the text in both carriers, so 8 chunks of 64 KiB make about 1 MiB on disk.
+ const chunk=64<<10
+ payload:=strings.Repeat("Fictional field note. ", chunk/21+1)[:chunk]
+ for i:=0;i<mib*8;i++ {
+  role:="assistant";kind:="agent";if i%2==0 {role="user";kind="user"}
+  _,_,err:=h.store.AppendModelMessage(t.Context(),sid,session.ModelAppend{
+   Message:providers.Message{Role:role,Content:payload}, ViewMembership:session.ViewMembershipBoth,
+   Source:session.EntrySource{Kind:kind},AgentID:agentID,
+  });require.NoError(t,err)
+ }
+ var size int64
+ matches,err:=filepath.Glob(filepath.Join(h.store.BaseDir(),sid,"*.jsonl"));require.NoError(t,err)
+ for _, f:=range matches {info,err:=os.Stat(f);require.NoError(t,err);size+=info.Size()}
+ fmt.Printf("COUNT HISTORY sid=%s payload_mib=%d archive_jsonl_bytes=%d\n",sid,mib,size)
+}
+
+func countNewChat(t *testing.T,h *historyD16Harness,agentID string,mib int) countPeer {
+ t.Helper()
+ countMarkProgress()
+ meta,err:=h.store.NewSession(session.SessionTypeChat,"webchat",agentID);require.NoError(t,err)
+ ws:=testHarnessWorkspaceMembershipID
+ require.NoError(t,h.store.SetMeta(meta.ID,session.MetaPatch{WorkspaceID:&ws}))
+ countHistory(t,h,meta.ID,agentID,mib)
+ return countPeer{sid:meta.ID,agent:agentID}
+}
+
+func countConnect(h *historyD16Harness,p countPeer) countPeer {
+ p.conn=h.connect()
+ h.attach(p.conn,p.sid)
+ return p
+}
+
+func countClose(t *testing.T,h *historyD16Harness,peers []countPeer) {
+ t.Helper()
+ for _,p:=range peers {require.NoError(t,p.conn.Close())}
+ h.peers=h.peers[:len(h.peers)-len(peers)]
+}
+
+func countRead(p countPeer,key string,calls []providers.ToolCall) error {
+ ids:=map[string]uint8{}
+ for _,c:=range calls {ids[c.ID]=0}
+ if err:=p.conn.SetReadDeadline(time.Now().Add(120*time.Second));err!=nil{return err}
+ for {
+  _,b,err:=p.conn.ReadMessage()
+  if err!=nil {
+   counttrace.Diag("read_error", key, err.Error())
+   countDump("read-error-"+key)
+   return fmt.Errorf("%s: read: %w",key,err)
+  }
+  countMarkProgress()
+  var fields map[string]json.RawMessage
+  if err:=json.Unmarshal(b,&fields);err!=nil{return err}
+  var kind string
+  if err:=json.Unmarshal(fields["type"],&kind);err!=nil{return err}
+  switch kind {
+  case "error":return fmt.Errorf("%s: websocket error: %s",key,b)
+  case "tool_call_start":
+   var f generated.ToolCallStartFrame
+   if err:=json.Unmarshal(b,&f);err!=nil{return err}
+   if x,ok:=ids[f.CallId];ok {if x!=0 || f.SessionId!=p.sid{return fmt.Errorf("wrong start %s",f.CallId)};ids[f.CallId]=1}
+  case "tool_call_result":
+   var f generated.ToolCallResultFrame
+   if err:=json.Unmarshal(b,&f);err!=nil{return err}
+   if x,ok:=ids[f.CallId];ok {if x!=1 || f.SessionId!=p.sid || f.Error!=nil || f.Status!="success" {return fmt.Errorf("unexpected tool result %s: %s",f.CallId,b)};ids[f.CallId]=2}
+  case "done":
+   var f generated.DoneFrame
+   if err:=json.Unmarshal(b,&f);err!=nil{return err}
+   if f.Stats==nil || f.Stats.Tokens==nil || f.SessionId!=p.sid {continue}
+   for id,x:=range ids {if x!=2 {return fmt.Errorf("%s did not complete %s: %d",key,id,x)} }
+   counttrace.ClientDone(key)
+   countMarkProgress()
+   return nil
+  }
+ }
+}
+
+func countRunBurst(t *testing.T,p *countProvider,peers []countPeer,mib,n,repeat int,work string) {
+ t.Helper()
+ burst:=&countBurst{need:len(peers),gate:make(chan struct{})}
+ done:=make(chan error,len(peers))
+ for j,peer:=range peers {
+  key:=fmt.Sprintf("count-%d-%d-%d-%d-%d",mib,n,len(peers),repeat,j)
+  calls:=make([]providers.ToolCall,n)
+  for k:=range calls {
+   name:=countNames[(repeat+k)%len(countNames)]
+   if n==1 {name="get_agent"}
+   var args map[string]any
+   switch name {
+   case "read_file":args=map[string]any{"path":filepath.Join(work,fmt.Sprintf("sample-%d.txt",k))}
+   case "get_agent":args=map[string]any{"id":peer.agent,"fields":[]any{"name"}}
+   case "list_directory":args=map[string]any{"path":filepath.Join(work,fmt.Sprintf("sub-%d",k))}
+   }
+   calls[k]=providers.ToolCall{ID:fmt.Sprintf("%s-%d",key,k),Name:name,Arguments:args}
+  }
+  p.mu.Lock();p.requests[key]=&countRequest{burst:burst,calls:calls};p.mu.Unlock()
+  countMarkProgress()
+  counttrace.ClientSent(key)
+  require.NoError(t,peer.conn.WriteJSON(generated.MessageFrame{Type:"message",AgentId:&peer.agent,SessionId:&peer.sid,ClientMessageId:&key,Content:key,Metadata:map[string]any{"workspace_id":testHarnessWorkspaceMembershipID}}))
+  countMarkProgress()
+  go func(){done<-countRead(peer,key,calls)}()
+ }
+ for range peers {require.NoError(t,<-done)}
+ countMarkProgress()
+ fmt.Printf("COUNT BURST history_mib=%d calls=%d agents=%d repeat=%d finished=%s\n",mib,n,len(peers),repeat,time.Now().UTC().Format(time.RFC3339Nano))
+}
+
+func TestCountToolPath(t *testing.T) {
+ home,traceFile:=os.Getenv("COUNT_HOME"),os.Getenv("COUNT_RESULT")
+ require.True(t,filepath.IsAbs(home) && strings.HasPrefix(filepath.Base(home),"home-"))
+ require.True(t,filepath.IsAbs(traceFile))
+ require.NoError(t,counttrace.Configure(traceFile))
+ t.Cleanup(func(){require.NoError(t,counttrace.Dump());require.NoError(t,counttrace.Close())})
+ t.Setenv("OMNIPUS_HOME",home)
+ t.Setenv("OMNIPUS_BEARER_TOKEN","")
+ require.Equal(t,home,config.OmnipusHomeDir())
+ countMarkProgress()
+ countMachineSync(t,home)
+ cfg:=config.DefaultConfig()
+ cfg.Gateway.DevModeBypass=true
+ cfg.Agents.Defaults.Home=filepath.Join(home,"workspace")
+ cfg.Agents.Defaults.DefaultModel=config.DefaultModel{Model:countModel}
+ cfg.Sandbox.Mode=config.SandboxModeOff
+ cfg.Sandbox.AuditLog=true
+ cfg.Sandbox.RateLimits.MaxAgentToolCallsPerMinute=0
+ offerToolLevels(cfg,countNames...)
+ ids:=make([]string,10)
+ states:=agentstore.New(home)
+ for i:=range ids {
+  ids[i]=fmt.Sprintf("count-agent-%d",i)
+  ac:=config.AgentConfig{ID:ids[i],Name:ids[i]}
+  cfg.Agents.List=append(cfg.Agents.List,ac)
+  require.NoError(t,states.Create(ac.ID,&ac))
+ }
+ p:=&countProvider{requests:map[string]*countRequest{}}
+ require.NoError(t,writeWorkspaceFile(home,storedWorkspace{ID:testHarnessWorkspaceMembershipID,Name:"Count fixture",Status:"active",IsDefault:true,CoreTeam:ids}))
+ h:=newHistoryD16Harness(t,home,cfg,p,true)
+ // The fixture has no channel manager consuming outbound replies. Drain them so
+ // the 64-slot outbound bus cannot block a later turn (fixture-only fix).
+ go func(){ for range h.bus.OutboundChan() {} }()
+ go func(){ for range h.bus.OutboundMediaChan() {} }()
+ require.NotContains(t,h.server.URL,":10994")
+ require.Equal(t,home,config.OmnipusHomeDir())
+ require.True(t,strings.HasPrefix(h.store.BaseDir(),home+string(os.PathSeparator)), "store must stay in count home: %s",h.store.BaseDir())
+ workspaceID,err:=workspace.ResolveDefaultID(home);require.NoError(t,err);require.Equal(t,testHarnessWorkspaceMembershipID,workspaceID)
+ require.NotNil(t,h.loop.AuditLogger())
+ h.loop.WireSysagentDeps(&systools.Deps{Home:home,GetCfg:h.loop.GetConfig})
+ // The harness binds these agents to this workspace. Use allowlisted real workspace files.
+ work:=workspace.WorkDir(home,testHarnessWorkspaceMembershipID)
+ require.NoError(t,os.MkdirAll(work,0700))
+ for k:=0;k<8;k++ {
+  require.NoError(t,os.WriteFile(filepath.Join(work,fmt.Sprintf("sample-%d.txt",k)),[]byte("Short fictional file.\n"),0600))
+  require.NoError(t,os.Mkdir(filepath.Join(work,fmt.Sprintf("sub-%d",k)),0700))
+ }
+ // The harness already opted into the real sync tap. Keep no diagnostic-only subscriber filling up.
+ h.loop.UnsubscribeEvents(h.events.ID)
+ countMarkProgress()
+ stopWatch:=make(chan struct{})
+ watchDone:=make(chan struct{})
+ go countWatchdog(stopWatch,watchDone)
+ t.Cleanup(func(){
+  close(stopWatch)
+  <-watchDone
+  if t.Failed() { countDump("test-failed") }
+ })
+ for _,mib:=range countEnvInts(t,"COUNT_SIZES","0,1,10") {
+  sessions:=make([]countPeer,0,len(ids))
+  for _,agents:=range countEnvInts(t,"COUNT_AGENTS","1,4,10") {
+   var pool []countPeer
+   if mib>0 {
+    // Seed before opening sockets: seeding ten 10 MiB chats can take minutes.
+    // An idle client that isn't reading cannot answer the gateway heartbeat.
+    for len(sessions)<agents {sessions=append(sessions,countNewChat(t,h,ids[len(sessions)],mib))}
+    for _,peer:=range sessions[:agents] {pool=append(pool,countConnect(h,peer))}
+   }
+   for _,n:=range countEnvInts(t,"COUNT_CALLS","1,4,8") {
+    for repeat:=0;repeat<countEnvInts(t,"COUNT_REPEATS","20")[0];repeat++ {
+     peers:=pool
+     if mib==0 {for j:=0;j<agents;j++ {peers=append(peers,countConnect(h,countNewChat(t,h,ids[j],0)))}}
+     countRunBurst(t,p,peers,mib,n,repeat,work)
+     if mib==0 {countClose(t,h,peers)}
+    }
+   }
+   if mib>0 {countClose(t,h,pool)}
+  }
+ }
+}
