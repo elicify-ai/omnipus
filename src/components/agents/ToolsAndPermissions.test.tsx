@@ -262,9 +262,9 @@ describe('ToolsAndPermissions — new endpoint (FR-027, FR-029)', () => {
 // `auto_approve` field (contract-first, ToolRegistryEntry.auto_approve).
 // Read-only, and shown ONLY on a row whose resolved policy is "ask".
 describe('ToolsAndPermissions — ADR-092 J14 "Under Auto" marker', () => {
-  it('shows "Auto: runs inside workspace" on a tool resolved to Ask that the registry classifies runs_if_args', async () => {
+  it('shows "Auto: runs" on a tool resolved to Ask that the registry classifies runs', async () => {
     const user = userEvent.setup()
-    const toolWithAuto: RegistryTool = { ...BUILTIN_TOOL, auto_approve: 'runs_if_args' }
+    const toolWithAuto: RegistryTool = { ...BUILTIN_TOOL, auto_approve: 'runs' }
     vi.mocked(api.fetchRegistryTools).mockResolvedValue([toolWithAuto])
     vi.mocked(api.fetchAgentTools).mockResolvedValue(toolsResponse({
       builtin: { policies: { [BUILTIN_TOOL.name]: 'ask' } },
@@ -281,12 +281,12 @@ describe('ToolsAndPermissions — ADR-092 J14 "Under Auto" marker', () => {
     const categoryGrid = await screen.findByTestId('category-grid')
     await user.click(within(categoryGrid).getByRole('button', { name: /files/i }))
     const row = await screen.findByTestId(`tool-row-${BUILTIN_TOOL.name}`)
-    expect(within(row).getByTestId(`auto-approve-marker-${BUILTIN_TOOL.name}`)).toHaveTextContent('Auto: runs inside workspace')
+    expect(within(row).getByTestId(`auto-approve-marker-${BUILTIN_TOOL.name}`)).toHaveTextContent(/^Auto: runs$/)
   })
 
   it('renders no marker once the same tool is set to Allow', async () => {
     const user = userEvent.setup()
-    const toolWithAuto: RegistryTool = { ...BUILTIN_TOOL, auto_approve: 'runs_if_args' }
+    const toolWithAuto: RegistryTool = { ...BUILTIN_TOOL, auto_approve: 'runs' }
     vi.mocked(api.fetchRegistryTools).mockResolvedValue([toolWithAuto])
     vi.mocked(api.fetchAgentTools).mockResolvedValue(toolsResponse({
       builtin: { policies: { [BUILTIN_TOOL.name]: 'allow' } },

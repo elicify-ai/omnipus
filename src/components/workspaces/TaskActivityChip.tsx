@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { cn } from '@/lib/utils'
 import type { Task } from '@/lib/api'
-import { useToolApprovalStore, type PendingToolApproval } from '@/store/toolApproval'
+import { approvalChatId, useToolApprovalStore, type PendingToolApproval } from '@/store/toolApproval'
 
 // ── Last activity on a running task (founder decision 2026-09-14) ───────────
 //
@@ -69,18 +69,19 @@ export function taskActivity(
 // which on its own reads as a hung task. The approval queue is the source of
 // truth for the wait — every tab receives every tool_approval_required frame,
 // and the session_state snapshot restores the queue after a reload — so the
-// chip names the wait instead of a stale age. The approval is matched on the
-// task run's own session; a delegated helper's approval carries the helper's
-// session and still shows in the approval dialog and the cross-workspace
-// banner, just not on this chip.
+// chip names the wait instead of a stale age. A card belongs to the chat it is
+// shown in (`approvalChatId`): that is the chat of the run, for the run's own
+// steps and for those of its helpers on every level.
 
 /** The pending approval `task`'s run is waiting on, or null. */
 export function taskAwaitingApproval(
   task: Pick<Task, 'status' | 'session_id'>,
-  queue: readonly Pick<PendingToolApproval, 'sessionId' | 'toolName'>[],
+  queue: readonly Pick<PendingToolApproval, 'sessionId' | 'rootSessionId' | 'toolName'>[],
 ): Pick<PendingToolApproval, 'sessionId' | 'toolName'> | null {
   if (task.status !== 'in_progress' || !task.session_id) return null
-  return queue.find((approval) => approval.sessionId === task.session_id) ?? null
+  return queue.find(
+    (approval) => approvalChatId(approval) === task.session_id || approval.sessionId === task.session_id,
+  ) ?? null
 }
 
 /** Current time, re-read every `intervalMs` while `active`; idle otherwise. */

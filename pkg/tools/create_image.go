@@ -19,7 +19,6 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
-	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/library"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/media"
@@ -303,7 +302,7 @@ func (t *CreateImageTool) openFolder(ctx context.Context) (*PathHandle, error) {
 	if err != nil {
 		return nil, err
 	}
-	folder, err := resolveAutoCheckedPath(ctx, policy, t.Name(), FSOpWrite, createImageFolder, nil, fspolicy.PathGrantAccessWrite)
+	folder, err := ResolvePath(ctx, policy, t.Name(), "", FSOpWrite, createImageFolder)
 	if err != nil {
 		return nil, err
 	}
@@ -618,7 +617,7 @@ func (t *CreateImageTool) openStartingPicture(
 	if err != nil {
 		return nil, nil, ErrorResult(fmt.Sprintf("failed to resolve filesystem policy: %v", err))
 	}
-	handle, err := resolveAutoCheckedPath(ctx, policy, t.Name(), FSOpSend, path, t.deps.AllowPaths, fspolicy.PathGrantAccessRead)
+	handle, err := ResolvePathAllowingPatterns(ctx, policy, t.Name(), "", FSOpSend, path, t.deps.AllowPaths)
 	if err != nil {
 		return nil, nil, PermissionDeniedResult(t.Name(), err, err.Error())
 	}

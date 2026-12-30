@@ -318,6 +318,13 @@ func (w *sessionWorker) trySteerIntoLiveTurn(msg bus.InboundMessage) bool {
 	if !w.inTurn.Load() || w.systemTurn.Load() {
 		return false
 	}
+	// The worker can still be draining after turn_end. A person's message
+	// received then starts a new job instead of inheriting the retired turn.
+	if msg.SessionID != "" && (msg.WebPersonMessage || (msg.UserInitiated && msg.InstanceID != "")) {
+		if live := w.parent.liveTurnForSession(msg.SessionID); live == nil || !live.IsAlive() {
+			return false
+		}
+	}
 	// A held room request re-published for the turn that revived its member
 	// passes the room fence first; a cancelled one is discarded, not run.
 	if isRoomRequestWake(msg) && !w.parent.steerRoomRequest(msg) {
