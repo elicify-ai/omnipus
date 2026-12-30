@@ -97,6 +97,13 @@ properties:
     description: >-
       CDP page target identity for this capture generation. The encoder must
       verify its selected Chrome tab maps to this identity before offering.
+  tab_id:
+    type: string
+    minLength: 1
+    maxLength: 64
+    description: >-
+      The tab this picture belongs to: its id from browser_tabs, not the CDP
+      target identity. Always present together with capture_generation.
   rtp_timestamp:
     type: integer
     minimum: 0
