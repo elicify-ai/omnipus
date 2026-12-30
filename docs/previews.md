@@ -70,6 +70,8 @@ A development server gets up to 60 seconds to start. If the command ends before 
 
 Deleting a workspace, including when you undo an import that created it, stops development previews from that workspace before removing its folder. This includes previews that are still starting. If Omnipus could not stop a preview, it removes the workspace and tells you the preview may still be running.
 
+Deleting a chat does not stop a development preview that was already published. There is no preview stop control in another chat. You can let the preview expire, quit Omnipus normally, or have the operator end the command on the computer running Omnipus. Deleting the workspace also stops its previews, but deletes the workspace’s files.
+
 The link is handed out only if, at that moment, the command is still running, the turn was not stopped and the agent still exists. When the command was ended by a signal, the error names the signal. The error shows the output of this start only, also when two starts ran in the same folder.
 
 A few details behind the table:
