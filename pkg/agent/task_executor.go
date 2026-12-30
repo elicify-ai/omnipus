@@ -1383,9 +1383,9 @@ func newSteeringRefusalError(err error) error {
 // already-authorized initiator (nil = a person or the scheduler) onto the
 // launch request, so the child's record carries InitiatedBy.
 func (te *TaskExecutor) startTaskNowViaLauncherAs(ctx context.Context, t *task.Task, initiatedBy *session.InitiatedBy) (string, error) {
-	interrupted, err := te.boundRunInterrupted(t)
-	if err != nil {
-		return "", err
+	interrupted, readErr := te.boundRunInterrupted(t)
+	if readErr != nil {
+		return "", readErr
 	}
 	if t.SessionID != "" && !interrupted {
 		// S1: an already-bound session is dispatched again only when its
