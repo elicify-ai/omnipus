@@ -85,8 +85,9 @@ const fillLoginJS = `function(site, value) {
 
 // fill types the user name or the password of the login into the element. what
 // is "username" or "password". An error is the message for the agent; nothing
-// was typed then, unless it says otherwise.
-func (l *savedLogin) fill(el *foundElement, what string) error {
+// was typed then, unless it says otherwise. p is asked right before whether a person
+// acted in the tab.
+func (l *savedLogin) fill(el *foundElement, what string, p *pointer) error {
 	if what != loginUsername && what != loginPassword {
 		return l.refuse("there is no option or value %q. Possible: %s, %s.", what, loginUsername, loginPassword)
 	}
@@ -102,6 +103,9 @@ func (l *savedLogin) fill(el *foundElement, what string) error {
 		value = version.password
 	}
 
+	if err = p.mayChange(el.ctx); err != nil {
+		return err
+	}
 	var answer struct{ State, At string }
 	el.sent = true
 	err = el.call(fillLoginJS, &answer, version.site, value)
