@@ -58,20 +58,18 @@ properties:
     type: string
     description: >
       ADR-092 D9: this tool's verdict when Auto-approve is active and the
-      tool's effective policy is "ask". "runs" = always runs with no prompt.
-      "runs_if_args" = runs only when this call's arguments meet the tool's
-      own condition (e.g. a file path resolves inside the workspace or a
-      mount); otherwise it asks. "asks" = always asks under Auto, and is
-      auto-denied in an unattended run. For source="builtin" this is read
-      from the static classifier table (tools.AutoApproveClassOf); "bash" is
-      excluded (its own per-command mechanism, D3/D7/D8) and never appears
-      with this field set. For source="mcp" this reflects the server's tool
-      annotations: "runs" when the server marks the tool read-only or
-      explicitly not destructive, "asks" otherwise (including tools with no
-      annotations at all).
+      tool's effective policy is "ask". "runs" = runs with no prompt,
+      whatever its arguments; the tool still refuses a path it may not use.
+      "asks" = asks under Auto too, because the tool destroys something; the
+      run of a task then waits for an answer, and a turn nobody can be asked
+      in is refused. For source="builtin" this is read from the static
+      classifier table (tools.AutoApproveClassOf); "bash" is excluded (it
+      decides per command) and never appears with this field set. For
+      source="mcp" this reflects the server's tool annotations: "asks" when
+      the server marks the tool destructive and not also read-only, "runs"
+      otherwise (including tools with no annotations at all).
     enum:
       - runs
-      - runs_if_args
       - asks
     example: runs
   visibility:
