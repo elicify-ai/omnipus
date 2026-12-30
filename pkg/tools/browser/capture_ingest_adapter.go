@@ -147,7 +147,15 @@ func (cs *CaptureSession) cancelIngestBindingLocked() {
 	cs.ingestBindingToken, cs.ingestOfferID = 0, 0
 }
 
+// replaceFrameLifetimeLocked runs with every new frame generation. The sound
+// follows when the generation is of another tab than the last one. A further
+// generation of the same tab says nothing new: the person may have left that
+// tab a moment ago, and its sound must not come back.
 func (cs *CaptureSession) replaceFrameLifetimeLocked() {
+	if target := cs.frames.snapshot().Geometry.TargetID; target != cs.soundTarget {
+		cs.soundTarget = target
+		cs.showSoundOf(target)
+	}
 	if cs.ingestOfferCancel != nil {
 		cs.ingestOfferCancel()
 	}
