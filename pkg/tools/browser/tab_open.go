@@ -88,30 +88,6 @@ func openActivatedTarget(
 	return id, nil
 }
 
-// backgroundTabsKey marks a tab set whose new tabs open behind the tab in front.
-// The context that owns the set carries it, so every tab opened from it does too.
-type backgroundTabsKey struct{}
-
-// openBackgroundTarget creates a blank page target behind the tab in front, so a
-// person looking at that one notices nothing: the pause in their picture is
-// shorter than with a tab that comes forward and is sent back (browser version 151, 153
-// and 159; macOS). The stall that openActivatedTarget works around, a tab that
-// was never activated and didn't answer on browser version 153, didn't occur with tabs
-// created this way (browser version 153.0.8010.12, 3 of 3).
-func openBackgroundTarget(ctx context.Context, s cdp.Session, browserContextID cdp.BrowserContextID) (target.ID, error) {
-	background, focus := true, false
-	id, err := createTarget(ctx, s, target.CreateTargetParams{
-		URL:              "about:blank",
-		BrowserContextID: browserContextID,
-		Background:       &background,
-		Focus:            &focus,
-	})
-	if err != nil {
-		return "", fmt.Errorf("browser: failed to create the new tab: %w", err)
-	}
-	return id, nil
-}
-
 // createTarget creates a page target. If ctx ends while the browser is still creating
 // it, createTarget returns at once and closes the target when the browser's answer
 // comes; without that, a stopped call would leave a tab behind that nobody knows.
@@ -161,8 +137,7 @@ func closeTargetBestEffort(s cdp.Session, id target.ID, why string) {
 // separate from openNewTab so its ordering, budget and cleanup contract can be
 // tested without a browser.
 type newTabSteps struct {
-	// open creates the page target: in front (openActivatedTarget), or behind
-	// the tab in front (openBackgroundTarget).
+	// open creates the page target and activates it (openActivatedTarget).
 	open func(ctx context.Context) (target.ID, error)
 	// attach builds the tab's chromedp context for id and returns the FIRST
 	// chromedp.Run to perform on it. It must not run it.
@@ -181,13 +156,9 @@ func newTabStepsFor(parent context.Context) (newTabSteps, error) {
 	}
 	b := c.Browser
 	browserContextID := c.BrowserContextID
-	open := openActivatedTarget
-	if parent.Value(backgroundTabsKey{}) != nil {
-		open = openBackgroundTarget
-	}
 	return newTabSteps{
 		open: func(ctx context.Context) (target.ID, error) {
-			return open(ctx, b, browserContextID)
+			return openActivatedTarget(ctx, b, browserContextID)
 		},
 		attach: func(id target.ID) (context.Context, context.CancelFunc, func() error) {
 			ctx, cancel := chromedp.NewContext(parent, chromedp.WithTargetID(id))
