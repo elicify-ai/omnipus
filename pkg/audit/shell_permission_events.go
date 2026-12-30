@@ -79,10 +79,8 @@ const (
 )
 
 // ShellPreflightKind is the FR-032(b) escalation family: filesystem (D7),
-// network (D8), or no_sandbox — the 2026-09-24 founder decision's Auto-mode
-// gate for a bash call with no kernel sandbox enforcing (pkg/tools/
-// shell_permission_mode.go::requestNoSandboxApproval): neither on the fixed
-// read-only allowlist nor fully covered by an operator allow rule.
+// network (D8), or no_sandbox. The bash tool writes only filesystem today;
+// the other two stay readable in older audit logs.
 type ShellPreflightKind string
 
 const (
@@ -234,9 +232,8 @@ func EmitShellGrantRecorded(
 
 // EmitShellApprovalDecision writes the FR-032(d) per-call approval-decision
 // event. kind identifies which ADR-092 decision point produced this call
-// (e.g. "rule_ask", "fs_preflight", "fs_preflight_blind",
-// "network_preflight"); reason is the denial reason (empty unless outcome
-// is ShellApprovalDeny).
+// ("rule_ask" or "destructive"); reason is the denial reason (empty unless
+// outcome is ShellApprovalDeny).
 func EmitShellApprovalDecision(
 	ctx context.Context,
 	logger *Logger,
