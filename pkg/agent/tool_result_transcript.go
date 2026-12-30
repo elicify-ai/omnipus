@@ -40,7 +40,7 @@ func (ts *turnState) persistResultTranscriptAddr(store session.ContextWindowStor
 	after := snap.State.Clone()
 	key := memory.ProjectionKey{ToolCallID: string(tc.ID), ArchiveLine: archiveLine}
 	after.Projection.TranscriptAddr[key] = transcriptAddr
-	if err := store.CommitWindow(context.Background(), ts.sessionKey, snap.State, after); err != nil {
+	if err := store.CommitWindow(ts.modelChatWriteContext(context.Background(), store), ts.sessionKey, snap.State, after); err != nil {
 		return fmt.Errorf("context transcript: persist exact result identity: %w", err)
 	}
 	return nil

@@ -70,6 +70,16 @@ func historyRows(t testing.TB, s *UnifiedStore, sid, prefix string, n int) []Arc
 	return out
 }
 
+// settleChatPages waits until this chat has no queued or running live page
+// publication. Canonical appends are confirmed first; the page index is
+// published a moment later, so a test that looks at the page index waits here
+// once, after its seed and before its first look. A failed wait fails the test.
+func settleChatPages(t testing.TB, s *UnifiedStore, sid string) {
+	t.Helper()
+	require.NoError(t, s.WaitChatPagesForTest(context.Background(), sid),
+		"chat page publication must settle before the first page-index look")
+}
+
 func historyState(t testing.TB, s *UnifiedStore, sid string) chatHistoryIndexState {
 	t.Helper()
 	state, err := s.readChatHistoryIndexState(context.Background(), sid)

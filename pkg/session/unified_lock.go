@@ -23,27 +23,13 @@
 //     ONLY metaCache, cacheLoadFailures, and the FR-097 parent index — never
 //     held across an os.* or fileutil.* call (FR-049).
 //
-// Lock order (FR-050): sessionLock(id) -> cacheMu, one-directional. Two
-// session shards are NEVER held at once, with exactly two exceptions:
-//   - ClearAll/RetentionSweep, which take EVERY shard in ASCENDING INDEX
-//     order via lockAllSessionShards (FR-050(a)) — a full-store stall,
-//     explicitly accepted (spec Ambiguity item 13): the operation is already
-//     effectively store-global today (ClearAll already holds one write lock
-//     for its entire call; RetentionSweep gains the equivalent scope here),
-//     so this is not a throughput regression.
-//   - The parent-Owner copy inside U2's CreateSessionWithID (FR-082): read
-//     the parent's meta under lockSession(parentID), Unlock it, THEN
-//     lockSession(childID) to create — never both held simultaneously. This
-//     file supplies the primitive (lockSession); the two-shard PROTOCOL is
-//     enforced by the caller's discipline, not by the type system, exactly
-//     like calling (*sync.Mutex).Lock/Unlock correctly is a caller
-//     discipline everywhere else in Go.
+// Lock order (FR-050): sessionLock(id) -> cacheMu, one-directional. Production
+// holds at most one session shard at once. Retention checks one session at a
+// time and drops the shard before waiting for its save. CreateSessionWithID
+// reads the parent under its shard, releases it, then acquires the child's.
 //
-// FR-101 lock-order seam: lock-acquisition ORDER (BDD-92/SC-038) and the
-// ClearAll/RetentionSweep full-sweep order have no on-disk artefact to
-// assert on, and go test -race is not a lock-order checker — it reports
-// nothing for an inversion that does not happen to deadlock in the run under
-// test. So every shard acquire/release in this package funnels through the
+// FR-101 lock-order seam: the race detector cannot prove acquisition order.
+// Every shard acquire/release in this package funnels through the
 // package-level sessionLockAcquireFn/sessionLockReleaseFn vars below rather
 // than calling (*sync.Mutex).Lock/Unlock directly. The default implementation
 // IS the direct call; a test in this package (and ONLY a test in this
@@ -65,23 +51,8 @@
 // i.e. a caller already holding a goal store lock may acquire a session
 // shard via lockSession or cacheMu; the reverse acquisition order (session
 // shard or cacheMu held, then a goal lock taken) is forbidden. This matters
-// specifically for goal retention (GOAL-FR-043): it sweeps goal records
-// "under the same retention rule and schedule as sessions", but this
-// package's own RetentionSweep (retention_sweep.go) holds EVERY session
-// shard for its entire body via lockAllSessionShards, above. Taking a goal
-// store lock inside that body would invert the order above against any
-// other caller that legitimately goes goal-then-session. The goal
-// retention pass is therefore NOT nested inside RetentionSweep's shard
-// hold — it is a SEPARATE pass, run immediately after RetentionSweep
-// returns and outside its shard hold, same schedule and retention-days
-// argument, not the same critical section (see retention_sweep.go and
-// pkg/goal/retention.go, both wave S3). Nothing inside
-// lockAllSessionShards may take a goal lock, in either direction.
-//
-// This same order is documented, independently, alongside pkg/goal's own
-// package doc (wave S1/S3) — both copies must agree; this one is
-// authoritative for this package's own shards and for RetentionSweep's
-// exception to the single-shard rule above.
+// specifically for goal retention (GOAL-FR-043): the goal sweep is a separate
+// pass, run with no session shard held, using the same retention days.
 //
 // Windows posture (unchanged by this addition, restated here because it
 // governs the goal store the same way it governs this one):
@@ -169,22 +140,9 @@ func (us *UnifiedStore) lockSession(id string) *sessionLockHandle {
 	return &sessionLockHandle{shard: shard, mu: mu}
 }
 
-// lockAllSessionShards acquires every one of the store's 64 shards in
-// STRICTLY ASCENDING index order through the same FR-101 seam, and returns a
-// func that releases them (also in ascending index order — release order is
-// not constrained by FR-050, but symmetry keeps this simple to reason about
-// and to verify against SC-038's "records ... acquiring all 64 shards in
-// strictly ascending index order").
-//
-// This is the FR-050(a) exception: ClearAll and RetentionSweep are the only
-// two operations allowed to hold more than one session shard at a time, and
-// they MUST do so in a FIXED (index, not hash) order so they can never invert
-// against lockSession's parent-then-child ordering or against each other.
-//
-// Callers that hold the result of lockAllSessionShards MUST NOT also call
-// lockSession for any id — sync.Mutex is not reentrant, and every shard is
-// already held by this same goroutine. Touch metaCache/cacheLoadFailures/the
-// parent index directly via cacheMu instead (see ClearAll/RetentionSweep).
+// lockAllSessionShards is only an instrumentation control for the lock-order
+// test. No production operation takes every shard. The control acquires and
+// releases in ascending index order through the same observation seam.
 func (us *UnifiedStore) lockAllSessionShards() (unlock func()) {
 	for i := uint32(0); i < u4NumSessionLockShards; i++ {
 		sessionLockAcquireFn(i, &us.sessionLocks.locks[i])
