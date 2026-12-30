@@ -404,8 +404,7 @@ func (te *TaskExecutor) mintTaskLifecycleRecordFor(sessionID string, t *task.Tas
 		// FR-050 row 3: a task session is lineage, stamped from its work
 		// record: the task's stored provenance (FR-041, S-77). A task with
 		// none stays unresolved (fail closed, I-2).
-		ProvenanceMode: session.ProvenanceModeLineage,
-		Provenance:     append([]string(nil), t.Provenance...),
+		Provenance: storedProvenance(t.Provenance),
 		// Generation starts at 1 (LifecycleRecord.Generation's own doc
 		// comment, and what every other minter writes —
 		// steer_launcher.go's launchDirect and launchSteered both use 1).

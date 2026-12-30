@@ -224,11 +224,7 @@ func (t *AskUserQuestionTool) Execute(ctx context.Context, args map[string]any) 
 		set.RoomRef = ref
 		set.OriginLabel = label
 	}
-	// The asking turn's provenance is stored on the set so the resume after
-	// the answers keeps it (unresolved stores none).
-	for _, origin := range ToolTurnProvenance(ctx).Origins() {
-		set.ProvenanceOrigins = append(set.ProvenanceOrigins, string(origin))
-	}
+	set.JobOrigin = ToolJobOrigin(ctx)
 
 	if err := reg.CreatePending(set); err != nil {
 		switch {

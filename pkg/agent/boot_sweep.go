@@ -50,7 +50,6 @@ import (
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
-	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/plan"
@@ -1705,7 +1704,7 @@ func (pe *PlanEngine) completeAbandonAtBoot(rec plan.IntentRecord) error {
 		FalsifiedAssumption: rec.Revision.FalsifiedAssumption,
 		Reason:              rec.Revision.Reason,
 		// A boot repair rebuilds the handover text only; no turn writes.
-		Provenance: bus.UnresolvedProvenance(),
+
 	}))
 
 	// failPlanLocked logs its own store failure and returns nothing, so the

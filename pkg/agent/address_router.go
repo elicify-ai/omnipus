@@ -13,6 +13,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/addressing"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -121,7 +122,7 @@ type RequestAdmission struct {
 	// Provenance is the sender's provenance (I-2): the sending agent turn's,
 	// or {web} for a person typing in the web chat. It is recorded on the
 	// capture; zero is unresolved and never makes the receiving turn eligible.
-	Provenance bus.Provenance
+	Provenance joborigin.Value
 }
 
 // AdmitRequest records the capture, appends the request to the receiver's main
@@ -266,7 +267,7 @@ func (al *AgentLoop) admitRequest(ctx context.Context, a RequestAdmission) (requ
 func (al *AgentLoop) publishRequestWake(ctx context.Context, receiver addressing.Pair, sender addressing.Sender, requestID, receiverSessionID, content string, extra ...map[string]string) error {
 	// No capture in hand, so no recorded provenance: unresolved (I-2, fail
 	// closed). Admission and held delivery publish through publishCaptureWake.
-	return al.publishRequestWakeMessage(ctx, requestWakeMessage(receiver, sender, bus.UnresolvedProvenance(), requestID, receiverSessionID, content, extra...))
+	return al.publishRequestWakeMessage(ctx, requestWakeMessage(receiver, sender, "", requestID, receiverSessionID, content, extra...))
 }
 
 // publishCaptureWake is publishRequestWake for a stored capture: it also hands
@@ -286,7 +287,7 @@ func (al *AgentLoop) publishRequestWakeMessage(ctx context.Context, msg bus.Inbo
 
 // requestWakeMessage is the owner wake of an admitted request.
 // prov is the request's recorded provenance (I-2: the peer request row).
-func requestWakeMessage(receiver addressing.Pair, sender addressing.Sender, prov bus.Provenance, requestID, receiverSessionID, content string, extra ...map[string]string) bus.InboundMessage {
+func requestWakeMessage(receiver addressing.Pair, sender addressing.Sender, prov joborigin.Value, requestID, receiverSessionID, content string, extra ...map[string]string) bus.InboundMessage {
 	meta := map[string]string{"agent_id": receiver.AgentID, "workspace_id": receiver.WorkspaceID, ownerWakeMetadataKey: "1"}
 	if sender.Agent.AgentID != "" {
 		// §6.18: the receiving turn's origin is this peer ("asked by <Agent>").

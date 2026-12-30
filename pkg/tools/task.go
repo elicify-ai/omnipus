@@ -16,9 +16,9 @@ import (
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/audit"
-	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/goal"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/plan"
 	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
@@ -1557,7 +1557,7 @@ func (tc *taskCreateToolExecute) buildTask() (*ToolResult, bool) {
 	if !foreign {
 		tc.entity.OriginSessionID = strings.TrimSpace(ToolTranscriptSessionID(tc.ctx))
 		// FR-041 / S-77: the task carries the creating turn's provenance.
-		tc.entity.Provenance = provenanceStrings(ToolTurnProvenance(tc.ctx))
+		tc.entity.Provenance = provenanceStrings(ToolJobOrigin(tc.ctx))
 		tc.entity.OriginCallID = strings.TrimSpace(ToolCallID(tc.ctx))
 		if tc.t.initiatorFn != nil {
 			tc.entity.Initiator = tc.t.initiatorFn(tc.ctx)
@@ -2502,10 +2502,10 @@ func (tu *taskUpdateToolExecute) persistUpdate() (*ToolResult, bool) {
 		// in the same write (an unresolved turn joins an empty set: fail
 		// closed). applyTriggerField, applyReassignment and applyRetryLimit
 		// set those patch fields only on an accepted change.
-		joined := provenanceStrings(ToolTurnProvenance(tu.ctx))
+		joined := provenanceStrings(ToolJobOrigin(tu.ctx))
 		tu.patch.JoinProvenance = &joined
 	}
-	req := TaskWriteRequest{Patch: tu.patch, Prior: tu.triggerSent || tu.patch.AgentID != nil, Provenance: ToolTurnProvenance(tu.ctx)}
+	req := TaskWriteRequest{Patch: tu.patch, Prior: tu.triggerSent || tu.patch.AgentID != nil, Provenance: ToolJobOrigin(tu.ctx)}
 	if tu.triggerSent {
 		// r17 TK-30: every update that carries a trigger reconciles the live
 		// scheduler under the same lock hold (step 3).
@@ -2779,16 +2779,11 @@ func (t *TaskDeleteTool) Execute(ctx context.Context, args map[string]any) *Tool
 
 // provenanceStrings is the stored form of a provenance (its origin strings;
 // nil when unresolved).
-func provenanceStrings(p bus.Provenance) []string {
-	origins := p.Origins()
-	if len(origins) == 0 {
+func provenanceStrings(p joborigin.Value) []string {
+	if p == "" {
 		return nil
 	}
-	out := make([]string, len(origins))
-	for i, o := range origins {
-		out[i] = string(o)
-	}
-	return out
+	return []string{string(p)}
 }
 
 // chatOriginCarry is the root person chat a helper's create_task or

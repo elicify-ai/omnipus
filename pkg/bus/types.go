@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 )
 
 // PeerKind classifies the routing peer type for a message.
@@ -99,13 +100,8 @@ type InboundMessage struct {
 	// task/scheduled inbound messages never set this field, so it is empty
 	// there structurally — not by a runtime guard.
 	AsyncOriginAgentID string `json:"async_origin_agent_id,omitempty"`
-	// Provenance is where the work this message feeds came from (connected
-	// programs, I-2): set from nothing only by a channel adapter
-	// ({connector:<id>}), the web-chat handler ({web}) and the heartbeat
-	// and person-created work ({independent}); every other producer copies
-	// or joins the provenance of the turn that produced it. The zero value is
-	// unresolved, which never makes a turn eligible (fail closed).
-	Provenance Provenance `json:"provenance,omitzero"`
+	// Provenance is the job origin carried by this input, if any.
+	Provenance joborigin.Value `json:"provenance,omitempty"`
 	// WebPersonMessage is set by the web message producers, not by card
 	// answers or server wakes. Only a person's message can upgrade live work.
 	WebPersonMessage bool `json:"web_person_message,omitempty"`

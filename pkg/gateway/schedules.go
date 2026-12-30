@@ -18,6 +18,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/cron"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/notifications"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -214,18 +215,8 @@ func (r *scheduledRunner) RunScheduled(ctx context.Context, job *cron.CronJob) (
 // created (CreatedBy is the creating user, set only by the REST create), is
 // independent (FR-050's rule for older records); any other is unresolved
 // (fail closed).
-func scheduledJobProvenance(job *cron.CronJob) bus.Provenance {
-	if len(job.Provenance) > 0 {
-		origins := make([]bus.Origin, len(job.Provenance))
-		for i, o := range job.Provenance {
-			origins[i] = bus.Origin(o)
-		}
-		return bus.NewProvenance(origins...)
-	}
-	if job.Payload.Kind == heartbeatJobKind || job.CreatedBy != "" {
-		return bus.NewProvenance(bus.OriginIndependent)
-	}
-	return bus.UnresolvedProvenance()
+func scheduledJobProvenance(job *cron.CronJob) joborigin.Value {
+	return joborigin.FromList(job.Provenance).OrWeb()
 }
 
 // setProcessCleanup wires the best-effort per-run child-process cleanup hook
@@ -1043,7 +1034,7 @@ func (a *restAPI) handleCreateSchedule(w http.ResponseWriter, r *http.Request, u
 		Enabled:     req.Enabled,
 		// I-2/S-111: a schedule a person creates is work with no starting
 		// message: independent (spec producer table). Never on the wire.
-		Provenance: []string{string(bus.OriginIndependent)},
+		Provenance: []string{string(joborigin.Web)},
 	})
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, "failed to create schedule")

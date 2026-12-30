@@ -6,10 +6,9 @@ package tools
 
 import (
 	"context"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"strings"
 	"sync"
-
-	"github.com/elicify-ai/omnipus/pkg/bus"
 )
 
 // TurnOrigin is the set of inputs a turn has consumed (omnipus-system-agent
@@ -25,7 +24,7 @@ type TurnOrigin struct {
 	connection    string
 	peerAgent     string
 	// provenance is the current job origin, independent of approval labels.
-	provenance bus.Provenance
+	provenance joborigin.Value
 }
 
 // NewTurnOrigin returns an empty origin (a web-user turn until inputs are added).
@@ -67,26 +66,26 @@ func (o *TurnOrigin) AddPeer(agentName string) {
 	}
 }
 
-// AddProvenance installs the origin at job start or on a live web message.
-func (o *TurnOrigin) AddProvenance(p bus.Provenance) {
+// SetProgramOrigin installs the origin at job start or on a live web message.
+func (o *TurnOrigin) SetProgramOrigin(p joborigin.Value) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.provenance = p
 }
 
 // Provenance returns the current job's origin.
-func (o *TurnOrigin) Provenance() bus.Provenance {
+func (o *TurnOrigin) Provenance() joborigin.Value {
 	if o == nil {
-		return bus.UnresolvedProvenance()
+		return ""
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.provenance
 }
 
-// ToolTurnProvenance returns the provenance of the turn in ctx: unresolved
+// ToolJobOrigin returns the provenance of the turn in ctx: unresolved
 // when the context carries no turn origin.
-func ToolTurnProvenance(ctx context.Context) bus.Provenance {
+func ToolJobOrigin(ctx context.Context) joborigin.Value {
 	return ToolTurnOrigin(ctx).Provenance()
 }
 

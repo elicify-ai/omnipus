@@ -25,6 +25,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/goal"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/skills"
@@ -494,9 +495,8 @@ func (l *SteerLauncher) launchOrdinaryRoot(
 		// provenance in scope: a task root is stamped from its task record
 		// (S-77); any other lineage root stores none (unresolved, fail
 		// closed); a standing conversation stores none by design.
-		ProvenanceMode: session.ClassifyProvenanceMode(session.ProvenanceModeEvidence{Origin: origin.Kind}),
-		Provenance:     taskLaunchProvenance(req),
-		InitiatedBy:    cloneInitiatedBy(req.Initiator),
+		Provenance:  taskLaunchProvenance(req),
+		InitiatedBy: cloneInitiatedBy(req.Initiator),
 		// Stamped from the target's resolved executor kind, not a
 		// report-only re-check: this record IS the session's identity for
 		// every later 3P refusal and lifecycle projection.
@@ -703,11 +703,10 @@ func (l *SteerLauncher) launchSteered(
 				// I-2: a steered child is lineage, stamped from the launching
 				// turn (unresolved when the launch carries no turn origin); a
 				// task run is stamped from its task record instead (S-77).
-				ProvenanceMode: session.ProvenanceModeLineage,
-				Provenance:     steeredLaunchProvenance(ctx, req),
-				SteeredBy:      steeredBy,
-				Unattended:     unattended,
-				InitiatedBy:    cloneInitiatedBy(req.Initiator),
+				Provenance:  steeredLaunchProvenance(ctx, req),
+				SteeredBy:   steeredBy,
+				Unattended:  unattended,
+				InitiatedBy: cloneInitiatedBy(req.Initiator),
 				// Stamped from the target's resolved executor kind — the
 				// durable identity every 3P refusal and lifecycle projection
 				// reads, fixed for this child across reload, queued
@@ -1528,18 +1527,15 @@ func isMainTaskChildLaunch(req steer.LaunchRequest) bool {
 
 // taskLaunchProvenance is the stored provenance a task-origin launch carries
 // from its task record (FR-041, S-77); nil (unresolved) for any other launch.
-func taskLaunchProvenance(req steer.LaunchRequest) []string {
-	if req.Origin.Kind != steer.OriginKindTask || len(req.Provenance) == 0 {
-		return nil
-	}
-	return append([]string(nil), req.Provenance...)
+func taskLaunchProvenance(req steer.LaunchRequest) joborigin.Value {
+	return storedProvenance(req.Provenance)
 }
 
 // steeredLaunchProvenance is a steered child's starting lineage: its task
 // record's provenance for a task run, otherwise the launching turn's.
-func steeredLaunchProvenance(ctx context.Context, req steer.LaunchRequest) []string {
+func steeredLaunchProvenance(ctx context.Context, req steer.LaunchRequest) joborigin.Value {
 	if req.Origin.Kind == steer.OriginKindTask {
 		return taskLaunchProvenance(req)
 	}
-	return provenanceOrigins(tools.ToolTurnProvenance(ctx))
+	return tools.ToolJobOrigin(ctx)
 }

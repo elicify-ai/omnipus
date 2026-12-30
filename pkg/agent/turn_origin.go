@@ -9,6 +9,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/addressing"
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -29,8 +30,9 @@ type inputOrigin struct {
 	// approval retains the ranked room-aware approval provenance alongside
 	// the channel provenance used by secret policy. Private, never wire data.
 	approval   approvalOrigin
-	provenance bus.Provenance
+	provenance joborigin.Value
 	webPerson  bool
+	cardResume bool
 }
 
 // inboundInputOrigin derives an input's origin from the inbound message. A
@@ -41,6 +43,7 @@ func inboundInputOrigin(msg bus.InboundMessage) inputOrigin {
 	o := inputOrigin{
 		provenance:  msg.Provenance,
 		webPerson:   msg.WebPersonMessage,
+		cardResume:  inboundMetadata(msg, secretResumeMetadataKey) != "",
 		gatewayUser: strings.TrimSpace(msg.GatewayUserID),
 		channel:     msg.Channel,
 		chatID:      msg.ChatID,
@@ -84,26 +87,27 @@ func (o inputOrigin) recordInto(al *AgentLoop, origin *tools.TurnOrigin) {
 	}
 }
 
-// recordTurnInputs initializes the job from the first input. Queued inputs
-// consumed at start follow the same rule as inputs read during execution.
-func (al *AgentLoop) recordTurnInputs(opts *processOptions, origin *tools.TurnOrigin) {
-	own := opts.InputOrigin
-	queued := opts.ConsumedInputOrigins
-	if opts.UserMessage == "" && own.provenance.IsUnresolved() && len(queued) > 0 {
-		own, queued = queued[0], queued[1:]
+// recordTurnInputs starts a job or continues the same admission from saved
+// inputs. A wake without its own origin uses the conversation's last job.
+func (al *AgentLoop) recordTurnInputs(ts *turnState) {
+	opts := &ts.opts
+	own, queued := opts.InputOrigin, opts.ConsumedInputOrigins
+	if own.provenance == "" && !own.cardResume {
+		switch {
+		case opts.systemWake || (opts.executionDisposition != nil && len(queued) > 0):
+			own.provenance = al.wakeProvenance(ts.transcriptSessionID).OrWeb()
+		case opts.UserMessage == "" && len(queued) > 0:
+			own, queued = queued[0], queued[1:]
+		}
 	}
-	origin.AddProvenance(own.provenance)
-	own.recordInto(al, origin)
+	own.recordInto(al, ts.origin)
 	for _, input := range queued {
-		input.recordWhileRunning(al, origin)
+		input.recordInto(al, ts.origin)
+		if input.webPerson {
+			own.provenance = joborigin.Web
+		}
 	}
-}
-
-func (o inputOrigin) recordWhileRunning(al *AgentLoop, origin *tools.TurnOrigin) {
-	o.recordInto(al, origin)
-	if o.webPerson {
-		origin.AddProvenance(bus.NewProvenance(bus.OriginWeb))
-	}
+	al.setJobOrigin(ts, own.provenance)
 }
 
 // recordConsumedInputOrigins adds the origins of steering inputs the running
@@ -118,8 +122,13 @@ func (al *AgentLoop) recordConsumedInputOrigins(scope string, items []steeringQu
 	if !ok || ts == nil {
 		return
 	}
+	web := false
 	for _, item := range items {
-		item.origin.recordWhileRunning(al, ts.origin)
+		item.origin.recordInto(al, ts.origin)
+		web = web || item.origin.webPerson
+	}
+	if web && ts.origin.Provenance() != joborigin.Web {
+		al.setJobOrigin(ts, joborigin.Web)
 	}
 }
 

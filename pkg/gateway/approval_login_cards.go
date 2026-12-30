@@ -15,7 +15,6 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
-	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -104,9 +103,8 @@ func (a *restAPI) saveLoginApproval(r *http.Request, entry *approvalEntry) (stal
 		return "", err
 	}
 	out, err := tools.WriteTaskReconciled(a.taskStore, t.ID, tools.TaskWriteRequest{
-		Patch:      task.Patch{ApprovedLogins: &task.LoginApprovals{AgentID: entry.AgentID, Logins: logins, Add: true}},
-		Prior:      true,
-		Provenance: bus.UnresolvedProvenance(),
+		Patch: task.Patch{ApprovedLogins: &task.LoginApprovals{AgentID: entry.AgentID, Logins: logins, Add: true}},
+		Prior: true,
 	})
 	if errors.Is(err, task.ErrLoginNotUsable) {
 		return loginTaskAgentChanged, nil
