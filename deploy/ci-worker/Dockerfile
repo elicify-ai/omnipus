@@ -55,12 +55,11 @@ RUN go install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.7.0 &
 # the version actually installed — the resolver knows, and being wrong here is a silent
 # launch failure rather than a build error.
 #
-# Version bumped 1.49.0 -> 1.61.1 to match the repo (package.json: "@playwright/test": "^1.61.1").
-# They had drifted, which is what the "keep these two in sync" note above was there to prevent:
+# Match the exact version in package-lock.json, not just the range in package.json:
 # a mismatched image ships browser revisions the runner does not want, and runci.sh then has to
 # download the right ones at runtime on every single run.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
-RUN npm install -g @playwright/test@1.61.1 playwright@1.61.1 \
+RUN npm install -g @playwright/test@1.66.1 playwright@1.66.1 \
     && playwright install --with-deps chromium firefox webkit \
     && rm -rf /root/.npm /tmp/*
 

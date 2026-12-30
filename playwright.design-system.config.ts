@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test'
 
 // STORYBOOK_STATIC_DIR (e.g. `dist/storybook`) serves that directory with
-// Python's stdlib http.server instead of starting the Storybook dev server.
+// a dependency-free Node server instead of starting the Storybook dev server.
 // Both suites in this config (browser.spec.ts and screenshot.spec.ts) must run
 // against the static build in CI, never the dev server: the dev server
 // compiles each story on first request, so under a parallel run it loses the
@@ -97,8 +97,9 @@ export default defineConfig({
   use: { baseURL, trace: 'retain-on-failure', screenshot: 'off', video: 'off' },
   webServer: process.env.STORYBOOK_URL ? undefined : {
     command: staticDir
-      ? `python3 -m http.server ${defaultPort} --directory ${staticDir}`
+      ? `node scripts/design-system/serve-static.mjs ${defaultPort}`
       : 'npm run storybook -- --ci --no-open',
+    env: staticDir ? { STORYBOOK_STATIC_DIR: staticDir } : undefined,
     url: baseURL,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,

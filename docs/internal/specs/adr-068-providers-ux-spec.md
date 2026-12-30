@@ -490,7 +490,7 @@ No new nominal Go types beyond the generated wire types. Provider ids, model ids
 | Icons | Phosphor | package.json | CLAUDE.md UI rules |
 | Datastore | `config.json` + `credentials.json` (AES-256-GCM) | — | ADR-004 |
 | Contracts | OpenAPI 3 + AsyncAPI, oapi-codegen, openapi-typescript, openapi-zod-client | `scripts/gen-contracts.sh` | Constraint #8 |
-| Tests | Go `go test -tags goolm,stdjson`, vitest, Playwright `^1.61.1`, axe-core | package.json | Quality Gates |
+| Tests | Go `go test -tags goolm,stdjson`, vitest, Playwright (version in the lockfile), axe-core | package.json, package-lock.json | Quality Gates |
 
 ## Deployment / Runtime
 

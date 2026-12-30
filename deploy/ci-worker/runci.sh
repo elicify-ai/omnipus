@@ -1014,7 +1014,7 @@ _e2e_build() {
   # shared by all shards via the image-level $PLAYWRIGHT_BROWSERS_PATH.
   #
   # Use the REPO-LOCAL playwright, never bare `npx` — the image bakes a pinned GLOBAL
-  # playwright at /usr/bin/playwright (Dockerfile: npm install -g @playwright/test@1.49.0).
+  # playwright at /usr/bin/playwright (see the current pin in Dockerfile).
   # `npx playwright` can resolve that global binary, which installs the revision IT wants
   # and exits 0, leaving the revision the test runner actually needs absent. That is not
   # hypothetical: on 2026-07-26 the image held chromium 1148 (global 1.49.0) + 1228 while
