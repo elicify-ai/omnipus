@@ -24,6 +24,12 @@ export interface ParentWakeProvider {
  * hand-back sentence starts the held partial wake response.
  */
 export async function startParentWakeProvider(): Promise<ParentWakeProvider> {
+  return startProvider();
+}
+
+type Script = (body: Record<string, unknown>, res: http.ServerResponse, agentId: string, failures: string[]) => void;
+
+async function startProvider(script?: Script): Promise<ParentWakeProvider> {
   let agentId = '';
   let delegated = false;
   let helperDone = false;
@@ -66,6 +72,11 @@ export async function startParentWakeProvider(): Promise<ParentWakeProvider> {
           choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
           usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
         }));
+        return;
+      }
+      if (script) {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        script(body, res, agentId, failures);
         return;
       }
       const names = toolNames(body.tools);
@@ -152,6 +163,124 @@ export async function startParentWakeProvider(): Promise<ParentWakeProvider> {
       });
     },
   };
+}
+
+// Two distinct user turns, call ids, helper tasks and result gates. The default
+// Test 26 provider still uses its original single helper and held parent wake.
+export const ACTIVITY_HELPERS = [1, 2].map((n) => ({
+  prompt: `Launch Activity helper ${n}.`,
+  label: `Activity helper ${n}`,
+  task: `Return just ACTIVITY_HELPER_${n}_DONE.`,
+  result: `ACTIVITY_HELPER_${n}_DONE`,
+  callId: `activity-focus-delegate-${n}`,
+}));
+
+export function activityFocusMatch(text: string) {
+  const child = ACTIVITY_HELPERS.findIndex((helper) => text.includes(helper.task));
+  if (child !== -1) return { kind: 'child', helperIndex: child } as const;
+  const wake = ACTIVITY_HELPERS.findIndex((helper) => text.includes(`A delegated session handed back (final): ${helper.result}`));
+  if (wake !== -1) return { kind: 'wake', helperIndex: wake } as const;
+  const launch = ACTIVITY_HELPERS.findIndex((helper) => text.includes(helper.prompt));
+  if (launch !== -1) return { kind: 'launch', helperIndex: launch } as const;
+  return undefined;
+}
+
+function activityFocusText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return (content as unknown[]).flatMap((part) => part && typeof part === 'object' && 'type' in part && part.type === 'text'
+    && 'text' in part && typeof part.text === 'string' ? [part.text] : []).join('');
+}
+
+function activityFocusContentType(content: unknown): string {
+  return Array.isArray(content) ? 'array' : content === null ? 'null' : typeof content;
+}
+
+export function activityFocusUserIndex(messages: readonly unknown[]): number {
+  // Gateway tool notes may also arrive as user messages after the fixture turn.
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (!message || typeof message !== 'object' || !('role' in message) || message.role !== 'user' ||
+      !('content' in message)) continue;
+    if (activityFocusMatch(activityFocusText(message.content))) return index;
+  }
+  return -1;
+}
+
+export async function startActivityFocusProvider() {
+  const launches = ACTIVITY_HELPERS.map((helper) => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    return { ...helper, held, release, launched: false, requested: false };
+  });
+  const provider = await startProvider((body, res, agentId, failures) => {
+    const messages = (Array.isArray(body.messages) ? body.messages : []) as Array<{
+      role?: string; content?: unknown; tool_call_id?: string;
+    }>;
+    const userIndex = activityFocusUserIndex(messages);
+    const user = messages[userIndex];
+    const reply = (content: string) => res.end(chunk({ role: 'assistant', content }, 'stop') + 'data: [DONE]\n\n');
+    const match = activityFocusMatch(activityFocusText(user?.content));
+    const launch = match?.kind === 'launch' ? launches[match.helperIndex] : undefined;
+    const child = match?.kind === 'child' ? launches[match.helperIndex] : undefined;
+    if (launch) {
+      if (messages.slice(userIndex + 1).some((message) =>
+        message.role === 'tool' && message.tool_call_id === launch.callId)) {
+        reply(`Launched ${launch.label}.`);
+        return;
+      }
+      if (agentId && toolNames(body.tools).includes('delegate') && !launch.launched) {
+        launch.launched = true;
+        res.end(chunk({ tool_calls: [{ index: 0, id: launch.callId, type: 'function', function: {
+          name: 'delegate',
+          arguments: JSON.stringify({ action: 'run', agent_id: agentId, label: launch.label, task: launch.task }),
+        } }] }, null) + chunk({}, 'tool_calls') + 'data: [DONE]\n\n');
+        return;
+      }
+    } else if (child?.launched && !child.requested) {
+      child.requested = true;
+      void child.held.then(() => reply(child.result));
+      return;
+    } else if (match?.kind === 'wake') {
+      reply(`Acknowledged ${launches[match.helperIndex].label}.`);
+      return;
+    }
+    const detail = describeActivityFocusRequest(body, Boolean(agentId), launch?.launched ?? false);
+    // This private fixture sees synthetic user turns. Do not dump system prompts,
+    // tool results, non-text parts, or the request body into CI logs.
+    console.error('[activity-focus fixture mismatch]', detail, JSON.stringify(messages.map((message) => ({
+      role: message?.role,
+      contentType: activityFocusContentType(message?.content),
+      fixtureUserPrefix: message?.role === 'user' ? activityFocusText(message.content).slice(0, 200) : undefined,
+    }))));
+    failures.push(detail);
+    reply(`FIXTURE_ERROR: ${detail}`);
+  });
+  return {
+    url: provider.url,
+    setAgentId: provider.setAgentId,
+    failures: provider.failures,
+    requestedHelpers: () => launches.filter((helper) => helper.requested).map((helper) => helper.label),
+    releaseHelper: (index: 0 | 1) => launches[index].release(),
+    close: async () => {
+      for (const helper of launches) helper.release();
+      await provider.close();
+    },
+  };
+}
+
+export function describeActivityFocusRequest(body: Record<string, unknown>, agentIdSet: boolean, alreadyLaunched = false): string {
+  const messages: unknown[] = Array.isArray(body.messages) ? body.messages : [];
+  const user = messages.slice().reverse().find((message): message is { role: 'user'; content?: unknown } =>
+    !!message && typeof message === 'object' && 'role' in message && message.role === 'user');
+  const content = user?.content;
+  const type = activityFocusContentType(content);
+  const text = activityFocusText(content);
+  const yesNo = (value: boolean) => value ? 'yes' : 'no';
+  const selected = messages[activityFocusUserIndex(messages)] as { content?: unknown } | undefined;
+  return `unexpected Activity focus provider request: delegate_offered=${yesNo(toolNames(body.tools).includes('delegate'))} ` +
+    `agent_id_set=${yesNo(agentIdSet)} launch_match=${yesNo(activityFocusMatch(activityFocusText(selected?.content))?.kind === 'launch')} ` +
+    `already_launched=${yesNo(alreadyLaunched)} user_type=${type} user_prefix=${JSON.stringify(text.slice(0, 80))}`;
 }
 
 function toolNames(tools: unknown): string[] {

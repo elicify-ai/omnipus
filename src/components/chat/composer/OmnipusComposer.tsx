@@ -1307,7 +1307,7 @@ export function ComposerBody({ conversation, composerRuntime }: { conversation: 
           click. ActivityBar renders null when idle, so `empty:hidden`
           collapses this wrapper — no stray padding when nothing runs. */}
       {profile.activityBar && <div className="px-[var(--space-1)] pt-[var(--space-1)] empty:hidden">
-        <ActivityBar />
+        <ActivityBar messageInputRef={chatInputRef} accessLost={agentRemoved} />
       </div>}
 
       {/* Harmful-file upload double-confirm — replaces the native window.confirm pair.
