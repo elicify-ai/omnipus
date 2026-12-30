@@ -614,6 +614,8 @@ func buildJudgeUnavailableWakeText(p *plan.Plan, streak int, judgeReason string)
 // cycle (planJudgeRoundTimeout) so a slow-but-alive judge call never blocks
 // dispatch of other plans.
 //
+// Caller holds planDecisionMu, which also serializes Play and readmission.
+//
 // tasks is the caller's already-fetched member-task snapshot (processPlan's
 // normal path) or the crash-resume snapshot (may be nil on a resume-time
 // list failure — allMembersTerminal(nil) is vacuously true with signature
@@ -647,6 +649,16 @@ func (pe *PlanEngine) beginPlanJudgeRound(p *plan.Plan, tasks []task.Task) {
 		}
 	}
 
+	// The verifier may unregister its session before JudgeCriteria returns.
+	// Keep a separate round claim until the outer cleanup finishes, so even
+	// a readmitted execution cannot start a successor Judge while this round
+	// is still using the shared verifier key or judge-unavailability pause.
+	registry := pe.registry()
+	roundUnit := planJudgeRoundUnit(p.ID)
+	if _, held := registry.Lookup(roundUnit); held {
+		return
+	}
+
 	acquired, release := pe.judgeSema.TryAcquire()
 	if !acquired {
 		logger.DebugCF("plan_engine", "plan judge lane full; retrying next tick", map[string]any{"plan_id": p.ID})
@@ -672,7 +684,14 @@ func (pe *PlanEngine) beginPlanJudgeRound(p *plan.Plan, tasks []task.Task) {
 	// verifierUnitForPlan key runVerifierAdjudication upserts the real id
 	// through (F1: both sides must agree on this key) before dispatching the
 	// verifier's turn.
-	if regErr := pe.registry().Register(verifierUnitForPlan(p.ID), ""); regErr != nil {
+	if err := registry.Register(roundUnit, ""); err != nil {
+		release()
+		logger.WarnCF("plan_engine", "plan judge: could not claim outer round",
+			map[string]any{"plan_id": p.ID, "error": err.Error()})
+		return
+	}
+	if regErr := registry.Register(verifierUnitForPlan(p.ID), ""); regErr != nil {
+		registry.Unregister(roundUnit)
 		// CAS guard (corr-MAJOR-3, G-1): a LIVE verifier session already holds
 		// this plan unit — a judge round is already in flight. Release the
 		// round slot and bail rather than launching a duplicate round whose
@@ -690,25 +709,32 @@ func (pe *PlanEngine) beginPlanJudgeRound(p *plan.Plan, tasks []task.Task) {
 	// record becomes unreadable mid-round, the round still concludes visibly
 	// through it (issue #1306 T3) instead of dropping its outcome.
 	snapshot := *p
-	go pe.runPlanJudgeRound(p.ID, &snapshot, release)
+	generation := pe.planGeneration(p.ID)
+	go pe.runPlanJudgeRound(p.ID, generation, &snapshot, release)
 }
 
-// runPlanJudgeRound performs ONE plan-level judge round. It ALWAYS clears
-// its judgeSema slot, verifier-registry entry, and judgeWG count on return
-// (defers below), regardless of outcome.
-func (pe *PlanEngine) runPlanJudgeRound(planID string, snapshot *plan.Plan, release func()) {
+// planJudgeRoundUnit identifies the outer round claim, not a live verifier
+// session. Stop still finds the session through verifierUnitForPlan.
+func planJudgeRoundUnit(planID string) string { return "plan-judge-round:" + planID }
+
+func (pe *PlanEngine) finishPlanJudgeRound(planID string) {
+	pe.planDecisionMu.Lock()
+	defer pe.planDecisionMu.Unlock()
+
+	// The outer claim still excludes successor rounds. Clear only this
+	// round's Judge pause, even after Stop or Play: restart preserves
+	// PausedReason and leaving this marker would block the next round.
+	pe.clearJudgeUnavailablePauseLocked(planID)
+	registry := pe.registry()
+	registry.Unregister(verifierUnitForPlan(planID))
+	registry.Unregister(planJudgeRoundUnit(planID))
+}
+
+// runPlanJudgeRound performs one plan-level adjudication outside planDecisionMu.
+func (pe *PlanEngine) runPlanJudgeRound(planID string, generation int, snapshot *plan.Plan, release func()) {
 	defer pe.judgeWG.Done()
 	defer release()
-	defer pe.registry().Unregister(verifierUnitForPlan(planID))
-	// Belt-and-braces for the judge-unavailability pause (noteJudgeUnavailable):
-	// the round's OWN cleanup clears it on EVERY exit path, including the ones
-	// that never reach applyJudgeRoundOutcome at all (the ctx timeout,
-	// the reload/list bails above, a Stop landing mid-round so the outcome is
-	// dropped). Without this a cancelled round could leave a plan paused
-	// forever on a reason that no longer describes anything — a worse failure
-	// than the silent stall this whole mechanism exists to replace. Prefix-
-	// guarded inside, so it can never clear an owner-disabled pause.
-	defer pe.clearJudgeUnavailablePause(planID)
+	defer pe.finishPlanJudgeRound(planID)
 
 	// Issue #1306 R2-4: the outer round clock is the Judge's own check time
 	// limit, so its expiry is never reported as a provider timeout.
@@ -727,7 +753,7 @@ func (pe *PlanEngine) runPlanJudgeRound(planID string, snapshot *plan.Plan, rele
 	if err != nil {
 		logger.WarnCF("plan_engine", "judge round: could not reload plan",
 			map[string]any{"plan_id": planID, "error": err.Error()})
-		pe.applyJudgeRoundOutcomeFor(planID, snapshot,
+		pe.applyJudgeRoundOutcomeFor(planID, generation, snapshot,
 			planWorkUnreadable("the plan record could not be reloaded"), JudgeCriteriaResult{Unavailable: true,
 				Reason: "the plan record could not be reloaded for the judge round: " + err.Error()}, false, "")
 		return
@@ -741,7 +767,7 @@ func (pe *PlanEngine) runPlanJudgeRound(planID string, snapshot *plan.Plan, rele
 	if err != nil {
 		logger.WarnCF("plan_engine", "judge round: could not list member tasks",
 			map[string]any{"plan_id": planID, "error": err.Error()})
-		pe.applyJudgeRoundOutcomeFor(planID, snapshot,
+		pe.applyJudgeRoundOutcomeFor(planID, generation, snapshot,
 			planWorkUnreadable("the member tasks could not be listed: "+err.Error()), JudgeCriteriaResult{Unavailable: true,
 				Reason: "the plan's member tasks could not be listed for the judge round: " + err.Error()}, false, "")
 		return
@@ -768,7 +794,7 @@ func (pe *PlanEngine) runPlanJudgeRound(planID string, snapshot *plan.Plan, rele
 		// the real-verdict path below, not a bespoke unlocked shortcut.
 		// nothingToJudge always trusts completion (never UNMET), so
 		// terminalSig is passed through but never recorded.
-		pe.applyJudgeRoundOutcomeFor(planID, snapshot, "", JudgeCriteriaResult{}, true, terminalSig)
+		pe.applyJudgeRoundOutcomeFor(planID, generation, snapshot, "", JudgeCriteriaResult{}, true, terminalSig)
 		return
 	}
 
@@ -810,10 +836,10 @@ func (pe *PlanEngine) runPlanJudgeRound(planID string, snapshot *plan.Plan, rele
 	// lock precisely so a slow-but-alive judge call never blocks other
 	// plans' dispatch — see beginPlanJudgeRound's doc comment), so a Stop
 	// can land on this exact plan at any point up to and including the
-	// instant this call returns. Delegate to applyJudgeRoundOutcome,
-	// which re-checks State==running and applies the outcome as ONE atomic
-	// critical section under planDecisionMu.
-	pe.applyJudgeRoundOutcomeFor(planID, snapshot, claimText, result, false, terminalSig)
+	// instant this call returns. Delegate to applyJudgeRoundOutcomeFor,
+	// which re-checks the generation and State==running and applies the
+	// outcome in one critical section under planDecisionMu.
+	pe.applyJudgeRoundOutcomeFor(planID, generation, snapshot, claimText, result, false, terminalSig)
 }
 
 // noteJudgeUnavailable stamps Plan.PausedReason so an in-flight D7 backoff
@@ -849,8 +875,8 @@ func (pe *PlanEngine) noteJudgeUnavailable(planID, cause string, wait time.Durat
 // is left exactly as it is. It is called from three places, all of which must
 // be individually sufficient — OnRecovered (the judge came back mid-round),
 // applyJudgeRoundOutcome's Unavailable branch (the round gave up and reverted
-// to dispatching), and runPlanJudgeRound's unconditional defer (every other
-// exit path, including ones that reach neither of the first two).
+// to dispatching), and finishPlanJudgeRound (every other exit path,
+// including ones that reach neither of the first two).
 //
 // Deliberately NOT gated on State==running: a round that ends after a Stop
 // must still retract its marker from the now-failed plan.
@@ -949,21 +975,35 @@ func buildJudgeUnavailableRetryHandover(judgeReason, work string) string {
 // don't re-judge until it changes" marker so a later unchanged idle tick's
 // processPlan skips re-invoking beginPlanJudgeRound.
 func (pe *PlanEngine) applyJudgeRoundOutcome(planID string, result JudgeCriteriaResult, nothingToJudge bool, terminalSig string) {
-	pe.applyJudgeRoundOutcomeFor(planID, nil, "", result, nothingToJudge, terminalSig)
+	pe.planDecisionMu.Lock()
+	defer pe.planDecisionMu.Unlock()
+	pe.applyJudgeRoundOutcomeLocked(planID, nil, "", result, nothingToJudge, terminalSig)
 }
 
-// applyJudgeRoundOutcomeFor is applyJudgeRoundOutcome with the round's last
-// good view of the plan (snapshot, possibly nil). The snapshot is used only
-// when the plan record cannot be read here: the round then concludes through
-// concludeUnreadableJudgeRoundLocked instead of being dropped as if a Stop
-// had landed (issue #1306 T3).
-//
-// work is the members' results the round judged (or why they could not be
-// read); an unavailable round's conclusion carries it (issue #1306).
-func (pe *PlanEngine) applyJudgeRoundOutcomeFor(planID string, snapshot *plan.Plan, work string, result JudgeCriteriaResult, nothingToJudge bool, terminalSig string) {
+// applyJudgeRoundOutcomeFor rejects stale rounds before any outcome handling,
+// including the unreadable-record fallback.
+func (pe *PlanEngine) applyJudgeRoundOutcomeFor(planID string, generation int, snapshot *plan.Plan, work string, result JudgeCriteriaResult, nothingToJudge bool, terminalSig string) {
 	pe.planDecisionMu.Lock()
 	defer pe.planDecisionMu.Unlock()
 
+	// Play increments the generation under planDecisionMu. Take pe.mu via
+	// planGeneration only after planDecisionMu, in the same order as Play.
+	if pe.planGeneration(planID) != generation {
+		logger.InfoCF("plan_engine", "plan judge round outcome dropped: plan restarted during adjudication",
+			map[string]any{"plan_id": planID, "round_generation": generation})
+		return
+	}
+	pe.applyJudgeRoundOutcomeLocked(planID, snapshot, work, result, nothingToJudge, terminalSig)
+}
+
+// applyJudgeRoundOutcomeLocked takes the round's last good view of the plan
+// (snapshot, possibly nil). Caller holds planDecisionMu. The snapshot is used
+// only when the plan record cannot be read here: the round then concludes
+// through concludeUnreadableJudgeRoundLocked (issue #1306 T3).
+//
+// work is the members' results the round judged (or why they could not be
+// read); an unavailable round's conclusion carries it (issue #1306).
+func (pe *PlanEngine) applyJudgeRoundOutcomeLocked(planID string, snapshot *plan.Plan, work string, result JudgeCriteriaResult, nothingToJudge bool, terminalSig string) {
 	current, err := pe.planStore.Get(planID)
 	if err != nil && !errors.Is(err, plan.ErrNotFound) {
 		pe.concludeUnreadableJudgeRoundLocked(planID, snapshot, work, result, nothingToJudge, err)
