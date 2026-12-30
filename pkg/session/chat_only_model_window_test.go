@@ -34,6 +34,7 @@ func TestChatOnlyEntryNeverEntersTheModelWindow(t *testing.T) {
 		Timestamp: time.Now().UTC(), ViewMembership: ViewMembershipChat,
 	})
 	require.NoError(t, err)
+	settleChatPages(t, store, meta.ID)
 
 	view, err := store.WindowView(ctx, key)
 	require.NoError(t, err)
