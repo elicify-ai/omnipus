@@ -102,6 +102,7 @@ func newU2bUnwiredLauncherProcess(t *testing.T, home string, clk *triggerFakeClo
 	require.NoError(t, err)
 	fresh, err := session.NewUnifiedStore(al.GetSessionStore().BaseDir())
 	require.NoError(t, err)
+	closeLoopAndStoreAtCleanup(t, nil, fresh)
 	persisted, err := fresh.GetMeta(main.ID)
 	require.NoError(t, err)
 	require.Equal(t, session.SessionTypeMain, persisted.Type)

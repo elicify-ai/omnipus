@@ -38,10 +38,6 @@ func (us *UnifiedStore) readChatHistoryIndexState(ctx context.Context, sessionID
 	}
 	return chatHistoryIndexState{FormatVersion: cp.FormatVersion, IndexGeneration: cp.Generation, RetentionGeneration: cp.RetentionGeneration, ArchiveEnds: cp.ArchiveEnds, DispositionEnd: cp.DispositionEnd, MutationEnd: cp.MutationEnd, RetainedPartitions: historyRetained(cp)}, nil
 }
-func (us *UnifiedStore) chatHistoryRetentionGeneration(ctx context.Context, sessionID string) (string, error) {
-	state, err := us.readChatHistoryIndexState(ctx, sessionID)
-	return state.RetentionGeneration, err
-}
 func (us *UnifiedStore) lookupChatHistoryTombstone(ctx context.Context, sessionID string, position HistoryPosition) (chatHistoryTombstone, bool, error) {
 	if err := validateSessionID(sessionID); err != nil {
 		return chatHistoryTombstone{}, false, err
