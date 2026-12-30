@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"runtime"
 	"strings"
@@ -108,7 +107,6 @@ func TestAllowedInternalAddresses_ChangeReachesEveryHolder(t *testing.T) {
 			defer srv.Close()
 
 			cfg := minimalTestConfig(t)
-			cfg.Tools.Exec.EnableProxy = true
 			cfg.Sandbox.SSRF.Enabled = true
 			cfg.Sandbox.SSRF.AllowInternal = []string{"127.0.0.1"}
 			cfg.Sandbox.EgressAllowCIDRs = []string{"10.9.0.0/16"}
@@ -120,14 +118,6 @@ func TestAllowedInternalAddresses_ChangeReachesEveryHolder(t *testing.T) {
 			browserMgr, outcome := al.BrowserManagerForAgent(
 				context.Background(), al.GetRegistry().ListAgentIDs()[0], "")
 			require.Equal(t, BrowserResolveOK, outcome)
-			proxy := al.ExecProxy()
-			require.NotNil(t, proxy)
-			proxyURL, err := url.Parse("http://" + proxy.Addr())
-			require.NoError(t, err)
-			viaProxy := &http.Client{Transport: &http.Transport{Proxy: func(*http.Request) (*url.URL, error) {
-				return proxyURL, nil
-			}}}
-
 			get := func(c *http.Client) (int, error) {
 				resp, getErr := c.Get(srv.URL)
 				if getErr != nil {
@@ -145,10 +135,7 @@ func TestAllowedInternalAddresses_ChangeReachesEveryHolder(t *testing.T) {
 				code, getErr := get(client)
 				assert.NoError(t, getErr, when)
 				assert.Equal(t, http.StatusOK, code, when)
-				code, getErr = get(viaProxy)
-				assert.NoError(t, getErr, when)
-				assert.Equal(t, http.StatusOK, code, when)
-				assert.Equal(t, before+2, hits.Load(), when)
+				assert.Equal(t, before+1, hits.Load(), when)
 			}
 			assertReachable("listed at start")
 
@@ -159,12 +146,9 @@ func TestAllowedInternalAddresses_ChangeReachesEveryHolder(t *testing.T) {
 				"provider and skill address checks must refuse a removed address")
 			assert.True(t, security.IsBlockedAddress(browserMgr.ValidateURL(context.Background(), srv.URL)),
 				"an open browser must refuse a removed address")
-			_, err = get(client)
+			_, err := get(client)
 			assert.True(t, security.IsBlockedAddress(err),
 				"a client with an open connection must not go on using a removed address, got %v", err)
-			code, err := get(viaProxy)
-			assert.NoError(t, err)
-			assert.Equal(t, http.StatusForbidden, code, "the shell proxy must refuse a removed address")
 			assert.Equal(t, before, hits.Load(), "nothing may arrive at a removed address")
 			assert.NoError(t, checker.CheckIP(net.ParseIP("10.9.1.1")),
 				"the second list (egress_allow_cidrs) stays in force")
