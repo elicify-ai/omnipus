@@ -24,7 +24,7 @@ func TestPreviewStartup_PostLaunchLimitsFailureEndsGroupAndCollectsLeader(t *tes
 	reg := sandbox.NewDevServerRegistry()
 	t.Cleanup(reg.Close)
 	p := prepareRepairPreview(t, reg, work, home, "self", "limits-refused", "tree-serve", "spawn", previewStartupBody)
-	gate, ok := any(p.tool).(interface{ SetPreviewPostStartLimitsHookForTest(func() error) })
+	gate, ok := any(p.tool).(interface{ SetPreviewPostStartLimitsHookForTest(fn func() error) })
 	if !ok {
 		t.Fatal("BLOCKED: preview post-launch limits failure gate not implemented — required by repair order row 10")
 	}

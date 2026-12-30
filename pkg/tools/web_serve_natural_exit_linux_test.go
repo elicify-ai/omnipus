@@ -30,7 +30,7 @@ func checkNaturalPreviewExit(t *testing.T, observeSignals bool) {
 	t.Cleanup(reg.Close)
 	var leaderPID, signals, lateSignals atomic.Int64
 	if observeSignals {
-		gate, ok := any(reg).(interface{ SetPreviewStopSignalHookForTest(func() error) })
+		gate, ok := any(reg).(interface{ SetPreviewStopSignalHookForTest(fn func() error) })
 		if !ok {
 			t.Fatal("BLOCKED: preview stop signal observer not implemented — required by repair order row 1")
 		}
