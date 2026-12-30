@@ -144,7 +144,7 @@ export class Stage1Network extends Network {
     // The shell's agent profile shows the Programs section (cli-credentials S1,
     // UI row "Agent profile -> Programs"), which reads GET /programs.
     // Contract ConfigurationRevision: exactly 64 lower-case hex characters.
-    const programs: ProgramList = { entries: [], web_chat_allowed: false, revision: '0'.repeat(64) }
+    const programs: ProgramList = { entries: [], revision: '0'.repeat(64) }
     this.respond('GET', '/api/v1/programs', () => json(programs))
     // Deliberately supplied so a forbidden read remains a successful,
     // observable regression rather than being masked by a transport error.

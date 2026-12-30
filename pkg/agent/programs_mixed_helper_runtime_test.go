@@ -1,7 +1,6 @@
 package agent
 
-// Spec rev8 S123: web-off/Telegram-on forbids BOTH mixed steering orders,
-// including after reconstruction from the helper's actual persisted lineage.
+// Rule 3: either launch origin stays fixed across later steering and restart.
 import (
 	"context"
 	"fmt"
@@ -10,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/stretchr/testify/assert"
@@ -30,20 +29,19 @@ func TestProgramProvenance_ActualMixedHelperSteering(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			x := newProgramsMixedHelperFixture(t)
 			positive, result := programsCountInput(t, x.f, x.parent, row.name+"-connected-control", programsWebInput())
-			require.Equal(t, "16", positive, "instrument: actual connected Dev/web command is usable before disabling web")
+			require.Equal(t, "16", positive, "instrument: actual connected Dev/web command is usable before launching the helper")
 			require.NotContains(t, result, "Connected programs were not used for this command:")
-			x.f.al.GetConfig().Programs.WebChatAllowed = false
 			launchInput, steerInput := programsWebInput(), programsConnectorInput()
-			initialOrigin := "web"
+			initialOrigin, wantCount := joborigin.Web, "16"
 			if !row.webFirst {
 				launchInput, steerInput = steerInput, launchInput
-				initialOrigin = "connector:telegram"
+				initialOrigin, wantCount = joborigin.Connector("telegram"), "0"
 			}
 			child := programsDelegateFromInput(t, x.f, x.parent, row.name+"-launch", launchInput)
 			before, err := x.f.al.GetSessionLifecycleStore().Load(child)
 			require.NoError(t, err)
 			require.Equal(t, session.LifecycleCompleted, before.State, "Given: the actual initial helper is idle, no running turn is fabricated")
-			require.Equal(t, []string{initialOrigin}, before.Provenance, "Given: actual launch producer stored exactly its launching input")
+			require.Equal(t, initialOrigin, before.Provenance, "Given: actual launch producer stored exactly its launching input")
 			require.Equal(t, x.parent, before.SteeringSessionID())
 			if row.doRestart {
 				x.restart(t)
@@ -70,14 +68,17 @@ func TestProgramProvenance_ActualMixedHelperSteering(t *testing.T) {
 			after, err := x.f.al.GetSessionLifecycleStore().Load(child)
 			require.NoError(t, err)
 			require.Equal(t, child, after.SessionID)
-			assert.ElementsMatch(t, []string{"web", "connector:telegram"}, after.Provenance, "S123/I-2: both actual instruction origins are durable, order independent")
-			assert.Equal(t, "0", strings.TrimSpace(string(raw)), "S123: both actual mixed orders withhold while web is off")
-			assert.Contains(t, result, "Connected programs were not used for this command: programs are off for the web chat. A person can switch them on in Settings → Programs.", "S123: exact web-off notice, never unresolved or Telegram-off")
+			assert.Equal(t, initialOrigin, after.Provenance, "the latest steer does not replace the helper's launch origin")
+			assert.Equal(t, wantCount, strings.TrimSpace(string(raw)), "the real child sees the launch origin's eligibility")
+			if row.webFirst {
+				assert.NotContains(t, result, "Connected programs were not used for this command:")
+			} else {
+				assert.Contains(t, result, programsTelegramNotice)
+			}
 			actual := x.observer.observed(child)[observedBefore:]
 			require.GreaterOrEqual(t, len(actual), 2)
-			expected := bus.NewProvenance(bus.OriginWeb, bus.ConnectorOrigin("telegram"))
 			for _, origin := range actual[:2] {
-				assert.Equal(t, expected, origin, "S123: exact real receiving command/result provenance, not a test-joined carrier")
+				assert.Equal(t, initialOrigin, origin, "S123: exact real receiving command/result provenance, not a test-joined carrier")
 			}
 			t.Logf("actual mixed helper web_first=%t restart_before_steer=%t command_ran=true count=%s before=%v after=%v receiving=%v", row.webFirst, row.doRestart, strings.TrimSpace(string(raw)), before.Provenance, after.Provenance, actual[:2])
 		})

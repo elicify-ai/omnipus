@@ -13,12 +13,6 @@ type ProgramsConfig struct {
 	// Entries are the custom entries ("kind": "custom"). An entry with kind
 	// "preset" is ignored: presets are data in the embedded catalog.
 	Entries []ProgramEntryConfig `json:"entries,omitempty"`
-	// WebChatAllowed lets turns that come from the web chat, or from no
-	// starting message at all, use connected programs (founder Q1 = A).
-	// On by default (DefaultConfig, spec FR-009); a config.json without the
-	// key loads as on. Always written (no omitempty) so a saved false
-	// survives a restart.
-	WebChatAllowed bool `json:"web_chat_allowed"`
 }
 
 // ProgramEntryConfig is one stored program entry.
