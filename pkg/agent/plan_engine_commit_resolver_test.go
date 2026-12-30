@@ -85,20 +85,9 @@ func TestLastMemberCommitResolver_NilGuard(t *testing.T) {
 	}
 }
 
-// TestLastMemberCommitResolver_ResetMemberCheckout_TreeMatchesCommit is the
-// #537 regression test at the engine boundary: the resolver's
-// ResetMemberCheckout materializes a working tree whose contents match the
-// LAST recorded boundary commit (not HEAD), via the gitevidence isolation
-// ladder. Together with the gitevidence-layer tests (which prove every rung
-// restores the recorded commit's tree) and the engine-layer fake-resolver
-// test (which proves Play drives the seam), this completes the chain: Play
-// -> commitResolver.ResetMemberCheckout -> gitevidence ladder -> tree.
-//
-// We exercise the SUBRID rung (no system-git dependency) so the test runs
-// in any environment — the rung that actually delivers here is asserted
-// explicitly (gitevidence.SelectRung() would normally prefer system-git,
-// but we pin to subdir via the deterministic fixture below; the higher
-// rungs are covered by the gitevidence tests directly).
+// TestLastMemberCommitResolver_ResetMemberCheckout_TreeMatchesCommit checks
+// that the restored tree matches the last recorded boundary commit even when
+// HEAD has advanced.
 func TestLastMemberCommitResolver_ResetMemberCheckout_TreeMatchesCommit(t *testing.T) {
 	home := t.TempDir()
 
@@ -134,12 +123,7 @@ func TestLastMemberCommitResolver_ResetMemberCheckout_TreeMatchesCommit(t *testi
 		t.Fatalf("commit c2: err=%v skipped=%v %v", err, res2.Skipped, res2.SkipReason)
 	}
 
-	// Pin to the subdir rung so the test is independent of system git (the
-	// gitevidence tests exercise every rung explicitly; here we want to
-	// prove the engine seam picks the right hash regardless of rung).
-	// The cleanest way: force the subdir rung by removing `git` from PATH
-	// for the duration of the test, which makes both higher rungs skip and
-	// the ladder deliver at subdir.
+	// Use an empty PATH to show the test does not depend on a git program.
 	t.Setenv("PATH", t.TempDir())
 
 	// Task store with the member in workspace "ws".

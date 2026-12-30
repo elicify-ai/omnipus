@@ -23,8 +23,8 @@ import (
 // Repo is a hidden go-git evidence repository rooted at a workspace's
 // work/ directory (FR-151). It is safe for concurrent use: all mutating
 // operations (Commit) are serialized by an internal mutex — "one writer" —
-// so that parallel plan members sharing one checkout (the subdir isolation
-// rung) cannot corrupt the index (FR-151's "serialize commits").
+// so that parallel plan members sharing one checkout cannot corrupt the
+// index (FR-151's "serialize commits").
 type Repo struct {
 	dir  string
 	repo *git.Repository

@@ -251,9 +251,8 @@ func (te *TaskExecutor) resumeWorkDirFor(t *task.Task) string {
 		return ""
 	}
 	if _, statErr := os.Stat(dir); statErr != nil {
-		// Play recorded a baseline but the tree is gone (manual cleanup, or a
-		// materialization that failed and degraded). Fall back rather than
-		// refusing the run.
+		// The resume tree may have been removed after Play recorded the baseline.
+		// Run in the shared work directory if the tree is unavailable.
 		logger.WarnCF("task_executor", "resume tree missing — running in the shared work dir",
 			map[string]any{"task_id": t.ID, "dir": dir, "commit": t.ResumeFromCommit})
 		return ""

@@ -2229,13 +2229,13 @@ type IntentEdge = plan.IntentEdge
 // (Play falls back to fresh attempt, signalled).
 type commitResolver interface {
 	LastMemberCommit(planID, taskID string) (hash string, err error)
-	// ResetMemberCheckout materializes the member's isolated working tree
-	// at hash via the gitevidence isolation ladder (replacing any prior
-	// resume tree for the member), returning the checkout directory.
+	// ResetMemberCheckout restores the member's isolated working tree at hash
+	// via gitevidence.OpenIsolatedCheckoutAtCommit, replacing any prior
+	// resume tree for the member and returning the checkout directory.
 	// hash == "" removes any stale resume tree and returns "" — the
-	// fresh-attempt path leaves no tree behind. A materialization error
-	// degrades the member to the shared-tree resume (the baseline hash is
-	// still persisted); it is never fatal to Play.
+	// fresh-attempt path leaves no tree behind. On error, Play clears
+	// ResumeFromCommit and the step runs in the shared work directory.
+	// An empty directory name alone does not clear the baseline.
 	ResetMemberCheckout(planID, taskID, hash string) (dir string, err error)
 }
 

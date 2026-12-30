@@ -12,126 +12,20 @@ import (
 	"testing"
 )
 
-func TestGitEvidence_Isolation_SelectRungReflectsSystemGitAvailability(t *testing.T) {
-	if systemGitAvailable() {
-		if got := SelectRung(); got != RungSystemGitWorktree {
-			t.Fatalf("SelectRung() = %v with a system git binary on PATH, want RungSystemGitWorktree", got)
-		}
-	}
-
-	t.Setenv("PATH", t.TempDir()) // a PATH with no `git` binary on it
-	// go-git's local clone transport ALSO shells out to `git-upload-pack`
-	// (see RungGoGitClone's doc comment), so with no system git at all,
-	// the only rung actually deliverable is subdir.
-	if got := SelectRung(); got != RungSubdir {
-		t.Fatalf("SelectRung() = %v with no system git on PATH, want RungSubdir (go-git clone also needs system git)", got)
-	}
-}
-
-func TestGitEvidence_Isolation_OpenAtSystemGitWorktreeRung(t *testing.T) {
-	if !systemGitAvailable() {
-		t.Skip("no system git binary on PATH in this environment")
-	}
-	r, dir := newTestRepo(t, WithClock(fixedClock()))
-	writeFile(t, dir, "seed.txt", "seed content")
-	if res, err := r.Commit(BoundaryTask, CommitMeta{TaskID: "t1"}, []string{"seed.txt"}); err != nil || res.Skipped {
-		t.Fatalf("seed commit: res=%+v err=%v", res, err)
-	}
-
-	target := filepath.Join(t.TempDir(), "isolated-stream")
-	ic, err := OpenIsolatedCheckout(dir, target)
-	if err != nil {
-		t.Fatalf("OpenIsolatedCheckout: %v", err)
-	}
-	defer func() {
-		if cleanupErr := ic.Cleanup(); cleanupErr != nil {
-			t.Errorf("Cleanup: %v", cleanupErr)
-		}
-	}()
-
-	if ic.Rung != RungSystemGitWorktree {
-		t.Fatalf("Rung = %v, want RungSystemGitWorktree", ic.Rung)
-	}
-	data, err := os.ReadFile(filepath.Join(ic.Dir, "seed.txt"))
-	if err != nil {
-		t.Fatalf("read seed.txt from isolated worktree: %v", err)
-	}
-	if string(data) != "seed content" {
-		t.Fatalf("isolated worktree content = %q, want %q", data, "seed content")
-	}
-
-	if err := ic.Cleanup(); err != nil {
-		t.Fatalf("Cleanup: %v", err)
-	}
-	if _, statErr := os.Stat(ic.Dir); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("isolated worktree dir still present after Cleanup: statErr=%v", statErr)
-	}
-	// Make Cleanup idempotent-safe for the deferred call above (git
-	// worktree remove on an already-removed worktree errors, which is
-	// fine/expected — swallow it there via a fresh no-op guard).
-	ic.Cleanup = func() error { return nil }
-}
-
-func TestGitEvidence_Isolation_ForcedGoGitCloneRungProducesIndependentCopy(t *testing.T) {
-	r, dir := newTestRepo(t, WithClock(fixedClock()))
-	writeFile(t, dir, "seed.txt", "seed content")
-	if res, err := r.Commit(BoundaryTask, CommitMeta{TaskID: "t1"}, []string{"seed.txt"}); err != nil || res.Skipped {
-		t.Fatalf("seed commit: res=%+v err=%v", res, err)
-	}
-
-	target := filepath.Join(t.TempDir(), "cloned-stream")
-	ic, err := OpenIsolatedCheckoutAtRung(dir, target, RungGoGitClone)
-	if err != nil {
-		t.Fatalf("OpenIsolatedCheckoutAtRung(RungGoGitClone): %v", err)
-	}
-	if ic.Rung != RungGoGitClone {
-		t.Fatalf("Rung = %v, want RungGoGitClone", ic.Rung)
-	}
-	data, err := os.ReadFile(filepath.Join(ic.Dir, "seed.txt"))
-	if err != nil {
-		t.Fatalf("read seed.txt from clone: %v", err)
-	}
-	if string(data) != "seed content" {
-		t.Fatalf("clone content = %q, want %q", data, "seed content")
-	}
-
-	// Prove independence: mutating the clone must not affect the source.
-	if writeErr := os.WriteFile(filepath.Join(ic.Dir, "seed.txt"), []byte("mutated in clone"), 0o600); writeErr != nil {
-		t.Fatalf("mutate clone: %v", writeErr)
-	}
-	origData, err := os.ReadFile(filepath.Join(dir, "seed.txt"))
-	if err != nil {
-		t.Fatalf("read original: %v", err)
-	}
-	if string(origData) != "seed content" {
-		t.Fatalf("original was mutated via the clone: %q", origData)
-	}
-
-	if err := ic.Cleanup(); err != nil {
-		t.Fatalf("Cleanup: %v", err)
-	}
-	if _, statErr := os.Stat(ic.Dir); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("clone dir still present after Cleanup")
-	}
-}
-
 func TestGitEvidence_Isolation_ForcedSubdirRungSharesTheSameCheckout(t *testing.T) {
 	r, dir := newTestRepo(t, WithClock(fixedClock()))
 	writeFile(t, dir, "shared.txt", "shared content")
-	if res, err := r.Commit(BoundaryTask, CommitMeta{TaskID: "t1"}, []string{"shared.txt"}); err != nil || res.Skipped {
+	res, err := r.Commit(BoundaryTask, CommitMeta{TaskID: "t1"}, []string{"shared.txt"})
+	if err != nil || res.Skipped {
 		t.Fatalf("seed commit: res=%+v err=%v", res, err)
 	}
 
 	target := filepath.Join(dir, "streams", "exploratory-1")
-	ic, err := OpenIsolatedCheckoutAtRung(dir, target, RungSubdir)
+	ic, err := OpenIsolatedCheckoutAtCommit(dir, target, res.Hash)
 	if err != nil {
-		t.Fatalf("OpenIsolatedCheckoutAtRung(RungSubdir): %v", err)
+		t.Fatalf("OpenIsolatedCheckoutAtCommit: %v", err)
 	}
-	if ic.Rung != RungSubdir {
-		t.Fatalf("Rung = %v, want RungSubdir", ic.Rung)
-	}
-	// It's a SUBDIRECTORY of the same checkout, not an isolated copy — the
-	// sibling file is directly visible via the shared filesystem tree.
+	// Restoring in a subdirectory leaves the original file visible.
 	if _, err := os.Stat(filepath.Join(dir, "shared.txt")); err != nil {
 		t.Fatalf("shared.txt not visible from the base checkout: %v", err)
 	}
@@ -150,54 +44,13 @@ func TestGitEvidence_Isolation_ForcedSubdirRungSharesTheSameCheckout(t *testing.
 func TestGitEvidence_Isolation_SubdirCleanupRefusesToRemoveBaseDir(t *testing.T) {
 	_, dir := newTestRepo(t, WithClock(fixedClock()))
 
-	ic, err := OpenIsolatedCheckoutAtRung(dir, dir, RungSubdir)
-	if err != nil {
-		t.Fatalf("OpenIsolatedCheckoutAtRung: %v", err)
-	}
-	if err := ic.Cleanup(); err == nil {
+	if err := RemoveIsolatedCheckout(dir, dir); err == nil {
 		t.Fatalf("Cleanup() targeting the base dir itself = nil error, want a refusal error")
 	}
 	if _, statErr := os.Stat(dir); statErr != nil {
 		t.Fatalf("base dir was removed despite the refusal: %v", statErr)
 	}
 }
-
-func TestGitEvidence_Isolation_DegradesPastUnavailableSystemGit(t *testing.T) {
-	r, dir := newTestRepo(t, WithClock(fixedClock()))
-	writeFile(t, dir, "seed.txt", "seed content")
-	if res, err := r.Commit(BoundaryTask, CommitMeta{TaskID: "t1"}, []string{"seed.txt"}); err != nil || res.Skipped {
-		t.Fatalf("seed commit: res=%+v err=%v", res, err)
-	}
-
-	t.Setenv("PATH", t.TempDir()) // no `git` binary reachable
-	target := filepath.Join(t.TempDir(), "degraded-stream")
-	ic, err := OpenIsolatedCheckout(dir, target)
-	if err != nil {
-		t.Fatalf("OpenIsolatedCheckout with no system git: %v", err)
-	}
-	// Both the worktree AND go-git-clone rungs need a system `git` binary
-	// (go-git's local clone transport shells out to `git-upload-pack`) —
-	// with neither available, the ladder must bottom out at subdir, the
-	// only rung with zero external dependency.
-	if ic.Rung != RungSubdir {
-		t.Fatalf("Rung = %v, want RungSubdir (both higher rungs need system git, which is unavailable)", ic.Rung)
-	}
-}
-
-func TestGitEvidence_Isolation_RungStringIsStable(t *testing.T) {
-	cases := map[Rung]string{
-		RungSystemGitWorktree: "system_git_worktree",
-		RungGoGitClone:        "go_git_clone",
-		RungSubdir:            "subdir",
-	}
-	for rung, want := range cases {
-		if got := rung.String(); got != want {
-			t.Fatalf("Rung(%d).String() = %q, want %q", rung, got, want)
-		}
-	}
-}
-
-// --- Restore-at-commit (D13 Play-from-commit, #537) -------------------------
 
 // seedTwoCommits builds an evidence repo with two boundary commits: c1
 // records a.txt="v1" + sub/b.txt="bee" (task m-1); c2 records a.txt="v2" +
@@ -245,38 +98,27 @@ func assertTreeMatchesC1(t *testing.T, treeDir string) {
 	}
 }
 
-// TestGitEvidence_Isolation_RestoreAtCommit_TreeMatchesRecordedCommit is the
-// #537 regression test at the gitevidence layer: every ladder rung that this
-// runtime can deliver must produce a tree matching the recorded commit.
 func TestGitEvidence_Isolation_RestoreAtCommit_TreeMatchesRecordedCommit(t *testing.T) {
-	rungs := []struct {
-		name      string
-		startRung Rung
-		needsGit  bool
+	cases := []struct {
+		name     string
+		needsGit bool
 	}{
-		{"full_ladder", RungSystemGitWorktree, false},
-		{"system_git_worktree", RungSystemGitWorktree, true},
-		{"go_git_clone", RungGoGitClone, true}, // local transport shells out to git-upload-pack
-		{"subdir", RungSubdir, false},
+		{"with_git", true},
+		{"without_git", false},
 	}
-	for _, tc := range rungs {
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.needsGit && !systemGitAvailable() {
 				t.Skip("no system git binary on PATH in this environment")
 			}
-			// For every case but "full_ladder", pin the rung exactly: start
-			// the ladder AT this rung and require delivery at-or-below it
-			// only via degradation; the assertion below (tc.name !=
-			// "full_ladder" && ic.Rung > tc.startRung) checks the delivered
-			// rung explicitly.
+			if !tc.needsGit {
+				t.Setenv("PATH", t.TempDir())
+			}
 			dir, c1Hash, _ := seedTwoCommits(t)
 			target := filepath.Join(t.TempDir(), "restored")
-			ic, err := OpenIsolatedCheckoutAtCommitRung(dir, target, c1Hash, tc.startRung)
+			ic, err := OpenIsolatedCheckoutAtCommit(dir, target, c1Hash)
 			if err != nil {
-				t.Fatalf("OpenIsolatedCheckoutAtCommitRung(%v): %v", tc.startRung, err)
-			}
-			if tc.name != "full_ladder" && ic.Rung > tc.startRung {
-				t.Fatalf("Rung = %v, want <= %v (rungs above startRung are never attempted)", ic.Rung, tc.startRung)
+				t.Fatalf("OpenIsolatedCheckoutAtCommit: %v", err)
 			}
 			defer func() {
 				if cleanupErr := ic.Cleanup(); cleanupErr != nil {
@@ -312,9 +154,7 @@ func TestGitEvidence_Isolation_RestoreAtCommit_RejectsMalformedHash(t *testing.T
 func TestGitEvidence_Isolation_RestoreAtCommit_UnknownCommitFailsEveryRung(t *testing.T) {
 	dir, _, _ := seedTwoCommits(t)
 	target := filepath.Join(t.TempDir(), "restored")
-	// A well-formed 40-hex hash that does not exist in this repo: every rung
-	// opens fine but cannot restore, so the ladder must exhaust with an error
-	// and leave no half-restored tree behind.
+	// An unknown commit must leave no half-restored tree behind.
 	missing := "0123456789abcdef0123456789abcdef01234567"
 	if _, err := OpenIsolatedCheckoutAtCommit(dir, target, missing); err == nil {
 		t.Fatalf("OpenIsolatedCheckoutAtCommit(unknown hash) = nil error, want ladder exhaustion")
@@ -341,9 +181,9 @@ func TestGitEvidence_Isolation_RestoreAtCommit_RefusesNonEmptyTarget(t *testing.
 func TestGitEvidence_Isolation_RemoveIsolatedCheckout(t *testing.T) {
 	dir, c1Hash, _ := seedTwoCommits(t)
 	target := filepath.Join(t.TempDir(), "restored")
-	ic, err := OpenIsolatedCheckoutAtCommitRung(dir, target, c1Hash, RungSubdir)
+	ic, err := OpenIsolatedCheckoutAtCommit(dir, target, c1Hash)
 	if err != nil {
-		t.Fatalf("OpenIsolatedCheckoutAtCommitRung: %v", err)
+		t.Fatalf("OpenIsolatedCheckoutAtCommit: %v", err)
 	}
 	ic.Cleanup = func() error { return nil } // removal under test is RemoveIsolatedCheckout
 	assertTreeMatchesC1(t, target)
