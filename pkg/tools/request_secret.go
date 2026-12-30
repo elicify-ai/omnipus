@@ -54,7 +54,7 @@ func (t *RequestSecretTool) Execute(ctx context.Context, args map[string]any) *T
 		auditRefusal("channel_origin")
 		return ErrorResult(fmt.Sprintf("open the web app and ask %s there", name))
 	}
-	if ToolAutoDenyAsk(ctx) {
+	if ToolScheduledRun(ctx) {
 		auditRefusal("unattended_turn")
 		return ErrorResult("secret cards are unavailable in unattended runs; open the web app and ask " + name + " there")
 	}
