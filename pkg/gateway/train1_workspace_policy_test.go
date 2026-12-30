@@ -21,7 +21,7 @@ import (
 // Founder 2026-10-18: creation stays allowed; deletion is denied pending
 // #1363. Only model/browser transport is scripted. Seed, discovery, policy,
 // registered tool bodies, workspace storage and the approval adapter are real.
-func train1WorkspacePolicyHarness(t *testing.T, provider *testutil.ScenarioProvider) (*restAPI, *approvalRegistryV2, *wsConn, *bus.MessageBus, string) {
+func train1WorkspacePolicyHarness(t *testing.T, provider *testutil.ScenarioProvider, configure ...func(*config.Config)) (*restAPI, *approvalRegistryV2, *wsConn, *bus.MessageBus, string) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", home)
@@ -30,6 +30,9 @@ func train1WorkspacePolicyHarness(t *testing.T, provider *testutil.ScenarioProvi
 	cfg.Agents.Defaults.Home = home
 	cfg.Agents.Defaults.DefaultModel = config.DefaultModel{Model: "scripted-model"}
 	coreagent.SeedConfig(cfg)
+	for _, apply := range configure {
+		apply(cfg)
+	}
 	require.Empty(t, repairAndValidateToolPolicyCoverage(cfg))
 	seedSystemAgentEagerSouls(cfg)
 	require.NoError(t, ensureDefaultWorkspace(home, "tab", cfg))
