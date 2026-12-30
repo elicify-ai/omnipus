@@ -185,7 +185,8 @@ func Test6cUAT_F2_BootToolInterruptionFailureIsVisibleAndStillStops(t *testing.T
 				f.newTurn()
 			}
 			f.append(t, uat6cAEntry(t))
-			f.begin(t)
+			start := time.Now().UTC()
+			f.begin(t, start)
 			recovery, notices := uat6cRecoveryAfterCrash(t, f, parent)
 			path, restore := uat6cBlockTranscriptDayMark(t, f)
 			_, readErr := os.ReadFile(path)
@@ -226,7 +227,7 @@ func Test6cUAT_F2_BootToolInterruptionFailureIsVisibleAndStillStops(t *testing.T
 			}
 			uat6cAssertRestartStop(t, recovery, f.sid)
 			restore()
-			assert.Equal(t, []session.ToolCall{{ID: uat6cCall, Tool: "bash", Status: "running", Parameters: map[string]any{"command": uat6cCmd}}},
+			assert.Equal(t, []session.ToolCall{{ID: uat6cCall, Tool: "bash", Status: "running", Parameters: map[string]any{"command": uat6cCmd}, StartedAt: &start}},
 				toolCallsFor(t, f.store, f.sid, uat6cCall), "failed interruption must not claim that the tool record settled")
 		})
 	}
@@ -238,7 +239,8 @@ func Test6cUAT_F3_SelectedCrashLeavesCompletedToolUntouched(t *testing.T) {
 	finished := uat6cCompletedCall("success")
 	finished.ID = "6c-already-finished"
 	require.NoError(t, f.ts.appendToolCallTranscript(finished))
-	f.begin(t)
+	start := time.Now().UTC()
+	f.begin(t, start)
 	f.append(t, uat6cSteerEntry(t))
 	before := f.entries(t)
 	runningAddress, _ := uat6cOnlyToolSource(t, f.store, f.sid)
@@ -254,7 +256,7 @@ func Test6cUAT_F3_SelectedCrashLeavesCompletedToolUntouched(t *testing.T) {
 	require.NoError(t, recovery.Run(context.Background()))
 	require.Empty(t, *notices)
 	uat6cAssertRestartStop(t, recovery, f.sid)
-	interrupted := session.ToolCall{ID: uat6cCall, Tool: "bash", Status: "interrupted", Parameters: map[string]any{"command": uat6cCmd}}
+	interrupted := session.ToolCall{ID: uat6cCall, Tool: "bash", Status: "interrupted", Parameters: map[string]any{"command": uat6cCmd}, StartedAt: &start}
 	assert.Equal(t, []session.ToolCall{finished}, toolCallsFor(t, f.store, f.sid, finished.ID), "F3: preserve the completed call's exact status/result/parameters/duration")
 	assert.Equal(t, []session.ToolCall{interrupted}, toolCallsFor(t, f.store, f.sid, uat6cCall), "F3: only the running call changes to interrupted")
 	want := append([]session.TranscriptEntry(nil), before...)

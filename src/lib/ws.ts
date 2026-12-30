@@ -364,7 +364,7 @@ const BASE_URL = import.meta.env.VITE_API_URL ?? ''
 function getWsUrl(): string {
   const httpBase = BASE_URL || window.location.origin
   const wsBase = httpBase.replace(/^http/, 'ws')
-  return `${wsBase}/api/v1/chat/ws`
+  return `${wsBase}/api/v1/chat/ws?tool_frame_ext=1`
 }
 
 // ── Send capability (#1428 step 2, spec 4.10) ───────────────────────────────

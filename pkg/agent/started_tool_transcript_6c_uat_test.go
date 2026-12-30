@@ -126,12 +126,23 @@ func (f *uat6cTranscriptFixture) execution() *agentLoopRunTurnToolsExecute {
 	}
 }
 
-func (f *uat6cTranscriptFixture) begin(t *testing.T) *agentLoopRunTurnToolsExecute {
+func (f *uat6cTranscriptFixture) begin(t *testing.T, start time.Time) *agentLoopRunTurnToolsExecute {
 	t.Helper()
 	ex := f.execution()
-	require.True(t, ex.beginStartedTool(providers.ToolCall{ID: string(uat6cCall), Name: "bash"}, time.Now()),
+	require.True(t, ex.beginStartedTool(providers.ToolCall{ID: string(uat6cCall), Name: "bash"}, start),
 		"instrument: real tool dispatch was accepted")
 	return ex
+}
+
+// Real turns choose their own execution sample. Validate it against test-owned
+// boundaries before using it to compare the start across different records.
+func uat6cStartWithin(t *testing.T, calls []session.ToolCall, lower, upper time.Time) *time.Time {
+	t.Helper()
+	require.Len(t, calls, 1)
+	start := calls[0].StartedAt
+	require.NotNil(t, start, "an admitted receipt must contain its execution start")
+	require.False(t, start.Before(lower) || start.After(upper), "execution start %s is outside [%s, %s]", start, lower, upper)
+	return start
 }
 
 func uat6cCompletedCall(status string) session.ToolCall {
@@ -229,10 +240,11 @@ func Test6cUAT_UD16_b_UpdatedInPlaceKeepsPositionAndOneCallID(t *testing.T) {
 		t.Run(status, func(t *testing.T) {
 			f := newUAT6cTranscriptFixture(t)
 			f.append(t, uat6cAEntry(t))
-			ex := f.begin(t)
+			start := time.Now().UTC()
+			ex := f.begin(t, start)
 			assert.Equal(t, []string{uat6cA, string(uat6cCall)}, uat6cIDs(f.entries(t)),
 				"(b) dispatch reserves the tool's transcript position before any steer")
-			assert.Equal(t, []session.ToolCall{{ID: uat6cCall, Tool: "bash", Status: "running", Parameters: map[string]any{"command": uat6cCmd}}},
+			assert.Equal(t, []session.ToolCall{{ID: uat6cCall, Tool: "bash", Status: "running", Parameters: map[string]any{"command": uat6cCmd}, StartedAt: &start}},
 				toolCallsFor(t, f.store, f.sid, uat6cCall), "(b) dispatched call is durably running before completion")
 			f.append(t, uat6cSteerEntry(t)) // accepted while the tool is still running
 			ex.tcRecord = uat6cCompletedCall(status)
@@ -243,7 +255,9 @@ func Test6cUAT_UD16_b_UpdatedInPlaceKeepsPositionAndOneCallID(t *testing.T) {
 			f.reopen(t)
 			assert.Equal(t, []string{uat6cA, string(uat6cCall), uat6cSteer, uat6cB}, uat6cIDs(f.entries(t)),
 				"(b) in-place update preserves the original A,tool,steer,B position")
-			assert.Equal(t, []session.ToolCall{uat6cCompletedCall(status)}, toolCallsFor(t, f.store, f.sid, uat6cCall),
+			want := uat6cCompletedCall(status)
+			want.StartedAt = &start
+			assert.Equal(t, []session.ToolCall{want}, toolCallsFor(t, f.store, f.sid, uat6cCall),
 				"(b) reload retains the exact final status, arguments, result/error and duration once")
 			assert.Equal(t, 1, f.rawCallCount(t), "(b) exactly one physical tool_call record per call ID; settlements are effects")
 		})
@@ -276,7 +290,8 @@ func Test6cUAT_UD16_c_LegacyHistoryWithoutRunningRecordsLoadsUnchanged(t *testin
 func Test6cUAT_UD16_d_ReloadKeepsSteerAfterToolAndBeforeB(t *testing.T) {
 	f := newUAT6cTranscriptFixture(t)
 	f.append(t, uat6cAEntry(t))
-	ex := f.begin(t)
+	start := time.Now().UTC()
+	ex := f.begin(t, start)
 	f.append(t, uat6cSteerEntry(t)) // genuine acceptance order: dispatch, then steer
 	ex.tcRecord = uat6cCompletedCall("success")
 	require.NoError(t, ex.recordAdmittedTranscript())
@@ -284,6 +299,8 @@ func Test6cUAT_UD16_d_ReloadKeepsSteerAfterToolAndBeforeB(t *testing.T) {
 	f.reopen(t)
 	assert.Equal(t, []string{uat6cA, string(uat6cCall), uat6cSteer, uat6cB}, uat6cIDs(f.entries(t)),
 		"(d) B93 reload source order must be A,tool,steer,B so rendered rows are [A+bash],steer,B")
-	assert.Equal(t, []session.ToolCall{uat6cCompletedCall("success")}, toolCallsFor(t, f.store, f.sid, uat6cCall))
+	want := uat6cCompletedCall("success")
+	want.StartedAt = &start
+	assert.Equal(t, []session.ToolCall{want}, toolCallsFor(t, f.store, f.sid, uat6cCall))
 	assert.Equal(t, 1, f.rawCallCount(t), "(d) one call, not a moved/duplicate card")
 }

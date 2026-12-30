@@ -63,6 +63,14 @@ func (ex *agentLoopRunTurnToolsExecute) reserveStartedTool(tc providers.ToolCall
 		},
 		cancelDone: make(chan struct{}),
 	}
+	// A tool hook may redirect the call to a different tool.
+	if ex.toolName == ex.ledgerToolName {
+		o.call.ActivityDescription = ex.activityDescription
+	}
+	if !at.IsZero() {
+		startedAt := at.UTC()
+		o.call.StartedAt = &startedAt
+	}
 	ts.startedTool = o
 	ex.started = o
 	return o

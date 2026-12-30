@@ -207,7 +207,12 @@ export function activityFocusUserIndex(messages: readonly unknown[]): number {
   return -1;
 }
 
+export const ACTIVITY_PARENT_PARTIAL = 'Activity parent reply in progress';
+export const ACTIVITY_PARENT_SUFFIX = ' and finished.';
+
 export async function startActivityFocusProvider() {
+  let parentHold: Promise<void> | undefined;
+  let releaseParent: (() => void) | undefined;
   const launches = ACTIVITY_HELPERS.map((helper) => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
@@ -226,7 +231,14 @@ export async function startActivityFocusProvider() {
     if (launch) {
       if (messages.slice(userIndex + 1).some((message) =>
         message.role === 'tool' && message.tool_call_id === launch.callId)) {
-        reply(`Launched ${launch.label}.`);
+        if (parentHold) {
+          res.write(chunk({ role: 'assistant', content: ACTIVITY_PARENT_PARTIAL }, null));
+          void parentHold.then(() => {
+            res.end(chunk({ content: ACTIVITY_PARENT_SUFFIX }, 'stop') + 'data: [DONE]\n\n');
+          });
+        } else {
+          reply(`Launched ${launch.label}.`);
+        }
         return;
       }
       if (agentId && toolNames(body.tools).includes('delegate') && !launch.launched) {
@@ -262,7 +274,17 @@ export async function startActivityFocusProvider() {
     failures: provider.failures,
     requestedHelpers: () => launches.filter((helper) => helper.requested).map((helper) => helper.label),
     releaseHelper: (index: 0 | 1) => launches[index].release(),
+    holdParentReply: () => {
+      if (parentHold) throw new Error('Activity parent reply hold already armed');
+      parentHold = new Promise<void>((resolve) => { releaseParent = resolve; });
+      return () => {
+        parentHold = undefined;
+        releaseParent?.();
+        releaseParent = undefined;
+      };
+    },
     close: async () => {
+      releaseParent?.();
       for (const helper of launches) helper.release();
       await provider.close();
     },
