@@ -138,8 +138,7 @@ func formatCoord(v float64) string {
 // LiveView.runCDP. This mirrors the SAME established pattern
 // EvaluateTool/WaitTool (tools.go) already use for a one-off, timeout-bounded
 // chromedp.Run against a resolved tab — it deliberately does not go through
-// the LiveView/live-view registry at all (no screencast, no control-lock
-// interaction), so it stays disjoint from live.go/browser_ws.go.
+// the LiveView/live-view registry at all (no screencast), so it stays disjoint from live.go/browser_ws.go.
 //
 // Panic-safe (ADR-039 UAT BE-2): the whole body runs under a defer/recover
 // that degrades ANY panic (a future chromedp/cdproto internal bug, a
