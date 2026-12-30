@@ -90,7 +90,7 @@ func TestInheritedAutoApprove_HelperOwnPolicyStillBinds(t *testing.T) {
 		assert.Zero(t, stub.calls.Load(), "a per-agent deny must not run under inherited Auto")
 		assert.Zero(t, approver.countFor("knowledge_edit"), "a denied tool never reaches the approver")
 	})
-	t.Run("per-agent ask on an always-ask tool still prompts", func(t *testing.T) {
+	t.Run("per-agent Ask on destructive delete_task still prompts under Auto", func(t *testing.T) {
 		approver, stub := delegateToolUnderAutoChat(t, "delete_task", config.ToolPolicyAsk)
 		assert.Equal(t, 1, approver.countFor("delete_task"), "Auto cannot clear delete_task: it must prompt")
 		assert.Zero(t, stub.calls.Load(), "the prompt was denied, so the tool did not run")
