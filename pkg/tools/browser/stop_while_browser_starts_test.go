@@ -23,7 +23,7 @@ var toolsThatNeverStartTheBrowser = map[string]string{
 	"browser_steps":         "every step is a call of its own tool",
 }
 
-// Tools that act on a tab named by its number: without a browser there is none,
+// Tools that act on a tab named by its ID: without a browser there is none,
 // so they can only wait for the start of another call.
 var toolsThatNeedAnOpenTab = map[string]bool{
 	"browser_switch_tab": true,
@@ -53,7 +53,16 @@ func stopTestTools(t *testing.T, m *BrowserManager) (*tools.ToolRegistry, func(s
 		case "browser_login":
 			return map[string]any{"action": "clear"}
 		}
-		return minimalArgsFor(name)
+		var tabID string
+		if toolsThatNeedAnOpenTab[name] {
+			tabs, active, err := m.ListTabs(m.OperatorSessionID())
+			require.NoError(t, err)
+			require.GreaterOrEqual(t, active, 0)
+			require.Less(t, active, len(tabs))
+			tabID = tabs[active].ID
+			require.NotEmpty(t, tabID, "the command names the tab already open in the held set")
+		}
+		return minimalArgsFor(name, tabID)
 	}
 }
 
