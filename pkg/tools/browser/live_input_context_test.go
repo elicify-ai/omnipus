@@ -343,9 +343,7 @@ func TestLiveInputQueuedCancellationNeverDispatches(t *testing.T) {
 	calls := 0
 	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { calls++; return nil })
 	installInputTestPicture(t, lv)
-	lv.mu.Lock()
-	gate := lv.inputStateLocked().gate
-	lv.mu.Unlock()
+	gate := testViewerInputGate(lv, "a")
 	gate <- struct{}{}
 	defer func() { <-gate }()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -563,6 +561,10 @@ func TestIsBenignLiveInputError(t *testing.T) {
 // with no error anywhere the user could see — "a dead browser looked identical
 // to a healthy, idle one". A sustained streak must escalate.
 
+const viewportLostClickMessage = "browser live: the size of the page was not known at that moment, so your last click or scroll was not sent; do it again if it is still needed"
+
+// The old name is kept for tracking; a first lost click is now reported
+// without escalating it to a suspected crash.
 func TestDispatchInput_TransientViewportMiss_StaysBenign(t *testing.T) {
 	lv := &LiveView{
 		sessionID: "s1",
@@ -577,26 +579,39 @@ func TestDispatchInput_TransientViewportMiss_StaysBenign(t *testing.T) {
 	err := lv.dispatchInput("v1", LiveInput{
 		Kind: "mouse_down", HasXY: true, X: 10, Y: 10, CaptureWidth: 562, CaptureHeight: 562,
 	})
-	require.Error(t, err)
-	require.True(t, IsBenignLiveInputError(err),
-		"a FIRST viewport-read miss is routinely transient (a cache invalidated by a legitimate "+
-			"resize) — surfacing it to the user would be noise")
+	require.EqualError(t, err, viewportLostClickMessage)
+	require.False(t, IsBenignLiveInputError(err), "the first lost click is reportable")
 }
 
 func TestDispatchInput_SustainedViewportFailure_EscalatesToRealError(t *testing.T) {
+	var reads, commands int
 	lv := &LiveView{
 		sessionID: "s1",
 		viewers:   make(map[string]struct{}),
 		tabCtx:    context.Background(),
-		runCDP: func(context.Context, time.Duration, ...tabAction) error {
+		runCDP: func(_ context.Context, _ time.Duration, actions ...tabAction) error {
+			for _, action := range actions {
+				if _, ok := action.(layoutMetricsAction); ok {
+					reads++
+				} else {
+					commands++
+				}
+			}
 			return errors.New("simulated wedged CDP transport")
 		},
 	}
 	installInputTestPicture(t, lv)
 	in := LiveInput{Kind: "mouse_down", HasXY: true, X: 10, Y: 10, CaptureWidth: 562, CaptureHeight: 562}
 
-	// First failure: benign, and it arms the backoff.
-	require.True(t, IsBenignLiveInputError(lv.dispatchInput("v1", in)))
+	// Only the first click consults Chrome during the backoff. All these
+	// drops describe the same loss; no click escalates before a second read.
+	for range 4 {
+		err := lv.dispatchInput("v1", in)
+		require.EqualError(t, err, viewportLostClickMessage)
+		require.False(t, IsBenignLiveInputError(err))
+	}
+	require.Equal(t, 1, reads)
+	require.Zero(t, commands, "no click was sent with unsafe coordinates")
 
 	// Clear the backoff so the next event actually retries the fetch, the way
 	// a real client's event would once viewportInputFetchBackoff has elapsed.
@@ -609,8 +624,9 @@ func TestDispatchInput_SustainedViewportFailure_EscalatesToRealError(t *testing.
 	require.False(t, IsBenignLiveInputError(err),
 		"a SECOND consecutive failure is no longer plausibly transient — it must reach the user, "+
 			"or a crashed tab silently swallows every click (ADR-038 finding #4)")
-	require.Contains(t, err.Error(), "may have crashed",
-		"the escalated error must name the likely cause so the user knows to reload, not just retry")
+	require.EqualError(t, err, "browser live: cannot read the tab's CSS viewport after 2 consecutive attempts — the browser tab may have crashed or the CDP transport is wedged")
+	require.Equal(t, 2, reads)
+	require.Zero(t, commands, "escalation does not send an unmapped click")
 }
 
 func TestDispatchInput_ViewportRecovery_ResetsTheFailureStreak(t *testing.T) {
