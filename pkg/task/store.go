@@ -949,6 +949,10 @@ type Patch struct {
 	Due         *string
 	PlanID      *string
 	Tags        *[]string
+
+	// AskBeforeApprovalSteps sets Task.AskBeforeApprovalSteps; nil = unchanged.
+	AskBeforeApprovalSteps *bool
+
 	// Criteria replaces Task.Criteria atomically, same as every other Patch
 	// field. ADR-086 D5/GOAL-FR-029/FR-030 names this write path as a
 	// consumer to re-point onto the task's paired goal record (pkg/goal) —
@@ -1364,6 +1368,13 @@ func (su *storeUpdateLocked) applyTrigger(newTrigger *Trigger) error {
 	return nil
 }
 
+// setBool stores a patched switch; nil leaves it unchanged.
+func setBool(field, patched *bool) {
+	if patched != nil {
+		*field = *patched
+	}
+}
+
 func (su *storeUpdateLocked) applyRemainingFields() (*Task, bool, error) {
 	if su.patch.Initiator != nil {
 		su.t.Initiator = *su.patch.Initiator
@@ -1381,9 +1392,8 @@ func (su *storeUpdateLocked) applyRemainingFields() (*Task, bool, error) {
 		}
 		su.t.Priority = *su.patch.Priority
 	}
-	if su.patch.RunIsolated != nil {
-		su.t.RunIsolated = *su.patch.RunIsolated
-	}
+	setBool(&su.t.RunIsolated, su.patch.RunIsolated)
+	setBool(&su.t.AskBeforeApprovalSteps, su.patch.AskBeforeApprovalSteps)
 	if su.patch.BlockedBy != nil {
 		newDeps := *su.patch.BlockedBy
 		if len(newDeps) > 0 {

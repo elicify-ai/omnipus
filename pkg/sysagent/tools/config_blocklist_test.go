@@ -111,7 +111,8 @@ func TestValidateConfigKey_NamedEscalationsRefused(t *testing.T) {
 		{"tools.allow_write_paths", "widen the file-tool write boundary"},
 		{"tools.filter_sensitive_data", "stop secrets being redacted from tool results"},
 		{"tools.filter_min_length", "neuter the same redaction filter"},
-		{"tools.exec.enable_proxy", "bypass the egress proxy"},
+		// Use a live field so a missing tools.exec entry in blockedConfigKeys fails this row.
+		{"tools.exec.enabled", "enable the exec tool"},
 		{"tools.mcp.servers", "register an arbitrary program as an MCP server"},
 		{"tools.browser.exec_path", "make the gateway launch an arbitrary binary"},
 		{"tools.browser.cdp_url", "attach the browser to an attacker-controlled endpoint"},
