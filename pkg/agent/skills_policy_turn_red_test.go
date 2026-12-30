@@ -33,7 +33,7 @@ func TestSkillPolicy_RealLoopComposesBeforeGenericApproval(t *testing.T) {
 		asks    int
 		commits bool
 	}{
-		{"skill-ask-auto-on", config.ToolPolicyAsk, false, 1, true},
+		{"skill-ask-auto-on", config.ToolPolicyAsk, false, 0, true},
 		{"skill-deny", config.ToolPolicyDeny, false, 0, false},
 		{"both-allow", config.ToolPolicyAllow, false, 0, true},
 		{"ordinary-workspace-write-regression", config.ToolPolicyAsk, true, 0, true},

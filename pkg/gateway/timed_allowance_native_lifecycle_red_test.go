@@ -3,22 +3,18 @@
 package gateway
 
 // CHECK F17/F21, C-26 End/S-122. Real unlocked entities, both native delete
-// entry paths, the loop-owned grant store, a wired production EgressProxy,
-// and exact issued tokens. Legacy Record* is ONLY a selective-clear
-// instrument, not a timed answer. No whole delete/restart/result seam.
-// Native setupAndStartServices/shutdown and same-home startup are driven
-// below, first as a legacy clearing instrument.
+// entry paths and the loop-owned grant store. Legacy Record* is ONLY a
+// selective-clear instrument, not a timed answer.
 //
 // Part H (2026-11-26) replaced the last loud placeholder ("duration-bearing
 // delete and gateway restart acceptance") with two real timed rows:
 //
 //   - C-26 End, "when the agent is deleted": both delete entries (REST and the
 //     delete_agent tool, wired by the production composition root) end the
-//     deleted agent's timed allowances of every kind and revoke exactly its
-//     live egress token, while a peer's allowances and token run to the exact
-//     end on the injected clock. The timed answers are recorded with the
-//     store's duration-bearing calls (RecordFor, RecordPrefixGrantFor,
-//     RecordPathGrantFor, RecordNetworkGrantFor).
+//     deleted agent's timed allowances of every kind, while a peer's
+//     allowances run to the exact end on the injected clock. The timed answers
+//     are recorded with the store's duration-bearing calls (RecordFor,
+//     RecordPrefixGrantFor, RecordPathGrantFor).
 //   - S-122, "A restart ends every allowance and nothing is written": the
 //     real composition root is stopped and started over one home; a real
 //     "Allow for 3 hours" answer over the real HTTP handler plus the narrow
@@ -27,26 +23,16 @@ package gateway
 //     log, which records the answers, as timedCardHomeTree already excludes
 //     it) are byte-identical before and after.
 //
-// Not pinned here: that the gateway STARTS AgentLoop.RunAllowanceExpirySweep
-// (the launch inside runContextWithOptions.startBackgroundServices). A test
-// cannot call that method without leaving the retention goroutines that read
-// the package-level retention*SweepFn variables other tests write, a data race
-// under -race. Q4 (2026-11-26) pins it in two files instead:
-// timed_allowance_sweep_launch_red_test.go reads that the start launches it, and
-// timed_allowance_sweep_seam_red_test.go runs the launch through the seam the
-// backend added.
-// The loop's own sweep is pinned in pkg/agent's TestTimedAllowance_SweepRevokesLiveEgressToken.
-// This file does not certify OS kernel enforcement: ST-29/ST-30 remain
+// The network/egress-token and sweep parts were removed with #2305: the
+// stored internet permission, the session token and the sweep no longer
+// exist. This file does not certify OS kernel enforcement: ST-29/ST-30 remain
 // UNVERIFIED. GREEN/mutation proof belongs to independent CHECK.
 
 import (
 	"context"
 	"encoding/json"
-	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,7 +50,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/providers"
-	"github.com/elicify-ai/omnipus/pkg/sandbox"
 	"github.com/elicify-ai/omnipus/pkg/security"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -74,31 +59,16 @@ import (
 
 func TestTimedAllowance_NativeLifecycle(t *testing.T) {
 	for _, via := range []string{"REST", "delete_agent tool"} {
-		t.Run("C-26 "+via+" drops only the deleted agent and exact live token", func(t *testing.T) {
+		t.Run("C-26 "+via+" drops only the deleted agent", func(t *testing.T) {
 			h := newTimedCardHarness(t)
-			proxy, request, host := newLifecycleProxy(t)
-			h.api.agentLoop.WireTier13Deps(agent.Tier13Deps{EgressProxy: proxy})
 			store := h.api.agentLoop.ApprovalGrants()
 			for _, id := range []string{"test-agent", "peer-agent"} {
-				recordLifecycleScopes(t, store, id, h.api.homePath, host)
-				assertLifecycleScopes(t, store, id, h.api.homePath, host, true)
+				recordLifecycleScopes(t, store, id, h.api.homePath)
+				assertLifecycleScopes(t, store, id, h.api.homePath, true)
 			}
-			token := store.SessionEgressToken("old-closed-chat", "test-agent")
-			peerToken := store.SessionEgressToken("old-closed-chat", "peer-agent")
-			require.NotEmpty(t, token)
-			require.NotEmpty(t, peerToken)
-			require.NotEqual(t, token, peerToken)
-			proxy.GrantRunHosts(token, []string{host})
-			proxy.GrantRunHosts(peerToken, []string{host})
-			request(token, true)
-			request(peerToken, true)
 			deleteLifecycleAgent(t, h, via)
-			assertLifecycleScopes(t, store, "test-agent", h.api.homePath, host, false)
-			assertLifecycleScopes(t, store, "peer-agent", h.api.homePath, host, true)
-			assert.NotContains(t, store.NetworkTokensForSession("old-closed-chat"), token, "the deleted agent's exact issued token is removed")
-			assert.Contains(t, store.NetworkTokensForSession("old-closed-chat"), peerToken, "unaffected peer's token survives")
-			request(token, false)
-			request(peerToken, true)
+			assertLifecycleScopes(t, store, "test-agent", h.api.homePath, false)
+			assertLifecycleScopes(t, store, "peer-agent", h.api.homePath, true)
 		})
 		t.Run("C-26 timed allowances: "+via+" ends the deleted agent's and keeps the peer's to the exact end", func(t *testing.T) {
 			testTimedDeleteKeepsPeerToTheExactEnd(t, via)
@@ -153,44 +123,31 @@ func testTimedDeleteKeepsPeerToTheExactEnd(t *testing.T, via string) {
 	wantEnd := time.Date(2026, time.November, 22, 15, 0, 0, 0, time.UTC)
 	h := newTimedCardHarness(t)
 	clock := controlledTimedCardClock(t, h)
-	proxy, request, host := newLifecycleProxy(t)
-	h.api.agentLoop.WireTier13Deps(agent.Tier13Deps{EgressProxy: proxy})
 	store := h.api.agentLoop.ApprovalGrants()
-	tokens := map[string]string{}
 	for _, id := range []string{"test-agent", "peer-agent"} {
-		for kind, end := range recordTimedLifecycleScopes(t, store, id, h.api.homePath, host, length, true) {
+		for kind, end := range recordTimedLifecycleScopes(t, store, id, h.api.homePath, length, true) {
 			assert.Equal(t, wantEnd, end, "C-26 Length: %s's %s allowance ends 3 hours after 12:00 on the injected clock", id, kind)
 		}
-		assertLifecycleScopes(t, store, id, h.api.homePath, host, true)
-		tokens[id] = store.SessionEgressToken("old-closed-chat", id)
-		require.NotEmpty(t, tokens[id])
-		proxy.GrantRunHosts(tokens[id], store.NetworkHostsFor("old-closed-chat", id))
+		assertLifecycleScopes(t, store, id, h.api.homePath, true)
 	}
-	require.NotEqual(t, tokens["test-agent"], tokens["peer-agent"])
-	request(tokens["test-agent"], true)
-	request(tokens["peer-agent"], true)
 
 	deleteLifecycleAgent(t, h, via)
 
-	assertLifecycleScopes(t, store, "test-agent", h.api.homePath, host, false)
-	assertLifecycleScopes(t, store, "peer-agent", h.api.homePath, host, true)
-	assert.NotContains(t, store.NetworkTokensForAgent("test-agent"), tokens["test-agent"], "the deleted agent's exact issued token is removed")
-	assert.Contains(t, store.NetworkTokensForAgent("peer-agent"), tokens["peer-agent"], "the peer's token survives the delete")
-	request(tokens["test-agent"], false)
-	request(tokens["peer-agent"], true)
+	assertLifecycleScopes(t, store, "test-agent", h.api.homePath, false)
+	assertLifecycleScopes(t, store, "peer-agent", h.api.homePath, true)
 
 	clock.advance(length - time.Nanosecond)
-	assertLifecycleScopes(t, store, "peer-agent", h.api.homePath, host, true)
-	assertLifecycleScopes(t, store, "test-agent", h.api.homePath, host, false)
+	assertLifecycleScopes(t, store, "peer-agent", h.api.homePath, true)
+	assertLifecycleScopes(t, store, "test-agent", h.api.homePath, false)
 	clock.advance(time.Nanosecond)
-	assertLifecycleScopes(t, store, "peer-agent", h.api.homePath, host, false)
+	assertLifecycleScopes(t, store, "peer-agent", h.api.homePath, false)
 }
 
 // recordTimedLifecycleScopes records one timed allowance of every kind for agent id with the
 // store's duration-bearing calls, the ones the answered cards use (C-26 "Which card offers what"):
 // the ordinary tool as a whole (when withTool), one exact shell command, one command family, one
 // path with its access, one named address. It returns the end the store reported for each kind.
-func recordTimedLifecycleScopes(t *testing.T, s *security.ApprovalGrantStore, id, home, host string, length time.Duration, withTool bool) map[string]time.Time {
+func recordTimedLifecycleScopes(t *testing.T, s *security.ApprovalGrantStore, id, home string, length time.Duration, withTool bool) map[string]time.Time {
 	t.Helper()
 	ends := map[string]time.Time{}
 	record := func(kind string, end time.Time, ok bool) {
@@ -208,72 +165,29 @@ func recordTimedLifecycleScopes(t *testing.T, s *security.ApprovalGrantStore, id
 	record("shell_family", end, ok)
 	end, ok = s.RecordPathGrantFor(id, fspolicy.PathGrant{Path: filepath.Join(home, "out.pdf"), Access: fspolicy.PathGrantAccessWrite}, length)
 	record("path", end, ok)
-	end, ok = s.RecordNetworkGrantFor(id, []string{host}, length)
-	record("network_hosts", end, ok)
 	return ends
 }
 
-func recordLifecycleScopes(t *testing.T, s *security.ApprovalGrantStore, id, home, host string) {
+func recordLifecycleScopes(t *testing.T, s *security.ApprovalGrantStore, id, home string) {
 	t.Helper()
 	const sid = "old-closed-chat"
 	require.True(t, s.Record(sid, id, "delete_task", map[string]any{"task_id": "original"}))
 	require.True(t, s.Record(sid, id, "bash", map[string]any{"command": "npm run test"}))
 	require.True(t, s.RecordPrefixGrant(sid, id, "bash", security.ShellPrefixGrant{Binary: "/usr/bin/npm", ArgPrefix: "run test"}))
 	require.True(t, s.RecordPathGrant(sid, id, fspolicy.PathGrant{Path: filepath.Join(home, "out.pdf"), Access: fspolicy.PathGrantAccessWrite}))
-	require.True(t, s.RecordNetworkGrantWithHosts(sid, id, []string{host}))
 }
 
-func assertLifecycleScopes(t *testing.T, s *security.ApprovalGrantStore, id, home, host string, active bool) {
+func assertLifecycleScopes(t *testing.T, s *security.ApprovalGrantStore, id, home string, active bool) {
 	t.Helper()
 	const sid = "old-closed-chat"
 	assert.Equal(t, active, s.IsAllowed(sid, id, "delete_task", map[string]any{"task_id": "original"}), "%s ordinary grant", id)
 	assert.Equal(t, active, s.IsAllowed(sid, id, "bash", map[string]any{"command": "npm run test"}), "%s exact shell grant", id)
 	assert.Equal(t, active, s.IsPrefixAllowed(sid, id, "bash", "/usr/bin/npm", []string{"run", "test", "--", "--watch"}, false), "%s family grant", id)
-	assert.Equal(t, active, s.HasNetworkGrant(sid, id), "%s network grant", id)
 	if active {
 		assert.Equal(t, []fspolicy.PathGrant{{Path: filepath.Join(home, "out.pdf"), Access: fspolicy.PathGrantAccessWrite}}, s.PathGrantsFor(sid, id))
-		assert.Equal(t, []string{host}, s.NetworkHostsFor(sid, id))
 	} else {
 		assert.Empty(t, s.PathGrantsFor(sid, id), "%s path grant ended", id)
-		assert.Empty(t, s.NetworkHostsFor(sid, id), "%s named addresses ended", id)
 	}
-}
-
-func newLifecycleProxy(t *testing.T) (*sandbox.EgressProxy, func(string, bool), string) {
-	t.Helper()
-	const body = "C26-LIFECYCLE-UPSTREAM-9Z"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, err := io.WriteString(w, body)
-		assert.NoError(t, err)
-	}))
-	t.Cleanup(server.Close)
-	u, err := url.Parse(server.URL)
-	require.NoError(t, err)
-	host, _, err := net.SplitHostPort(u.Host)
-	require.NoError(t, err)
-	proxy, err := sandbox.NewEgressProxy(nil, nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, proxy.Close()) })
-	request := func(token string, allowed bool) {
-		t.Helper()
-		proxyURL := &url.URL{Scheme: "http", Host: proxy.Addr(), User: url.User(token)}
-		transport := &http.Transport{Proxy: http.ProxyURL(proxyURL), DisableKeepAlives: true}
-		defer transport.CloseIdleConnections()
-		client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
-		r, err := client.Get(server.URL)
-		require.NoError(t, err, "transport failure is not policy refusal")
-		raw, err := io.ReadAll(r.Body)
-		require.NoError(t, err)
-		require.NoError(t, r.Body.Close())
-		if allowed {
-			assert.Equal(t, http.StatusOK, r.StatusCode)
-			assert.Equal(t, body, string(raw))
-		} else {
-			assert.Equal(t, http.StatusForbidden, r.StatusCode, "exact deleted token opens no NEW connection")
-			assert.NotContains(t, string(raw), body)
-		}
-	}
-	return proxy, request, host
 }
 
 // nativeGatewayFixture is one same-home native gateway: the actual composition root
@@ -444,8 +358,8 @@ func testTimedNativeGatewayRestart(t *testing.T) {
 	fx := newNativeGatewayFixture(t)
 	before, _, stop := fx.start()
 	for _, id := range []string{"test-agent", "peer-agent"} {
-		recordLifecycleScopes(t, before.ApprovalGrants(), id, fx.home, "example.com")
-		assertLifecycleScopes(t, before.ApprovalGrants(), id, fx.home, "example.com", true)
+		recordLifecycleScopes(t, before.ApprovalGrants(), id, fx.home)
+		assertLifecycleScopes(t, before.ApprovalGrants(), id, fx.home, true)
 	}
 	stop()
 	// Reopen the same credential store under the same key/home. Shutdown wiped
@@ -453,7 +367,7 @@ func testTimedNativeGatewayRestart(t *testing.T) {
 	fx.reopenCredentials()
 	after, rs, _ := fx.start()
 	for _, id := range []string{"test-agent", "peer-agent"} {
-		assertLifecycleScopes(t, after.ApprovalGrants(), id, fx.home, "example.com", false)
+		assertLifecycleScopes(t, after.ApprovalGrants(), id, fx.home, false)
 	}
 	assertNextCallAsksAgain(t, fx, after, rs)
 }
@@ -464,7 +378,6 @@ func testTimedNativeGatewayRestart(t *testing.T) {
 // asks, and the checksums of config.json, every agent file and the system folder are unchanged by
 // the answers and the restart (no storage object, R2-Q1 point 3).
 func testTimedNativeGatewayRestartEndsTimed(t *testing.T) {
-	const host = "example.com"
 	args := map[string]any{"task_id": "original"}
 	fx := newNativeGatewayFixture(t)
 	before, rs, stop := fx.start()
@@ -479,10 +392,10 @@ func testTimedNativeGatewayRestartEndsTimed(t *testing.T) {
 	store := before.ApprovalGrants()
 	require.True(t, store.IsAllowed("another-chat", "test-agent", "delete_task", args),
 		"instrument: the real answer produced a running allowance for the agent on the card")
-	recordTimedLifecycleScopes(t, store, "test-agent", fx.home, host, 3*time.Hour, false)
-	recordTimedLifecycleScopes(t, store, "peer-agent", fx.home, host, 3*time.Hour, true)
+	recordTimedLifecycleScopes(t, store, "test-agent", fx.home, 3*time.Hour, false)
+	recordTimedLifecycleScopes(t, store, "peer-agent", fx.home, 3*time.Hour, true)
 	for _, id := range []string{"test-agent", "peer-agent"} {
-		assertLifecycleScopes(t, store, id, fx.home, host, true)
+		assertLifecycleScopes(t, store, id, fx.home, true)
 	}
 	audited := false
 	for _, row := range readAllAuditEntries(t, filepath.Join(fx.home, "system")) {
@@ -497,7 +410,7 @@ func testTimedNativeGatewayRestartEndsTimed(t *testing.T) {
 	fx.reopenCredentials()
 	after, restarted, _ := fx.start()
 	for _, id := range []string{"test-agent", "peer-agent"} {
-		assertLifecycleScopes(t, after.ApprovalGrants(), id, fx.home, host, false)
+		assertLifecycleScopes(t, after.ApprovalGrants(), id, fx.home, false)
 	}
 	assertNextCallAsksAgain(t, fx, after, restarted)
 	assert.Equal(t, given, s122Scope(t, fx.home),
