@@ -6947,6 +6947,10 @@
       "lane": 5
     },
     {
+      "source": "src/components/agents/approvalFacts.ts",
+      "lane": 8
+    },
+    {
       "source": "src/components/agents/approvalPreviews/AgentChangeApprovalPreview.tsx",
       "lane": 8
     },
@@ -6968,6 +6972,14 @@
     },
     {
       "source": "src/components/agents/approvalPreviews/types.ts",
+      "lane": 8
+    },
+    {
+      "source": "src/components/agents/useApprovalCardChange.ts",
+      "lane": 8
+    },
+    {
+      "source": "src/components/agents/useApprovalCountdown.ts",
       "lane": 8
     },
     {
@@ -8528,6 +8540,10 @@
     },
     {
       "source": "src/components/workspaces/AltitudeToggle.tsx",
+      "lane": 1
+    },
+    {
+      "source": "src/components/workspaces/AskBeforeStepsField.tsx",
       "lane": 1
     },
     {
