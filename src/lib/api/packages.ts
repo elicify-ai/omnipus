@@ -67,6 +67,9 @@ export interface PackageDownload { // not-wire-format: the in-browser result of 
   fileName: string
 }
 
+/** Maximum upload size in bytes (8 GiB), matching the server bundle cap. */
+export const MAX_BUNDLE_BYTES = 8 * 1024 ** 3
+
 // ---------------------------------------------------------------------------
 // packageErrorText — the exact UI text per code (spec "UI text for codes");
 // an unknown code falls back to the server's `error` text.
@@ -75,12 +78,13 @@ export interface PackageDownload { // not-wire-format: the in-browser result of 
 const DAMAGED = 'This bundle is damaged: a file does not match its record. Export it again.'
 const UNSAFE = 'This bundle contains something unsafe and was refused.'
 const NOTHING_IMPORTABLE = 'This bundle contains nothing this version can import.'
+const IMPORT_UNDONE = 'The import failed and was undone.'
 
 export const packageBaseErrorText: Record<string, string> = {
   not_a_package: 'This file is not an Omnipus bundle.',
   package_too_new: 'This bundle was made by a newer Omnipus. Update this install to import it.',
   element_schema_too_new: 'Part of this bundle was made by a newer Omnipus. Update this install to import it.',
-  package_too_large: 'This bundle is too large for this version (most is 64 MB, 256 MB unpacked).',
+  package_too_large: 'This bundle is too large for this version (most is 8 GB, 32 GB unpacked).',
   checksum_mismatch: DAMAGED,
   manifest_mismatch: DAMAGED,
   unsafe_path: UNSAFE,
@@ -98,7 +102,7 @@ export const packageBaseErrorText: Record<string, string> = {
   workspace_not_found: 'That workspace no longer exists. Choose another.',
   default_workspace_missing: 'Choose a workspace to import into.',
   name_suffix_exhausted: 'Every "(imported N)" name is taken. Rename one of the existing agents, then try again.',
-  import_rolled_back: 'The import failed and was undone. Nothing was added.',
+  import_rolled_back: `${IMPORT_UNDONE} Nothing was added.`,
   import_rollback_incomplete: 'The import failed and could not be fully undone. Restart Omnipus to finish the clean-up.',
   core_agent_not_exportable: 'Built-in agents are on every install and cannot be exported.',
   agent_prompt_missing: 'This agent has no prompt, so it cannot be exported.',
@@ -133,8 +137,8 @@ export const PACKAGE_TEXT = {
     'Items are added one after another. While the import runs you may briefly see some of them. If something fails, everything added is removed again automatically.',
   lossWarning:
     "If this import fails partway, Omnipus removes every agent it already added, together with chats, task assignments and delegation lines made with them in the meantime. Files you put in an agent's folder are kept.",
-  undoneWithWork:
-    'The import failed and was undone. Nothing was added. Some agents had already been used or changed, and were removed together with their work:',
+  importWasUndone: IMPORT_UNDONE,
+  undoRemovedWork: 'Some agents had already been used or changed, and were removed together with their work:',
 } as const
 
 /**
@@ -149,6 +153,12 @@ export interface PackageErrorTextContext { // not-wire-format: in-browser text-m
   field?: string
   check?: string
   file?: string
+  /** no_supported_element: why nothing of the file would be imported (details.reason). memory_not_exportable: what went wrong with the memory. */
+  reason?: string
+  /** memory_not_exportable: whose memory it is, in words ("Writer's memory"); absent when the list does not name the owner. */
+  memory?: string
+  /** memory_not_exportable: whose memory folder it is, in words ("Writer’s memory folder"); absent like memory. */
+  memoryFolder?: string
   /** export_too_large: the measured bundle size (details.size_bytes). */
   sizeBytes?: number
 }
@@ -175,15 +185,28 @@ export function packageErrorTextFor(code: string, serverText: string, ctx?: Pack
   }
   if (code === 'export_too_large') {
     const size = ctx?.sizeBytes !== undefined ? `${sizeText(ctx.sizeBytes)}, ` : ''
-    return `This bundle would be ${size}more than the 64 MB an import accepts. Choose fewer agents, or remove large files from their instructions.`
+    return `This bundle would be ${size}more than the 8 GB an import accepts. Choose fewer agents, or remove large files from their instructions.`
   }
+  if (code === 'memory_not_exportable') {
+    const memory = ctx?.memory ?? 'A memory'
+    if (ctx?.reason === 'changed_while_reading') return `${memory} changed while it was being read. Try again.`
+    // The same words as the server's own text for this refusal.
+    if (ctx?.reason === 'folder_unreadable' && ctx.memoryFolder) {
+      return `${ctx.memoryFolder} could not be read. Check the permissions of the folder, or leave this memory out, and try again.`
+    }
+    return `${memory} could not be read. Check the permissions of its folder, or leave that memory out and try again.`
+  }
+  // The server says why nothing of this file would be imported; the fixed text would hide it.
+  if (code === 'no_supported_element' && ctx?.reason) return ctx.reason.charAt(0).toUpperCase() + ctx.reason.slice(1)
   return Object.prototype.hasOwnProperty.call(packageErrorText, code) ? packageErrorText[code] : serverText
 }
 
 interface ErrorBodyParts { // not-wire-format: fields read out of the ErrorResponse body, never sent
   field?: string
+  owner?: string
   file?: string
   check?: string
+  reason?: string
   error?: string
   agentId?: string
   sizeBytes?: number
@@ -200,12 +223,14 @@ function errorBodyParts(err: ApiError): ErrorBodyParts {
     const parsed = JSON.parse(err.body) as {
       field?: unknown
       error?: unknown
-      details?: { file?: unknown; check?: unknown; agent_id?: unknown; size_bytes?: unknown }
+      details?: { file?: unknown; check?: unknown; reason?: unknown; owner?: unknown; agent_id?: unknown; size_bytes?: unknown }
     }
     if (typeof parsed.field === 'string' && !out.field) out.field = parsed.field
     if (typeof parsed.error === 'string') out.error = parsed.error
     if (typeof parsed.details?.file === 'string') out.file = parsed.details.file
     if (typeof parsed.details?.check === 'string') out.check = parsed.details.check
+    if (typeof parsed.details?.owner === 'string' && parsed.details.owner !== '') out.owner = parsed.details.owner
+    if (typeof parsed.details?.reason === 'string' && parsed.details.reason !== '') out.reason = parsed.details.reason
     if (typeof parsed.details?.agent_id === 'string' && parsed.details.agent_id !== '') {
       out.agentId = parsed.details.agent_id
     }
@@ -219,22 +244,44 @@ function errorBodyParts(err: ApiError): ErrorBodyParts {
 }
 
 /**
+ * Whose memory an owner ref means, as the list names it: "Writer's memory",
+ * "The shared memory of Research", or the row's own name for a built-in
+ * agent ("Memory of Mia"), whose owner the list does not hold.
+ */
+function memoryInWords(catalog: PackageCatalog | undefined, ownerRef: string | undefined): string | undefined {
+  if (!catalog || !ownerRef) return undefined
+  const owner = catalog.items.find((i) => i.ref === ownerRef)
+  if (owner) return owner.kind === 'workspace' ? `The shared memory of ${owner.name}` : `${owner.name}'s memory`
+  return catalog.items.find((i) => i.owner === ownerRef && i.kind === 'agent_memory')?.name
+}
+
+/** The memory folder of the owner with ownerRef, in words; undefined when the list does not hold the owner. */
+function memoryFolderInWords(catalog: PackageCatalog | undefined, ownerRef: string | undefined): string | undefined {
+  const owner = catalog && ownerRef ? catalog.items.find((i) => i.ref === ownerRef) : undefined
+  if (!owner) return undefined
+  return owner.kind === 'workspace' ? `The shared memory folder of ${owner.name}` : `${owner.name}’s memory folder`
+}
+
+/**
  * The UI text for a failed package or list call (spec "UI text for codes").
  * `step: 'read'` marks a read (the review read): an answer with no code there
  * proves nothing about who answered (often a proxy), so it shows the
  * read-failed text, never the raw body (CA rulings 132 and 192; B1 line 633).
  * Other steps keep their own handling of an uncoded answer.
  */
-export function packageErrorMessage(err: unknown, side: 'import' | 'export', step?: 'read'): string {
+export function packageErrorMessage(err: unknown, side: 'import' | 'export', step?: 'read', catalog?: PackageCatalog): string {
   if (!isApiError(err)) return PACKAGE_TEXT.readFailed
   if (err.status === 0) return PACKAGE_TEXT.readFailed
   if (step === 'read' && !err.code) return PACKAGE_TEXT.readFailed
   const parts = errorBodyParts(err)
   return packageErrorTextFor(err.code ?? '', parts.error ?? err.userMessage, {
     side,
+    memory: memoryInWords(catalog, parts.owner),
+    memoryFolder: memoryFolderInWords(catalog, parts.owner),
     field: parts.field,
     file: parts.file,
     check: parts.check,
+    reason: parts.reason,
     sizeBytes: parts.sizeBytes,
   })
 }
@@ -250,7 +297,7 @@ export function unexplainedAnswerText(status: number): string {
 
 // Codes packageErrorTextFor answers with its own text (the table plus the
 // three codes whose text it builds).
-const BUILT_TEXT_CODES: readonly string[] = ['element_not_creatable', 'agent_file_unreadable', 'export_too_large']
+const BUILT_TEXT_CODES: readonly string[] = ['element_not_creatable', 'agent_file_unreadable', 'export_too_large', 'memory_not_exportable']
 
 /**
  * True when the answer's body carried a code this client does not know
