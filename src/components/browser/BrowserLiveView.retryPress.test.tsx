@@ -12,7 +12,8 @@ import type { BrowserLiveWsCallbacks } from '@/lib/browserLiveWs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useChatStore, type SessionChatState } from '@/store/chat'
 import { emptyHistoryFixture } from '../../../tests/chat-history-paging/empty-history'
-import { confirmBrowserFrame, installBrowserFrameCallbacks } from './browserFrameTestUtils'
+import { confirmBrowserFrame } from '../../../tests/browser-live-picture-fixture'
+import { installBrowserFrameCallbacks } from './browserFrameTestUtils'
 import { RELOAD_REASON } from './browserLiveNotice'
 
 const { mockState } = vi.hoisted(() => ({
@@ -125,8 +126,8 @@ const SIZE = { width: 1280, height: 720 }
 const REFUSAL = 'another viewer is driving — only they can release control'
 const EXPLAINS = 'live browser view is disabled (tools.browser.live_view_enabled=false)'
 
-type ModeName = 'person drives' | 'only watches' | 'agent works' | 'somebody else drives'
-const MODES: ModeName[] = ['person drives', 'only watches', 'agent works', 'somebody else drives']
+type ModeName = 'input is allowed' | 'panel is idle' | 'agent works' | 'watch only is on'
+const MODES: ModeName[] = ['input is allowed', 'panel is idle', 'agent works', 'watch only is on']
 const ACTIVATIONS = ['mouse press', 'touch press', 'Enter', 'Space'] as const
 type Activation = typeof ACTIVATIONS[number]
 const ACTIVATION_LABEL: Record<Activation, string> = {
@@ -195,19 +196,16 @@ function stubFrameRect(frame: Element) {
 }
 
 function setMode(mode: ModeName) {
-  if (mode === 'person drives') {
-    act(() => latestWs().callbacks?.onStatus?.({ type: 'browser_status', state: 'controlling' }))
-  } else if (mode === 'agent works') {
-    setAgentWorking('s1', true)
-  } else if (mode === 'somebody else drives') {
-    act(() => latestWs().callbacks?.onStatus?.({ type: 'browser_status', state: 'attached', controlled_by_other: true }))
-  }
+  if (mode === 'agent works') setAgentWorking('s1', true)
+  const permission = mode === 'watch only is on' ? { watch_only: true }
+    : mode === 'input is allowed' ? { watch_only: false } : {}
+  act(() => latestWs().callbacks?.onStatus?.({ type: 'browser_status', state: 'attached', ...permission }))
 }
 
 /** The panel attached, with a current picture and ready input, past the
  *  opening clock. Optionally a kept status error has been delivered. */
-function openReady(options: { mode?: ModeName; statusError?: { message: string; controlledByOther?: boolean } } = {}) {
-  render(<BrowserLiveView sessionId="s1" agentId="a1" />)
+function openReady(options: { mode?: ModeName; statusError?: { message: string }; canAnnotate?: boolean } = {}) {
+  render(<BrowserLiveView sessionId="s1" agentId="a1" canAnnotate={options.canAnnotate} />)
   const ws = mockState.wsInstances[0]
   if (!ws?.callbacks) throw new Error('live ws connection was not created')
   act(() => ws.callbacks?.onConnected?.())
@@ -218,16 +216,14 @@ function openReady(options: { mode?: ModeName; statusError?: { message: string; 
   const video = currentVideo()
   fireEvent.loadedMetadata(video)
   confirmBrowserFrame(ws.callbacks, video)
+  setMode(options.mode ?? 'panel is idle')
   const statusError = options.statusError
   if (statusError) {
     act(() => ws.callbacks?.onStatus?.({
       type: 'browser_status',
       state: 'error',
       message: statusError.message,
-      ...(statusError.controlledByOther ? { controlled_by_other: true } : {}),
     }))
-  } else {
-    setMode(options.mode ?? 'only watches')
   }
   const frame = screen.getByTestId('browser-live-frame')
   stubFrameRect(frame)
@@ -241,24 +237,18 @@ function losePicture() {
   act(() => mockState.machineCallbacks.onConnectionEvent?.({ kind: 'unsteady' }))
 }
 
-/** What the status chip says in each mode; a row's mode must really be on. */
-const MODE_CHIP: Record<ModeName, RegExp> = {
-  'person drives': /^You're driving$/,
-  'only watches': /^Click to drive$/,
-  'agent works': /is browsing…$/,
-  'somebody else drives': /^Also viewing$/,
-}
-
 /** Ready panel with the picture lost long enough for P3 and its Retry. */
-function openReadyToNotice(mode: ModeName = 'only watches') {
-  const ready = openReady({ mode })
+function openReadyToNotice(mode: ModeName = 'panel is idle', options: { canAnnotate?: boolean } = {}) {
+  const ready = openReady({ mode, ...options })
   losePicture()
   tick(15_100)
   expect(screen.getAllByText(P3), 'one connection message after 15 seconds').toHaveLength(1)
   expect(screen.getAllByRole('button', { name: 'Retry' }), 'one Retry').toHaveLength(1)
   const retry = screen.getByTestId('browser-live-retry-overlay') as HTMLElement
-  expect(screen.getByTestId('browser-live-status-chip').textContent?.trim(), `the panel is in the mode: ${mode}`)
-    .toMatch(MODE_CHIP[mode])
+  expect(ready.video, 'the previously presented picture is still visible').toBeVisible()
+  expect(ready.frame.closest('[data-input-mode]')).toHaveAttribute('data-input-state', 'ready')
+  expect(screen.getByRole('textbox', { name: 'Address bar' }).hasAttribute('disabled')).toBe(mode === 'watch only is on')
+  if (mode === 'agent works') expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent(/is browsing/)
   return { ...ready, retry }
 }
 
@@ -416,7 +406,7 @@ describe('BrowserLiveView — a press on Retry sends no input and asks for no co
 
   for (const key of ['Enter', 'Space'] as const) {
     it(`a ${key} press on the focused Retry sends no input, takes no control, and leaves focus out of the picture text field`, () => {
-      const { retry } = openReadyToNotice('only watches')
+      const { retry } = openReadyToNotice('panel is idle')
       const before = mockState.wsInstances.length
       act(() => { activateKey(retry, key) })
       expect(mockState.dedicatedInputs, 'no input sent to the web page').toEqual([])
@@ -431,7 +421,7 @@ describe('BrowserLiveView — a press on Retry sends no input and asks for no co
 
 describe('BrowserLiveView — controls that keep working beside Retry (#2334)', () => {
   it('a press on the dimmed picture beside the Retry button still goes to the page', () => {
-    const { frame, video } = openReadyToNotice('only watches')
+    const { frame, video } = openReadyToNotice('panel is idle')
     expect(video, 'the lost picture is dimmed').toHaveAttribute('data-dimmed', 'true')
     const dispatch = (event: Event) => act(() => { frame.dispatchEvent(event) })
     dispatch(pointerEvent('pointerdown', 1, 'mouse', 100, 100))
@@ -442,19 +432,63 @@ describe('BrowserLiveView — controls that keep working beside Retry (#2334)', 
     ]))
   })
 
-  it('Escape with the focus on Retry still stops driving and returns focus to the address bar', () => {
-    const { retry } = openReadyToNotice('person drives')
+  it('Escape with the focus on Retry stays on the local Retry button without page input', () => {
+    const { retry } = openReadyToNotice('input is allowed')
     retry.focus()
     expect(document.activeElement).toBe(retry)
     fireEvent.keyDown(retry, { key: 'Escape', code: 'Escape', keyCode: 27 })
-    expect(mockState.controls, 'release control is asked for').toContain('release')
-    expect(document.activeElement, 'focus returns to the address bar')
-      .toBe(screen.getByLabelText('Address bar'))
+    expect(mockState.controls, 'Escape sends no control frame').toEqual([])
+    expect(mockState.dedicatedInputs, 'Escape does not reach the page from Retry').toEqual([])
+    expect(document.activeElement, 'focus remains on Retry').toBe(retry)
     expect(mockState.wsInstances.length, 'Escape does not start a new connection attempt').toBe(1)
   })
 
+  it.each([
+    { watchOnly: false, destination: 'the address bar' },
+    { watchOnly: true, destination: 'the first enabled header button' },
+  ])('F6 from Retry focuses $destination without sending a control frame', ({ watchOnly }) => {
+    const { frame, retry } = openReadyToNotice('input is allowed', { canAnnotate: true })
+    const heldKey = { key: 'ArrowLeft', code: 'ArrowLeft', keyCode: 37 }
+    act(() => { frame.dispatchEvent(pointerEvent('pointerdown', 1, 'mouse', 100, 100)) })
+    fireEvent.keyDown(frame, heldKey)
+    act(() => { retry.focus() })
+    expect(retry, 'F6 starts on the Retry button').toHaveFocus()
+
+    const presses = [
+      expect.objectContaining({ kind: 'mouse_down', x: 100, y: 100 }),
+      expect.objectContaining({ kind: 'key_down', key: 'ArrowLeft', code: 'ArrowLeft' }),
+    ]
+    expect(mockState.dedicatedInputs, 'both presses are still held on Retry').toEqual(presses)
+
+    const address = screen.getByRole('textbox', { name: 'Address bar' })
+    let focusAfterF6 = address
+    if (watchOnly) {
+      // Becoming watch-only releases the held inputs; F6 must not release them again.
+      setMode('watch only is on')
+      expect(address).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Go back' })).toBeDisabled()
+      focusAfterF6 = screen.getByRole('button', { name: 'Annotate a region' })
+      expect(focusAfterF6).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Unmute audio' })).toBeEnabled()
+    } else {
+      expect(address).toBeEnabled()
+    }
+
+    const f6 = { key: 'F6', code: 'F6', keyCode: 117 }
+    fireEvent.keyDown(retry, f6)
+    expect(focusAfterF6, 'F6 moves focus out of the picture').toHaveFocus()
+    fireEvent.keyUp(focusAfterF6, f6)
+    expect(mockState.dedicatedInputs, 'each held press is released once and F6 does not reach the page').toEqual([
+      ...presses,
+      expect.objectContaining({ kind: 'mouse_up', x: 100, y: 100 }),
+      expect.objectContaining({ kind: 'key_up', key: 'ArrowLeft', code: 'ArrowLeft' }),
+    ])
+    expect(mockState.socketInputs, 'F6 sends no socket input').toEqual([])
+    expect(mockState.controls, 'F6 sends no control frame').toEqual([])
+  })
+
   it('a held key is released when Retry is pressed', () => {
-    const { frame, retry } = openReadyToNotice('person drives')
+    const { frame, retry } = openReadyToNotice('input is allowed')
     fireEvent.keyDown(frame, { key: 'ArrowLeft', code: 'ArrowLeft', keyCode: 37 })
     expect(mockState.dedicatedInputs).toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: 'key_down', key: 'ArrowLeft', code: 'ArrowLeft' }),
@@ -466,7 +500,7 @@ describe('BrowserLiveView — controls that keep working beside Retry (#2334)', 
   })
 
   it('a key held in the page is released once on the Tab that leaves for Retry, and nothing more is sent from Retry', () => {
-    const { frame, retry } = openReadyToNotice('person drives')
+    const { frame, retry } = openReadyToNotice('input is allowed')
     act(() => { frame.focus() })
     const textField = screen.getByLabelText('Remote browser text input')
     expect(document.activeElement, 'the picture takes the typing').toBe(textField)
@@ -495,7 +529,7 @@ describe('BrowserLiveView — controls that keep working beside Retry (#2334)', 
 
 describe('BrowserLiveView — the second viewer refusal and an explaining error (#2334)', () => {
   it('shows the lost-picture message first with one Retry after 15 seconds for the second viewer, and Retry starts one new connection without asking for control', () => {
-    openReady({ statusError: { message: REFUSAL, controlledByOther: true } })
+    openReady({ statusError: { message: REFUSAL } })
     expect(screen.getByText(REFUSAL), 'the refusal is shown while the picture works').toBeVisible()
     losePicture()
     tick(14_900)
@@ -545,7 +579,7 @@ describe('BrowserLiveView — Tab on the Retry button stays with the person (#23
   for (const shiftKey of [false, true]) {
     const label = shiftKey ? 'Shift+Tab' : 'Tab'
     it(`${label} on the focused Retry is not cancelled and sends nothing to the web page`, () => {
-      const { retry } = openReadyToNotice('person drives')
+      const { retry } = openReadyToNotice('input is allowed')
       act(() => { retry.focus() })
       expect(document.activeElement, 'Retry has the focus').toBe(retry)
       const notCancelled = fireEvent.keyDown(retry, { ...TAB, shiftKey })
@@ -557,7 +591,7 @@ describe('BrowserLiveView — Tab on the Retry button stays with the person (#23
   }
 
   it('Tab typed into the picture still goes to the page as key down and key up while no Retry is shown', () => {
-    const { frame } = openReady({ mode: 'person drives' })
+    const { frame } = openReady({ mode: 'input is allowed' })
     expect(screen.queryByRole('button', { name: 'Retry' }), 'no Retry').toBeNull()
     act(() => { frame.focus() })
     const textField = screen.getByLabelText('Remote browser text input')
@@ -584,7 +618,7 @@ function openWithoutPicture() {
 
 function refuseSecondViewer() {
   act(() => latestWs().callbacks?.onStatus?.({
-    type: 'browser_status', state: 'error', message: REFUSAL, controlled_by_other: true,
+    type: 'browser_status', state: 'error', message: REFUSAL,
   }))
 }
 
