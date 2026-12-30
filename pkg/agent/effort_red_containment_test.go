@@ -439,6 +439,7 @@ func TestT_C4_S06_ReasoningOnlyTaskClassification(t *testing.T) {
 	home := t.TempDir()
 	store, err := session.NewUnifiedStore(filepath.Join(home, "sessions"))
 	require.NoError(t, err)
+	closeLoopAndStoreAtCleanup(t, nil, store)
 	meta, err := store.NewSession(session.SessionTypeTask, "web", "mia")
 	require.NoError(t, err)
 	// The S-85 outcome shape, written through the production writer.
