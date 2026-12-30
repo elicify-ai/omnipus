@@ -9,7 +9,7 @@ day-partitioned transcript files, and the retention sweep. Interfaces in
 `CGO_ENABLED=0 go test -tags goolm,stdjson -count=1 -p 1 -run
 '^TestStripedSessionLock_ShardIsolation$' ./pkg/session/`
 
-## Three lock classes: two independent shard pools and a history owner
+## Session locks: independent shard pools, a chat gate, and a history owner
 
 Two pool CLASSES with separate state, each 64 shards of FNV-32a keyed
 mutexes: the session pool (`unified_lock.go::u4SessionStripedLock`, held by
@@ -29,70 +29,56 @@ sequentially, not nested — that does not invert the rule.
 
 ### Per-session history owner — not another shard pool
 
-The third class is `chatHistoryOwner`, obtained through `historyOwner` for one
+`chatHistoryOwner` is obtained through `historyOwner` for one
 canonical session. `reconcileChatHistoryIndex` holds `owner.mu` across bounded
 reconciliation I/O. It briefly takes the session shard and archive append mutex
 to capture source ends, releases them for content I/O, and takes the shard again
-for root publication. Do not describe this owner as an I/O-free mutex.
+for root publication. The chat gate is a separate, per-chat lock for staging
+canonical writes and window changes. Do not describe this owner as an I/O-free mutex.
 
 | Boundary | Required discipline |
 |---|---|
 | Blocking reconciliation | `owner.mu` precedes the session shard; capture can then take the archive append mutex. The existing shard-to-`cacheMu` order still applies. |
-| Canonical append | `prepareHistoryAppend` uses `TryLock` before the shard. `historyAccepted` and `historyDispositionAccepted` also use `TryLock`, never queueing behind a recoverer; callbacks run after the archive append mutex is released. A skipped derived update remains a bounded suffix, not a failed canonical save. |
-| Reverse nesting | Never acquire `owner.mu` with a blocking lock while holding a session shard. A writer's nonblocking `TryLock` is the deliberate exception, not permission to introduce the reverse blocking order. |
+| Canonical append | Stage under this chat's shard and gate. Admit a numbered cut before releasing them, then wait without either lock. The save worker confirms canonical bytes before publishing their derived page work. |
+| Reverse nesting | Never acquire `owner.mu` while holding a session shard. Never hold a shard, chat gate or archive append mutex across the save worker's disk confirmation. |
 | Lifecycle shards | These remain a different pool. History reconciliation does not acquire them; no history-owner/lifecycle-shard nesting order is established. Do not introduce such nesting merely because both use session identifiers. |
 | Generation pins | The owner's separate `refsMu` guards pin/retirement bookkeeping. A selected generation stays pinned through tree/content use; close the handle before releasing its pin, including on errors or panic. The release callback returns cleanup errors; surface them rather than hiding them in reselect. Failed retirement stays pending and normal reconciliation retries it, including zero-mutation reads. Reader body I/O holds neither shard nor archive append mutex. |
 
-Sources: `/Users/danielpiatkowski/AI-Agent-Workspace/omnipus-wt/squad-1266-green-be/pkg/session/chat_history_index.go::reconcileChatHistoryIndex`,
-`/Users/danielpiatkowski/AI-Agent-Workspace/omnipus-wt/squad-1266-green-be/pkg/session/chat_history_reconcile.go::reconcileHistoryOwned`,
-and `/Users/danielpiatkowski/AI-Agent-Workspace/omnipus-wt/squad-1266-green-be/pkg/session/chat_history_storage.go::chatHistoryOwner`.
+Sources: `chat_history_index.go::reconcileChatHistoryIndexWith`,
+`chat_save_admission.go::beginChatWriteMode` and `chat_save_admission.go::chatWrite.finish`.
 
-## One all-shard hold, one sequential parent-then-child protocol
+## One session shard at a time
 
-Nothing else may hold two session shards at once.
-
-- `unified_lock.go::lockAllSessionShards` — ClearAll and RetentionSweep
-  hold EVERY shard at once, in ascending INDEX (not hash) order; an
-  accepted full-store stall (FR-050(a)). Nothing inside that hold may call
-  into a goal store, in either direction.
-- `unified_api.go::CreateSessionWithID`'s parent-Owner copy (FR-082) —
-  reads parent meta under lockSession(parentID), releases COMPLETELY, then
-  locks the child shard. Sequential, never nested. Enforced by caller
-  discipline, not the type system. Regression:
-  `TestCreateSessionWithID_NeverHoldsTwoSessionShards`.
+- `retention_sweep.go::RetentionSweep` checks each chat separately. Waiting for a
+  save never holds any session shard. After the wait, recheck that chat's identity
+  and the applicable retention facts before changing its files. History
+  reconciliation, expiry notices and goal retention run outside the sweep's
+  per-chat shard holds.
+- `unified_api.go::CreateSessionWithID` reads parent metadata under the parent's
+  shard, releases it completely, then takes the child's shard. The locks are
+  sequential, never nested (`TestCreateSessionWithID_NeverHoldsTwoSessionShards`).
 
 ## Durability — Save is a no-op; the addressed archive is append-only
 
 `archive_backend.go::archiveBackend.Save` and `unified_write.go::UnifiedStore.Save`
-return nil unconditionally: every append already fsyncs, and evicted (skipped)
-lines MUST stay on disk for recall.
+return nil unconditionally. `Save` is not a confirmation boundary. Ordinary writes
+wait for their own confirmation; explicitly opted-in turn writes wait at the turn's
+save boundary. A refused confirmation is not retried. The confirmed prefix stays
+readable; a refused tail can still leave bytes on the drive.
 
-- `archive_day_store.go::ArchiveDayStore.Append` validates the envelope, refuses
-  one over `memory.EncodedLineBound` (8 MB) before writing anything, then
-  appends under a per-store mutex with `O_APPEND`, newline framing and
-  `f.Sync()`. A failed write or fsync truncates back to the pre-append size so
-  unpublished bytes never linger; a torn final line gets a newline first.
-  `NewArchiveDayStore` refuses an empty session id, `.`, `..` or any id holding a
-  path separator.
-- Backend state (`backend_meta.json`: cursor, anchor, retracted spans, projection)
-  is written to a temp file and renamed by `archiveBackend.saveMetaLocked`; it is
-  NOT fsynced.
-- The ordinal index (`ordinal_index.go`) fsyncs its row log; its offsets table is
-  derived and rebuilt from the rows when it disagrees.
-- `archive_scan.go::ArchiveDayStore.ScanAll` skips a corrupt line without
-  consuming an ordinal, so ordinals never shift under damage.
-- Rollback never shrinks the archive: `archiveBackend.RollbackWindow` records the
-  aborted span as retained-but-excluded (types: `pkg/memory`).
-- The retention sweep (`retention_sweep.go::RetentionSweep`) removes aged-out
-  session directories; goal retention runs as a separate pass AFTER the shard
-  hold is released (a swappable hook, so pkg/session never imports pkg/goal —
-  that would be an import cycle). Rolled-partition expiry has a real caller:
-  `expireArchiveSessions` invokes `archiveBackend.expireSession`, which calls
-  `ArchiveDayStore.SweepExpired` and repairs the model-window cursor. After
-  releasing all session shards, the sweep calls `reconcileExistingChatHistory`
-  even on a zero-removal pass, then records expiry notices and runs goal retention.
-  Sources: `/Users/danielpiatkowski/AI-Agent-Workspace/omnipus-wt/squad-1266-green-be/pkg/session/archive_expiry.go::expireSession`
-  and `/Users/danielpiatkowski/AI-Agent-Workspace/omnipus-wt/squad-1266-green-be/pkg/session/retention_sweep.go::RetentionSweep`.
+- `archive_day_store.go::ArchiveDayStore` stores newline-framed records by UTC
+  day. `ordinal_index.go::appendIndexed` stages a canonical line and its
+  ordinal row; `chat_saver.go::confirm` confirms the required files and names.
+  The offsets table is derived and rebuilt from the rows when it disagrees.
+- `archive_backend.go::stageMetaImageLocked` stages the exact `backend_meta.json`
+  image for the same cut. The worker confirms the temporary file before replacing
+  the published name, then confirms the directory where supported.
+- `archive_recovery.go::repairChatOnOpen` can cut a proven torn tail and repair
+  the corresponding ordinal suffix. A missing old partition is not evidence to
+  cut an ordinal, and corruption inside the archive is not a torn tail.
+- Rollback never shrinks the archive: `archiveBackend.RollbackWindow` records an
+  aborted span as retained but excluded. A kept window is dropped at the real
+  end of a turn, not on `Save`.
 
 ## Paged chat history and derived publication
 
@@ -112,8 +98,8 @@ there is no guessed default weight in the session package.
 | Retention | Preserve only opaque token/rank tombstones for expired occurrences. Rich generation retirement waits for old reader pins; genuine Windows sharing-busy is not proof that a partition disappeared. |
 | Offline repair | The explicit `PrepareChatHistoryIndex` builder reconstructs the derived index from retained canonical bytes with the same reducer as the online path; the demand self-heal reuses it in-process (with its strict demand options). The standalone repair command that once shipped beside it was removed by founder decision 2026-10-27 (greenfield, no upgrade path). The builder is not an application-startup or ordinary-send fallback and must not invoke the gateway/projector/model to reconstruct the index. |
 
-Sources: `/Users/danielpiatkowski/AI-Agent-Workspace/omnipus-wt/squad-1266-green-be/pkg/session/chat_history_select.go::readChatHistoryPage`
-and `/Users/danielpiatkowski/AI-Agent-Workspace/omnipus-wt/squad-1266-green-be/pkg/session/chat_history_storage.go::historyPublish`.
+Sources: `chat_history_select.go::readChatHistoryPage`
+and `chat_history_storage.go::historyPublish`.
 
 ## Two id namespaces, compile-enforced
 

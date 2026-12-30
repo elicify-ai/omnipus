@@ -81,7 +81,8 @@ func recordWindowProjections(ts *turnState, changes []windowProjectionChange) er
 	if len(edits) == 0 {
 		return nil
 	}
-	effect, err := ts.transcriptStore.ProjectToolCalls(ts.transcriptSessionID, edits)
+	ctx := ts.chatWriteContext(context.Background(), ts.transcriptSessionID)
+	effect, err := ts.transcriptStore.ProjectToolCallsContext(ctx, ts.transcriptSessionID, edits)
 	if err != nil {
 		return fmt.Errorf("context checkpoint: update transcript projections: %w", err)
 	}
@@ -96,13 +97,14 @@ func (al *AgentLoop) commitWindowProjections(ctx context.Context, p *windowCheck
 	if err != nil {
 		return nil, err
 	}
+	ctx = p.ts.modelChatWriteContext(ctx, store)
 	if err := store.CommitWindow(ctx, p.ts.sessionKey, p.snapshot.State, p.state); err != nil {
 		return nil, err
 	}
 	if err := recordWindowProjections(p.ts, changes); err != nil {
 		// No slice, notice or frame has been installed. Undo this staged metadata
 		// commit; a failed transcript rewrite did not modify its on-disk bytes.
-		restoreErr := store.RestoreWindow(context.Background(), p.ts.sessionKey, p.state, p.snapshot.State)
+		restoreErr := store.RestoreWindow(context.WithoutCancel(ctx), p.ts.sessionKey, p.state, p.snapshot.State)
 		return nil, errors.Join(err, restoreErr)
 	}
 	return changes, nil
