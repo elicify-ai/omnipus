@@ -100,7 +100,7 @@ func runImport(cmd *cobra.Command, opts Options, path string, fl importFlags) er
 
 	applyReq := gen.PackageImportApplyRequest{Mode: mode}
 	if planned(mode) {
-		digest, replanErr := replan(cmd, client, preview.StagingId, mode)
+		digest, replanErr := replan(cmd, client, &preview, mode)
 		if replanErr != nil {
 			return replanErr
 		}
@@ -352,7 +352,8 @@ const choiceLine = "Nothing was imported. Choose the targets for these items on 
 // 422 target_ambiguous answer) stops before the apply with exit 1. The
 // replan writes nothing on the server, so any failure here leaves nothing
 // applied.
-func replan(cmd *cobra.Command, client *gatewayClient, stagingID string, mode gen.PackageImportApplyRequestMode) (string, error) {
+func replan(cmd *cobra.Command, client *gatewayClient, preview *gen.PackageImportPreview, mode gen.PackageImportApplyRequestMode) (string, error) {
+	stagingID := preview.StagingId
 	body, err := json.Marshal(gen.PackageImportPlanRequest{
 		Mode:      gen.PackageImportPlanRequestMode(mode),
 		Decisions: &[]gen.PackageImportDecision{},
@@ -383,6 +384,7 @@ func replan(cmd *cobra.Command, client *gatewayClient, stagingID string, mode ge
 		return "", fail(cmd, exitFailed, "the gateway's %s plan has no plan_digest; nothing was imported", mode)
 	}
 	printPlan(cmd, mode, *plan.Items)
+	printPlanWarnings(cmd, preview, &plan)
 
 	var choose []gen.PackageItemRow
 	for _, r := range *plan.Items {
@@ -424,6 +426,28 @@ func printPlan(cmd *cobra.Command, mode gen.PackageImportApplyRequestMode, rows 
 				fmt.Fprintf(out, "%s    %s\n", indent, d)
 			}
 		}
+	}
+}
+
+// printPlanWarnings prints the plan's warnings below its rows: what this mode
+// adds to a built-in agent, what it leaves out and why. A warning the preview
+// already printed word for word is not printed a second time.
+func printPlanWarnings(cmd *cobra.Command, preview, plan *gen.PackageImportPreview) {
+	line := func(code, message string, items *[]string) string {
+		return fmt.Sprintf("  warning %s: %s%s", code, message, itemsSuffix(items))
+	}
+	shown := make(map[string]bool, len(preview.Warnings))
+	for _, w := range preview.Warnings {
+		shown[line(w.Code, w.Message, w.Items)] = true
+	}
+	out := cmd.OutOrStdout()
+	for _, w := range plan.Warnings {
+		l := line(w.Code, w.Message, w.Items)
+		if shown[l] {
+			continue
+		}
+		shown[l] = true
+		fmt.Fprintln(out, l)
 	}
 }
 

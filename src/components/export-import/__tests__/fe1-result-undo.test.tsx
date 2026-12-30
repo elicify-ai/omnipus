@@ -120,6 +120,7 @@ describe('Undo this import from the Result (B8R-22, B8R-27)', () => {
     expect(screen.queryByLabelText(/password/i)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Undo 3 items' }))
     expect(await screen.findByRole('heading', { name: 'Import undone' })).toBeInTheDocument()
+    expect(screen.queryByText(/kept too/)).not.toBeInTheDocument()
     expect(mockUndo).toHaveBeenCalledTimes(1)
     expect(mockUndo.mock.calls[0]).toEqual(['S1'])
     expect(onUndone).toHaveBeenCalledTimes(1)
@@ -258,5 +259,42 @@ describe('What the undo could not finish is said on its outcome', () => {
     startUndo()
     expect(await screen.findByRole('heading', { name: 'Import undone' })).toBeInTheDocument()
     expect(screen.queryByTestId('import-undo-warnings')).not.toBeInTheDocument()
+  })
+})
+
+describe('Kept files on the undo outcome (FR-19)', () => {
+  it('shows the kept-files warning callout for a kept item', async () => {
+    mockUndo.mockResolvedValue({
+      ...undone(),
+      kept_items: [{ ref: 'agent:w', kind: 'agent', name: 'Writer', reason: 'changed_since_import' }],
+      leftovers: ['unverified_addition:agent:w/notes/plan.md'],
+      leftover_count: 1,
+    } satisfies PackageImportUndoResult)
+    renderIt()
+    startUndo()
+    expect(await screen.findByRole('heading', { name: 'Import undone' })).toBeInTheDocument()
+    const sentence = `This file was kept too: notes/plan.md (Writer). Check it, and delete it yourself if you don't need it.`
+    const text = screen.getByText(sentence)
+    expect(text).toBeVisible()
+    expect(text.closest('[data-variant]')?.getAttribute('data-variant')).toBe('warning')
+  })
+
+  it('names items listed in removed_items on their kept files', async () => {
+    mockUndo.mockResolvedValue({
+      ...undone(),
+      kept_items: [{ ref: 'agent:w', kind: 'agent', name: 'Writer', reason: 'changed_since_import' }],
+      leftovers: [
+        'unverified_addition:skill:pdf/notes/plan.md',
+        'unverified_addition:agent:w/notes/writer.md',
+      ],
+      leftover_count: 2,
+    } satisfies PackageImportUndoResult)
+    renderIt()
+    startUndo()
+    expect(await screen.findByRole('heading', { name: 'Import undone' })).toBeInTheDocument()
+    expect(screen.getByText(
+      `These files were kept too: notes/plan.md (pdf), notes/writer.md (Writer). Check them, and delete the ones you don't need yourself.`,
+      { exact: true },
+    )).toBeVisible()
   })
 })

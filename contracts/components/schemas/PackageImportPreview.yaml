@@ -155,8 +155,9 @@ properties:
     type: boolean
     description: >
       Whether at least one agent is taken in by no bundled workspace, so the
-      Confirm step asks for a workspace. Optional in the schema; always
-      written by this build.
+      Confirm step asks for a workspace. Written on every plan. The first
+      preview of a file with agents leaves it out; missing means "not planned
+      yet", not "no".
   disclosures:
     type: array
     description: Notices about what the bundle carries (same item shape as the export review's disclosures).
