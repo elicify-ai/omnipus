@@ -419,15 +419,16 @@ func TestRetentionSweep_GoalHookRunsAfterShardsReleased(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, hookCalled, "test bug: the goal hook was never invoked")
 
+	require.NotEmpty(t, snapshot,
+		"positive control: RetentionSweep must acquire and release its relevant chat shard before the goal hook fires")
 	lastStateByShard := map[uint32]bool{} // true = most recently ACQUIRED (still held)
 	for _, ev := range snapshot {
 		lastStateByShard[ev.shard] = ev.acquire
 	}
-	require.Lenf(t, lastStateByShard, int(u4NumSessionLockShards),
-		"all %d session shards must have been touched (acquired then released) by RetentionSweep's own sweep before the goal hook fires; got %d distinct shards recorded",
-		u4NumSessionLockShards, len(lastStateByShard))
+	// Retention takes only the relevant chats' shards; unrelated shards must not
+	// be demanded. Every shard the sweep did use must be released before the hook.
 	for shard, stillAcquired := range lastStateByShard {
 		require.Falsef(t, stillAcquired,
-			"shard %d is still ACQUIRED at the instant the goal hook fires — the goal sweep pass is nested inside lockAllSessionShards's hold rather than running after it releases (C-26 violation)", shard)
+			"shard %d is still ACQUIRED at the instant the goal hook fires — the goal sweep pass is nested inside a session shard hold rather than running after it releases (C-26 violation)", shard)
 	}
 }
