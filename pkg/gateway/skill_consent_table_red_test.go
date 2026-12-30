@@ -81,7 +81,7 @@ func nativeD10Cases() []d10Case {
 		{3, "this agent live allowance", d10RawInput{"load", "ask", "", true, "ask", nativeSkillR1, "", false, false, "test-agent", 0, time.Hour, "chat", "installed", "ask"}, "loads", nil, nil, ""},
 		{4, "ended allowance", d10RawInput{"load", "ask", "", true, "ask", nativeSkillR1, "", false, false, "test-agent", 0, time.Hour, "chat", "installed", "ask"}, "card", permission, lengths, "advance-to-end"},
 		{4, "only another agent allowance", d10RawInput{"load", "ask", "", true, "ask", nativeSkillR1, "", false, false, "peer-agent", 0, time.Hour, "chat", "installed", "ask"}, "card", permission, lengths, ""},
-		{5, "trust still asks under Auto and God", d10RawInput{"load", "allow", "", false, "ask", nativeSkillR1, "", true, true, "", 0, 0, "chat", "installed", "ask"}, "card", trust, []string{}, ""},
+		{5, "Auto and active God Mode load an unapproved version", d10RawInput{"load", "allow", "", false, "ask", nativeSkillR1, "", true, true, "", 0, 0, "chat", "installed", "ask"}, "loads", nil, nil, "mode-off-repeat"},
 		{6, "approved exact same revision", d10RawInput{"load", "allow", "", false, "ask", nativeSkillR1, nativeSkillR1, false, false, "", 0, 0, "chat", "installed", "ask"}, "loads", nil, nil, ""},
 		{7, "approval for literal older R1 not current R2", d10RawInput{"load", "allow", "", false, "ask", nativeSkillR2, nativeSkillR1, false, false, "", 0, 0, "chat", "installed", "ask"}, "card", trust, []string{}, ""},
 		{8, "person slash does not settle trust", d10RawInput{"slash", "allow", "", false, "ask", nativeSkillR1, "", false, false, "", 0, 0, "chat", "installed", "ask"}, "card", trust, []string{}, ""},
@@ -90,7 +90,7 @@ func nativeD10Cases() []d10Case {
 		{11, "unattended Auto first", d10RawInput{"load", "ask", "", true, "ask", nativeSkillR1, "", true, false, "", 0, 0, "unattended", "installed", "ask"}, "loads", nil, nil, ""},
 		{12, "same live card then global Deny", d10RawInput{"load", "ask", "", true, "ask", nativeSkillR1, "", false, false, "", 0, 0, "chat", "installed", "ask"}, "card", permission, lengths, "global-deny-answer"},
 		{13, "both checks open", d10RawInput{"load", "ask", "", false, "ask", nativeSkillR1, "", false, false, "", 0, 0, "chat", "installed", "ask"}, "card", combined, lengths, ""},
-		{14, "Auto settles only permission", d10RawInput{"load", "ask", "", false, "ask", nativeSkillR1, "", true, false, "", 0, 0, "chat", "installed", "ask"}, "card", trust, []string{}, ""},
+		{14, "Auto settles permission and trust for this load", d10RawInput{"load", "ask", "", false, "ask", nativeSkillR1, "", true, false, "", 0, 0, "chat", "installed", "ask"}, "loads", nil, nil, "mode-off-repeat"},
 		{15, "review approved current revision permission still asks", d10RawInput{"load", "ask", "", false, "ask", nativeSkillR1, nativeSkillR1, false, false, "", 0, 0, "chat", "installed", "ask"}, "card", permission, lengths, ""},
 		{16, "review approved plus Auto", d10RawInput{"load", "ask", "", false, "ask", nativeSkillR1, nativeSkillR1, true, false, "", 0, 0, "chat", "installed", "ask"}, "loads", nil, nil, ""},
 		{17, "new verified skill unattended", d10RawInput{"load", "ask", "", true, "ask", nativeSkillR1, "", false, false, "", 0, 0, "unattended", "installed", "ask"}, "skipped", nil, nil, ""},
@@ -98,13 +98,18 @@ func nativeD10Cases() []d10Case {
 		{19, "project R2 older approval not enough", d10RawInput{"load", "ask", "", false, "ask", nativeSkillR2, nativeSkillR1, false, false, "", 0, 0, "chat", "project", "ask"}, "card", combined, lengths, "project-repeat"},
 		{20, "real day answer then same agent run", d10RawInput{"load", "ask", "", true, "ask", nativeSkillR1, "", false, false, "", 0, 0, "chat", "installed", "ask"}, "card", permission, lengths, "day-then-runs"},
 		{21, "own Ask and actual time answer", d10RawInput{"load", "ask", "ask", true, "ask", nativeSkillR1, "", false, false, "", 0, 0, "chat", "installed", "ask"}, "card", permission, lengths, "own-time-answer"},
-		{22, "God never removes own Ask", d10RawInput{"load", "allow", "ask", true, "ask", nativeSkillR1, "", false, true, "", 0, 0, "chat", "installed", "ask"}, "card", permission, lengths, ""},
+		{22, "saved God Mode with own Ask", d10RawInput{"load", "allow", "ask", true, "ask", nativeSkillR1, "", false, true, "", 0, 0, "chat", "installed", "ask"}, "card", permission, lengths, ""},
+		{22, "active God Mode with own Ask", d10RawInput{"load", "allow", "ask", true, "ask", nativeSkillR1, "", false, true, "", 0, 0, "chat", "installed", "ask"}, "loads", nil, nil, "active-only"},
 		// Q1 ruling (2026-11-22, spec line 3447): the install card shows Cancel too.
-		{23, "unverified Ask install even with Auto", d10RawInput{"install", "ask", "", false, "ask", nativeInstallR1, "", true, false, "", 0, 0, "chat", "registry", "ask"}, "card", []string{"allow_once", "deny", "cancel"}, []string{}, ""},
-		{24, "verified Ask install keeps ordinary card", d10RawInput{"install", "ask", "", true, "ask", nativeInstallR1, "", true, false, "", 0, 0, "chat", "registry", "ask"}, "card", []string{"allow_once", "allow_for", "deny", "cancel"}, lengths, ""},
+		{23, "unverified Ask install with Auto off", d10RawInput{"install", "ask", "", false, "ask", nativeInstallR1, "", false, false, "", 0, 0, "chat", "registry", "ask"}, "card", []string{"allow_once", "deny", "cancel"}, []string{}, ""},
+		{23, "unverified Ask install with Auto on", d10RawInput{"install", "ask", "", false, "ask", nativeInstallR1, "", true, false, "", 0, 0, "chat", "registry", "ask"}, "installed", nil, nil, ""},
+		{24, "verified Ask install with Auto off", d10RawInput{"install", "ask", "", true, "ask", nativeInstallR1, "", false, false, "", 0, 0, "chat", "registry", "ask"}, "card", []string{"allow_once", "allow_for", "deny", "cancel"}, lengths, ""},
+		{24, "verified Ask install with Auto on", d10RawInput{"install", "ask", "", true, "ask", nativeInstallR1, "", true, false, "", 0, 0, "chat", "registry", "ask"}, "installed", nil, nil, ""},
 		{25, "Allow install still asks staged trust", d10RawInput{"install", "ask", "", false, "ask", nativeInstallR1, "", false, false, "", 0, 0, "chat", "registry", "allow"}, "card", trust, []string{}, ""},
-		{26, "unattended unverified Ask install removes pin", d10RawInput{"install", "ask", "", false, "ask", nativeInstallR1, "", true, false, "", 0, 0, "unattended", "registry", "ask"}, "refused", nil, nil, ""},
-		{26, "unattended verified Ask install removes pin", d10RawInput{"install", "ask", "", true, "ask", nativeInstallR1, "", true, false, "", 0, 0, "unattended", "registry", "ask"}, "refused", nil, nil, ""},
+		{26, "unattended unverified Ask install with Auto off", d10RawInput{"install", "ask", "", false, "ask", nativeInstallR1, "", false, false, "", 0, 0, "unattended", "registry", "ask"}, "refused", nil, nil, ""},
+		{26, "unattended unverified Ask install with Auto on", d10RawInput{"install", "ask", "", false, "ask", nativeInstallR1, "", true, false, "", 0, 0, "unattended", "registry", "ask"}, "installed", nil, nil, ""},
+		{26, "unattended verified Ask install with Auto off", d10RawInput{"install", "ask", "", true, "ask", nativeInstallR1, "", false, false, "", 0, 0, "unattended", "registry", "ask"}, "refused", nil, nil, ""},
+		{26, "unattended verified Ask install with Auto on", d10RawInput{"install", "ask", "", true, "ask", nativeInstallR1, "", true, false, "", 0, 0, "unattended", "registry", "ask"}, "installed", nil, nil, ""},
 		{26, "unattended unverified Allow install removes pin", d10RawInput{"install", "ask", "", false, "ask", nativeInstallR1, "", false, false, "", 0, 0, "unattended", "registry", "allow"}, "refused", nil, nil, ""},
 		{27, "same combined card then actual file change", d10RawInput{"load", "ask", "", false, "ask", nativeSkillR1, "", false, false, "", 0, 0, "chat", "installed", "ask"}, "card", combined, lengths, "revision-change-answer"},
 		{28, "same HTTP answer replay", d10RawInput{"load", "ask", "", false, "ask", nativeSkillR1, "", false, false, "", 0, 0, "chat", "installed", "ask"}, "card", combined, lengths, "replay"},
@@ -157,14 +162,40 @@ func TestSkillConsent_Table(t *testing.T) {
 	})
 	for _, tc := range nativeD10Cases() {
 		t.Run(fmt.Sprintf("D10#%02d %s", tc.row, tc.name), func(t *testing.T) {
+			if tc.row == 5 || tc.row == 22 {
+				activate := tc.row == 5 || tc.operation == "active-only"
+				probe := config.DefaultConfig()
+				probe.Sandbox.GodMode = true
+				previous := agent.GodModeActive(probe)
+				agent.SetGodModeAvailable(activate)
+				t.Cleanup(func() { agent.SetGodModeAvailable(previous) })
+				require.Equal(t, activate, agent.GodModeActive(probe), "fixture distinguishes saved God Mode from activation")
+			}
 			h, key, clock, closeLoop := seedNativeD10(t, tc.in)
 			applyNativeD10Before(t, h, key, clock, closeLoop, tc)
 			run := beginNativeD10(t, h, tc.in.entry, tc.in.run, "test-agent", tc.in.shelf)
 			if tc.want != "card" {
-				finishNativeD10(t, h, run, tc.want == "loads", tc.want == "skipped", tc.in.currentBody)
+				if tc.want == "installed" || tc.operation == "mode-off-repeat" || tc.operation == "active-only" {
+					run = nativeD10RequireCompletionWithoutCard(t, h, run)
+				}
+				body := tc.in.currentBody
+				if tc.want == "installed" {
+					body = ""
+				}
+				finishNativeD10(t, h, run, tc.want == "loads", tc.want == "skipped", body)
 				assert.Empty(t, h.reg.pendingApprovals())
-				if tc.in.entry == "install" {
+				if tc.want == "installed" {
+					root := filepath.Join(h.api.homePath, "skills")
+					body, err := os.ReadFile(filepath.Join(root, key, "SKILL.md"))
+					require.NoError(t, err, "Auto completed the real install, not only preparation")
+					assert.Equal(t, tc.in.currentBody, string(body))
+					assert.Empty(t, nativeD10StagedFiles(t, h.api.homePath))
+					nativeD10RequireNoVersionApproval(t, h, key)
+				} else if tc.in.entry == "install" {
 					assertNativeD10InstallRefused(t, h, run)
+				}
+				if tc.operation == "mode-off-repeat" {
+					nativeD10RepeatSkillWithModesOff(t, h, key, tc)
 				}
 				if tc.operation == "builtin-first-sight" {
 					assertNativeD10Stored(t, h, key, "allow")
@@ -191,6 +222,64 @@ func TestSkillConsent_Table(t *testing.T) {
 			applyNativeD10Answer(t, h, key, run, entry, clock, tc)
 		})
 	}
+}
+
+// A wrong approval is an observed failure, not a deadline that looks like one.
+func nativeD10RequireCompletionWithoutCard(t *testing.T, h *nativeSkillHarness, run nativeSkillRun) nativeSkillRun {
+	t.Helper()
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	for {
+		if cards := h.reg.pendingApprovals(); len(cards) != 0 {
+			t.Fatalf("expected no approval, got a pending %s request", cards[0].ToolName)
+		}
+		select {
+		case err := <-run.done:
+			done := make(chan error, 1)
+			done <- err
+			run.done = done
+			return run
+		case <-timer.C:
+			t.Fatal("fixture did not settle or request an approval")
+		case <-tick.C:
+		}
+	}
+}
+
+func nativeD10RequireNoVersionApproval(t *testing.T, h *nativeSkillHarness, key string) {
+	t.Helper()
+	rows, err := skills.TrustApprovalsFor(filepath.Join(h.api.homePath, "skills"), key)
+	require.NoError(t, err)
+	assert.Empty(t, rows, "using the current version did not approve it")
+}
+
+func nativeD10RepeatSkillWithModesOff(t *testing.T, h *nativeSkillHarness, key string, tc d10Case) {
+	t.Helper()
+	nativeD10RequireNoVersionApproval(t, h, key)
+	require.NoError(t, h.api.agentLoop.MutateConfig(func(current *config.Config) error {
+		current.Sandbox.AutoApprove, current.Sandbox.GodMode = false, false
+		return cfgfile.Save(filepath.Join(h.api.homePath, "config.json"), current)
+	}))
+	run := beginNativeD10(t, h, "load", "chat", "test-agent", tc.in.shelf)
+	entry := h.pending(t, run)
+	snap := h.handler.pendingApprovalSnapshot(entry)
+	require.NotNil(t, snap.Skill)
+	assert.Equal(t, key, snap.Skill.Key)
+	assert.Equal(t, nativeD10Revision(t, tc.in.currentBody), snap.Skill.Revision)
+	assert.True(t, snap.Skill.Unverified)
+	if tc.row == 14 {
+		assert.Equal(t, []string{"approve_version", "approve_version_allow_for", "deny", "cancel"}, snap.OfferedActions)
+		assert.Equal(t, []string{"1h", "3h", "1d"}, snap.AllowDurations)
+	} else {
+		assert.Equal(t, []string{"approve_version", "deny", "cancel"}, snap.OfferedActions)
+		assert.Empty(t, snap.AllowDurations)
+	}
+	require.Equal(t, http.StatusOK, postToolApprovalRaw(t, h.api, entry.ApprovalID, `{"action":"deny"}`).Code)
+	finishNativeD10(t, h, run, false, false, tc.in.currentBody)
+	nativeD10RequireNoVersionApproval(t, h, key)
+	assert.Empty(t, h.reg.pendingApprovals())
 }
 
 // This fixture owns the lifetime of each actual loop with sync.Once. The
