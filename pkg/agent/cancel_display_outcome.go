@@ -1,30 +1,42 @@
 package agent
 
-import "sync"
+import (
+	"context"
+	"sync/atomic"
+)
 
 type cancelDisplayOutcome struct {
-	once  sync.Once
-	write func(string)
+	claimed atomic.Bool
+	done    chan struct{}
+	write   func(context.Context, string)
 }
 
 // setOnCancelPersist separates durable display metadata from the exit audit.
 // A detached execution cannot be joined, but its confirmed cancellation facts
 // must already exist when the controller publishes the detached boundary.
-func (ts *turnState) setOnCancelPersist(fn func(string)) {
+func (ts *turnState) setOnCancelPersist(fn func(context.Context, string)) {
 	ts.mu.Lock()
-	ts.onCancelPersist = &cancelDisplayOutcome{write: fn}
+	ts.onCancelPersist = &cancelDisplayOutcome{done: make(chan struct{}), write: fn}
 	ts.mu.Unlock()
 }
 
 func (ts *turnState) persistCancelOutcome(method string) {
+	ts.persistCancelOutcomeWith(context.Background(), method)
+}
+
+func (ts *turnState) persistCancelOutcomeWith(ctx context.Context, method string) {
 	ts.mu.RLock()
 	persist := ts.onCancelPersist
 	ts.mu.RUnlock()
-	if persist != nil {
-		// Do also joins an in-flight writer, rather than treating a claimed
-		// callback as already durable while another goroutine is appending it.
-		persist.once.Do(func() { persist.write(method) })
+	if persist == nil {
+		return
 	}
+	if !persist.claimed.CompareAndSwap(false, true) {
+		<-persist.done
+		return
+	}
+	defer close(persist.done)
+	persist.write(ctx, method)
 }
 
 // persistCancelBeforeDone writes a claimed cancel's turn_canceled record now,
@@ -40,5 +52,5 @@ func (ts *turnState) persistCancelBeforeDone() {
 	if ts.hardAbortRequested() {
 		method = "hard"
 	}
-	ts.persistCancelOutcome(method)
+	ts.persistCancelOutcomeWith(ts.chatWriteContext(context.Background(), ts.transcriptSessionID), method)
 }

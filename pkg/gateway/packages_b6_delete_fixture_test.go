@@ -34,6 +34,7 @@ type b6DeleteFixture struct {
 	files       map[string]string
 	otherFiles  map[string]string
 	mainIDs     []string
+	chatIDs     []string
 	jobID       string
 	otherJobID  string
 	cronPath    string
@@ -206,6 +207,7 @@ func newB6DeleteFixture(t *testing.T, count int) *b6DeleteFixture {
 			if ws == f.id {
 				f.mainIDs = append(f.mainIDs, meta.ID)
 			}
+			f.chatIDs = append(f.chatIDs, meta.ID)
 		}
 	}
 	raw, err := json.Marshal(cfg)
@@ -219,6 +221,16 @@ func newB6DeleteFixture(t *testing.T, count int) *b6DeleteFixture {
 	f.combinedRev = workspace.CombinedRevision(state.Revision, workspace.RevisionForInstructions(string(b6Read(t, f.files["instructions"]))))
 	f.manifest = []string{"workspace:" + f.id, "agent:mia", "agent:jim", "mailbox:" + f.credential}
 	return f
+}
+
+// b6SettleSeedChats joins page publication already queued by the fixture's
+// seeded main chats before the test's first snapshot.
+func b6SettleSeedChats(t *testing.T, f *b6DeleteFixture) {
+	t.Helper()
+	store := f.api.agentLoop.GetSessionStore()
+	for _, id := range f.chatIDs {
+		settleChatPages(t, store, id)
+	}
 }
 
 func b6TreeBytes(t *testing.T, root string) map[string]string {
