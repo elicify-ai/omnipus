@@ -155,21 +155,18 @@ type ActivityOpening = { button: HTMLButtonElement; closing: boolean }
 export function ActivityBar({ messageInputRef, accessLost = false }: ActivityBarProps = {}) {
   const sessionId = useSessionStore((s) => s.activeSessionId)
   const workspaceId = useWorkspacesStore((s) => s.activeWorkspaceId)
-  const workspaceEntryBlocked = useSessionStore((s) => workspaceEntryBlocksSend(s, workspaceId))
   const refused = useAttachRefusalStore((s) => s.refusal !== null && s.refusal.sessionId === sessionId)
-  if (refused) return null
-  const accessBlocked = accessLost || workspaceEntryBlocked
+  if (refused || accessLost) return null
   // Opening state belongs to this chat, not to the composer that hosts it.
   return <ChatActivityBar
-    key={JSON.stringify([workspaceId, sessionId, accessBlocked])}
+    key={JSON.stringify([workspaceId, sessionId])}
     sessionId={sessionId}
     workspaceId={workspaceId}
-    accessLost={accessBlocked}
     messageInputRef={messageInputRef}
   />
 }
 
-function ChatActivityBar({ sessionId, workspaceId, accessLost, messageInputRef }: ActivityBarProps & {
+function ChatActivityBar({ sessionId, workspaceId, messageInputRef }: Pick<ActivityBarProps, 'messageInputRef'> & {
   sessionId: string | null
   workspaceId: string | null
 }) {
@@ -286,11 +283,10 @@ function ChatActivityBar({ sessionId, workspaceId, accessLost, messageInputRef }
     currentOpening.current = null
     const selection = useSessionStore.getState()
     if (
-      !sessionId || sessionId === '__pending' || accessLost ||
+      !sessionId || sessionId === '__pending' ||
       selection.activeSessionId !== sessionId ||
       useWorkspacesStore.getState().activeWorkspaceId !== workspaceId ||
-      useAttachRefusalStore.getState().refusal?.sessionId === sessionId ||
-      workspaceEntryBlocksSend(selection, workspaceId)
+      useAttachRefusalStore.getState().refusal?.sessionId === sessionId
     ) return
 
     const { button } = opening
@@ -306,6 +302,8 @@ function ChatActivityBar({ sessionId, workspaceId, accessLost, messageInputRef }
       button.focus({ preventScroll: true })
       if (!focusIsUnclaimed()) return
     }
+    // Send blocking applies to the composer fallback, not the surviving opener.
+    if (workspaceEntryBlocksSend(selection, workspaceId)) return
     // Only the owning composer's live input is a fallback, never another pill.
     const input = messageInputRef?.current
     if (input?.isConnected && !input.matches(':disabled') && input.getAttribute('aria-disabled') !== 'true') {
