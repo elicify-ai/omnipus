@@ -1203,9 +1203,9 @@ func (l *Logger) recoverCorruption() {
 
 	// #nosec G706 -- path is l.auditPath() (deployment-controlled, see the
 	// nosec above openCurrentFile); lastLineStart is an int64 offset. Both are
-	// passed as discrete slog fields, escaped by both log sinks (see the
-	// justification on execproxy.go's SSRF-blocked log lines for the sink
-	// detail) — no injection surface either way.
+	// passed as discrete slog fields, escaped by both log sinks (see
+	// pkg/sandbox/egress_proxy.go::handleConnect for the sink detail) — no
+	// injection surface either way.
 	slog.Warn("Audit log: truncating malformed last line", "path", path, "truncate_at", lastLineStart)
 	if err := f.Truncate(lastLineStart); err != nil {
 		// Truncate failure is rare (read-only mount, EPERM). Log and move on
