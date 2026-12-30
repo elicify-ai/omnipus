@@ -46,7 +46,7 @@ func (ts *turnState) recordContextWindowNotice(notice generated.ContextWindowNot
 	if err != nil {
 		return nil, err
 	}
-	if err := ts.transcriptStore.AppendTranscriptStrict(ts.transcriptSessionID, entry); err != nil {
+	if err := ts.appendOwnTurnTranscript(entry); err != nil {
 		return nil, fmt.Errorf("context_window_notice: persist diagnostic: %w", err)
 	}
 	return &frame, nil

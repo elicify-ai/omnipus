@@ -1904,19 +1904,13 @@ func isMessagingChannel(channel string) bool {
 	return false
 }
 
-func (al *AgentLoop) runTurn(ctx context.Context, ts *turnState) (turnResult, error) {
+func (al *AgentLoop) runTurn(ctx context.Context, ts *turnState) (result turnResult, runErr error) {
 	rz := &agentLoopRunTurnFinalize{}
-
 	rz.rc = &agentLoopRunTurnConductor{}
-
 	rz.rc.rx = &agentLoopRunTurnTools{ctx: ctx}
-
 	rz.rc.rx.rr = &agentLoopRunTurnResponse{}
-
 	rz.rc.rx.rr.rq = &agentLoopRunTurnRequest{}
-
 	rz.rc.rx.rr.rq.ri = &agentLoopRunTurnIteration{}
-
 	rz.rc.rx.rr.rq.ri.rf = &agentLoopRunTurnFallbacks{}
 
 	rz.rc.rx.rr.rq.ri.rf.rt = &agentLoopRunTurn{al: al, ts: ts, documentPreviews: &turnDocumentPreviews{}}
@@ -1941,6 +1935,7 @@ func (al *AgentLoop) runTurn(ctx context.Context, ts *turnState) (turnResult, er
 		}
 	}()
 
+	ts.nativeChatWrites.Store(true)
 	rz.rc.registerTurnContext()
 
 	// Execution order (LIFO defer — registered in reverse of desired run
@@ -2012,9 +2007,9 @@ func (al *AgentLoop) runTurn(ctx context.Context, ts *turnState) (turnResult, er
 	// them — the queued fallback-note entries land in transcript.jsonl after
 	// the assistant answer entry, on the streaming path (finalizeStreamer
 	// writes the answer) and the non-streaming path alike.
-	defer rz.rc.rx.rr.rq.ri.rf.rt.ts.writePendingFallbackNotes()
+	defer func() { al.finishFallbackNotes(ts, &result, &runErr) }()
 	defer func() { rz.rc.rx.rr.rq.ri.rf.rt.ts.finishAfterExitNotice() }() // #1775: notice after the answer, before the marker
-	defer rz.rc.rx.rr.rq.ri.rf.rt.ts.finalizeStreamer(rz.rc.rx.ctx)
+	defer func() { ts.applySaveFailure(&result, &runErr, ts.finalizeStreamer(rz.rc.rx.ctx)) }()
 	// ADR-087 D6.8, the ONE choke point (see preserveTruncatedAccumulator's
 	// doc comment). REGISTRATION ORDER IS LOAD-BEARING, the same way the
 	// markTurnFailed defer below is: Go runs defers LIFO, so registering this
@@ -2031,6 +2026,7 @@ func (al *AgentLoop) runTurn(ctx context.Context, ts *turnState) (turnResult, er
 
 	rz.rc.rx.rr.rq.ri.turnStatus = TurnEndStatusCompleted
 	defer func() {
+		al.confirmBeforeTurnEnd(ts, &rz.rc.rx.rr.rq.ri.turnStatus, &result, &runErr)
 		rz.rc.rx.rr.rq.ri.rf.rt.al.emitEvent(
 			EventKindTurnEnd,
 			rz.rc.rx.rr.rq.ri.rf.rt.ts.eventMeta("runTurn", "turn.end"),
