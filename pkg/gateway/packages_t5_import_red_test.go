@@ -71,12 +71,10 @@ func TestPackagesImport_Route(t *testing.T) {
 		require.Equal(t, "soul", packageErrField(er))
 	})
 
-	// B2A-09 with the base format-3 switch (spec-base I20, BASE-01): the
-	// reader accepts formats 1 to 3, so the too-new refusal is format 4 and
-	// above (re-pointed from 3 at the switch).
-	t.Run("D1-7 format_version 4 is package_too_new", func(t *testing.T) {
+	// The reader accepts formats 1 to 4, so it refuses format 5 and above.
+	t.Run("D1-7 format_version 5 is package_too_new", func(t *testing.T) {
 		api := packageAPI(t)
-		pkg := buildAgentPackage(t, specSourceID, "Writer", nil, []byte("Answer in rhyme.\n"), nil, 4)
+		pkg := buildAgentPackage(t, specSourceID, "Writer", nil, []byte("Answer in rhyme.\n"), nil, 5)
 		requirePackageStatus(t, callPackageImport(t, api, pkg), http.StatusUnprocessableEntity, omnpkg.CodePackageTooNew)
 	})
 

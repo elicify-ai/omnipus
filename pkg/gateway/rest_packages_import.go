@@ -102,6 +102,11 @@ func (a *restAPI) stageUpload(r *http.Request, stagingID string, unfinished []om
 	if err != nil {
 		return nil, err
 	}
+	// This first preview shows Add as new without planning the other kinds, so
+	// what that mode leaves out of built-in agents' memories is named here,
+	// with the check and the words of the plan that follows.
+	host := a.newPackageHost(a.packageActor(r), nil)
+	kindWarnings = append(kindWarnings, warningsFromEngine(omnpkg.BuiltInMemoryNewWarnings(host, m))...)
 	plans, err := a.planPackageAgents(els, payload, true, renames)
 	if err != nil {
 		return nil, err
@@ -539,7 +544,8 @@ func (a *restAPI) liveAgentNames() []string {
 // buildPackagePreview fills the generated preview (FR-021): one will_add row
 // per agent in manifest order with its proposed name (B2A-11), the
 // manifest's needs_secrets (source IDs) and every element of a type this
-// install does not import as skipped (FR-006).
+// install does not import as skipped (FR-006). The first warning says when
+// something was left out as the file was made (LeftOutAtExportWarnings).
 func buildPackagePreview(m *omnpkg.Manifest, stagingID string, els []omnpkg.ManifestElement, plans []*packageAgentPlan,
 	kindWarnings []packageWarning, unfinished []omnpkg.UnfinishedImport,
 ) (*gen.PackageImportPreview, error) {
@@ -568,7 +574,7 @@ func buildPackagePreview(m *omnpkg.Manifest, stagingID string, els []omnpkg.Mani
 		}
 	}
 	prev.WillAdd = resized(prev.WillAdd, len(els))
-	warnings := appendWarningsOnce(nil, kindWarnings...)
+	warnings := appendWarningsOnce(warningsFromEngine(omnpkg.LeftOutAtExportWarnings(m)), kindWarnings...)
 	for i, el := range els {
 		prev.WillAdd[i].Type = omnpkg.ElementTypeAgent
 		prev.WillAdd[i].SourceId = el.SourceID

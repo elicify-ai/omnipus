@@ -16,10 +16,14 @@ import { isApiError } from '@/lib/api'
 import type { PackageExportPlan } from '@/lib/api/generated/openapi-types'
 import { exportPlanFileUrl, getPackageExportPlan, packageErrorMessage } from '@/lib/api/packages'
 import { Button } from '@/components/ui/button'
+import { Callout, CalloutDescription } from '@/components/ui/callout'
 import { QueryErrorState } from '@/components/ui/query-error-state'
 import { Spinner } from '@/components/ui/spinner'
 import { BusyNotice, StepHeading } from './shared'
 import { sizeText } from './importErrors'
+
+/** The server's notice that saved notes are in the file as written; present only when the file holds memory. */
+const MEMORY_COPIED = 'memory_copied'
 
 const bodyText = 'text-[length:var(--type-body-compact-size)]'
 
@@ -130,6 +134,7 @@ export function ExportDownloadStep({ planId, onStale, onExportAnother, onDone }:
   // Neither pending nor failed: the query holds the plan.
   if (plan === undefined) return null
   const size = plan.size_estimate_bytes
+  const memoryNotice = plan.disclosures.find((d) => d.code === MEMORY_COPIED)?.message
   return (
     <section className="flex flex-col gap-[var(--space-4)]">
       <div className="flex flex-col gap-[var(--space-1)]">
@@ -138,6 +143,11 @@ export function ExportDownloadStep({ planId, onStale, onExportAnother, onDone }:
           {typeof size === 'number' ? `${plan.file_name} · about ${sizeText(size)}` : plan.file_name}
         </p>
       </div>
+      {memoryNotice && (
+        <Callout variant="warning">
+          <CalloutDescription>{memoryNotice}</CalloutDescription>
+        </Callout>
+      )}
       <div className="flex flex-wrap gap-[var(--space-2)]">
         <Button asChild>
           <a href={exportPlanFileUrl(planId)} target="_blank" rel="noopener noreferrer">
