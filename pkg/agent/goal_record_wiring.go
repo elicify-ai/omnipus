@@ -27,6 +27,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/goal"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/task"
@@ -614,19 +615,15 @@ func setGoalCriteriaArgs(items []task.AcceptanceCriterion, withProvenance bool) 
 // record as it stood immediately BEFORE this write (the OLD behaviour read
 // this from session meta; it now reads it from the store).
 func (a agentLoopGoalRecordAccess) WriteRecord(sessionID, recordJSON string) error {
-	return a.writeRecord(sessionID, recordJSON, nil, false)
+	return a.writeRecord(sessionID, recordJSON, nil)
 }
 
-// WriteRecordWithProvenance is WriteRecord that also records the writing
-// turn's origins on the goal in the same store write (FR-041, S-109): the
-// first registration of a goal that has no recorded origin stores them; any
-// later write joins them (origins only added; an unresolved writer makes the
-// goal's recorded origin unresolved, fail closed).
-func (a agentLoopGoalRecordAccess) WriteRecordWithProvenance(sessionID, recordJSON string, origins []string) error {
-	return a.writeRecord(sessionID, recordJSON, origins, true)
+// WriteRecordWithProvenance also records the writer in the same store write.
+func (a agentLoopGoalRecordAccess) WriteRecordWithProvenance(sessionID, recordJSON string, origin joborigin.Value) error {
+	return a.writeRecord(sessionID, recordJSON, &origin)
 }
 
-func (a agentLoopGoalRecordAccess) writeRecord(sessionID, recordJSON string, origins []string, withProvenance bool) error {
+func (a agentLoopGoalRecordAccess) writeRecord(sessionID, recordJSON string, origin *joborigin.Value) error {
 	if a.al.ResolveSessionStore(sessionID) == nil {
 		return fmt.Errorf("goal record access: session %q is not known to any session store", sessionID)
 	}
@@ -648,20 +645,7 @@ func (a agentLoopGoalRecordAccess) writeRecord(sessionID, recordJSON string, ori
 	}
 
 	now := time.Now().UTC()
-	// I-2/S-111: the writing turn's origins are the write's explicit
-	// provenance input; the store joins them after the mutation, in the same
-	// write.
-	var joinProvenance *[]string
-	if withProvenance {
-		joinProvenance = &origins
-	}
-	if _, uerr := store.Update(existing.GoalID, goal.Write{Provenance: joinProvenance, Mutate: func(cur *goal.Goal) error {
-		// The first registration of a goal with no recorded origin stores
-		// the writer's origins (the store's join then leaves them as they
-		// are); a later write is only the store's join.
-		if withProvenance && len(cur.Criteria) == 0 && len(cur.Provenance) == 0 {
-			cur.Provenance = append([]string(nil), origins...)
-		}
+	if _, uerr := store.Update(existing.GoalID, goal.Write{Provenance: origin, Mutate: func(cur *goal.Goal) error {
 		cur.Definition = rec.Definition
 		if err := cur.SetCriteria(rec.Criteria, now); err != nil {
 			return err

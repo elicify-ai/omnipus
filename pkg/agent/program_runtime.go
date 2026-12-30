@@ -36,7 +36,7 @@ func (al *AgentLoop) programsForTurn(ctx context.Context, privateNames []string)
 	}
 	resolved, err := programs.Resolve(cfg, src, storeErr, programs.TurnRequest{
 		AgentID:          agentID,
-		Provenance:       tools.ToolTurnProvenance(ctx),
+		Provenance:       tools.ToolJobOrigin(ctx),
 		PrivateVariables: privateNames,
 	})
 	if err != nil {

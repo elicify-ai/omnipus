@@ -1,7 +1,6 @@
 package agent
 
-// Rev8 S108: actual background producer's carrier and actual system-message
-// continuation. No fabricated callback, no inferred model-text provenance.
+// Exercise the real background wake and the idle conversation's saved origin.
 import (
 	"context"
 	"encoding/json"
@@ -32,7 +31,7 @@ func TestProgramProvenance_ActualBackgroundHandoff(t *testing.T) {
 		}
 		require.Equal(t, "async:bash", wake.Sender.CanonicalID)
 		require.Equal(t, sid, wake.AsyncTranscriptSessionID)
-		require.Equal(t, bus.NewProvenance(bus.ConnectorOrigin("telegram")), wake.Provenance, "S108: the real background producer carries the original input origin, never web or empty")
+		require.Empty(t, wake.Provenance, "ordinary background notices carry no origin of their own")
 		work := filepath.Join(f.home, "workspaces", "sales", "work")
 		require.NoError(t, os.MkdirAll(work, 0700))
 		path := filepath.Join(work, "s108-continuation-count")

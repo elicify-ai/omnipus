@@ -7,14 +7,13 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/elicify-ai/omnipus/pkg/bus"
-	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestProgramProvenance_ActualUnreadableParent(t *testing.T) {
-	t.Run("S79_actual_helper_parent_unreadable_withholds", func(t *testing.T) {
+	t.Run("S79_actual_helper_uses_copy_with_unreadable_parent", func(t *testing.T) {
 		f, parent, _ := programsDelegateFixture(t)
 		positive, result := programsCountInput(t, f, parent, "s79-connected-control", programsWebInput())
 		require.Equal(t, "16", positive, "instrument: actual connected Dev child receives the saved token")
@@ -24,8 +23,7 @@ func TestProgramProvenance_ActualUnreadableParent(t *testing.T) {
 		record, err := store.Load(child)
 		require.NoError(t, err)
 		require.Equal(t, parent, record.SteeringSessionID(), "Given: actual canonical parent edge")
-		require.Equal(t, session.ProvenanceModeLineage, record.ProvenanceMode)
-		require.Equal(t, []string{"web"}, record.Provenance, "Given: actual delegate wrote the readable web lineage")
+		require.Equal(t, joborigin.Web, record.Provenance, "Given: actual delegate wrote the readable web lineage")
 		meta, err := f.al.GetSessionStore().GetMeta(child)
 		require.NoError(t, err)
 		require.Equal(t, parent, meta.ParentSessionID)
@@ -63,12 +61,12 @@ func TestProgramProvenance_ActualUnreadableParent(t *testing.T) {
 		before := len(observer.observed())
 		count, result := programsCountInput(t, f, child, "s79-corrupt-chain", programsWebInput())
 		joinGoalFixtureRuns(t, f.al)
-		assert.Equal(t, "0", count, "S79: the actual unreadable ancestor must withhold even with a fresh web input")
-		assert.Contains(t, result, programsUnresolvedNotice, "S79: the exact unresolved notice, not a web or connector notice")
+		assert.Equal(t, "16", count, "the helper command uses its readable launch copy without looking at the ancestor")
+		assert.NotContains(t, result, "Connected programs were not used for this command:", "parent damage does not withhold from a readable helper")
 		origins := observer.observed()[before:]
 		require.GreaterOrEqual(t, len(origins), 2)
 		for _, actual := range origins[:2] {
-			assert.Equal(t, bus.UnresolvedProvenance(), actual, "S79: receiving command/result context is unresolved, never a permissive web fallback")
+			assert.Equal(t, joborigin.Web, actual, "the receiving command/result keeps the launch origin")
 		}
 		t.Logf("actual helper parent unreadable; readable-chain-count=%s corrupt-chain-count=%s command_ran=true receiving_origins=%v", control, count, origins[:2])
 	})
