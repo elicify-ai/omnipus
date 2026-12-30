@@ -53,8 +53,8 @@ func TestSavedToolStepTiming2313_HistoryAndReplayPreserveAdmittedTiming(t *testi
 
 			// Inspect the bytes returned by the real REST history projection,
 			// not the stored ToolCall or a test-defined output struct.
-			_, encoded, err := historyWireMessage(sid, source)
-			require.NoError(t, err, "build REST history message")
+			_, encoded, historyErr := historyWireMessage(sid, source)
+			require.NoError(t, historyErr, "build REST history message")
 			var history struct {
 				ID        string                       `json:"id"`
 				Position  string                       `json:"history_position"`
@@ -80,7 +80,7 @@ func TestSavedToolStepTiming2313_HistoryAndReplayPreserveAdmittedTiming(t *testi
 			sr.prepareReplay()
 			sr.historyOrigin = historyFactOrigin(&source)
 			var frames []map[string]json.RawMessage
-			err = sr.replayEntry(context.Background(), 0, source.Entry, nil, func(frame any) error {
+			replayErr := sr.replayEntry(context.Background(), 0, source.Entry, nil, func(frame any) error {
 				raw, err := json.Marshal(frame)
 				if err != nil {
 					return err
@@ -92,7 +92,7 @@ func TestSavedToolStepTiming2313_HistoryAndReplayPreserveAdmittedTiming(t *testi
 				frames = append(frames, object)
 				return nil
 			})
-			require.NoError(t, err, "marshal emitted replay frames")
+			require.NoError(t, replayErr, "marshal emitted replay frames")
 			require.Len(t, frames, tc.frames, "running calls emit only a start; completed calls emit a start and result")
 			for i, frame := range frames {
 				kind := "tool_call_start"

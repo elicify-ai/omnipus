@@ -113,7 +113,9 @@ func activity1460Loop(t *testing.T, p *activity1460Provider, names ...string) (*
 func Test1460ActivityDescription_AdvertisesOnlyOnEligibleModelSchemaCopies(t *testing.T) {
 	const plain, owned, array, union = "activity_plain", "activity_owned", "activity_array", "activity_union"
 	baseOwned := activity1460Object()
-	baseOwned["properties"].(map[string]any)[activity1460Field] = map[string]any{"type": "integer", "description": "Tool-owned counter."}
+	ownedProps, hasOwnedProps := baseOwned["properties"].(map[string]any)
+	require.True(t, hasOwnedProps, "fixture properties must be a map[string]any")
+	ownedProps[activity1460Field] = map[string]any{"type": "integer", "description": "Tool-owned counter."}
 	cases := []struct {
 		name   string
 		schema map[string]any
@@ -185,7 +187,9 @@ func Test1460ActivityDescription_StripsOnlyOmnipusOwnedInputBeforeInvocation(t *
 			schema := activity1460Object() // Closed schema: validating before stripping rejects the extra field.
 			switch tc.name {
 			case "tool_owned":
-				schema["properties"].(map[string]any)[activity1460Field] = map[string]any{"type": "integer"}
+				props, hasProps := schema["properties"].(map[string]any)
+				require.True(t, hasProps, "fixture properties must be a map[string]any")
+				props[activity1460Field] = map[string]any{"type": "integer"}
 				schema["required"] = []any{"item", activity1460Field}
 			case "unaugmented_union":
 				// This branch allows the same-named input as an ordinary extra.
@@ -230,7 +234,7 @@ func Test1460ActivityDescription_BashKeepsInvocationAndMasksDisplayCopy(t *testi
 	var mu sync.Mutex
 	var starts []ToolExecStartPayload
 	al.SetEventSyncTap(func(event Event) {
-		if start, ok := event.Payload.(ToolExecStartPayload); ok && start.ToolCallID == activity1460ID {
+		if start, isStart := event.Payload.(ToolExecStartPayload); isStart && start.ToolCallID == activity1460ID {
 			mu.Lock()
 			defer mu.Unlock()
 			start.Arguments = maps.Clone(start.Arguments)

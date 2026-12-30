@@ -84,7 +84,9 @@ func run2313ToolActivityCarrier(t *testing.T, description string, provided, owne
 	schema := activity1460Object() // Closed schema guards stripping before validation.
 	wantArgs := map[string]any{"item": item}
 	if owned {
-		schema["properties"].(map[string]any)[activity1460Field] = map[string]any{"type": "string"}
+		props, hasProps := schema["properties"].(map[string]any)
+		require.True(t, hasProps, "fixture properties must be a map[string]any")
+		props[activity1460Field] = map[string]any{"type": "string"}
 		schema["required"] = []any{"item", activity1460Field}
 		wantArgs[activity1460Field] = description
 	}
@@ -100,11 +102,11 @@ func run2313ToolActivityCarrier(t *testing.T, description string, provided, owne
 	var starts []startSnapshot
 	al.SetEventSyncTap(func(event Event) {
 		if start, ok := event.Payload.(ToolExecStartPayload); ok && start.ToolCallID == callID {
-			raw, err := json.Marshal(start)
+			raw, marshalErr := json.Marshal(start)
 			start.Arguments = maps.Clone(start.Arguments)
 			mu.Lock()
 			defer mu.Unlock()
-			starts = append(starts, startSnapshot{payload: start, raw: raw, err: err})
+			starts = append(starts, startSnapshot{payload: start, raw: raw, err: marshalErr})
 		}
 	})
 	t.Cleanup(func() { al.SetEventSyncTap(nil) })

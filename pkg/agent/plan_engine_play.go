@@ -783,8 +783,8 @@ func (pe *PlanEngine) PlayPlan(ctx context.Context, planID string) (*PlayResult,
 	}
 	// Validate before listing members so a refused restart still returns the
 	// restart refusal if the task store is unreadable. Store.Update rechecks it.
-	if err := plan.ValidateRestartTransition(p.State, p.FailedReason); err != nil {
-		return nil, fmt.Errorf("plan_engine: PlayPlan: restart transition: %w", err)
+	if restartErr := plan.ValidateRestartTransition(p.State, p.FailedReason); restartErr != nil {
+		return nil, fmt.Errorf("plan_engine: PlayPlan: restart transition: %w", restartErr)
 	}
 	// A list failure must not leave an approved plan in the old generation.
 	tasks, err := pe.taskStore.List(task.Filter{PlanID: planID})
