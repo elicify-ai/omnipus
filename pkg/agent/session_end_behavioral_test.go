@@ -641,7 +641,15 @@ func TestBootstrapRecapPass_SkippedByDefault(t *testing.T) {
 	al := mustNewAgentLoop(t, cfg, msgBus, script)
 	t.Cleanup(func() { al.Close() })
 
-	store, _ := session.NewUnifiedStore(filepath.Join(home, "sessions"))
+	store, err := session.NewUnifiedStore(filepath.Join(home, "sessions"))
+	if err != nil {
+		t.Fatalf("NewUnifiedStore: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("store.Close: %v", err)
+		}
+	})
 	al.sharedSessionStore = store
 
 	// Seed two orphaned sessions (owner won't resolve).

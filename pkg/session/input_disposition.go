@@ -11,13 +11,13 @@ package session
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
-
-	"github.com/elicify-ai/omnipus/pkg/fileutil"
 )
 
 const inputDispositionFileName = "input_dispositions.jsonl"
@@ -53,25 +53,26 @@ func (us *UnifiedStore) RecordInputDiscarded(sessionID, messageID, clientMessage
 	if messageID == "" {
 		return errors.New("session: record discarded input: empty message id")
 	}
-	us.prepareHistoryAppend(sessionID)
-	h := us.lockSession(sessionID)
-	defer h.Unlock()
-	existing, err := readInputDispositions(us.inputDispositionPath(sessionID))
+	ctx := context.Background()
+	w, err := us.beginChatWrite(ctx, sessionID, false)
 	if err != nil {
 		return err
 	}
+	path := us.inputDispositionPath(sessionID)
+	existing, err := readInputDispositions(path)
+	if err != nil {
+		return w.finish(ctx, err)
+	}
+	key := "disposition:" + messageID
 	if _, ok := existing[messageID]; ok {
-		return nil
+		return w.waitForExisting(ctx, key)
 	}
 	rec := InputDisposition{
 		MessageID: messageID, ClientMessageID: clientMessageID,
 		State: InputStateDiscarded, Reason: InputReasonStoppedBeforeDelivery,
 	}
-	if err := fileutil.AppendJSONLSync(us.inputDispositionPath(sessionID), rec); err != nil {
-		return fmt.Errorf("session: record discarded input %q: %w", messageID, err)
-	}
-	us.historyDispositionAccepted(sessionID, rec)
-	return nil
+	w.entryID = key
+	return w.finish(ctx, stageInputDisposition(path, rec, &w.batch))
 }
 
 // InputDispositions returns the session's discarded-input records keyed by
@@ -82,10 +83,23 @@ func (us *UnifiedStore) InputDispositions(sessionID string) (map[string]InputDis
 	}
 	h := us.lockSession(sessionID)
 	defer h.Unlock()
-	return readInputDispositions(us.inputDispositionPath(sessionID))
+	var limit *int64
+	us.archiveMu.Lock()
+	store := us.archives[sessionID]
+	us.archiveMu.Unlock()
+	us.saver.mu.Lock()
+	if state := us.saver.chats[store]; state != nil {
+		limit = state.refusedDisposition
+	}
+	us.saver.mu.Unlock()
+	return readInputDispositionsWithin(us.inputDispositionPath(sessionID), limit)
 }
 
 func readInputDispositions(path string) (map[string]InputDisposition, error) {
+	return readInputDispositionsWithin(path, nil)
+}
+
+func readInputDispositionsWithin(path string, limit *int64) (map[string]InputDisposition, error) {
 	out := map[string]InputDisposition{}
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -95,7 +109,11 @@ func readInputDispositions(path string) (map[string]InputDisposition, error) {
 		return nil, fmt.Errorf("session: read input dispositions: %w", err)
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(f)
+	var reader io.Reader = f
+	if limit != nil {
+		reader = io.LimitReader(f, *limit)
+	}
+	sc := bufio.NewScanner(reader)
 	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
 	for sc.Scan() {
 		line := sc.Bytes()
@@ -141,4 +159,25 @@ func (us *UnifiedStore) ReadTranscriptWithDispositions(sessionID string) ([]Tran
 		entries[i].InputDisposition = &rec
 	}
 	return entries, nil
+}
+
+func stageInputDisposition(path string, rec InputDisposition, batch *chatSaveBatch) error {
+	b, err := historyEncodeDisposition(rec)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return errors.Join(err, f.Close())
+	}
+	batch.disposition, batch.dispositionStart = true, info.Size()
+	_, err = f.Write(b)
+	if err != nil {
+		err = errors.Join(err, f.Truncate(info.Size()))
+	}
+	return errors.Join(err, f.Close())
 }
