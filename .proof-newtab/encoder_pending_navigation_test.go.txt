@@ -1,0 +1,472 @@
+package captureext
+
+import (
+	"strconv"
+	"testing"
+)
+
+// Regression guard for the live-view new-tab stall
+// when a newly opened tab
+// sits on about:blank with a pending main-frame navigation while the gateway
+// asks the encoder to recapture. Chromium 159 returns "Cannot capture a tab
+// with an active stream." / aborts capture when that navigation commits while
+// capture is starting, so capture must not request a tabCapture stream until
+// the destination commits — without a generic time limit, without delaying a
+// normal blank tab or an already committed page, and without leaving stale or
+// duplicate captures when the command is superseded or cancelled.
+//
+// The tests load the real embedded encoder.js through the shared Node vm mock
+// (runEncoderReliabilityJS). Only the browser surfaces allowed by the embedded
+// manifest (tabCapture, tabs, debugger) are modelled; no permission is widened.
+
+func TestEncoderPendingNavigationWaitsForCommitBeforeCapture(t *testing.T) {
+	runEncoderPendingNavigationJS(t, "wait-for-commit")
+}
+
+func TestEncoderPendingNavigationSwitchCapturesOnlyNewTarget(t *testing.T) {
+	runEncoderPendingNavigationJS(t, "switch-target")
+}
+
+func TestEncoderPendingNavigationShutdownCancelsWithoutCapture(t *testing.T) {
+	runEncoderPendingNavigationJS(t, "shutdown-cancel")
+}
+
+func TestEncoderPendingNavigationReplayDoesNotDuplicateCapture(t *testing.T) {
+	runEncoderPendingNavigationJS(t, "replay-no-duplicate")
+}
+
+func TestEncoderCommittedPageStartsCaptureWithoutWaitingForLoad(t *testing.T) {
+	runEncoderPendingNavigationJS(t, "committed-loading")
+}
+
+func TestEncoderNormalBlankTabStartsCaptureWithoutDelay(t *testing.T) {
+	runEncoderPendingNavigationJS(t, "normal-blank")
+}
+
+func TestEncoderUnrelatedTabPendingNavigationDoesNotBlockTarget(t *testing.T) {
+	runEncoderPendingNavigationJS(t, "unrelated-tab-pending")
+}
+
+func runEncoderPendingNavigationJS(t *testing.T, scenario string) {
+	t.Helper()
+	runEncoderReliabilityJS(t, "const scenario="+strconv.Quote(scenario)+";"+encoderPendingNavigationJS)
+}
+
+const encoderPendingNavigationJS = `
+(async () => {
+  // Any unfinished async path must not exit the harness successfully.
+  process.exitCode = 1;
+
+  // Deterministic virtual clock: a commit-driven wait may poll or listen to
+  // browser events; either way it advances without wall-clock sleeps.
+  let now = 0, nextTimer = 0, timerSteps = 0;
+  const timers = new Map();
+  sandbox.setTimeout = (fn, delay) => {
+    const ms = Number.isFinite(delay) && delay > 0 ? delay : 0;
+    const id = ++nextTimer;
+    timers.set(id, { fn, at: now + ms, interval: null });
+    return id;
+  };
+  sandbox.clearTimeout = (id) => { timers.delete(id); };
+  sandbox.setInterval = (fn, delay) => {
+    const ms = Number.isFinite(delay) && delay > 0 ? delay : 1;
+    const id = ++nextTimer;
+    timers.set(id, { fn, at: now + ms, interval: ms });
+    return id;
+  };
+  sandbox.clearInterval = (id) => { timers.delete(id); };
+  const flush = async () => {
+    for (let i = 0; i < 6; i++) await new Promise((resolve) => setImmediate(resolve));
+  };
+  async function advance(ms) {
+    const end = now + ms;
+    for (;;) {
+      await flush();
+      let pickId = null, pick = null;
+      for (const [id, timer] of timers) {
+        if (timer.at <= end && (pick === null || timer.at < pick.at || (timer.at === pick.at && id < pickId))) {
+          pick = timer;
+          pickId = id;
+        }
+      }
+      if (pick === null) break;
+      if (++timerSteps > 50000) throw new Error('virtual timer runaway');
+      now = pick.at;
+      if (pick.interval !== null) pick.at = now + pick.interval; else timers.delete(pickId);
+      pick.fn();
+    }
+    now = end;
+    await flush();
+  }
+
+  // Mock Chrome surfaces limited to the embedded manifest permissions:
+  // tabCapture, tabs, debugger.
+  const tabs = {};
+  function addTab(id, initial) {
+    tabs[id] = {
+      id,
+      windowId: 1,
+      active: id === 7,
+      status: 'complete',
+      title: '',
+      width: 633,
+      height: 741,
+      ...initial,
+    };
+  }
+  function snapshot(id) {
+    const tab = tabs[id];
+    if (!tab) throw new Error('No tab with id: ' + id);
+    const out = {
+      id: tab.id,
+      windowId: tab.windowId,
+      active: tab.active,
+      status: tab.status,
+      url: tab.url,
+      title: tab.title,
+      width: tab.width,
+      height: tab.height,
+    };
+    if (tab.pendingUrl !== undefined) out.pendingUrl = tab.pendingUrl;
+    return out;
+  }
+  function observer() {
+    const listeners = [];
+    return {
+      addListener(fn) { if (!listeners.includes(fn)) listeners.push(fn); },
+      removeListener(fn) { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); },
+      hasListener(fn) { return listeners.includes(fn); },
+      emit(...args) { for (const fn of listeners.slice()) fn(...args); },
+    };
+  }
+  const onUpdated = observer();
+  const onRemoved = observer();
+  const onActivated = observer();
+  const tabReads = [];
+  sandbox.chrome.tabs = {
+    async get(id) {
+      tabReads.push(id);
+      return snapshot(id);
+    },
+    async update(id, props) {
+      if (!tabs[id]) throw new Error('No tab with id: ' + id);
+      if (props && typeof props.muted === 'boolean') tabs[id].muted = props.muted;
+      return snapshot(id);
+    },
+    async query(query) {
+      let items = Object.values(tabs).map((tab) => snapshot(tab.id));
+      if (query && query.active) items = items.filter((tab) => tab.active);
+      return items;
+    },
+    onUpdated,
+    onRemoved,
+    onActivated,
+  };
+  sandbox.chrome.debugger = {
+    getTargets: async () => [
+      { id: 'fixture', type: 'page', tabId: 7 },
+      { id: 'replacement', type: 'page', tabId: 99 },
+    ],
+  };
+
+  // Commit the pending main-frame navigation without waiting for the document
+  // to finish loading: Chrome moves pendingUrl into url and keeps status
+  // 'loading' until the load completes.
+  function commitNavigation(id) {
+    const tab = tabs[id];
+    const destination = tab.pendingUrl;
+    if (!destination) throw new Error('tab ' + id + ' has no pending navigation');
+    tab.url = destination;
+    delete tab.pendingUrl;
+    onUpdated.emit(id, { status: tab.status, url: tab.url }, snapshot(id));
+  }
+
+  const streamIds = [], mediaRequests = [], tracks = [], frames = [];
+  let socketCloses = 0;
+  sandbox.chrome.tabCapture = {
+    async getMediaStreamId(selection) {
+      const tab = tabs[selection && selection.targetTabId];
+      streamIds.push({
+        tabId: selection && selection.targetTabId,
+        url: tab && tab.url,
+        pendingUrl: tab && tab.pendingUrl,
+        status: tab && tab.status,
+        at: now,
+      });
+      return 'source-' + (selection && selection.targetTabId);
+    },
+  };
+  sandbox.navigator = {
+    mediaDevices: {
+      getUserMedia: async (request) => {
+        const source = request.video.mandatory.chromeMediaSourceId;
+        mediaRequests.push({ source, at: now });
+        const video = {
+          kind: 'video',
+          label: 'synthetic-video',
+          readyState: 'live',
+          stop() { this.readyState = 'ended'; },
+          getSettings: () => ({ width: 888, height: 456 }),
+        };
+        const audio = {
+          kind: 'audio',
+          label: 'synthetic-audio',
+          readyState: 'live',
+          stop() { this.readyState = 'ended'; },
+          getSettings: () => ({}),
+        };
+        tracks.push({ video, audio });
+        return {
+          getTracks: () => [video, audio],
+          getVideoTracks: () => [video],
+          getAudioTracks: () => [audio],
+        };
+      },
+    },
+  };
+  sandbox.RTCPeerConnection = class {
+    constructor() {
+      this.connectionState = 'new';
+      this.iceConnectionState = 'new';
+      this.iceGatheringState = 'complete';
+      this.senders = [];
+    }
+    addTrack(track) {
+      this.senders.push({ track, getParameters: () => ({ encodings: [] }), setParameters: async () => {} });
+    }
+    getSenders() { return this.senders; }
+    getTransceivers() { return []; }
+    async createOffer() { return { type: 'offer', sdp: 'v=0\r\n' }; }
+    async setLocalDescription(offer) { this.localDescription = offer; }
+    close() { this.connectionState = 'closed'; }
+  };
+  sandbox.socket = {
+    readyState: 1,
+    send(raw) { frames.push(JSON.parse(raw)); },
+    close() { socketCloses++; this.readyState = 3; },
+  };
+  run('ws=socket;');
+
+  const offers = () => frames.filter((frame) => frame.type === 'browser_capture_offer');
+  const state = () => sandbox.window.__omnipusState;
+  function track(promise) {
+    const outcome = { done: false, error: null };
+    promise.then(() => { outcome.done = true; }, (error) => { outcome.done = true; outcome.error = error; });
+    return outcome;
+  }
+  async function settle(outcome, maxMs) {
+    for (let spent = 0; spent < maxMs && !outcome.done; spent += 25) await advance(25);
+    await flush();
+  }
+  async function advanceUntil(check, maxMs) {
+    for (let spent = 0; spent < maxMs && !check(); spent += 25) await advance(25);
+    await flush();
+  }
+
+  const pendingTab = { url: 'about:blank', pendingUrl: 'https://destination.test/page', status: 'loading' };
+  const replacementTab = { url: 'https://second.test/', status: 'complete', width: 888, height: 456 };
+
+  if (scenario === 'wait-for-commit') {
+    addTab(7, { ...pendingTab });
+    addTab(99, replacementTab);
+    const outcome = track(run('runCaptureAndOffer(undefined,true)'));
+    await flush();
+    assert.equal(streamIds.length, 0,
+      'blank target with pending navigation must not request a capture stream before commit (observed ' + JSON.stringify(streamIds) + ')');
+    await advance(30000);
+    assert.equal(streamIds.length, 0,
+      'pending-navigation wait must be commit-driven, not a generic timeout (observed ' + JSON.stringify(streamIds) + ')');
+    commitNavigation(7);
+    await settle(outcome, 5000);
+    assert.equal(outcome.done, true, 'capture must resume after the destination commits');
+    assert.equal(outcome.error, null, 'committed capture must not fail: ' + String(outcome.error));
+    await run('clearOfferAnswerTimeout()');
+    assert.equal(tabs[7].status, 'loading', 'fixture keeps the committed document loading, not complete');
+    assert.deepEqual(streamIds.map((entry) => entry.tabId), [7], 'one stream request for the committed target');
+    assert.deepEqual(mediaRequests.map((entry) => entry.source), ['source-7'], 'one media acquisition for the committed target');
+    assert.equal(offers().length, 1, 'one offer after commit');
+    assert.equal(offers()[0].target_id, 'fixture', 'offer identifies the assigned target');
+    assert.equal(offers()[0].capture_generation, 1, 'offer carries the assigned generation');
+    assert.equal(state().lastError, null, 'committed capture has no visible error');
+    assert.equal(state().status, 'offering', 'capture reached the offering state');
+    assert.equal(state().videoTracks.length, 1, 'captured video track is exposed in encoder state');
+    assert.equal(state().videoTracks[0].label, 'synthetic-video', 'visible video track came from the committed capture');
+    assert.equal(socketCloses, 0, 'successful capture keeps the socket open');
+    console.log('PENDING_NAV_CASE_COMPLETE ' + scenario);
+    process.exitCode = 0;
+    return;
+  }
+
+  if (scenario === 'switch-target') {
+    addTab(7, { ...pendingTab });
+    addTab(99, replacementTab);
+    const outcome = track(run('runCaptureAndOffer(undefined,true)'));
+    await flush();
+    assert.equal(streamIds.length, 0,
+      'pending blank target must not start capture before the switch (observed ' + JSON.stringify(streamIds) + ')');
+    sandbox.switchFrame = {
+      action: 'recapture',
+      target_id: 'replacement',
+      capture_generation: 2,
+      expected_width: 888,
+      expected_height: 456,
+      capture_scale: 1,
+    };
+    await run('handleControlFrame(switchFrame)');
+    await advanceUntil(() => outcome.done, 5000);
+    assert.equal(outcome.done, true, 'switching while waiting must capture the new target instead of wedging the old wait');
+    assert.equal(outcome.error, null, 'switched capture must not fail: ' + String(outcome.error));
+    await run('clearOfferAnswerTimeout()');
+    assert.deepEqual(streamIds.map((entry) => entry.tabId), [99],
+      'only the new target requests a stream (observed ' + JSON.stringify(streamIds) + ')');
+    assert.deepEqual(mediaRequests.map((entry) => entry.source), ['source-99'], 'only the new target acquires media');
+    assert.equal(offers().length, 1, 'one offer for the switch');
+    assert.equal(offers()[0].target_id, 'replacement', 'offer identifies the new target');
+    assert.equal(offers()[0].capture_generation, 2, 'offer carries the new generation');
+    assert.equal(state().lastError, null, 'switch has no visible error');
+    commitNavigation(7);
+    await advance(200);
+    assert.deepEqual(streamIds.map((entry) => entry.tabId), [99],
+      'late commit of the superseded target must not start a stale capture');
+    assert.equal(offers().length, 1, 'late commit must not publish a stale or duplicate offer');
+    assert.equal(tracks.length, 1, 'only the new target holds an acquired stream');
+    console.log('PENDING_NAV_CASE_COMPLETE ' + scenario);
+    process.exitCode = 0;
+    return;
+  }
+
+  if (scenario === 'shutdown-cancel') {
+    addTab(7, { ...pendingTab });
+    addTab(99, replacementTab);
+    const outcome = track(run('runCaptureAndOffer(undefined,true)'));
+    await flush();
+    assert.equal(streamIds.length, 0,
+      'pending blank target must not start capture before shutdown (observed ' + JSON.stringify(streamIds) + ')');
+    await run('handleControlFrame({action:"shutdown"})');
+    await settle(outcome, 5000);
+    assert.equal(outcome.done, true, 'shutdown must cancel the pending-navigation wait');
+    assert.equal(outcome.error, null, 'cancelled wait settles without error: ' + String(outcome.error));
+    commitNavigation(7);
+    await advance(200);
+    assert.equal(streamIds.length, 0,
+      'cancelled pending navigation must never start capture after a late commit (observed ' + JSON.stringify(streamIds) + ')');
+    assert.equal(mediaRequests.length, 0, 'cancelled pending navigation must never acquire media');
+    assert.equal(offers().length, 0, 'cancelled pending navigation must never publish an offer');
+    assert.equal(state().status, 'shutdown', 'shutdown state is visible');
+    assert.equal(state().lastError, null, 'cancellation is not a visible capture error');
+    assert.equal(socketCloses, 1, 'shutdown closes the socket once');
+    console.log('PENDING_NAV_CASE_COMPLETE ' + scenario);
+    process.exitCode = 0;
+    return;
+  }
+
+  if (scenario === 'replay-no-duplicate') {
+    addTab(7, { ...pendingTab });
+    addTab(99, replacementTab);
+    const outcome = track(run('runCaptureAndOffer(undefined,true)'));
+    await flush();
+    assert.equal(streamIds.length, 0,
+      'pending blank target must not start capture before the replay (observed ' + JSON.stringify(streamIds) + ')');
+    sandbox.replayFrame = {
+      action: 'recapture',
+      target_id: 'fixture',
+      capture_generation: 1,
+      expected_width: 633,
+      expected_height: 741,
+      capture_scale: 1,
+    };
+    await run('handleControlFrame(replayFrame)');
+    await advance(30000);
+    assert.equal(streamIds.length, 0,
+      'equivalent replay must not bypass the pending-navigation wait (observed ' + JSON.stringify(streamIds) + ')');
+    commitNavigation(7);
+    await settle(outcome, 5000);
+    assert.equal(outcome.done, true, 'capture must resume after the destination commits');
+    assert.equal(outcome.error, null, 'capture must not fail: ' + String(outcome.error));
+    await run('clearOfferAnswerTimeout()');
+    assert.deepEqual(streamIds.map((entry) => entry.tabId), [7],
+      'exactly one stream request for the committed target (observed ' + JSON.stringify(streamIds) + ')');
+    assert.deepEqual(mediaRequests.map((entry) => entry.source), ['source-7'],
+      'exactly one media acquisition (observed ' + JSON.stringify(mediaRequests) + ')');
+    assert.equal(offers().length, 1, 'replay must not duplicate the offer');
+    assert.equal(offers()[0].target_id, 'fixture', 'offer keeps the assigned target');
+    assert.equal(offers()[0].capture_generation, 1, 'offer keeps the assigned generation');
+    assert.equal(tracks.length, 1, 'exactly one captured stream is installed');
+    assert.equal(state().lastError, null, 'replay has no visible error');
+    assert.equal(socketCloses, 0, 'successful capture keeps the socket open');
+    console.log('PENDING_NAV_CASE_COMPLETE ' + scenario);
+    process.exitCode = 0;
+    return;
+  }
+
+  if (scenario === 'committed-loading') {
+    addTab(7, { url: 'https://destination.test/page', status: 'loading', width: 633, height: 741 });
+    addTab(99, replacementTab);
+    const outcome = track(run('runCaptureAndOffer(undefined,true)'));
+    await flush();
+    assert.equal(streamIds.length, 1,
+      'already committed page (status still loading) must start capture promptly without waiting for load (observed ' + JSON.stringify(streamIds) + ')');
+    assert.equal(streamIds[0].tabId, 7, 'committed page capture targets its tab');
+    assert.equal(streamIds[0].status, 'loading', 'fixture keeps the committed page loading');
+    await advance(200);
+    await settle(outcome, 2000);
+    assert.equal(outcome.done, true, 'committed page capture settles');
+    assert.equal(outcome.error, null, 'committed page capture has no error: ' + String(outcome.error));
+    await run('clearOfferAnswerTimeout()');
+    assert.equal(offers().length, 1, 'committed page publishes one offer');
+    assert.equal(offers()[0].target_id, 'fixture', 'offer identifies the assigned target');
+    assert.equal(state().lastError, null, 'committed page has no visible error');
+    assert.equal(tracks.length, 1, 'one stream is acquired');
+    console.log('PENDING_NAV_CASE_COMPLETE ' + scenario);
+    process.exitCode = 0;
+    return;
+  }
+
+  if (scenario === 'normal-blank') {
+    addTab(7, { url: 'about:blank', status: 'complete', width: 633, height: 741 });
+    addTab(99, replacementTab);
+    const outcome = track(run('runCaptureAndOffer(undefined,true)'));
+    await flush();
+    assert.equal(streamIds.length, 1,
+      'normal blank tab with no pending navigation must start capture promptly (observed ' + JSON.stringify(streamIds) + ')');
+    assert.equal(streamIds[0].tabId, 7, 'normal blank tab capture targets its tab');
+    await advance(200);
+    await settle(outcome, 2000);
+    assert.equal(outcome.done, true, 'normal blank tab capture settles');
+    assert.equal(outcome.error, null, 'normal blank tab capture has no error: ' + String(outcome.error));
+    await run('clearOfferAnswerTimeout()');
+    assert.equal(offers().length, 1, 'normal blank tab publishes one offer');
+    assert.equal(state().lastError, null, 'normal blank tab has no visible error');
+    console.log('PENDING_NAV_CASE_COMPLETE ' + scenario);
+    process.exitCode = 0;
+    return;
+  }
+
+  if (scenario === 'unrelated-tab-pending') {
+    addTab(7, { url: 'https://destination.test/page', status: 'complete', width: 633, height: 741 });
+    addTab(99, { url: 'about:blank', pendingUrl: 'https://unrelated.test/', status: 'loading', width: 888, height: 456 });
+    const outcome = track(run('runCaptureAndOffer(undefined,true)'));
+    await flush();
+    assert.equal(streamIds.length, 1,
+      'pending navigation in an unrelated tab must not block the target capture (observed ' + JSON.stringify(streamIds) + ')');
+    assert.equal(streamIds[0].tabId, 7, 'target capture requests the assigned tab, not the unrelated pending tab');
+    await advance(200);
+    await settle(outcome, 2000);
+    assert.equal(outcome.done, true, 'target capture settles');
+    assert.equal(outcome.error, null, 'target capture has no error: ' + String(outcome.error));
+    await run('clearOfferAnswerTimeout()');
+    assert.equal(offers().length, 1, 'one offer for the target');
+    assert.equal(offers()[0].target_id, 'fixture', 'offer identifies the assigned target');
+    assert.equal(state().lastError, null, 'unrelated pending navigation is not a capture error');
+    assert.equal(tabs[99].pendingUrl, 'https://unrelated.test/', 'fixture keeps the unrelated navigation pending');
+    console.log('PENDING_NAV_CASE_COMPLETE ' + scenario);
+    process.exitCode = 0;
+    return;
+  }
+
+  throw new Error('unknown scenario ' + scenario);
+})().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
+`
