@@ -401,17 +401,17 @@ async function scrollWithWheel(page: Page, predicate: () => Promise<boolean>, de
 
 async function scrollWithFinger(page: Page, context: BrowserContext, predicate: () => Promise<boolean>, down: boolean, max = 30) {
   const cdp = await context.newCDPSession(page)
+  // Taller cards scroll their details, not the pinned decision row. On short
+  // screens the whole card scrolls instead.
+  const detailsScroll = await page.locator(DETAILS).evaluate((el) => el.scrollHeight > el.clientHeight)
+  const viewport = page.viewportSize()!
   for (let i = 0; i < max && !(await predicate()); i++) {
-    const { x, box } = await panelPoint(page)
-    if (down) {
-      // Finger moves down: content goes up (scroll back to the top).
-      const start = Math.max(box.y + 20, 30)
-      await swipe(cdp, x, start, Math.min(110, box.height - 30))
-    } else {
-      // Finger moves up: content goes down (scroll towards the note's end).
-      const start = Math.min(box.y + box.height - 20, (await page.viewportSize())!.height - 20)
-      await swipe(cdp, x, start, -Math.min(110, box.height - 30))
-    }
+    const { box } = await elementPoint(page, detailsScroll ? DETAILS : PANEL)
+    const top = Math.max(box.y, 0)
+    const bottom = Math.min(box.y + box.height, viewport.height)
+    const delta = Math.min(110, bottom - top - 30)
+    // Stay beside the nested Command and Arguments scrollers.
+    await swipe(cdp, box.x + 8, down ? top + 20 : bottom - 20, down ? delta : -delta)
     await page.waitForTimeout(140)
   }
 }
