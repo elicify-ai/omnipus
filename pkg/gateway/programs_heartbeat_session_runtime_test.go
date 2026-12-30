@@ -1,19 +1,12 @@
 package gateway
 
-// Spec rev8 S144 / A-1 / I-2 / FR-041: the heartbeat kind of S144 through its
-// real producer. The saved workspace heartbeat is turned into a cron job by the
-// real reconciler, the real cron lane fires it and the real runner runs the
-// member's turn; a command in that turn counts the program token. No origin,
-// record or session is written by the test. Oracle (A-1, founder Q1 = A): a
-// heartbeat's input is {independent}, which follows the web-chat setting, so the
-// count is 16 with the web chat on and 0 with it off.
-// The connected identity is Ops (this fixture assigns GitHub to Ops, not Dev).
+// Real workspace heartbeat -> cron job -> admitted command.
 import (
 	"path/filepath"
 	"testing"
 
-	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/cron"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,7 +15,7 @@ import (
 // programsRealHeartbeatCount fires Ops's real workspace heartbeat once and
 // returns the counted token length, the command result and the provenance of the
 // two model requests the heartbeat turn made.
-func programsRealHeartbeatCount(t *testing.T, x *programsTaskFixture, call string) (string, string, []bus.Provenance) {
+func programsRealHeartbeatCount(t *testing.T, x *programsTaskFixture, call string) (string, string, []joborigin.Value) {
 	t.Helper()
 	ws, err := readWorkspaceFile(x.home, "sales")
 	require.NoError(t, err)
@@ -60,28 +53,11 @@ func programsRealHeartbeatCount(t *testing.T, x *programsTaskFixture, call strin
 }
 
 func TestProgramProvenance_ActualHeartbeatSession(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		webAllowed bool
-		count      string
-		notice     string
-	}{
-		{"S144_heartbeat_independent_with_web_on_prints_16", true, "16", ""},
-		{"S144_heartbeat_independent_with_web_off_prints_0", false, "0", "Connected programs were not used for this command: programs are off for the web chat. A person can switch them on in Settings → Programs."},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			x := newProgramsTaskFixture(t) // Its own setup proves Ops receives the token on trusted web input.
-			x.al.GetConfig().Programs.WebChatAllowed = tc.webAllowed
-			count, result, origins := programsRealHeartbeatCount(t, x, "s144-heartbeat")
-			for _, actual := range origins {
-				assert.Equal(t, bus.NewProvenance(bus.OriginIndependent), actual, "S144: the real heartbeat's turn is {independent}, never web or a connector")
-			}
-			assert.Equal(t, tc.count, count, "S144/A-1: the heartbeat follows the web-chat setting")
-			if tc.notice == "" {
-				assert.NotContains(t, result, "Connected programs were not used for this command:", "S144/A-1: allowed, so nothing is withheld")
-			} else {
-				assert.Contains(t, result, tc.notice, "S144/A-1: independent is governed by the web setting, not unresolved")
-			}
-		})
+	x := newProgramsTaskFixture(t)
+	count, result, origins := programsRealHeartbeatCount(t, x, "s144-heartbeat")
+	for _, actual := range origins {
+		assert.Equal(t, joborigin.Web, actual, "the real heartbeat is app-origin work")
 	}
+	assert.Equal(t, "16", count, "the real heartbeat can use the enabled program")
+	assert.NotContains(t, result, "Connected programs were not used for this command:")
 }

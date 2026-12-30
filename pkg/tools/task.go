@@ -16,9 +16,9 @@ import (
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/audit"
-	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/goal"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/plan"
 	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
@@ -89,23 +89,17 @@ func SyncTaskGoalRecord(
 	dod []task.AcceptanceCriterion, dodProvided bool,
 	goalMaxRoundsFn func() int,
 ) error {
-	return SyncTaskGoalRecordJoining(gs, t, criteriaProvided, dod, dodProvided, goalMaxRoundsFn, nil)
+	return SyncTaskGoalRecordWithOrigin(gs, t, criteriaProvided, dod, dodProvided, goalMaxRoundsFn, &t.Provenance)
 }
 
-// SyncTaskGoalRecordJoining is SyncTaskGoalRecord for an agent's edit of the
-// task's criteria or DoD (I-2, S-111): joinProvenance is the task write's
-// Patch.JoinProvenance and lands on the paired goal in the same goal write
-// (on a legacy task's newly created goal it is the goal's first provenance),
-// because a running task session's goal wakes read the goal's provenance.
-// Nil (fresh creation, a person's edit) joins nothing; an empty set (an
-// unresolved turn) makes the goal unresolved.
-func SyncTaskGoalRecordJoining(
+// SyncTaskGoalRecordWithOrigin also records an instruction writer on the paired goal.
+func SyncTaskGoalRecordWithOrigin(
 	gs *goal.Store,
 	t *task.Task,
 	criteriaProvided bool,
 	dod []task.AcceptanceCriterion, dodProvided bool,
 	goalMaxRoundsFn func() int,
-	joinProvenance *[]string,
+	origin *joborigin.Value,
 ) error {
 	if !criteriaProvided && !dodProvided {
 		return nil
@@ -139,12 +133,12 @@ func SyncTaskGoalRecordJoining(
 		if nErr != nil {
 			return fmt.Errorf("build goal record: %w", nErr)
 		}
-		if joinProvenance != nil {
-			g.Provenance = append([]string(nil), *joinProvenance...)
+		if origin != nil {
+			g.Provenance = *origin
 		}
 		return gs.Create(g)
 	}
-	_, err = gs.Update(existing.GoalID, goal.Write{Provenance: joinProvenance, Mutate: func(g *goal.Goal) error {
+	_, err = gs.Update(existing.GoalID, goal.Write{Provenance: origin, Mutate: func(g *goal.Goal) error {
 		if criteriaProvided {
 			if sErr := g.SetCriteria(criteria, now); sErr != nil {
 				return sErr
@@ -583,10 +577,13 @@ type TaskCreateTool struct {
 	// bashPolicyChecker resolves an assignee agent's effective "bash" tool
 	// policy (ADR-049 D2 rule 5, FR-017/052). Set via SetBashPolicyChecker.
 	bashPolicyChecker func(assigneeAgentID string) (policy string, ok bool)
-	// assigneeCannotFinish answers whether the assignee can finish the task at
+	// readiness answers whether the assignee can finish the task at
 	// all (founder decision 2026-09-15, task_assignee_readiness.go). Set via
-	// SetAssigneeReadinessChecker.
-	assigneeCannotFinish AssigneeReadinessChecker
+	// SetAssigneeReadinessChecker and SetUnaskedReadinessChecker.
+	readiness taskReadiness
+	// callingTaskRunFn names the task whose run the calling turn belongs to;
+	// see SetCallingTaskRunFn.
+	callingTaskRunFn CallingTaskRunFn
 	// planStore, when set, backs the optional plan_id linkage arg (ADR-052
 	// FR-002): validates the same-workspace FK and refuses any plan that has
 	// left draft (ValidateTaskPlanMembership, plan.go). A nil planStore with
@@ -854,12 +851,14 @@ func (t *TaskCreateTool) Description() string {
 		"gates (mirrors Goal.dod) — the two are judged identically but never mixed together. Before " +
 		"authoring either, load the define-goal skill (via the Skill tool) and follow its quality bar. " +
 		"If every criterion is kind=check, the assignee's effective bash policy " +
-		"must be allow, or the create is rejected as structurally unsatisfiable (a machine check that can " +
-		"never run can never adjudicate MET). A task created in your own current workspace lands as a visible card in " +
+		"must be allow (or ask, when ask_before_approval_steps is off), or the create is rejected as " +
+		"structurally unsatisfiable (a machine check that can never run can never adjudicate MET). A task created in your own current workspace lands as a visible card in " +
 		"status `next` (triaged and dispatchable), unless it carries a schedule. A task delivered to a DIFFERENT workspace " +
 		"(workspace_id) lands in `inbox` as not-started work for that workspace's team; it launches no run. " +
 		"Optional fields: description; tags (at most 16, each up to 64 characters, lower-cased and de-duplicated); " +
-		"run_isolated (true runs the task in its own isolated session); max_attempts (the retry limit, at least 1 and " +
+		"run_isolated (true runs the task in its own isolated session); ask_before_approval_steps (true makes every " +
+		"run wait for a person before each step set to Ask; off by default; a task created from a run that has it on " +
+		"starts with it on, also if you send false; afterwards only a person can turn it off); max_attempts (the retry limit, at least 1 and " +
 		"at most the global limit in Settings; omit it to use the global limit). Only the creating agent can later " +
 		"change prompt, criteria, dod or max_attempts. " +
 		"Schedule with trigger: {type: \"manual\", config: {}} is no schedule; {type: \"once\", config: {at_ms}} runs once; " +
@@ -1021,6 +1020,13 @@ func (t *TaskCreateTool) Parameters() map[string]any {
 			"run_isolated": map[string]any{
 				"type":        "boolean",
 				"description": "true runs the task in its own isolated session.",
+			},
+			"ask_before_approval_steps": map[string]any{
+				"type": "boolean",
+				"description": "true: every run of the task, and the helpers it starts, waits for a person before " +
+					"each step set to Ask. false (the default): the task runs by itself and waits only before " +
+					"steps that ask under Auto-approve too. A task created from a run that has it on starts with " +
+					"it on, also if you send false. Only a person can turn it off later.",
 			},
 			"max_attempts": map[string]any{
 				"type":    "integer",
@@ -1207,6 +1213,11 @@ type taskCreateToolExecute struct {
 	wsResolved bool
 	// trigger is the validated optional trigger (task_trigger.go).
 	trigger *task.Trigger
+	// asksBeforeApproval is the new task's ask_before_approval_steps value and
+	// asksInherited says it comes from the run that creates the task
+	// (resolveApprovalSetting).
+	asksBeforeApproval bool
+	asksInherited      bool
 }
 
 func (t *TaskCreateTool) Execute(ctx context.Context, args map[string]any) *ToolResult {
@@ -1332,11 +1343,17 @@ func (tc *taskCreateToolExecute) validateRequest() (*ToolResult, bool) {
 		return ErrorResult(fmt.Sprintf("task_create failed: %v", cErr)), true
 	}
 
+	if res, stop := tc.resolveApprovalSetting(); stop {
+		return res, true
+	}
+
 	// D2 rule 5 (FR-017/052): an all-check criteria set can never be
-	// adjudicated MET if the assignee's effective bash policy is deny or ask
-	// (ask resolves to deny unattended at judge time, D2 rule 2) — the
-	// machine check could never even run. Reject at write time rather than
-	// let the task loop forever against a structurally unsatisfiable DoD.
+	// adjudicated MET if the assignee's effective bash policy is deny, or ask
+	// on a task that asks before steps that need approval (nobody can answer
+	// at judge time, D2 rule 2) — the machine check could never even run.
+	// Reject at write time rather than let the task loop forever against a
+	// structurally unsatisfiable DoD. On a task that does not ask, a check
+	// runs with bash on ask as under Auto-approve.
 	if allCheckCriteria(tc.criteria) {
 		if tc.t.bashPolicyChecker == nil {
 			// FAIL CLOSED, not open, when no checker is wired — same rationale
@@ -1351,7 +1368,9 @@ func (tc *taskCreateToolExecute) validateRequest() (*ToolResult, bool) {
 			), true
 		}
 		policy, ok := tc.t.bashPolicyChecker(tc.agentID)
-		if !ok || policy != string(config.ToolPolicyAllow) {
+		runs := policy == string(config.ToolPolicyAllow) ||
+			(policy == string(config.ToolPolicyAsk) && !tc.asksBeforeApproval)
+		if !ok || !runs {
 			return ErrorResult(fmt.Sprintf(
 				"task_create failed: all criteria are machine-checkable (kind=check) but agent %q's "+
 					"effective bash policy is %q — this criteria set could never be satisfied "+
@@ -1456,7 +1475,7 @@ func (tc *taskCreateToolExecute) prepareContract() (*ToolResult, bool) {
 	// Founder decision 2026-09-15: refuse an assignee that cannot finish this
 	// task — denied goal_claim, or a check its bash policy cannot run — before
 	// anything is written (task_assignee_readiness.go).
-	if res := assigneeCannotFinishResult("create_task", tc.t.assigneeCannotFinish, tc.agentID,
+	if res := assigneeCannotFinishResult("create_task", tc.t.readiness.checkerFor(tc.asksBeforeApproval), tc.agentID,
 		append(append([]task.AcceptanceCriterion{}, tc.criteria...), tc.dod...)); res != nil {
 		return res, true
 	}
@@ -1519,6 +1538,8 @@ func (tc *taskCreateToolExecute) buildTask() (*ToolResult, bool) {
 		DelegationDepth: tc.childDepth,
 		Criteria:        tc.criteria,
 		Trigger:         tc.trigger,
+
+		AskBeforeApprovalSteps: tc.asksBeforeApproval,
 	}
 	// A FOREIGN delivery carries no link back to the creator (FR-048/049): not
 	// its session or call, not its chat (the finished task's result text is
@@ -1527,10 +1548,9 @@ func (tc *taskCreateToolExecute) buildTask() (*ToolResult, bool) {
 	// Initiator (an automatic start would re-authorize the creator in a
 	// workspace where it has no edge). The creator still reads status through
 	// CreatedByAgentID. The parent link is refused for the same reason.
+	tc.entity.Provenance = ToolJobOrigin(tc.ctx)
 	if !foreign {
 		tc.entity.OriginSessionID = strings.TrimSpace(ToolTranscriptSessionID(tc.ctx))
-		// FR-041 / S-77: the task carries the creating turn's provenance.
-		tc.entity.Provenance = provenanceStrings(ToolTurnProvenance(tc.ctx))
 		tc.entity.OriginCallID = strings.TrimSpace(ToolCallID(tc.ctx))
 		if tc.t.initiatorFn != nil {
 			tc.entity.Initiator = tc.t.initiatorFn(tc.ctx)
@@ -1673,12 +1693,14 @@ func (tc *taskCreateToolExecute) persistAndRespond() *ToolResult {
 	cardFields := taskResultNextRunField(tc.entity.Trigger, time.Now())
 	if tc.foreign {
 		return NewToolResult(fmt.Sprintf(
-			`{"task_id":%q,"status":%q,"workspace_id":%q%s,"agent_id":%q,`+
-				`"note":"delivered as not-started work on the target workspace board; its team picks it up locally"}`,
-			tc.entity.ID, tc.entity.Status, tc.entity.WorkspaceID, cardFields, tc.entity.AgentID))
+			`{"task_id":%q,"status":%q,"workspace_id":%q%s,"agent_id":%q%s}`,
+			tc.entity.ID, tc.entity.Status, tc.entity.WorkspaceID, cardFields, tc.entity.AgentID,
+			tc.approvalAndNoteFields(
+				"delivered as not-started work on the target workspace board; its team picks it up locally")))
 	}
-	return NewToolResult(fmt.Sprintf(`{"task_id":%q,"status":%q%s%s}`,
-		tc.entity.ID, tc.entity.Status, taskResultWorkspaceField(tc.entity.WorkspaceID), cardFields))
+	return NewToolResult(fmt.Sprintf(`{"task_id":%q,"status":%q%s%s%s}`,
+		tc.entity.ID, tc.entity.Status, taskResultWorkspaceField(tc.entity.WorkspaceID), cardFields,
+		tc.approvalAndNoteFields("")))
 }
 
 // TaskUpdateTool allows an agent to update status of its own task.
@@ -1702,9 +1724,9 @@ type TaskUpdateTool struct {
 	// for the first time via an edit); updating an existing record never
 	// touches the budget.
 	goalMaxRoundsFn func() int
-	// assigneeCannotFinish mirrors TaskCreateTool.assigneeCannotFinish (set via
-	// SetAssigneeReadinessChecker).
-	assigneeCannotFinish AssigneeReadinessChecker
+	// readiness mirrors TaskCreateTool.readiness (set via
+	// SetAssigneeReadinessChecker and SetUnaskedReadinessChecker).
+	readiness taskReadiness
 	// planningFn reads the live planning configuration for the max_attempts
 	// ceiling (r17 TK-05); see SetPlanningConfigFn.
 	planningFn PlanningConfigFn
@@ -1824,7 +1846,10 @@ func (t *TaskUpdateTool) Scope() ToolScope { return ScopeGeneral }
 func (t *TaskUpdateTool) Category() ToolCategory { return CategoryTasks }
 
 func (t *TaskUpdateTool) Description() string {
-	return "Update a task assigned to you or that you created: status, title, description, prompt, tags, priority, due date, run_isolated, agent_id, blocked_by, criteria, dod or retry limit.\n" +
+	return "Update a task assigned to you or that you created: status, title, description, prompt, tags, priority, due date, run_isolated, ask_before_approval_steps, agent_id, blocked_by, criteria, dod or retry limit.\n" +
+		"ask_before_approval_steps: true makes the task's runs wait for a person before each step set to Ask, from the " +
+		"next run on. You can turn it on, never off: only a person can turn it off, and a call that tries is refused as " +
+		"a whole. A new task created from a run that has it on starts with it on.\n" +
 		"Only the agent that created a task can change what it asks for (prompt, criteria, dod, max_attempts).\n" +
 		"Status: failed ends a task you are NOT currently running; done on a task with acceptance criteria " +
 		"is refused outside its own run (the judge decides completion there), and while a task's own run is " +
@@ -1886,6 +1911,13 @@ func (t *TaskUpdateTool) Parameters() map[string]any {
 			"run_isolated": map[string]any{
 				"type":        "boolean",
 				"description": "true runs the task in its own isolated session.",
+			},
+			"ask_before_approval_steps": map[string]any{
+				"type": "boolean",
+				"description": "true: every run of the task, and the helpers it starts, waits for a person before " +
+					"each step set to Ask; counts from the next run. You can turn it on, but only a person can " +
+					"turn it off: false on a task that has it on is refused and nothing in the call is changed. " +
+					"A new task created from a run that has it on starts with it on.",
 			},
 			"clear_due": map[string]any{
 				"type":        "boolean",
@@ -2133,6 +2165,9 @@ func (tu *taskUpdateToolExecute) validateAndLoad() (*ToolResult, bool) {
 	// of it rather than half of it. The definition group's creator-only rule
 	// (r17 §7.7) is checked first, on the same whole-request basis.
 	if r0, stop := tu.checkDefinitionAuthority(); stop {
+		return r0, true
+	}
+	if r0, stop := tu.checkApprovalSetting(); stop {
 		return r0, true
 	}
 	if frozen := frozenUpdateTaskDefinitionFields(tu.args); len(frozen) > 0 && tu.existing.Status == task.StatusInProgress {
@@ -2420,7 +2455,8 @@ func (tu *taskUpdateToolExecute) buildJudgedContract() (*ToolResult, bool) {
 	// is judged against, may not leave it with an agent that cannot finish it.
 	// Checked before store.Update, so a refusal writes nothing.
 	if res := tu.t.updateAssigneeCannotFinish(tu.existing, tu.patch.AgentID,
-		newCriteria, tu.newDoD, tu.criteriaProvided, tu.dodProvided); res != nil {
+		newCriteria, tu.newDoD, tu.criteriaProvided, tu.dodProvided,
+		tu.existing.AskBeforeApprovalSteps || tu.patch.AskBeforeApprovalSteps != nil); res != nil {
 		return res, true
 	}
 	return nil, false
@@ -2430,7 +2466,7 @@ func (tu *taskUpdateToolExecute) buildJudgedContract() (*ToolResult, bool) {
 func (tu *taskUpdateToolExecute) persistUpdate() (*ToolResult, bool) {
 	if len(tu.updatedFields) == 0 {
 		return ErrorResult(
-			"no updatable fields provided (supply at least one of status, result, artifacts, title, description, prompt, tags, run_isolated, priority, due, clear_due, trigger, agent_id, blocked_by, plan_id, write_set, stream, is_join, criteria, dod, max_attempts, clear_max_attempts)",
+			"no updatable fields provided (supply at least one of status, result, artifacts, title, description, prompt, tags, run_isolated, ask_before_approval_steps, priority, due, clear_due, trigger, agent_id, blocked_by, plan_id, write_set, stream, is_join, criteria, dod, max_attempts, clear_max_attempts)",
 		), true
 	}
 
@@ -2452,17 +2488,10 @@ func (tu *taskUpdateToolExecute) persistUpdate() (*ToolResult, bool) {
 	if tu.patch.Prompt != nil || tu.patch.Description != nil || tu.patch.Title != nil ||
 		tu.criteriaProvided || tu.dodProvided ||
 		tu.patch.Trigger != nil || tu.patch.AgentID != nil || tu.patch.MaxAttempts != nil {
-		// FR-041 / S-111: an agent change to the task's instructions —
-		// prompt, description, title, criteria, DoD, max_attempts (set or
-		// clear: the retry limit is in task.GroupDefinition), trigger (when
-		// it runs) or agent_id (who runs it) — joins its turn's provenance
-		// in the same write (an unresolved turn joins an empty set: fail
-		// closed). applyTriggerField, applyReassignment and applyRetryLimit
-		// set those patch fields only on an accepted change.
-		joined := provenanceStrings(ToolTurnProvenance(tu.ctx))
-		tu.patch.JoinProvenance = &joined
+		writer := ToolJobOrigin(tu.ctx)
+		tu.patch.Provenance = &writer
 	}
-	req := TaskWriteRequest{Patch: tu.patch, Prior: tu.triggerSent || tu.patch.AgentID != nil, Provenance: ToolTurnProvenance(tu.ctx)}
+	req := TaskWriteRequest{Patch: tu.patch, Prior: tu.triggerSent || tu.patch.AgentID != nil}
 	if tu.triggerSent {
 		// r17 TK-30: every update that carries a trigger reconciles the live
 		// scheduler under the same lock hold (step 3).
@@ -2473,8 +2502,8 @@ func (tu *taskUpdateToolExecute) persistUpdate() (*ToolResult, bool) {
 	}
 	if tu.criteriaProvided || tu.dodProvided {
 		req.SyncGoalDefinition = func(updated *task.Task) error {
-			return SyncTaskGoalRecordJoining(GoalStoreForTasks(tu.t.store), updated,
-				tu.criteriaProvided, tu.newDoD, tu.dodProvided, tu.t.goalMaxRoundsFn, tu.patch.JoinProvenance)
+			return SyncTaskGoalRecordWithOrigin(GoalStoreForTasks(tu.t.store), updated,
+				tu.criteriaProvided, tu.newDoD, tu.dodProvided, tu.t.goalMaxRoundsFn, tu.patch.Provenance)
 		}
 	}
 	out, wErr := WriteTaskReconciled(tu.t.store, tu.taskID, req)
@@ -2732,20 +2761,6 @@ func (t *TaskDeleteTool) Execute(ctx context.Context, args map[string]any) *Tool
 	// delete and a failure returned above, so reaching here means both the
 	// goal record and the task are gone.
 	return NewToolResult(fmt.Sprintf(`{"deleted":%q%s}`, taskID, taskResultWorkspaceField(existing.WorkspaceID)))
-}
-
-// provenanceStrings is the stored form of a provenance (its origin strings;
-// nil when unresolved).
-func provenanceStrings(p bus.Provenance) []string {
-	origins := p.Origins()
-	if len(origins) == 0 {
-		return nil
-	}
-	out := make([]string, len(origins))
-	for i, o := range origins {
-		out[i] = string(o)
-	}
-	return out
 }
 
 // chatOriginCarry is the root person chat a helper's create_task or

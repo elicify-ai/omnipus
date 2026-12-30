@@ -39,7 +39,7 @@ async function open(section: SettingsSectionId) {
   const transport = transportG1()
   Object.assign(transport.defaults, {
     '/providers/image-models': ImageModelList.parse({ groups: [] }),
-    '/programs': { entries: [], web_chat_allowed: false, revision: '2'.repeat(64) },
+    '/programs': { entries: [], revision: '2'.repeat(64) },
     // Complete response fields come from GatewayStatus.yaml, not the G1 stub.
     '/status': GatewayStatus.parse({ online: true, agent_count: 0, channel_count: 1, daily_cost: 0, version: '1.2.3' }),
     '/auth/browser-sessions': BrowserSessionList.parse({
