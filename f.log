@@ -1,0 +1,1089 @@
+WARN pkg/agent/translate_error.go:1081 translateTurnFailure 232 > 120
+WARN pkg/session/chat_history_build.go:106 PrepareChatHistoryIndex 214 > 120
+WARN pkg/providers/openai_compat/provider.go:510 parseStreamResponse 213 > 120
+WARN pkg/utils/markdown.go:138 converter.walk 211 > 120
+WARN pkg/session/chat_history_compact.go:14 UnifiedStore.historyCompact 200 > 120
+WARN pkg/gateway/browser_webrtc.go:246 BrowserWSHandler.handleWebRTCOffer 195 > 120
+WARN pkg/knowledge/knowledge_edit.go:1503 EditTool.execEmbed 194 > 120
+WARN pkg/tools/task.go:1874 TaskUpdateTool.Parameters 188 > 120
+WARN pkg/gateway/browser_dedicated_input.go:283 BrowserWSHandler.dispatchDedicatedControl 187 > 120
+WARN tests/fixtures/cli-credentials-s1/presetgateway/main.go:52 run 185 > 120
+WARN pkg/tools/message_parent.go:532 messageParentToolExecute.encodeMessage 182 > 120
+WARN pkg/session/chat_history_stream.go:556 historyStreamScanner.str 181 > 120
+WARN pkg/agent/loop_inbound.go:1216 AgentLoop.processSteeredSystemWakeOnce 180 > 120
+WARN pkg/vaultimport/report.go:119 Report.Render 178 > 120
+WARN pkg/agent/loop_run_turn_tools.go:1596 agentLoopRunTurnToolsExecute.guardAndDispatch 173 > 120
+WARN pkg/gateway/rest_tool_registry.go:204 restAPI.HandleAgentToolsRegistry 172 > 120
+WARN pkg/agent/steer_completion_commit.go:112 AgentLoop.commitSteeredCompletion 171 > 120
+WARN pkg/tools/task.go:876 TaskCreateTool.Parameters 170 > 120
+WARN pkg/gateway/rest_mail_draft.go:410 restAPI.handleMailDraftSendInner 168 > 120
+WARN pkg/knowledge/knowledge_edit.go:236 EditTool.Parameters 168 > 120
+WARN cmd/omnipus-launcher-tui/ui/users.go:17 App.newUsersPage 166 > 120
+WARN pkg/agent/memory.go:646 MemoryStore.SearchEntriesInScope 164 > 120
+WARN pkg/gateway/rest_knowledge_relation.go:98 restAPI.handleKnowledgeRecordRelation 163 > 120
+WARN pkg/mcp/manager.go:750 Manager.connect 163 > 120
+WARN pkg/config/defaults.go:871 defaultToolsConfig 160 > 120
+WARN pkg/providers/error_classifier.go:191 ClassifyError 159 > 120
+WARN pkg/gateway/rest_providers_delete.go:214 restAPI.runProviderDelete 157 > 120
+WARN pkg/tools/shell_bg.go:72 ExecTool.runBackground 155 > 120
+WARN pkg/gateway/rest_tasks.go:802 restAPI.handleTaskCreate 155 > 120
+WARN pkg/channels/matrix/init.go:80 migrateLegacyMatrixCryptoStore 154 > 120
+WARN pkg/agent/task_run_loop.go:504 TaskExecutor.adjudicateRunClaim 153 > 120
+WARN pkg/tools/environment_setup_runner.go:379 EnvironmentSetupTool.startSession 152 > 120
+WARN cmd/omnipus-launcher-tui/ui/schemes.go:17 App.newSchemesPage 152 > 120
+WARN pkg/gateway/rest_knowledge.go:624 restAPI.handleKnowledgeGraph 152 > 120
+WARN pkg/app/internal/doctor/command_libs_linux.go:90 missingChromeLibsELF 151 > 120
+WARN pkg/channels/telegram/telegram.go:620 TelegramChannel.handleMessage 150 > 120
+WARN pkg/agent/recall_conversation.go:905 RecallConversationTool.executeToolCallID 150 > 120
+WARN pkg/agent/steer_launcher.go:523 SteerLauncher.launchSteered 150 > 120
+WARN pkg/knowledge/knowledge_restructure_trash.go:711 Trasher.Restore 148 > 120
+WARN evals/cmd/eval-runner/report.go:104 RegenerateReport 148 > 120
+WARN pkg/gateway/rest_skills.go:447 restAPI.installSkill 148 > 120
+WARN pkg/providers/fallback.go:431 FallbackChain.Execute 147 > 120
+WARN pkg/gateway/rest_uploads.go:78 restAPI.HandleUpload 147 > 120
+WARN pkg/records/knowledgefind/request.go:390 query.applyColumns 147 > 120
+WARN pkg/records/knowledgefind/responses.go:376 findTasks 146 > 120
+WARN pkg/knowledge/rename.go:449 Renamer.Plan 144 > 120
+WARN pkg/agent/loop_run_turn_response.go:149 agentLoopRunTurnResponseCallLLMWithRetries.handleAttemptFailure 144 > 120
+WARN pkg/gateway/rest_mcp.go:284 restAPI.addMCPServer 143 > 120
+WARN pkg/agent/loop_run_turn.go:1315 agentLoopRunTurnIteration.beginIteration 142 > 120
+WARN pkg/media/library/library.go:574 Library.uploadWithID 142 > 120
+WARN pkg/filegrep/filegrep.go:1310 state.scanFile 141 > 120
+WARN pkg/session/usage.go:231 AggregateUsage 141 > 120
+WARN pkg/agent/context.go:538 ContextBuilder.getWorkspaceAndRules 141 > 120
+WARN pkg/gateway/rest_channels.go:561 restAPISetChannelRouting.handleBound 141 > 120
+WARN pkg/agent/stop_session.go:245 AgentLoop.stopSessionAccepted 140 > 120
+WARN pkg/gateway/rest_agents.go:1251 restAPI.deleteAgent 140 > 120
+WARN pkg/gateway/rest_providers.go:1365 restAPI.postProviderTestHTTP 140 > 120
+WARN pkg/gateway/rest_workspaces.go:414 workspaceToWireFrom 139 > 120
+WARN pkg/session/chat_history_reconcile.go:308 UnifiedStore.reconcileHistoryOwned 139 > 120
+WARN pkg/agent/steering.go:1002 AgentLoop.reviveStoppedSessionWith 139 > 120
+WARN pkg/agent/testutil/gateway_harness.go:646 startTestGateway.bootUntilReady 138 > 120
+WARN pkg/records/knowledgefind/assemble.go:251 evaluation.assemble 138 > 120
+WARN pkg/gateway/rest_mail_draft.go:88 restAPI.handleMailDraftUpdate 138 > 120
+WARN pkg/agent/steer_launcher.go:1212 AgentLoop.dispatchSteeredSessionWithReservation 137 > 120
+WARN pkg/records/knowledgefind/tool.go:196 Parameters 137 > 120
+WARN pkg/agent/wake_session.go:43 AgentLoop.WakeSession 137 > 120
+WARN pkg/agent/runner/driver_opencode.go:92 OpencodeDriver.Run 136 > 120
+WARN pkg/gateway/rest_onboarding.go:177 decodeOnboardingCompleteBody 136 > 120
+WARN pkg/gateway/browser_dedicated_input.go:143 BrowserWSHandler.dispatchDedicatedInputOffer 136 > 120
+WARN pkg/sandbox/sandbox_linux.go:263 LinuxBackend.ApplyWithMode 135 > 120
+WARN pkg/vaultprops/sync.go:421 syncReconcileBody 135 > 120
+WARN pkg/gateway/rest_rate_limits.go:61 restAPI.putRateLimits 135 > 120
+WARN pkg/gitevidence/commit.go:111 Repo.Commit 134 > 120
+WARN pkg/agent/task_run_loop.go:271 TaskExecutor.finishRunTurn 134 > 120
+WARN pkg/agent/loop_wire.go:1417 registerSharedToolsWire3.registerToolSearch 133 > 120
+WARN pkg/gateway/rest_sandbox_config.go:174 restAPI.putSandboxConfig 133 > 120
+WARN evals/cmd/eval-runner/main.go:937 runScenario 133 > 120
+WARN pkg/agent/loop_run_turn.go:1602 agentLoopRunTurn.callProviderOnce 132 > 120
+WARN pkg/agent/loop_mcp.go:430 AgentLoop.reconcileLocked 132 > 120
+WARN pkg/tools/browser/webrtc/ingest.go:562 Session.attachIngestTrack 132 > 120
+WARN pkg/tools/registry.go:691 ToolRegistry.ExecuteWithContext 132 > 120
+WARN pkg/agent/session_worker.go:627 sessionWorker.processTurn 131 > 120
+WARN pkg/gitevidence/workingdiff.go:80 Repo.DiffWorkingTree 131 > 120
+WARN pkg/agent/runner/driver_codex.go:172 CodexDriver.Run 130 > 120
+WARN pkg/knowledge/watch.go:412 Watcher.run 130 > 120
+WARN pkg/tools/web_serve.go:610 WebServeTool.executeDev 129 > 120
+WARN pkg/tools/plan_correct.go:158 PlanCorrectTool.Parameters 129 > 120
+WARN pkg/gateway/rest_packages_host_workspace_delete.go:318 verifyWorkspaceDeleted 129 > 120
+WARN pkg/tools/shell.go:505 ExecTool.executeRun 129 > 120
+WARN pkg/session/retention_sweep.go:100 UnifiedStore.RetentionSweep 129 > 120
+WARN pkg/tools/browser/manager_tabs.go:1037 BrowserManager.adoptTargetWithAddressFormat 128 > 120
+WARN pkg/tools/plan.go:606 PlanExecuteTool.Execute 127 > 120
+WARN pkg/agent/loop_run_turn_tools.go:325 agentLoopRunTurnToolsExecute.validateCall 127 > 120
+WARN pkg/agent/loop_media.go:68 resolveMediaRefsForTurn 127 > 120
+WARN pkg/omnpkg/kind_workspace_import.go:154 resolveTeam 127 > 120
+WARN pkg/tools/filesystem.go:674 ReadFileTool.readOpenFile 127 > 120
+WARN pkg/sysagent/tools/config.go:115 ConfigSetTool.Execute 127 > 120
+WARN pkg/gateway/rest_channels.go:1419 restAPI.configureChannel 126 > 120
+WARN pkg/tools/plan_correct.go:401 PlanCorrectTool.buildCorrection 126 > 120
+WARN pkg/agent/loop_inbound.go:910 AgentLoop.settleSteeredWake 126 > 120
+WARN pkg/channels/discord/discord.go:395 DiscordChannel.handleMessage 126 > 120
+WARN pkg/channels/line/line.go:293 LINEChannel.processEvent 126 > 120
+WARN pkg/tools/delegate.go:690 DelegateTool.Parameters 126 > 120
+WARN pkg/agent/verifier_adjudication.go:1392 AgentLoop.runVerifierAdjudication 125 > 120
+WARN pkg/gateway/rest_channels.go:110 restAPI.HandleChannels 125 > 120
+WARN pkg/gateway/rest_library_write.go:739 restAPI.handleLibraryUpload 125 > 120
+WARN pkg/tools/browser/manager_session_startup.go:337 BrowserManager.createFirstTab 124 > 120
+WARN pkg/agent/boot_sweep.go:263 SteerBootRecovery.recoverSteered 124 > 120
+WARN pkg/providers/anthropic/provider.go:327 Provider.streamWithCallbacks 124 > 120
+WARN pkg/omnpkg/kind_skill_import.go:172 skillKind.Plan 124 > 120
+WARN pkg/agent/runner/driver_claude.go:134 ClaudeDriver.Run 124 > 120
+WARN pkg/channels/wecom/wecom.go:624 WeComChannel.dispatchIncoming 123 > 120
+WARN pkg/sysagent/tools/channel_connect.go:69 ChannelConnectTool.Execute 123 > 120
+WARN pkg/gateway/rest_config.go:1085 restAPI.updateConfig 122 > 120
+WARN pkg/gateway/rest_status.go:540 restAPI.HandleActivity 122 > 120
+WARN pkg/gateway/rest_mcp.go:956 restAPI.patchMCPServer 122 > 120
+WARN pkg/tools/browser/tool_navigate.go:355 NavigateTool.openPage 122 > 120
+WARN pkg/knowledge/knowledge_configure.go:317 ConfigureTool.Parameters 122 > 120
+WARN scripts/gen-asyncapi-go/usermessages.go:475 generateUserMessages 122 > 120
+WARN pkg/secretrequest/registry.go:152 Registry.createLocked 122 > 120
+WARN pkg/fspolicy/secretset_kernel.go:203 KernelDenyEnumeration 122 > 120
+WARN pkg/knowledge/authoring_tools.go:1363 TasksTool.Execute 121 > 120
+WARN pkg/gateway/gateway_boot.go:1355 setupAndStartServicesState.buildRESTAPI 121 > 120
+WARN pkg/agent/revive_support.go:154 AgentLoop.runRevivedOrdinaryTurnNotifying 121 > 120
+WARN pkg/config/config_refs_test.go:27 TestChannelConfig_AllRefsRoundTrip 365 > 120
+WARN tests/security/command_injection_test.go:346 TestExecCommandInjection_WorkspaceRestriction 339 > 120
+WARN pkg/gateway/task_occurrences_test.go:40 TestOccurrences_BucketingAndCaps 329 > 120
+WARN pkg/gateway/task_occurrences_overlay_test.go:35 TestOccurrenceOverlay 322 > 120
+WARN pkg/sysagent/tools/redaction_1459_red_test.go:1264 TestRedact_OuterFilterDisabled_FieldLevel 319 > 120
+EXCEPTION pkg/sysagent/tools/redaction_1459_red_test.go:1264 TestRedact_OuterFilterDisabled_FieldLevel 319 one spec test (47) with independent t.Run parts, kept under one name
+WARN pkg/gateway/rest_tasks_occurrences_test.go:391 TestRestTasks_OccurrencesEndpoint 304 > 120
+WARN pkg/sysagent/tools/redaction_1459_red_test.go:809 TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues 290 > 120
+EXCEPTION pkg/sysagent/tools/redaction_1459_red_test.go:809 TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues 290 one spec test (46) with independent t.Run parts, kept under one name
+WARN pkg/tools/validate_test.go:15 TestValidateToolArgs 284 > 120
+WARN pkg/agent/goal_flow_integration_test.go:278 TestGoalClarify_WebCardRoundtrip 269 > 120
+WARN pkg/records/formula_eval_test.go:91 TestFormula_AbsencePropagatesAndArithmeticIsExact 261 > 120
+WARN pkg/agent/task_trigger_rrule_test.go:89 TestTriggerScheduler_RruleRearmAllPaths 258 > 120
+WARN pkg/tools/set_goal_test.go:84 TestSetGoalTool_ValidatesAndWrites 233 > 120
+WARN pkg/gateway/skill_key_validation_writers_red_test.go:392 TestSkillKeyValidation_AllWriters 231 > 120
+WARN pkg/gateway/notifications_producers_test.go:189 TestProducers_RemainingKinds 229 > 120
+WARN pkg/app/internal/pkgcmd/command_test.go:70 TestPkgCmd_UsageLookupsExitCodes 224 > 120
+WARN pkg/gateway/rest_onboarding_probe_test.go:246 TestProbeProviderID_Validation 222 > 120
+WARN pkg/utils/markdown_test.go:9 TestHtmlToMarkdown 221 > 120
+WARN pkg/agent/chat_pdf_tool_item_buildfail_test.go:774 TestToolPDF_NotRetained 221 > 120
+WARN pkg/gateway/browser_webrtc_e2e_test.go:512 TestWebRTCEndToEndInProcess 220 > 120
+WARN pkg/agent/verifier_antipatterns_adr052_qa_test.go:43 TestVerifierAntiPatterns 218 > 120
+WARN pkg/gateway/rest_library_files_search_filters_test.go:413 TestLibraryFilesSearch_ToolAndEndpointParity 214 > 120
+WARN pkg/gateway/rest_clivalidate_t11_test.go:337 TestCliValidate_SharedCheckBeforeSpawn 212 > 120
+WARN pkg/gateway/programs_lifecycle_rest_test.go:210 TestProgramCredential_SaveCheckStates 211 > 120
+WARN pkg/gateway/rest_settings_retention_guard_test.go:206 TestUpdateConfig_RetentionGuardByEffect 208 > 120
+WARN pkg/tools/task_trigger_tool_parity_test.go:38 TestTaskTrigger_ToolParityWithRest 208 > 120
+WARN pkg/gateway/notification_retention_on_write_test.go:234 TestRetention_SweepRunsOnEveryWrite_S4 207 > 120
+WARN pkg/audit/rotation_test.go:36 TestRotationBySizeAndDaily 207 > 120
+WARN tests/security/credential_leakage_test.go:72 TestCredentialLeakage 206 > 120
+WARN pkg/credentials/bundle_test.go:20 TestResolveBundle_AllChannelRefs 206 > 120
+WARN pkg/gateway/browser_viewport_cdp_fixture_test.go:135 newViewportCDPEndpointWithTraffic 205 > 120
+WARN pkg/agent/steer_redirect_2181_test.go:473 TestSteerDuringRedirect_DeliveredOnceNotFailed 205 > 120
+WARN pkg/programs/spawn_guard_test.go:465 TestProgramSpawnGuard 205 > 120
+WARN pkg/gateway/outage_report_test.go:250 TestOutageReportValidationIdempotencyRateLimit 205 > 120
+WARN pkg/notifications/store_recovery_failure_test.go:80 TestRecoveryFailure_NeverPublishesRevisionAtOrBelowPublished_SF1 204 > 120
+WARN pkg/gateway/packages_t5_import_red_test.go:29 TestPackagesImport_Route 204 > 120
+WARN pkg/gateway/browser_sessions_storage_test.go:540 TestBrowserSessions_ConfigWritersCannotRestore 204 > 120
+WARN pkg/agent/chat_pdf_capability_test.go:1468 TestPDFRecovery_AttributionMatrix 203 > 120
+WARN pkg/gateway/packages_stagingcancel_test.go:77 TestStagingCancelHandler_ReadyBusyAndGone 198 > 120
+WARN pkg/skills/apply_change_red_test.go:166 TestSaveCheck_Dataset 197 > 120
+WARN pkg/tools/browser/capture_audio_pressure_experiment_test.go:31 TestCaptureAudioPressureExperiment 197 > 120
+WARN pkg/channels/start_allowed_test.go:73 t11DatasetD2 197 > 120
+WARN pkg/records/formula_set_test.go:27 TestFormula_CyclesAndTypesRefusedAtWrite 197 > 120
+WARN pkg/gateway/browser_sessions_sockets_test.go:246 TestBrowserSessions_EndClosesWebSockets 196 > 120
+WARN pkg/voice/transcriber_test.go:10 TestDetectTranscriber 196 > 120
+WARN pkg/app/internal/onboard/validate_integration_test.go:77 TestCliOnboard_ValidationMatrix 195 > 120
+WARN pkg/gateway/history_replay_canonical_seed_test.go:19 TestHistoryReplay_CanonicalLegacyDelegationProjects 195 > 120
+WARN pkg/gateway/effort_red_multimodel_test.go:186 TestT_GW_S88_RealFailedStreamFallbackLaterZeroAndHistory 194 > 120
+WARN pkg/agent/stopped_notice_historical_ledger_two_stops_test.go:56 TestW1HistoricalLedgerNotice_TwoSameGenerationStopsDeliverTwoDistinctOriginalNotices 193 > 120
+WARN pkg/gateway/browser_sessions_routes_test.go:81 TestBrowserSessions_ListEndSignOutOthers 193 > 120
+WARN pkg/gateway/security_permissions_red_test.go:156 TestPermissionsPatch_SkillAndVisibilityMembers 191 > 120
+WARN pkg/tools/browser/parity_s014_embedded_test.go:588 parityS014Rows 191 > 120
+WARN pkg/agent/chat_pdf_tool_item_buildfail_test.go:339 TestAttachPDF_WireGrouping 191 > 120
+WARN pkg/tools/tier1_bounding_params_test.go:30 TestTier1Tools_BoundingParams 190 > 120
+WARN pkg/records/enum_test.go:44 TestEnum_ClosedAndLexical 189 > 120
+WARN pkg/audit/logger_test.go:27 TestAuditLogger_WriteAndRotate 189 > 120
+WARN pkg/agent/failure_kinds_1857_test.go:221 TestTurnFailureKindClassification 187 > 120
+WARN pkg/tools/web_serve_test.go:232 TestValidateTier3Command_AllowList 186 > 120
+WARN pkg/gateway/model_choice_recipient_2162_test.go:30 choiceAddressedReply 186 > 120
+WARN pkg/omnpkg/large_stage_upload_internal_test.go:85 TestLJStageUpload 186 > 120
+WARN tests/security/ssrf_matrix_test.go:63 TestSSRFMatrix 186 > 120
+WARN pkg/gateway/rest_settings_writers_merge_test.go:108 TestSaveBarWriters_MergeUnderLock 185 > 120
+WARN pkg/records/filter_test.go:38 TestFilter_AbsentIsDistinctAndIncludedByNegation 185 > 120
+WARN pkg/gateway/leak_1094_goroutines_test.go:169 leak1094CasesFirst 185 > 120
+WARN pkg/agent/routing_1340_subject_recovery_test.go:126 TestRouting1340_AvailabilitySubjectRecoveryOracle 185 > 120
+WARN pkg/agent/failure_kinds_1857_test.go:1122 TestCLIFailureAdaptersEndToEnd 185 > 120
+WARN pkg/tools/grep_filters_registry_test.go:214 TestGrep_FiltersMatchLibraryEndpoint 185 > 120
+WARN pkg/agent/chat_pdf_capability_test.go:1136 TestAttachPDF_RequestBytes 183 > 120
+WARN pkg/gateway/rest_providers_entitlement_test.go:269 TestRestProviders_Entitlement_PerProtocol 183 > 120
+WARN pkg/gateway/timed_allowance_ends_on_permission_change_red_test.go:170 TestTimedAllowance_EndsOnPermissionChange 182 > 120
+WARN pkg/gateway/d9b_refusal_writers_office_test.go:125 d9bWriterRows 181 > 120
+WARN pkg/secretrequest/program_recipient_test.go:143 TestRequestSecret_ProgramRecipient 180 > 120
+WARN pkg/gateway/project_skill_editor_native_red_test.go:81 runF25NativeEditor 179 > 120
+WARN pkg/agent/steer_control_history_failure_test.go:174 TestHistoryFailure_StopLandsUnderUnwritableLedger_ResumeRefusedThenExactlyOneOriginalEvent 177 > 120
+WARN pkg/gateway/programs_person_gate_test.go:455 TestProgramsREST_PersonSessionOnly 177 > 120
+WARN pkg/omnpkg/base_resolve_selection_internal_test.go:164 TestBaseResolveSelection 177 > 120
+WARN pkg/providers/bedrock/bedrock_pdf_wire_test.go:261 TestBedrockPDFWire 177 > 120
+WARN pkg/records/propindex_caller_guard_test.go:523 TestPropertyIndexGuard_DetectsEachSwallowShape 176 > 120
+WARN pkg/sysagent/tools/effort_red_tools_test.go:861 TestT_TL94_SetConfigNullAndCompositeRefusals 176 > 120
+WARN pkg/providers/openai_compat/prompt_cache_expanded_transport_test.go:158 TestExpandedTransport_RequestCapture_Table 176 > 120
+WARN pkg/omnpkg/field_mapping_import_test.go:40 TestFieldMapping_Import 175 > 120
+WARN pkg/gateway/browser_sessions_password_race_test.go:77 TestChangePassword_RacesSignIn 175 > 120
+WARN pkg/tools/browser/webrtc/dedicated_input_peer_test.go:104 TestDedicatedInputPeerChannelsAndRetirement 174 > 120
+WARN pkg/plan/store_test.go:442 TestPlan_RestartTransition_ViaStoreUpdate 173 > 120
+WARN pkg/agent/catalogue_wording_baseline_1604_test.go:183 TestCatalogueMatchesWordingBaseline 173 > 120
+WARN pkg/gateway/packages_t5_apply_red_test.go:388 TestPackagesApply_Rollback 173 > 120
+WARN pkg/records/schema_test.go:43 TestSchema_LoadAndReject 172 > 120
+WARN pkg/agent/hold_stopped_request_test.go:239 TestHeldRequest_HumanResumeOfTheStoppedAgentDeliversIt 172 > 120
+WARN pkg/task/criterion_test.go:205 TestCriterion_BehaviorPayload_Validate 170 > 120
+WARN pkg/credentials/program_owned_guard_test.go:152 TestCredentialStore_ProgramOwnedGuard 170 > 120
+WARN pkg/gateway/packages_export_download_test.go:115 TestPackageExportDownload 170 > 120
+WARN pkg/session/chat_history_heal_late_deadline_test.go:31 TestChatHistoryHeal_PostPublicationDeadlineIsTransientAndKeepsPublishedIndex 169 > 120
+WARN pkg/tools/read_file_pdf_item_buildfail_test.go:90 TestReadFile_PDFItem 168 > 120
+WARN pkg/agent/boot_recovery_adr091_test.go:458 TestBoot_RepairsHalfWrittenCompletion 168 > 120
+WARN pkg/identity/identity_test.go:58 TestMatchAllowed 168 > 120
+WARN pkg/agent/list_jobs_activity_test.go:20 TestListJobs_SubagentLastActivityAdvancesWithTranscript 167 > 120
+WARN pkg/gateway/d9_refusal_routes_office_test.go:143 d9SettingsRouteRowsEarly 167 > 120
+WARN pkg/gateway/run_chat_approval_target_2181_test.go:93 driveH3aRunChatApproval 165 > 120
+WARN pkg/agent/chat_pdf_capability_test.go:810 TestAttachPDF_DefaultRowAndOwnRows 165 > 120
+WARN pkg/agent/steering_test.go:1146 TestAgentLoop_InterruptGraceful_UsesTerminalNoToolCall 165 > 120
+WARN pkg/tools/effective_tool_policy_test.go:84 effectiveToolPolicyMatrix 165 > 120
+WARN pkg/gateway/mail_draft_attachment_index_red_test.go:196 TestMailDraftAttachment_PartIndexIsTheStableMIMEPartIndex 164 > 120
+WARN pkg/gateway/model_choice_refusal_2162_test.go:164 testRefusedPersonMessageFollowUp 164 > 120
+WARN tests/perf/load_2000_sessions_test.go:90 TestLoad2000Sessions 164 > 120
+WARN pkg/agent/steer_turn_drain_1020_test.go:412 TestSteeredTurnDrain1020_TwoItemsPersistentPreDequeueFailureAreAllAbandoned 163 > 120
+WARN pkg/workspace/member_config_test.go:24 TestValidateMemberConfigs 163 > 120
+WARN pkg/agent/goal_flow_integration_test.go:615 TestGoalFlow_EndToEnd_Web 161 > 120
+WARN pkg/providers/common/chat_completions_pdf_wire_test.go:146 TestChatCompletionsPDFWire 161 > 120
+WARN pkg/agent/goal_triggers_test.go:919 TestTriggerStateKeyedByGoalID 161 > 120
+WARN pkg/agent/live_limits_test.go:156 TestLiveLimits_OnDemandCacheKeyTTLCredential 161 > 120
+WARN pkg/omnpkg/staging_cancel_test.go:88 TestStagingRegistry_CancelReadyOnly 160 > 120
+WARN pkg/session/provenance_mode_drift_table_test.go:91 TestProgramProvenance_DriftTable 160 > 120
+WARN pkg/agent/stop_redirect_window_r3t6_test.go:71 TestR3T6_StopWhileTheTurnRunsWithdrawsBeforeTheWaitingMessage 160 > 120
+WARN pkg/tools/workspace_places_authority_children_test.go:252 placesLinkInner 159 > 120
+WARN pkg/agent/failure_kinds_1857_test.go:863 TestKnownCauseKindsProduceTypedOutcomes 159 > 120
+WARN pkg/records/invalidate_test.go:20 TestSchemaChange_InvalidatesAffectedRecords 159 > 120
+WARN pkg/agent/skill_files_p1_2305_test.go:194 p1SkillFileCase 158 > 120
+WARN pkg/agent/steering_ceiling_drain_test.go:46 TestSteeringCeilingDrain 157 > 120
+WARN pkg/agent/model_chain_parity_1459_red_test.go:549 TestModelChainParity_ExpectedPairsFromFixtures 156 > 120
+WARN pkg/gateway/browser_sessions_routes_test.go:361 TestBrowserSessions_PersonOnly 155 > 120
+WARN pkg/agent/plan_restart_continuity_adr052_qa_test.go:56 TestRestartContinuity_DoneMembersPreservedNonDoneReset 155 > 120
+WARN pkg/gateway/rest_providers_catalog_test.go:142 TestRestProvidersCatalog_GET 155 > 120
+WARN pkg/gateway/packages_t5_apply_red_test.go:44 TestPackagesApply_NewMode 155 > 120
+WARN pkg/providers/anthropic/thinking_binding_test.go:198 bindingFake.handler 155 > 120
+WARN pkg/agent/l4_redirect_survivor_stream_test.go:98 TestL4StreamedNoticeFailure_ReportsOnceAndNeverPersistsSyntheticAssistantText 154 > 120
+WARN pkg/agent/attendance_2181_test.go:386 TestAttendance_WhoStartedRoot_Table 154 > 120
+WARN pkg/gateway/browser_dedicated_payload_test.go:26 TestDedicatedPayloadUsesRealSchemaAndChannelAdmission 154 > 120
+WARN pkg/config/planning_test.go:16 TestPlanningConfig_DefaultsAndValidation 152 > 120
+WARN pkg/agent/task_run_operator_fix_test.go:77 TestTaskRun_OperatorOnlyErrorEndsFailedAtOnce 152 > 120
+WARN pkg/agent/steer_turn_drain_1020_round4c_test.go:61 TestSteeredTurnDrain1020Round4_OuterExhaustionDefersQueuedSteersToFutureRevival 152 > 120
+WARN pkg/agent/parity_s049_wheel_person_writes_test.go:77 TestParity_S049_7_PersonWritesWhileTurnRuns_ConversationOnlyGrows_WheelFree 152 > 120
+WARN pkg/programs/program_masking_writer_test.go:83 TestProgramMaskingWriter_Fragmentation 152 > 120
+WARN pkg/tools/todos_active_form_test.go:14 TestSetTodosActiveForm 151 > 120
+WARN pkg/gateway/channel_configure_recovery_test.go:286 TestT02b_DuringCaptureInterleaving_RequiresAffectedReferenceReadPause 150 > 120
+WARN pkg/tools/browser/text_selector_test.go:28 TestParseTextPseudo 149 > 120
+WARN pkg/tools/web_ingest_test.go:61 TestIngestBound_SearchProvidersAll5 149 > 120
+WARN pkg/thirdpartycli/shared_port_darwin_unicode_test.go:43 TestSharedProgramPath_PortedUnicodeEquivalentSpellingOfForbiddenRoot 149 > 120
+WARN pkg/agent/goal_first_move_test.go:128 TestGoalTurn_NarrowingPredicateAndSurface 149 > 120
+WARN pkg/preview/sf_r2_own_folder_permission_linux_test.go:41 TestSFR2_1_UnreadableOwnAncestorKeepsThePermissionCause 149 > 120
+WARN pkg/tools/set_goal_test.go:382 TestSetGoalTool_UpdateDiffs 148 > 120
+WARN pkg/records/formula_grammar_test.go:20 TestFormula_GrammarIsTheSnapshot 148 > 120
+WARN pkg/providers/anthropic/anthropic_pdf_wire_test.go:229 TestAnthropicPDFWire 148 > 120
+WARN pkg/filegrep/bounds_test.go:18 TestFileGrep_BoundsMatrix 148 > 120
+WARN pkg/agent/conformance_design_test.go:1176 TestConformance_t3_PlanningReplanning_Design 148 > 120
+WARN pkg/agent/runturn_error_preservation_test.go:84 TestRunTurn_RateLimit_WritesErrorEntryToTranscript 147 > 120
+WARN pkg/omnpkg/kind_memory_red_test.go:777 TestB5CheckRules 147 > 120
+WARN pkg/agent/tool_result_admit_test.go:403 scanChokePointBypasses 146 > 120
+WARN pkg/agent/cancel_stress_test.go:76 TestStress_ExternalCLI_ConcurrentSpawnAndCancel 146 > 120
+WARN pkg/agent/isolation_unreadable_new_file_1979_test.go:35 TestIsolationUnreadableNewFile1979_NotesSayNotAllFilesCouldBeRead 145 > 120
+WARN pkg/agent/chat_pdf_capability_test.go:618 TestAttachPDF_Limits 145 > 120
+WARN pkg/omnpkg/large_ledger_r3_test.go:61 TestLJLedgerR3Arithmetic 145 > 120
+WARN pkg/agent/goal_triggers_task_test.go:429 TestKeeperSuppressionsApplyToTasks 145 > 120
+WARN pkg/agent/chat_pdf_1968_fixture_test.go:531 newPdf1968Peer 144 > 120
+WARN pkg/agent/memory_recap_integration_test.go:202 TestIntegration_IdleTimerFiresRecap 144 > 120
+WARN pkg/omnpkg/base_interface_examples_test.go:223 checkDBASE8 144 > 120
+WARN pkg/sysagent/tools/agent_full_read_1459_red_test.go:295 TestGetAgent_FullFieldMapping_FromStorageTable 144 > 120
+WARN pkg/agent/conformance_design_test.go:361 TestConformance_g7_SessionRoundTrip_WarmQuestionRespondHandback 144 > 120
+WARN pkg/agent/chat_origin_2181_test.go:243 TestChatOrigin_AgentCreatedPlanAndTask_CarryPersonChat_AtDepth 144 > 120
+WARN pkg/gateway/history_replay_handover_test.go:135 TestHistoryReplay_MultiTurnToolHistoryServesCompletePage 144 > 120
+WARN pkg/agent/task_trigger_restore_test.go:17 TestTaskTriggerRestoreSafety 144 > 120
+WARN pkg/agent/conformance_design_test.go:967 TestConformance_t2_PlanLifecycle_Design 143 > 120
+WARN pkg/agent/isolation_laterread_1979_test.go:37 TestIsolationLaterReadError1979_NotesGiveThePlainReason 143 > 120
+WARN pkg/agent/isolation_parent_wake_1979_red_test.go:1180 TestIsolationParentWake1979_TwoResultsWaitForTheSameEnding 143 > 120
+WARN pkg/agent/isolation_retry_fresh_1979_red_test.go:96 TestIsolationRetryGetsAFreshCopy1979 142 > 120
+WARN pkg/agent/loop_interleaved_text_test.go:39 TestInterleavedAssistantText_AllSegmentsPersisted 142 > 120
+WARN pkg/agent/steer_redirect_2181_test.go:1002 TestSteerDuringInFlightRedirectStop_DeliveredOnceToRedirectedTurnNeverDyingTurn 142 > 120
+WARN pkg/gateway/channel_ordering_writers_test.go:341 TestChannelOrdering_StopPinsItsGenerationAndHandle 142 > 120
+WARN pkg/agent/fallback_live_turn_test.go:49 TestProviderFallbackLiveTurn 142 > 120
+WARN pkg/gateway/d9b_refusal_writers_office_test.go:324 TestD9bWritersRefuseProgramFolderOverlap 141 > 120
+WARN pkg/gateway/agent_create_core_red_test.go:637 TestImportFieldCoverage_ResolvesEveryEditableName 140 > 120
+WARN pkg/gateway/skill_consent_table_red_test.go:359 seedNativeD10 140 > 120
+WARN pkg/tools/web_serve_isolated_url_red_test.go:120 TestServeWebResult_IsolatedURL 140 > 120
+WARN pkg/gateway/rest_tasks_occurrences_test.go:224 TestRestTasks_CreateRecurringRrule 140 > 120
+WARN pkg/sandbox/seatbelt_profile_test.go:48 TestRenderSeatbeltProfile 140 > 120
+WARN pkg/tools/browser/browser_e2e_test.go:663 TestSpike_CaptureAgainstSecondChrome 139 > 120
+WARN pkg/gateway/leak_1094_goroutines_test.go:355 leak1094CasesSecond 139 > 120
+WARN pkg/tools/grep_ownworkspace_test.go:60 TestGrepTool_OwnWorkspaceOnly 139 > 120
+WARN pkg/sandbox/gitguard_1979_evidence_repo_routes_test.go:128 TestGitGuard_1979_EvidenceRepoRoutes 139 > 120
+WARN pkg/gateway/clear_stall_late_followup_test.go:62 runLateFollowup 139 > 120
+WARN pkg/agent/environment_setup_isolated_repro_1979_test.go:31 TestEnvironmentSetupIsolatedRepro1979 139 > 120
+WARN pkg/tools/browser/live_fresh_attachment_review_test.go:127 TestLiveDeathWatcherRetainsOriginalSource 138 > 120
+WARN pkg/gateway/websocket_terminal_message_test.go:187 TestWS_IterationCap_AfterStreamedNarration_DeliversTerminalMessage 138 > 120
+WARN pkg/agent/plan_engine_reload_lifecycle_test.go:49 TestPlanEngineReload_DoesNotFinalizeLiveTask 138 > 120
+WARN pkg/agent/midturn_budget_test.go:593 TestMidTurnBudget_C1_NotesStillTriggerEmptying 138 > 120
+WARN pkg/gateway/d9_refusal_routes_office_test.go:316 d9SettingsRouteRowsLate 138 > 120
+WARN pkg/agent/isolation_unreadable_files_1979_test.go:36 TestIsolationUnreadableFiles1979_NotesSayNotAllFilesCouldBeRead 138 > 120
+WARN pkg/gateway/ws_hub_rebind_race_test.go:53 TestHub_RebindRace_LiveFrameNeverLost 137 > 120
+WARN pkg/agent/external_commit_in_copy_row18_test.go:120 TestExternalCommitInCopy 137 > 120
+WARN pkg/gateway/rest_library_reserved_location_test.go:149 TestLibraryDoors_ToolStateLocationsKeepPlainSemantics 137 > 120
+WARN pkg/agent/attempts_vs_rounds_test.go:267 TestHardCeilingAppliesToBothOwnerKinds_GOALFR026 137 > 120
+WARN pkg/agent/goal_followup_round2_984_test.go:20 TestGoalDelegation984_MetWithRunningDescendantWakesVerdict 136 > 120
+WARN pkg/gateway/fix1_r7_stop_transaction_test.go:86 fix1HeldConfigStop 136 > 120
+WARN pkg/notifications/locks_test.go:21 TestSweepClearAndWritesShareOneLock 136 > 120
+WARN pkg/config/context_settings_test.go:28 TestConfig_NoContextWindowDefaultKey 136 > 120
+WARN pkg/task/criterion_test.go:23 TestCriterion_Validate 136 > 120
+WARN pkg/tools/browser/webrtc_ingest_repro_test.go:188 reproIngestServer.handle 135 > 120
+WARN pkg/gateway/websocket_stop_scope_wire_test.go:42 TestWSStop_NeverRanSteeredChildEmitsInterruptedSubagentEndOnWire 135 > 120
+WARN pkg/gateway/model_choice_card_2162_test.go:24 TestModelChoice2162Row12_QuestionAnswerKeepsPickedModel 135 > 120
+WARN pkg/agent/external_gitdir_swap_1979_test.go:74 TestExternalCopyGitDirSwapDuringRunLeavesProjectUnchanged 134 > 120
+WARN pkg/task/rrule_test.go:28 TestRruleExpansion_WallClockDST 134 > 120
+WARN pkg/gateway/packages_apply_audit_test.go:88 TestPackageApplyAuditEveryOutcome 134 > 120
+WARN pkg/records/checkbox_test.go:33 TestCheckbox_IsTheEighthTypeAndComparesByEqualityOnly 134 > 120
+WARN pkg/gateway/rest_sessions_subpath_test.go:137 TestSessionsSubPath 134 > 120
+WARN pkg/agent/task_goal_terminal_test.go:72 TestTerminatedTaskEndsItsGoalRecord 134 > 120
+WARN pkg/gateway/agent_create_core_red_test.go:197 TestBuildAgentCreate_RefusalsMatchREST 133 > 120
+WARN pkg/channels/matrix/e2e_test.go:83 TestMatrixE2ECryptoRoundtrip 133 > 120
+WARN pkg/gateway/notifications_rest_test.go:243 TestNotificationPreferencesREST 133 > 120
+WARN pkg/agent/isolation_admission_reasons_1979_red_test.go:90 TestIsolationAdmission1979_EverySpecReasonHasItsExactEnding 133 > 120
+WARN pkg/gateway/browser_sessions_eviction_test.go:85 TestBrowserSessions_EvictsLeastRecentlyUsed 133 > 120
+WARN pkg/agent/chat_pdf_tool_item_buildfail_test.go:599 TestPDFRecovery_TurnInvariant 133 > 120
+WARN pkg/tools/browser/live_test.go:886 TestLiveView_DispatchInput_RescaleGate 133 > 120
+WARN pkg/gateway/packages_b2_undo_work_test.go:20 TestPackagesB2UsedAgentRemovedWithWork 133 > 120
+WARN pkg/gateway/channel_ordering_writers_test.go:196 TestChannelOrdering_DisableCannotRevokeSuccessor 132 > 120
+WARN pkg/tools/preflight_classify_test.go:33 TestEnforceShellPermissionMode_D7ClassifiesCommonWriteCommands 132 > 120
+WARN pkg/gateway/office_render_platform_test.go:171 TestOfficeRendererPlatform_BootChecksRuntimeOnce 131 > 120
+WARN pkg/gateway/chat_history_1534_stop_body_parity_test.go:851 TestStopSecondWriterE2E_LateToolCallsNeverSavedOrReplayed 131 > 120
+WARN pkg/gateway/async_notifier_b3_origin_delivery_test.go:86 TestAsyncNotifierB3OriginLiveReplay 131 > 120
+WARN pkg/gateway/chat_links_sent_file_ttl_red_test.go:571 TestSentFile_SentAcrossHandoverStaysServedFromTheLiveStore 131 > 120
+WARN pkg/agent/wave2_fix_e_test.go:72 TestRunAgentLoop_RoundTrip_AfterReopen_PreservesModelAndErrorStatus 131 > 120
+WARN pkg/gateway/rest_image_call_usage_test.go:44 TestLaneB22310ImageCallCountAgreesAcrossUsageSurfacesAfterRestart 131 > 120
+WARN pkg/agent/grep_execute_policy_test.go:64 TestGrepTool_ExecuteAndPolicy 130 > 120
+WARN pkg/gateway/programs_live_mux_rows_test.go:18 pgLiveMuxRows 130 > 120
+WARN pkg/gateway/rest_task_runs_test.go:240 TestTaskRunsEndpoint 130 > 120
+WARN pkg/agent/stopped_notice_historical_ledger_crash_retry_test.go:99 TestW1HistoricalLedgerNotice_AppendFailureKeepsStopLandedAndResumedRetryDeliversOriginalOnce 130 > 120
+WARN pkg/gateway/provider_dependents_test.go:65 TestProviderDependents 130 > 120
+WARN pkg/gateway/programs_peer_mixed_runtime_test.go:40 TestProgramProvenance_ActualMixedPeerRequest 129 > 120
+WARN pkg/agent/async_notifier_b3_producer_contract_test.go:104 b3RealProducer 129 > 120
+WARN pkg/tools/browser/webrtc/viewer_preparation_test.go:13 TestViewerPreparationBoundsCanceledNativeWorkers 129 > 120
+WARN pkg/tools/session_stress_test.go:64 TestStress_SessionManager_ConcurrentKillAllForSessionAndKillAll 129 > 120
+WARN pkg/gateway/websocket_forward_deny_live_red_test.go:126 runDeniedAskTurn 129 > 120
+WARN pkg/tools/set_goal_test.go:759 TestSetGoalTool_SupersededCriteriaHistory 129 > 120
+WARN pkg/config/rename_guard_walk_test.go:23 TestRenameGuardWalkHandlesVanishingEntries 129 > 120
+WARN pkg/gateway/t8_settings_blocked_test.go:21 TestThirdPartySettings_PathPresetAndPersonOnly 128 > 120
+WARN pkg/agent/timed_allowance_unattended_red_test.go:57 TestTimedAllowance_Unattended 128 > 120
+WARN pkg/omnpkg/base_interface_test.go:354 baseInterfaceRowsAndContracts 128 > 120
+WARN pkg/agent/runner/codex_commit_in_copy_1979_red_test.go:155 TestCodexCommitsInIsolatedCopy1979 128 > 120
+WARN pkg/omnpkg/kind_memory_import_red_test.go:806 TestB5UndoByEvidence 128 > 120
+WARN pkg/gateway/turn_survives_disconnect_test.go:290 TestReconnectMidTurn_CatchUpThenLive 128 > 120
+WARN pkg/tools/preview_shell_rights_table_test.go:59 previewTableInner 128 > 120
+WARN pkg/tools/shell_folder_names_test.go:642 folderNamesRefusalRows 128 > 120
+WARN pkg/providers/fallback_retry_loop_test.go:504 TestD14_TotalWaitCap_PerTurnBudget 127 > 120
+WARN pkg/askuser/askuser_test.go:24 TestValidateQuestions_Table 127 > 120
+WARN pkg/tools/browser/parity_s017_own_tabs_test.go:524 TestParity_S017_12_ChromeRestartNoExtraTab 127 > 120
+WARN pkg/gateway/notification_mask_before_shortening_test.go:259 TestProducersMaskRegisteredSecretBeforeShortening_S2 127 > 120
+WARN tests/security/command_injection_test.go:77 TestExecCommandInjection 127 > 120
+WARN pkg/agent/chat_pdf_capability_test.go:459 TestAttachPDF_PerAttemptDecision 127 > 120
+WARN pkg/vaultimport/typeinfer_fixture_test.go:285 TestImporter_UntypedNotes_ExitProof 127 > 120
+WARN pkg/tools/browser/webrtc/input_context_integration_test.go:16 TestInputContextRetainsOriginalAttachmentAndCancelsWithSource 127 > 120
+WARN pkg/agent/effort_red_bedrock_loop_test.go:38 TestT_P5_S17_S19_S35_S90_BedrockBaseFamilyAndActualLoop 127 > 120
+WARN pkg/omnpkg/base_interface_test.go:100 baseInterfaceKindAndHost 127 > 120
+WARN pkg/tools/redteam_audit_per_tool_test.go:73 TestRedteam_PerToolAuditCoverage 127 > 120
+WARN pkg/tools/browser/webrtc/dedicated_input_held_release_test.go:14 TestDedicatedInputJoinsHeldReleaseBeforeFreshWork 127 > 120
+WARN pkg/gateway/chat_links_sent_file_ttl_red_test.go:120 TestHistory_UnknownMediaRefStillOpens 127 > 120
+WARN pkg/sysagent/tools/agent_programs_parity_test.go:91 TestAgentPrograms_ParityRows 126 > 120
+WARN pkg/agent/per_code_facts_1604_test.go:51 TestPerCodeFactsAndVariants 126 > 120
+WARN pkg/agent/scenario_runturn_test.go:99 TestRunTurn_ScriptedToolCall_PolicyDeniesAndAudits 126 > 120
+WARN pkg/skills/inspector_contract_office_test.go:376 TestOfficePreview_InspectorPdf_ContractCases 126 > 120
+WARN pkg/tools/session_kill_all_for_session_test.go:29 TestSessionManager_KillAllForSession 126 > 120
+WARN pkg/agent/approval_stop_test.go:65 TestStop_WhileApprovalPending_EndsTheTurnStopped 126 > 120
+WARN pkg/gateway/secret_card_turn_red_test.go:189 TestSecretCard_RealTurn_RaisesCardAndResumesExactlyOnce 126 > 120
+WARN pkg/agent/eventbus_test.go:598 TestAgentLoop_EmitsSteeringAndSkippedToolEvents 126 > 120
+WARN pkg/agent/task_trigger_restart_test.go:24 TestTaskTriggerRestart 126 > 120
+WARN pkg/agent/loop_test.go:1900 TestProcessMessage_SwitchModelRoutesSubsequentRequestsToSelectedProvider 126 > 120
+WARN pkg/gateway/chat_links_sent_file_ttl_red_test.go:330 TestHistory_SkipsOnlyTheUnknownRefInsideOneToolResult 126 > 120
+WARN pkg/channels/split_test.go:8 TestSplitMessage 126 > 120
+WARN pkg/gateway/rest_integrations_check_conflict_test.go:36 TestSearchConnectionCheck_KeyMutationDuringHeldCallReturnsConflictWithNoChangeControl 126 > 120
+WARN pkg/agent/conformance_design_test.go:1511 TestConformance_bootsweep_Design 126 > 120
+WARN pkg/app/internal/netinfo/netinfo_test.go:11 TestBuildAccessURLs 125 > 120
+WARN pkg/tools/browser/click_honesty_test.go:58 a16PageServer 125 > 120
+WARN pkg/agent/session_end_fix_test.go:59 TestCloseSession_SkipsRecapForDelegatedChild_ButRunsForRealChatSession 125 > 120
+WARN pkg/agent/runturn_needs_provider_test.go:52 TestAgentTurn_NeedsProvider_TypedRefusal 125 > 120
+WARN pkg/gateway/preview_token_ratelimit_test.go:69 TestPreviewToken_RateLimitedAndCapped 125 > 120
+WARN pkg/session/image_call_history_test.go:17 TestLaneB22310ImageCallDoesNotChangeHistoryOrCancelTarget 125 > 120
+WARN pkg/knowledge/links_test.go:717 TestKnowledge_NoLanguageModelInTheGraphPath 125 > 120
+WARN pkg/sysagent/tools/mcp_test.go:416 TestMCPAdd_ReconcileAndStatus 124 > 120
+WARN pkg/agent/uat_v6_root_goal_red_test.go:30 TestQAV6RootGoal_MetStaysInOwnChatWithoutUpwardFailure 124 > 120
+WARN pkg/gateway/packages_b6_cleanup_leftovers_test.go:91 TestB6DeleteWorkspaceLeftovers 124 > 120
+WARN pkg/tools/browser/webrtc/session_test.go:346 TestSessionGoToGoFullFlow 124 > 120
+WARN pkg/agent/steering_test.go:1339 TestAgentLoop_InterruptHard_RestoresSession 124 > 120
+WARN tests/adr091/steered_sessions_test.go:253 newE2EHarnessCustom 124 > 120
+WARN pkg/workspace/preview_protected_folders_office_test.go:60 TestOfficePreviewProtectsEveryProgramFolder 124 > 120
+WARN pkg/agent/stopped_notice_fenceless_ledger_test.go:168 TestFencelessLedger_TwoStopsOneGeneration_TakenFirst_SecondStillRings 124 > 120
+WARN pkg/gateway/packages_b6_delete_fixture_test.go:63 newB6DeleteFixture 124 > 120
+WARN pkg/providers/openai_responses_common/responses_pdf_wire_test.go:181 TestResponsesPDFWire 124 > 120
+WARN pkg/agent/l4_redirect_save_failure_test.go:62 TestL4AnswerSaveFailure_NoticeErrorIsReportedBeforeHeldStopWithoutFallbackAnswer 124 > 120
+WARN pkg/agent/goal_followup_984_test.go:498 TestGoal984_RoundBoundArmRoutesChildThroughTail 124 > 120
+WARN pkg/agent/steering_test.go:765 TestAgentLoop_Run_AutoContinuesLateSteeringMessage 124 > 120
+WARN pkg/providers/factory_provider_test.go:52 TestCreateProviderFromConfig_ProtocolDispatch 124 > 120
+WARN pkg/filegrep/matcher_test.go:74 TestFileGrep_CaseModesAndSmartCase 124 > 120
+WARN pkg/programs/spawn_guard_test.go:285 scanFileForSpawnSites 123 > 120
+WARN pkg/sysagent/tools/redaction_1459_red_test.go:1756 TestRedact_Logs_PlantedValues 123 > 120
+WARN pkg/agent/l4_notice_save_failure_report_test.go:29 TestL4NoticeSaveFailure_ReportsExactlyOnceBeforeAnyTranscriptRead 123 > 120
+WARN pkg/session/saved_input_chat_view_test.go:17 TestSavedWakeInput_ChatViewHidesInputAndKeepsModelDelivery 123 > 120
+WARN pkg/omnpkg/archive_universal_checks_test.go:19 TestArchive_ManifestFirstAndUniversalChecks 123 > 120
+WARN pkg/agent/steer_goal_failure_test.go:222 TestGoalDelegation_DeadChildReportsUpwardAndLandsTerminal 123 > 120
+WARN pkg/records/view_enum_literal_test.go:42 TestView_EnumLiteralIsCheckedAtLoad 122 > 120
+WARN pkg/agent/isolation_inherited_later_turn_1979_test.go:96 TestIsolationRefusalMatrix1979_InheritedLaterTurn 122 > 120
+WARN pkg/agent/isolation_plainreason_1979_test.go:32 TestIsolationPlainReason1979_UnreadableCopyNamesAPlainCause 122 > 120
+WARN pkg/gateway/chat_links_hub_red_test.go:118 TestHubToolExecEnd_ShowToUser_DeliversLiveOnly 122 > 120
+WARN pkg/agent/failure_kinds_1857_test.go:650 TestCodeUnknownPayloadGuard 122 > 120
+WARN pkg/gateway/sandbox_start_thread_rules_test.go:571 runStartModelCallChild 122 > 120
+WARN pkg/gateway/create_image_debug_log_test.go:106 TestA2CreateImageDescriptionNeverAppearsInGatewayDebugLog 122 > 120
+WARN pkg/tools/budgets_ceiling_test.go:29 TestBudgets_CeilingWins 122 > 120
+WARN pkg/agent/session_end_behavioral_test.go:77 TestRunRecap_HappyPath_PersistsLastSessionAndRetro 122 > 120
+WARN pkg/agent/plan_engine_correction_test.go:933 TestAppendCorrection_PayloadCapsAndEdgeIntegrity_EnforcedByEngine 122 > 120
+WARN pkg/agent/stop_redirect_exact_handoff_test.go:330 TestL4ExactWindow_FailedStopInFlightDefersHandoff 122 > 120
+WARN pkg/thirdpartycli/shared_port_unix_test.go:21 TestSharedProgramPath_PortedUnix 121 > 120
+WARN pkg/app/internal/onboard/onboard_test.go:48 TestRun_FreshInstall_WritesUsableConfig 121 > 120
+WARN pkg/tools/readboundary_readconfined_test.go:46 TestResolvePath_ReadConfinedMountMatrix 121 > 120
+WARN scripts/gen-asyncapi-go/neutral_1857_test.go:70 TestGeneratorNeutralForms1857 121 > 120
+WARN pkg/gateway/packages_b5_sidechannel_test.go:113 TestB5GatewayMemorySideChannels 121 > 120
+WARN tests/e2e/settings_restart_process_linux_test.go:24 TestSettingsSweepS14RealProcessRestartsSameImageUnderEnforce 121 > 120
+WARN pkg/gateway/mail_uid_range_security_test.go:119 TestMailUIDWireConversionsAvoidArchitectureSizedInt 121 > 120
+WARN pkg/agent/async_notify_gate_fix1_secondary_test.go:22 TestGateFix1FinishedCallbackReportsSecondaryNoticeSaveFailure 121 > 120
+WARN tests/perf/load_2000_sessions_test.go:358 runSession 121 > 120
+WARN pkg/gateway/terminal_outcome_acceptance_test.go:44 TestWS_TerminalOutcome_IterationCap_AgreesAcrossSurfaces 121 > 120
+WARN pkg/gateway/packages_b8_changed_test.go:36 b8RunPostDigestPhase 121 > 120
+WARN pkg/app/internal/pkgcmd/command_test.go:333 TestPkgCmd_PromptAndLostConnection 121 > 120
+WARN src/components/agents/AgentProfile.tsx:184 AgentProfile 1537 > 120
+WARN src/components/agents/AgentProfile.tsx:184 AgentProfile 1537 > 240 component
+WARN src/components/browser/BrowserLiveView.tsx:236 BrowserLiveView 1512 > 120
+WARN src/components/browser/BrowserLiveView.tsx:236 BrowserLiveView 1512 > 240 component
+WARN src/components/workspaces/mail/MailPanel.tsx:252 MailPanel 1163 > 120
+WARN src/components/workspaces/mail/MailPanel.tsx:252 MailPanel 1163 > 240 component
+WARN src/components/library/LibraryExplorer.tsx:291 LibraryExplorer 1093 > 120
+WARN src/components/library/LibraryExplorer.tsx:291 LibraryExplorer 1093 > 240 component
+WARN src/components/workspaces/TaskDetailPanel.tsx:130 TaskDetailPanel 940 > 120
+WARN src/components/workspaces/TaskDetailPanel.tsx:130 TaskDetailPanel 940 > 240 component
+WARN src/components/settings/SandboxSection.tsx:475 SandboxSection 881 > 120
+WARN src/components/settings/SandboxSection.tsx:475 SandboxSection 881 > 240 component
+WARN src/components/library/preview/LibraryPdfPreview.tsx:622 LibraryPdfPreview 754 > 120
+WARN src/components/library/preview/LibraryPdfPreview.tsx:622 LibraryPdfPreview 754 > 240 component
+WARN src/components/ui/model-selector.tsx:332 ModelSelector 685 > 120
+WARN src/components/ui/model-selector.tsx:332 ModelSelector 685 > 240 component
+WARN src/components/settings/ProvidersSection.tsx:776 ProvidersSection 619 > 120
+WARN src/components/settings/ProvidersSection.tsx:776 ProvidersSection 619 > 240 component
+WARN src/components/skills/ChannelConfigPanel.tsx:427 ChannelConfigPanel 607 > 120
+WARN src/components/skills/ChannelConfigPanel.tsx:427 ChannelConfigPanel 607 > 240 component
+WARN src/components/layout/Sidebar.tsx:78 Sidebar 600 > 120
+WARN src/components/layout/Sidebar.tsx:78 Sidebar 600 > 240 component
+WARN src/components/settings/IntegrationsSection.tsx:48 IntegrationsSection 592 > 120
+WARN src/components/settings/IntegrationsSection.tsx:48 IntegrationsSection 592 > 240 component
+WARN src/components/workspaces/CreateTaskSlideOver.tsx:137 CreateTaskSlideOver 580 > 120
+WARN src/components/workspaces/CreateTaskSlideOver.tsx:137 CreateTaskSlideOver 580 > 240 component
+WARN src/components/connectors/EmailMailboxPanel.tsx:438 EmailMailboxPanel 565 > 120
+WARN src/components/connectors/EmailMailboxPanel.tsx:438 EmailMailboxPanel 565 > 240 component
+WARN src/store/chat/slices/frames.ts:1118 createFrameSlice 562 > 120
+WARN src/components/library/search/LibrarySearchBar.tsx:734 LibrarySearchBar 561 > 120
+WARN src/components/library/search/LibrarySearchBar.tsx:734 LibrarySearchBar 561 > 240 component
+WARN src/store/chat/slices/frames.ts:1120 handleFrame 558 > 120
+WARN src/components/screens/SettingsScreen.tsx:173 SettingsScreen 556 > 120
+WARN src/components/screens/SettingsScreen.tsx:173 SettingsScreen 556 > 240 component
+WARN src/components/settings/MemorySection.tsx:237 MemorySection 512 > 120
+WARN src/components/settings/MemorySection.tsx:237 MemorySection 512 > 240 component
+WARN src/components/calendar/CalendarEventSlideOver.tsx:184 CalendarEventSlideOver 511 > 120
+WARN src/components/calendar/CalendarEventSlideOver.tsx:184 CalendarEventSlideOver 511 > 240 component
+WARN src/components/search/SearchModal.tsx:64 SearchModal 498 > 120
+WARN src/components/search/SearchModal.tsx:64 SearchModal 498 > 240 component
+WARN src/components/skills/McpServerModal.tsx:167 McpServerModal 487 > 120
+WARN src/components/skills/McpServerModal.tsx:167 McpServerModal 487 > 240 component
+WARN src/components/library/preview/BasePreview.tsx:291 BasePreview 485 > 120
+WARN src/components/library/preview/BasePreview.tsx:291 BasePreview 485 > 240 component
+WARN src/components/chat/composer/OmnipusComposer.tsx:342 ComposerBody 485 > 120
+WARN src/components/chat/composer/OmnipusComposer.tsx:342 ComposerBody 485 > 240 component
+WARN src/components/settings/SecuritySection.tsx:225 SecuritySection 482 > 120
+WARN src/components/settings/SecuritySection.tsx:225 SecuritySection 482 > 240 component
+WARN src/components/settings/ProvidersSection.tsx:241 ProviderConfigSheet 454 > 120
+WARN src/components/settings/ProvidersSection.tsx:241 ProviderConfigSheet 454 > 240 component
+WARN src/components/agents/ToolApprovalModal.tsx:150 ToolApprovalCard 447 > 120
+WARN src/components/agents/ToolApprovalModal.tsx:150 ToolApprovalCard 447 > 240 component
+WARN src/components/agents/ToolApprovalPanel.tsx:110 ToolApprovalCard 444 > 120
+WARN src/components/agents/ToolApprovalPanel.tsx:110 ToolApprovalCard 444 > 240 component
+WARN src/components/skills/SkillBrowser.tsx:157 SkillBrowser 437 > 120
+WARN src/components/skills/SkillBrowser.tsx:157 SkillBrowser 437 > 240 component
+WARN src/components/providers/ProviderPicker.tsx:175 ProviderPicker 435 > 120
+WARN src/components/providers/ProviderPicker.tsx:175 ProviderPicker 435 > 240 component
+WARN src/components/screens/CalendarScreen.tsx:77 CalendarScreen 423 > 120
+WARN src/components/screens/CalendarScreen.tsx:77 CalendarScreen 423 > 240 component
+WARN src/routes/onboarding.tsx:302 OnboardingWizard 412 > 120
+WARN src/routes/onboarding.tsx:302 OnboardingWizard 412 > 240 component
+WARN src/components/agents/ToolsAndPermissions.tsx:126 ToolsAndPermissions 392 > 120
+WARN src/components/agents/ToolsAndPermissions.tsx:126 ToolsAndPermissions 392 > 240 component
+WARN src/components/chat/AskUserQuestionCard.tsx:73 AskUserQuestionCard 378 > 120
+WARN src/components/chat/AskUserQuestionCard.tsx:73 AskUserQuestionCard 378 > 240 component
+WARN src/hooks/useSlashMenu.ts:659 useSlashMenu 368 > 120
+WARN src/components/workspaces/CreatePlanSlideOver.tsx:144 CreatePlanSlideOver 362 > 120
+WARN src/components/workspaces/CreatePlanSlideOver.tsx:144 CreatePlanSlideOver 362 > 240 component
+WARN src/store/chat/store.ts:158 (arg of create) 356 > 120
+WARN src/components/workspaces/team/TeamGraphView.tsx:60 TeamGraphView 356 > 120
+WARN src/components/workspaces/team/TeamGraphView.tsx:60 TeamGraphView 356 > 240 component
+WARN src/routes/onboarding.tsx:1345 ProviderStep 344 > 120
+WARN src/routes/onboarding.tsx:1345 ProviderStep 344 > 240 component
+WARN src/components/screens/ConnectorsScreen.tsx:1023 ConnectorsScreen 339 > 120
+WARN src/components/screens/ConnectorsScreen.tsx:1023 ConnectorsScreen 339 > 240 component
+WARN src/components/export-import/ImportConfirmStep.tsx:144 ImportConfirmStep 330 > 120
+WARN src/components/export-import/ImportConfirmStep.tsx:144 ImportConfirmStep 330 > 240 component
+WARN src/components/settings/SignInSection.tsx:148 SignInSection 326 > 120
+WARN src/components/settings/SignInSection.tsx:148 SignInSection 326 > 240 component
+WARN src/components/settings/GatewaySection.tsx:105 GatewaySection 308 > 120
+WARN src/components/settings/GatewaySection.tsx:105 GatewaySection 308 > 240 component
+WARN src/components/settings/ProfileSection.tsx:67 ProfileSection 308 > 120
+WARN src/components/settings/ProfileSection.tsx:67 ProfileSection 308 > 240 component
+WARN src/store/chat/slices/outbound-lifecycle.ts:507 createOutboundLifecycleSlice 301 > 120
+WARN src/components/workspaces/WorkspaceSettingsTab.tsx:42 WorkspaceSettingsTab 291 > 120
+WARN src/components/workspaces/WorkspaceSettingsTab.tsx:42 WorkspaceSettingsTab 291 > 240 component
+WARN src/components/library/knowledge/KnowledgeBacklinks.tsx:172 KnowledgeBacklinks 285 > 120
+WARN src/components/library/knowledge/KnowledgeBacklinks.tsx:172 KnowledgeBacklinks 285 > 240 component
+WARN src/components/export-import/ImportWizard.tsx:97 ImportWizard 285 > 120
+WARN src/components/export-import/ImportWizard.tsx:97 ImportWizard 285 > 240 component
+WARN src/components/workspaces/AcceptanceCriteriaEditor.tsx:87 AcceptanceCriteriaEditor 279 > 120
+WARN src/components/workspaces/AcceptanceCriteriaEditor.tsx:87 AcceptanceCriteriaEditor 279 > 240 component
+WARN src/components/screens/UsageScreen.tsx:318 UsageScreen 278 > 120
+WARN src/components/screens/UsageScreen.tsx:318 UsageScreen 278 > 240 component
+WARN src/components/library/preview/viewparts/RecordFieldEditor.tsx:305 EditableValueCell 275 > 120
+WARN src/components/library/preview/viewparts/RecordFieldEditor.tsx:305 EditableValueCell 275 > 240 component
+WARN src/components/workspaces/graph/GraphView.tsx:141 GraphViewInner 271 > 120
+WARN src/components/workspaces/graph/GraphView.tsx:141 GraphViewInner 271 > 240 component
+WARN src/components/skills/SkillsToolsPage.tsx:77 SkillsToolsPage 270 > 120
+WARN src/components/skills/SkillsToolsPage.tsx:77 SkillsToolsPage 270 > 240 component
+WARN src/components/library/LibraryAddMountDialog.tsx:98 LibraryAddMountDialog 268 > 120
+WARN src/components/library/LibraryAddMountDialog.tsx:98 LibraryAddMountDialog 268 > 240 component
+WARN src/components/library/knowledge/KnowledgeNoteView.tsx:445 KnowledgeNoteView 267 > 120
+WARN src/components/library/knowledge/KnowledgeNoteView.tsx:445 KnowledgeNoteView 267 > 240 component
+WARN src/components/library/preview/viewparts/RecordFieldEditor.tsx:730 RelationCellEditor 257 > 120
+WARN src/components/library/preview/viewparts/RecordFieldEditor.tsx:730 RelationCellEditor 257 > 240 component
+WARN src/components/workspaces/team/WorkspaceTeamGraph.tsx:635 WorkspaceTeamGraphInner 256 > 120
+WARN src/components/workspaces/team/WorkspaceTeamGraph.tsx:635 WorkspaceTeamGraphInner 256 > 240 component
+WARN src/components/workspaces/WorkspaceGraphTab.tsx:71 WorkspaceGraphTab 253 > 120
+WARN src/components/workspaces/WorkspaceGraphTab.tsx:71 WorkspaceGraphTab 253 > 240 component
+WARN src/components/panel-shell/SidePanelShell.tsx:48 SidePanelShell 251 > 120
+WARN src/components/panel-shell/SidePanelShell.tsx:48 SidePanelShell 251 > 240 component
+WARN src/components/settings/DiagnosticsSection.tsx:77 DiagnosticsSection 246 > 120
+WARN src/components/settings/DiagnosticsSection.tsx:77 DiagnosticsSection 246 > 240 component
+WARN src/components/settings/ThirdPartyAgentsSection.tsx:107 ThirdPartyAgentsSection 240 > 120
+WARN src/components/screens/ConnectorsScreen.tsx:546 CreateChannelSheet 239 > 120
+WARN src/components/calendar/CalendarToolbar.tsx:63 CalendarToolbar 239 > 120
+WARN src/store/chat/slices/replay-and-status-frames.ts:1069 handleReplayAndStatusFrame 236 > 120
+WARN src/components/calendar/RecurrenceEditor.tsx:147 RecurrenceEditor 236 > 120
+WARN src/components/providers/SignInDialog.tsx:106 SignInDialog 235 > 120
+WARN src/components/workspaces/team/WorkspaceTeamGraph.tsx:215 AgentNode 233 > 120
+WARN src/components/layout/AppShell.tsx:46 AppShell 230 > 120
+WARN src/components/providers/ProviderDetailPanel.tsx:199 ProviderDetailPanel 228 > 120
+WARN src/components/settings/ImageModelCard.tsx:64 ImageModelCard 227 > 120
+WARN src/components/settings/useSaveBar.ts:239 useSaveBar 225 > 120
+WARN src/components/skills/PermissionCatalog.tsx:84 PermissionCatalog 224 > 120
+WARN src/components/library/LibraryEntryRow.tsx:69 LibraryEntryRow 222 > 120
+WARN src/components/workspaces/NewWorkspaceSlideOver.tsx:39 NewWorkspaceSlideOver 219 > 120
+WARN src/components/settings/RemoveProviderDialog.tsx:212 RemoveProviderDialog 219 > 120
+WARN src/components/ui/model-effort-picker.tsx:490 EffortControl 218 > 120
+WARN src/components/settings/ContextSection.tsx:363 useContextForm 214 > 120
+WARN src/components/chat/ChatMessageList.tsx:309 VirtualizedMessageListInner 214 > 120
+WARN src/components/settings/GodModeControl.tsx:66 GodModeControl 211 > 120
+WARN src/components/chat/ChatScreen.tsx:1631 ChatScreen 211 > 120
+WARN src/components/library/preview/xlsxFormulaFill.ts:372 createWorkbookCalculation 210 > 120
+WARN src/store/chat/history-replay.ts:299 createHistoryFrameOwner 209 > 120
+WARN src/components/workspaces/mail/MailPreviewPane.tsx:64 MailPreviewPane 209 > 120
+WARN src/components/library/knowledge/KnowledgeEmptyState.tsx:202 KnowledgeEmptyState 207 > 120
+WARN src/components/chat/useHistoryViewport.ts:607 useHistoryViewport 207 > 120
+WARN src/components/workspaces/mail/MailPanel.tsx:1600 AttachmentList 206 > 120
+WARN src/components/skills/useExternalServices.tsx:63 useExternalServices 206 > 120
+WARN src/components/library/preview/viewparts/CalendarPart.tsx:25 CalendarPart 205 > 120
+WARN src/components/library/preview/useLibraryFileEditor.ts:173 useLibraryFileEditor 204 > 120
+WARN src/components/workspaces/mail/MailMarkdownEditor.tsx:176 MailMarkdownEditor 203 > 120
+WARN src/store/notifications.ts:230 (arg of create) 202 > 120
+WARN src/components/settings/GatewayRestartModal.tsx:137 GatewayRestartModal 202 > 120
+WARN src/hooks/useAutoSave.ts:184 useAutoSave 200 > 120
+WARN src/components/settings/ProviderRow.tsx:360 ProviderRow 200 > 120
+WARN src/components/settings/PerformanceSection.tsx:337 usePerformanceForm 199 > 120
+WARN src/routes/-login-local.tsx:36 LoginLocal 197 > 120
+WARN src/components/skills/WhatsAppNativeNotice.tsx:54 WhatsAppNativeNotice 197 > 120
+WARN src/components/library/preview/knowledgeMarkdown.tsx:1995 KnowledgeMarkdownLink 194 > 120
+WARN src/components/chat/IframePreview.tsx:174 IframePreview 193 > 120
+WARN src/components/library/preview/viewparts/ChartPart.tsx:66 ChartPart 192 > 120
+WARN src/components/agents/AgentFallbackModels.tsx:48 AgentFallbackModels 192 > 120
+WARN src/components/chat/ChatScreen.tsx:967 VirtualAssistantMessageRow 191 > 120
+WARN src/store/chat/history.ts:47 createHistorySlice 190 > 120
+WARN src/components/connectors/ChannelOutboundSection.tsx:167 OutboundSettings 189 > 120
+WARN src/components/chat/tools/GenericToolCall.tsx:142 GenericToolCall 187 > 120
+WARN src/routes/login.tsx:16 LoginScreen 186 > 120
+WARN src/components/skills/useSkillInstall.ts:38 useSkillInstall 185 > 120
+WARN src/components/settings/DefaultModelCard.tsx:87 DefaultModelCard 182 > 120
+WARN src/components/chat/tools/HistoricalToolCallBlock.tsx:134 renderSavedToolCall 182 > 120
+WARN src/routes/_fullscreen.panel.$panelId.tsx:45 FullScreenPanelRoute 181 > 120
+WARN src/routes/onboarding.tsx:991 PasswordStep 180 > 120
+WARN src/components/workspaces/ListView.tsx:88 ListView 180 > 120
+WARN src/components/export-import/ExportChosenScreen.tsx:366 ExportChosenScreen 177 > 120
+WARN src/components/settings/DevicesSection.tsx:67 DevicesSection 176 > 120
+WARN src/components/settings/IntegrationsSection.tsx:254 renderSearchRow 176 > 120
+WARN scripts/design-system/ledger-build.mjs:224 buildLedgerProposal 176 > 120
+WARN src/components/panel-shell/demo/DemoWorkspace.tsx:41 DemoWorkspace 174 > 120
+WARN src/components/settings/useFormSaveBar.ts:130 useFormSaveBar 172 > 120
+WARN src/store/session.ts:502 (arg of create) 171 > 120
+WARN src/components/chat/composer/ModelPicker.tsx:26 ModelPicker 171 > 120
+WARN src/hooks/useRunningActivity.ts:813 useRunningActivity 170 > 120
+WARN src/components/chat/ActivityPanel.tsx:120 ActivityRow 170 > 120
+WARN src/components/agents/AgentProfile.tsx:1416 renderBasicsPanel 169 > 120
+WARN src/components/library/preview/LibrarySignaturePad.tsx:52 LibrarySignaturePad 168 > 120
+WARN src/components/ui/zoomable-view.tsx:416 useZoomableMedia 167 > 120
+WARN src/components/library/LibraryTransferDialog.tsx:58 LibraryTransferDialog 167 > 120
+WARN src/components/library/mark-ask/MarkAsk.tsx:87 MarkAsk 167 > 120
+WARN src/routes/_app/sessions.$sessionId.tsx:45 SessionRoute 166 > 120
+WARN src/store/chat/slices/outbound-lifecycle.ts:597 sendMessage 164 > 120
+WARN src/components/workspaces/team/AddAgentPicker.tsx:80 AddAgentPicker 164 > 120
+WARN src/components/settings/DataSection.tsx:39 DataSection 164 > 120
+WARN src/components/workspaces/PlansFilterBand.tsx:257 PlanFilterTile 163 > 120
+WARN src/components/providers/AuthMethodControl.tsx:100 AuthMethodControl 163 > 120
+WARN src/components/export-import/ExportPickScreen.tsx:259 ExportPickScreen 163 > 120
+WARN src/components/browser/BrowserLiveView.tsx:1156 (arg of useEffect) 159 > 120
+WARN src/components/chat/MessageItem.tsx:120 MessageItem 158 > 120
+WARN src/components/workspaces/mail/MailPanel.tsx:1653 (arg of attachments.map) 157 > 120
+WARN src/components/library/LibraryPreviewPane.tsx:143 LibraryPreviewPane 157 > 120
+WARN src/components/library/preview/KbQueryFenceEmbed.tsx:99 KbQueryFenceEmbedContent 157 > 120
+WARN src/components/export-import/ExportChooseStep.tsx:66 ExportChooseStep 157 > 120
+WARN src/components/panel-shell/usePanelShell.ts:78 expandActivePanel 156 > 120
+WARN src/components/chat/image-lightbox.tsx:54 ImageLightbox 156 > 120
+WARN src/components/settings/ReAuthDialog.tsx:26 ReAuthDialog 155 > 120
+WARN src/components/chat/mermaid-renderer.tsx:321 MermaidDiagramImpl 155 > 120
+WARN scripts/design-system-locks/typography/ts-scan.mjs:495 walkClassExpression 155 > 120
+WARN src/components/layout/sidebar/WorkspaceAgentList.tsx:140 WorkspaceBlock 154 > 120
+WARN src/components/export-import/ExportChosenScreen.tsx:207 AddDialog 154 > 120
+WARN src/components/settings/AuditLogViewer.tsx:287 AuditLogViewer 152 > 120
+WARN src/components/workspaces/WorkspaceTabBar.tsx:139 WorkspaceTabBar 151 > 120
+WARN src/components/panel-shell/usePanelShell.ts:249 usePanelShell 150 > 120
+WARN src/components/library/knowledge/KnowledgeOutline.tsx:135 KnowledgeOutline 149 > 120
+WARN src/components/settings/WebSearchGroup.tsx:200 SearchRoleCard 147 > 120
+WARN src/components/library/preview/VideoEmbed.tsx:157 VideoEmbed 146 > 120
+WARN src/components/calendar/CalendarMonthGrid.tsx:70 CalendarMonthGrid 145 > 120
+WARN scripts/uat-formats-playwright.mjs:146 main 145 > 120
+WARN src/components/workspaces/WorkspaceTabContainer.tsx:70 WorkspaceTabContainer 143 > 120
+WARN src/components/settings/SsrfEditor.tsx:38 SsrfEditor 143 > 120
+WARN src/components/library/preview/XlsxPreview.tsx:79 XlsxPreview 142 > 120
+WARN src/components/workspaces/WorkspaceTasksTab.tsx:37 WorkspaceTasksTab 141 > 120
+WARN src/components/settings/useNotificationPreferences.ts:118 useNotificationPreferences 140 > 120
+WARN src/components/sessions/SessionRow.tsx:36 SessionRow 140 > 120
+WARN src/components/agents/CommandPreview.tsx:94 CommandPreview 140 > 120
+WARN src/components/workspaces/WorkspaceTeamTab.tsx:59 WorkspaceTeamTab 138 > 120
+WARN src/components/rooms/useRoomComposerMenu.ts:63 useRoomComposerMenu 138 > 120
+WARN src/components/agents/MCPServerPicker.tsx:43 MCPServerPicker 138 > 120
+WARN src/components/settings/AboutSection.tsx:24 AboutSection 136 > 120
+WARN scripts/design-system-locks/typography/ts-scan.mjs:214 createStyleWalker 136 > 120
+WARN src/store/chat/slices/provider-frames.ts:131 handleProviderFrame 135 > 120
+WARN src/components/chat/SecretRequestCard.tsx:349 PendingForm 135 > 120
+WARN src/routes/onboarding.tsx:1190 PersonalStep 134 > 120
+WARN src/components/settings/useSearchConnectionChecks.ts:32 useSearchConnectionChecks 134 > 120
+WARN src/components/providers/CustomEndpointPanel.tsx:56 CustomEndpointPanel 134 > 120
+WARN src/components/browser/BrowserLiveToolbar.tsx:113 BrowserLiveToolbar 134 > 120
+WARN src/components/skills/SkillRowActions.tsx:49 SkillRowActions 133 > 120
+WARN src/components/chat/PreviewPageViewer.tsx:36 PreviewPageViewer 133 > 120
+WARN scripts/uat/gen-knowledge-corpus.mjs:1252 part1 131 > 120
+WARN src/components/ui/resize-separator.tsx:49 ResizeSeparator 130 > 120
+WARN src/components/screens/ConnectorsScreen.tsx:238 ChannelInstanceRow 130 > 120
+WARN src/components/export-import/ImportResultUndo.tsx:70 ImportResultWithUndo 130 > 120
+WARN src/components/chat/tools/BrowserTool.tsx:122 BrowserToolBlock 130 > 120
+WARN src/components/library/preview/OfficeRenderFrame.tsx:68 OfficeRenderFrame 129 > 120
+WARN src/components/workspaces/TaskChecklistField.tsx:40 TaskChecklistField 128 > 120
+WARN src/components/ui/date-time-picker.tsx:62 DateTimePicker 128 > 120
+WARN src/components/workspaces/mail/MailComposeDialog.tsx:74 MailComposeDialog 127 > 120
+WARN src/components/ui/smart-select.tsx:198 SearchableSelect 127 > 120
+WARN scripts/uat/gen-knowledge-corpus.mjs:573 buildPlantedSearchNotes 127 > 120
+WARN src/components/chat/composer/UnsentNotice.tsx:232 UnsentNotice 126 > 120
+WARN src/components/layout/NotificationPanel.tsx:392 NotificationPanel 125 > 120
+WARN src/components/workspaces/mail/MailAttachmentViewer.tsx:70 MailAttachmentViewer 124 > 120
+WARN src/lib/calendar/eventMapping.ts:467 mapToCalendarEvents 123 > 120
+WARN src/components/workspaces/DefaultWorkspaceRedirect.tsx:60 DefaultWorkspaceRedirect 123 > 120
+WARN src/components/shared/ToolPolicyEditor.tsx:306 CategoryToolRow 123 > 120
+WARN src/store/chat/slices/outbound-lifecycle.ts:251 performResendMessage 122 > 120
+WARN src/components/chat/tools/BrowserNavigate.tsx:63 BrowserNavigateBlock 122 > 120
+WARN src/components/chat/SystemLine.tsx:171 SystemLine 121 > 120
+WARN src/hooks/useAutoSave.test.tsx:13 (arg of describe) 802 > 120
+WARN src/store/chat.tool-call-offset.test.ts:76 (arg of describe) 659 > 120
+WARN src/components/chat/ChatScreen.restart-interrupted.test.tsx:170 (arg of describe) 372 > 120
+WARN src/components/chat/createImageMerge.row.test.tsx:613 (arg of describe) 356 > 120
+WARN src/components/library/preview/BasePreview.test.tsx:159 (arg of describe) 332 > 120
+WARN src/components/providers/provider-picker-model.test.ts:55 (arg of describe) 321 > 120
+WARN src/components/chat/mermaid-renderer.test.tsx:153 (arg of describe) 315 > 120
+WARN src/components/chat/createImageErrorLines.test.tsx:600 (arg of describe) 308 > 120
+WARN src/components/library/knowledge/KnowledgeNoteView.test.tsx:426 (arg of describe) 305 > 120
+WARN src/components/library/knowledge/KnowledgeBacklinks.test.tsx:126 (arg of describe) 298 > 120
+WARN src/components/chat/ChatScreen.wave1-indicator.test.tsx:240 (arg of describe) 296 > 120
+WARN src/store/chat.test.ts:362 (arg of describe) 293 > 120
+WARN src/store/chat.first-message-gaps.test.ts:273 (arg of describe) 287 > 120
+WARN src/store/chat.first-message-recovery.test.ts:184 (arg of describe) 264 > 120
+WARN src/store/chat.returnToRetryingChat.test.ts:225 (arg of describe) 257 > 120
+WARN src/store/chat.queue-target.test.ts:127 (arg of describe) 254 > 120
+WARN src/lib/send-binding.commands.test.ts:367 registerCommandFailureCases 240 > 120
+WARN src/components/agents/AgentProfile.test.tsx:900 (arg of describe) 238 > 120
+WARN src/components/ui/model-selector.test.tsx:341 (arg of describe) 235 > 120
+WARN src/store/session.workspaceEntry.recovery.test.ts:143 (arg of describe) 234 > 120
+WARN src/hooks/useSlashMenu.test.ts:1483 (arg of describe) 233 > 120
+WARN src/components/connectors/EmailMailboxPanel.test.tsx:486 (arg of describe) 233 > 120
+WARN src/components/chat/ChatScreen.virtualization.test.tsx:347 (arg of describe) 233 > 120
+WARN tests/e2e/create-image-chat.browser.spec.ts:2217 (arg of test) 232 > 120
+WARN tests/e2e/notifications-preferences.spec.ts:88 (arg of test) 232 > 120
+WARN src/components/layout/NotificationPanel.centre-rows.test.tsx:385 (arg of describe) 230 > 120
+WARN src/components/chat/ChatScreen.one-stop-note.test.tsx:256 (arg of describe) 229 > 120
+WARN src/components/screens/CalendarScreen.taskEdits.test.tsx:458 (arg of describe) 228 > 120
+WARN src/components/settings/MemorySection.test.tsx:82 (arg of describe) 227 > 120
+WARN tests/e2e/approval-card-2305.spec.ts:532 (arg of test) 227 > 120
+WARN src/components/settings/formSavedStateCheck.test.tsx:785 (arg of describe) 224 > 120
+WARN src/components/chat/ChatScreen.one-stop-note.test.tsx:504 (arg of describe) 223 > 120
+WARN src/components/chat/SecretRequestCard.l1-security.test.tsx:54 (arg of describe) 223 > 120
+WARN src/components/chat/composer/ModelPicker.box-and-answer.test.tsx:739 (arg of describe) 223 > 120
+WARN src/store/session.workspaceEntry.loading.test.tsx:156 (arg of describe) 221 > 120
+WARN src/components/skills/InstallReview.unverifiedReason.test.tsx:471 (arg of describe) 220 > 120
+WARN src/lib/send-binding.interleavings.test.tsx:50 (arg of describe) 219 > 120
+WARN src/components/chat/ChatScreen.delegation-event-lines.test.tsx:188 (arg of describe) 219 > 120
+WARN tests/e2e/fixtures/browser-input-probe.ts:456 installVideoProbe 219 > 120
+WARN tests/e2e/fixtures/held-stream-provider.test.ts:150 (arg of describe) 219 > 120
+WARN src/lib/send-binding.paths.test.tsx:104 (arg of describe) 218 > 120
+WARN src/lib/send-binding.priority.test.tsx:37 (arg of describe) 218 > 120
+WARN src/components/export-import/ExportImportWizard.reload.test.tsx:317 (arg of describe) 218 > 120
+WARN src/components/shared/ToolPolicyEditor.test.tsx:802 (arg of describe) 217 > 120
+WARN src/components/settings/SandboxSection.request-ownership.office.test.tsx:167 (arg of describe) 217 > 120
+WARN src/components/chat/GoalEchoCard.test.tsx:39 (arg of describe) 217 > 120
+WARN tests/e2e/chat-panel-keeps-place.spec.ts:1746 (arg of test.describe) 217 > 120
+WARN tests/e2e/fixtures/browser-input-probe.ts:457 (arg of page.evaluate) 217 > 120
+WARN src/components/screens/UsageScreen.test.tsx:128 (arg of describe) 216 > 120
+WARN src/components/browser/BrowserLiveView.frameGeneration.test.tsx:101 (arg of describe) 216 > 120
+WARN tests/e2e/chat-panel-keeps-place.spec.ts:1749 (arg of test) 214 > 120
+WARN src/test/contract.test.ts:58 (arg of describe) 212 > 120
+WARN tests/e2e/notifications-centre.spec.ts:121 (arg of test) 212 > 120
+WARN src/lib/ws.attach-replay.test.tsx:267 (arg of describe) 209 > 120
+WARN src/components/chat/library-leave-gate.test.tsx:62 (arg of describe) 208 > 120
+WARN src/components/workspaces/-DefaultWorkspaceRedirect.test.tsx:38 (arg of describe) 207 > 120
+WARN src/components/library/openLibraryAt.switch.test.tsx:385 (arg of describe) 206 > 120
+WARN src/components/chat/createImageFrame.test.tsx:361 (arg of describe) 206 > 120
+WARN src/components/layout/NotificationPanel.test.tsx:66 (arg of describe) 205 > 120
+WARN src/lib/send-binding.stop-notice.test.tsx:102 registerNotStoppedNoticeCases 204 > 120
+WARN src/components/settings/ContextSection.test.tsx:76 (arg of describe) 204 > 120
+WARN src/components/settings/SecuritySection.test.tsx:380 (arg of describe) 204 > 120
+WARN src/components/chat/ChatHeaderSlot.test.tsx:124 (arg of describe) 204 > 120
+WARN tests/e2e/team-list-2063.spec.ts:1939 (arg of test.describe) 204 > 120
+WARN src/store/chat.test.ts:1239 (arg of describe) 203 > 120
+WARN src/components/chat/ToolCallBadge.test.tsx:413 (arg of describe) 203 > 120
+WARN src/lib/api.test.ts:371 (arg of describe) 202 > 120
+WARN src/components/workspaces/mail/mailPanelPresence.test.ts:57 (arg of describe) 202 > 120
+WARN tests/e2e/fixtures/browser-input-probe.ts:1070 openBrowserInputProbeSession 202 > 120
+WARN src/components/agents/ToolApprovalModal.test.tsx:189 (arg of describe) 201 > 120
+WARN src/components/layout/Sidebar.retry.test.tsx:122 (arg of describe) 200 > 120
+WARN src/components/agents/ToolApproval.screens2305.test.tsx:132 (arg of describe) 199 > 120
+WARN tests/e2e/fixtures/browser-input-probe.ts:109 installLatencyDiagnostics 199 > 120
+WARN src/store/chat.tool-call-offset.test.ts:694 (arg of describe) 197 > 120
+WARN src/components/skills/WhatsAppNativeNotice.retry.test.tsx:63 (arg of describe) 197 > 120
+WARN src/components/chat/createImageRow.test.tsx:330 (arg of describe) 197 > 120
+WARN src/lib/send-binding.lifecycle.test.ts:58 (arg of describe) 195 > 120
+WARN src/components/settings/PerformanceSection.toolIterations.test.tsx:205 (arg of describe) 195 > 120
+WARN src/components/chat/tools/GenericToolCall.test.tsx:573 (arg of describe) 195 > 120
+WARN tests/browser-acceptance/endurance.spec.ts:32 (arg of test) 195 > 120
+WARN src/test/activityOpenConversation.test.tsx:208 (arg of describe) 194 > 120
+WARN src/components/ui/popupHost.test.tsx:269 (arg of describe) 194 > 120
+WARN tests/e2e/fixtures/browser-input-probe.ts:113 (arg of page.addInitScript) 194 > 120
+WARN src/components/workspaces/mail/MailPanel.paging.test.tsx:156 (arg of describe) 193 > 120
+WARN tests/e2e/fixtures/helper-notices-provider.ts:19 startHelperNoticesProvider 191 > 120
+WARN src/lib/browserWebRTC.test.ts:2469 registerAnswerDeadlineTests 190 > 120
+WARN src/lib/panelPopoutLifecycle.closePresenceOrder.test.tsx:558 (arg of describe) 190 > 120
+WARN src/components/workspaces/TaskDetailPanel.websiteLogins.test.tsx:176 (arg of describe) 190 > 120
+WARN src/components/skills/SaveQueue.states.test.ts:215 (arg of describe) 190 > 120
+WARN src/components/settings/PerformanceSection.goal.test.tsx:152 (arg of describe) 190 > 120
+WARN src/components/library/search/LibrarySearchBar.filters.test.tsx:478 (arg of describe) 189 > 120
+WARN src/components/chat/ChatScreen.wave1-indicator.test.tsx:626 (arg of describe) 189 > 120
+WARN src/lib/browserWebRTC.test.ts:2470 (arg of describe) 188 > 120
+WARN src/components/library/preview/knowledgeMarkdown.test.tsx:458 (arg of describe) 188 > 120
+WARN src/components/settings/ProvidersSection.test.tsx:964 (arg of describe) 187 > 120
+WARN src/components/search/SearchModal.test.tsx:693 (arg of describe) 187 > 120
+WARN src/components/chat/ChatScreen.working-on.test.tsx:379 (arg of describe) 187 > 120
+WARN src/routes/-fullscreen.exit.test.tsx:127 (arg of describe) 186 > 120
+WARN src/components/browser/BrowserLiveView.controlToggle.test.tsx:109 (arg of describe) 186 > 120
+WARN src/store/session.workspaceEntry.socketNotOpen.test.ts:243 (arg of describe) 185 > 120
+WARN src/components/ui/collection-state.test.tsx:10 (arg of describe) 185 > 120
+WARN src/components/agents/AgentProfile.runtimeWriteContract.test.tsx:177 (arg of describe) 185 > 120
+WARN src/components/library/preview/BasePreview.test.tsx:352 (arg of describe) 184 > 120
+WARN tests/e2e/fixtures/browser-input-probe.ts:1508 persistBrowserInputProbeEvidence 184 > 120
+WARN src/test/integration/rooms.view.test.tsx:93 (arg of describe) 183 > 120
+WARN src/components/calendar/CalendarEventSlideOver.patchOnly.test.tsx:136 (arg of describe) 183 > 120
+WARN src/store/session.workspaceEntry.integration.test.ts:417 (arg of describe) 182 > 120
+WARN src/hooks/useRunningActivity.test.ts:352 (arg of describe) 182 > 120
+WARN src/hooks/useSlashMenu.navCutover.test.tsx:137 (arg of describe) 182 > 120
+WARN src/components/skills/SkillsToolsPage.external.test.tsx:554 (arg of describe) 180 > 120
+WARN src/components/settings/SandboxSection.test.tsx:1347 (arg of describe) 180 > 120
+WARN src/components/library/preview/XlsxPreview.test.tsx:312 (arg of describe) 180 > 120
+WARN src/components/chat/PreviewPageViewer.test.tsx:83 (arg of describe) 180 > 120
+WARN src/store/chat.subagent-replay-gap.test.ts:57 (arg of describe) 179 > 120
+WARN tests/design-system/browser.spec.ts:1022 (arg of test) 179 > 120
+WARN src/components/workspaces/WorkspaceTabContainer.reconnect.test.tsx:172 (arg of describe) 178 > 120
+WARN src/components/ui/agent-icon.test.tsx:368 (arg of describe) 178 > 120
+WARN src/components/providers/SignInDialog.test.tsx:71 (arg of describe) 178 > 120
+WARN src/components/export-import/__tests__/fe172-plan-read-and-order.test.tsx:128 (arg of describe) 178 > 120
+WARN src/components/calendar/CalendarEventSlideOver.websiteLogins.test.tsx:222 (arg of describe) 178 > 120
+WARN tests/e2e/team-list-2063.spec.ts:943 (arg of test.describe) 178 > 120
+WARN tests/e2e/fixtures/gateway-process-boot.test.ts:354 (arg of describe) 178 > 120
+WARN src/components/chat/tools/BashOutput.edge.test.tsx:96 (arg of describe) 177 > 120
+WARN tests/e2e/chat-scroll-settle.spec.ts:1283 (arg of test.describe) 177 > 120
+WARN src/lib/api.test.ts:2382 (arg of describe) 176 > 120
+WARN tests/e2e/fixtures/memory-round-trip-provider.test.ts:76 (arg of describe) 175 > 120
+WARN src/components/ui/agent-icon.test.tsx:173 (arg of describe) 174 > 120
+WARN src/components/settings/ProfileSection.timezone.test.tsx:61 (arg of describe) 174 > 120
+WARN src/components/connectors/EmailMailboxPanel.test.tsx:223 (arg of describe) 174 > 120
+WARN src/components/chat/PreviewUnavailableCard.interactive.test.tsx:105 (arg of describe) 174 > 120
+WARN src/components/ui/radio-group.test.tsx:119 (arg of describe) 173 > 120
+WARN src/components/library/preview/xlsxFormulaFill.test.ts:409 (arg of describe) 173 > 120
+WARN src/routes/-onboarding-redirect-real.test.ts:179 (arg of describe) 171 > 120
+WARN src/lib/browserWebRTC.test.ts:2084 registerRetryAndControlReportTests 171 > 120
+WARN src/components/chat/tools/BrowserTool.edge.test.tsx:419 (arg of describe) 171 > 120
+WARN tests/e2e/notifications-popups.spec.ts:63 (arg of test) 171 > 120
+WARN tests/e2e/settings-redesign.spec.ts:349 (arg of test.describe) 171 > 120
+WARN src/lib/browserAnnotate.test.ts:42 (arg of describe) 170 > 120
+WARN src/components/workspaces/WorkspaceTabContainer.signInSkeleton.test.tsx:191 (arg of describe) 170 > 120
+WARN src/components/chat/ChatScreen.virtualization.test.tsx:695 (arg of describe) 170 > 120
+WARN src/components/chat/composer/ModelPicker.box-and-answer.test.tsx:504 (arg of describe) 170 > 120
+WARN src/components/screens/settingsRowJump.rendered.test.tsx:97 (arg of vi.mock) 169 > 120
+WARN src/components/calendar/CalendarMonthGrid.consumer.test.tsx:187 (arg of describe) 169 > 120
+WARN tests/e2e/fixtures/onboard-via-api.test.ts:147 (arg of describe) 169 > 120
+WARN tests/chat-history-paging/measurement-layout.ts:8 installHistoryLayout 169 > 120
+WARN src/components/skills/SkillBrowser.test.tsx:293 (arg of describe) 168 > 120
+WARN src/store/session.workspace.test.ts:415 (arg of describe) 167 > 120
+WARN src/lib/send-binding.commands.test.ts:153 registerCommandReceiptCases 167 > 120
+WARN src/components/layout/Sidebar.agentRows.test.tsx:272 (arg of describe) 167 > 120
+WARN src/store/chat.sessionModeUpdate.test.ts:220 (arg of describe) 166 > 120
+WARN src/store/chat/message-order-late-pages.test.ts:256 (arg of describe) 166 > 120
+WARN src/lib/signIn.csrf-missing-after-password-change.test.tsx:109 (arg of describe) 166 > 120
+WARN src/components/chat/tools/plainWording.fullRead.test.tsx:49 (arg of describe) 166 > 120
+WARN tests/e2e/side-panel-expand-multitab.spec.ts:159 (arg of test.describe) 166 > 120
+WARN src/components/settings/IntegrationsSection.checkConnection.test.tsx:42 (arg of describe) 165 > 120
+WARN src/components/settings/PerformanceSection.test.tsx:143 (arg of describe) 165 > 120
+WARN src/store/notifications.reconcile.test.tsx:452 (arg of describe) 164 > 120
+WARN src/components/screens/ConnectorsScreen.test.tsx:587 (arg of describe) 164 > 120
+WARN src/components/chat/OmnipusChatScreen.reload.test.tsx:201 (arg of describe) 164 > 120
+WARN tests/e2e/export-import-b1.spec.ts:94 (arg of test) 164 > 120
+WARN tests/e2e/team-list-2063.spec.ts:1382 (arg of test.describe) 164 > 120
+WARN src/store/chat.history-actions.test.ts:68 (arg of describe) 163 > 120
+WARN src/components/workspaces/mail/mailCacheView.test.ts:39 (arg of describe) 163 > 120
+WARN src/components/settings/GodModeControl.test.tsx:128 (arg of describe) 163 > 120
+WARN src/components/screens/CalendarScreen.taskEdits.test.tsx:782 (arg of describe) 163 > 120
+WARN src/lib/api.history-contract.test.ts:191 (arg of describe) 162 > 120
+WARN src/lib/permissionSaveQueue.loadOrder.test.ts:105 (arg of describe) 162 > 120
+WARN tests/e2e/signed-in-browsers.spec.ts:659 (arg of test.describe) 162 > 120
+WARN tests/design-system-locks/typography-adversarial.test.mjs:598 (arg of describe) 162 > 120
+WARN src/store/chat.tool-call-offset.test.ts:275 (arg of describe) 161 > 120
+WARN src/components/skills/SkillsToolsPage.installPermissionRefresh.test.tsx:504 (arg of describe) 161 > 120
+WARN src/components/shared/ToolPolicyEditor.test.tsx:599 (arg of describe) 161 > 120
+WARN src/components/settings/IntegrationsSection.removeKey.test.tsx:35 (arg of describe) 161 > 120
+WARN src/components/export-import/ExportImport.catalog-cache.test.tsx:228 (arg of describe) 161 > 120
+WARN src/components/screens/CalendarScreen.dragTime.test.tsx:299 (arg of describe.each(ZONES)) 160 > 120
+WARN src/components/chat/AddParticipant.test.tsx:63 (arg of describe) 160 > 120
+WARN tests/e2e/conformance-design-exec-e2e.spec.ts:427 (arg of test) 160 > 120
+WARN tests/e2e/signed-in-browsers.spec.ts:660 (arg of test) 160 > 120
+WARN src/store/chat.subagent-end-replay-gap.test.ts:59 (arg of describe) 159 > 120
+WARN src/components/settings/ThirdPartyAgentsSection.test.tsx:226 (arg of describe) 159 > 120
+WARN src/components/ui/job-status.test.tsx:6 (arg of describe) 158 > 120
+WARN src/components/layout/sidebar/WorkspaceAgentList.rowMenu.test.tsx:365 (arg of describe) 158 > 120
+WARN src/components/agents/CommandPreview.test.tsx:235 (arg of describe) 158 > 120
+WARN src/components/settings/NotificationsSection.saveflow.test.tsx:324 (arg of describe) 157 > 120
+WARN src/components/settings/PerformanceSection.toolIterations.test.tsx:451 (arg of describe) 157 > 120
+WARN src/components/layout/sidebar/WorkspaceAgentList.newChat.test.tsx:259 (arg of describe) 157 > 120
+WARN tests/e2e/providers-toast.spec.ts:228 (arg of test.describe) 157 > 120
+WARN src/store/chat/create-image-media-merge.test.ts:574 (arg of describe) 156 > 120
+WARN src/store/chat/disconnect-catchup-regressions.test.ts:658 (arg of describe) 156 > 120
+WARN src/components/rooms/groupchat1449.display.test.tsx:32 (arg of describe) 156 > 120
+WARN src/components/library/search/LibrarySearchBar.filters.test.tsx:897 (arg of describe) 156 > 120
+WARN tests/e2e/export-import-b1.spec.ts:119 (arg of runWithBypassOffForPersonSession) 156 > 120
+WARN tests/e2e/multi-turn-render.spec.ts:52 (arg of test) 156 > 120
+WARN src/lib/g22OfflineCountOrder.test.tsx:527 (arg of describe) 155 > 120
+WARN tests/e2e/providers-toast.spec.ts:40 (arg of test) 155 > 120
+WARN tests/e2e/team-list-2063.spec.ts:1963 runDelegateFadeScenario 155 > 120
+WARN tests/design-system-locks/typography-adversarial.test.mjs:103 (arg of describe) 155 > 120
+WARN src/routes/_app/-sessions.$sessionId.workspace-retry.test.tsx:59 (arg of describe) 154 > 120
+WARN src/components/library/knowledge/KnowledgeOutline.test.tsx:111 (arg of describe) 154 > 120
+WARN tests/e2e/providers-toast.spec.ts:231 (arg of test) 154 > 120
+WARN tests/e2e/fixtures/helper-notices-harness.ts:36 createNoticeScene 154 > 120
+WARN src/store/session.foregroundAck.integration.test.ts:173 (arg of describe) 153 > 120
+WARN tests/e2e/preview-isolation-webserve.spec.ts:692 (arg of test.describe) 153 > 120
+WARN tests/e2e/fixtures/browser-input-probe.ts:914 beginBrowserInputProbe 153 > 120
+WARN src/store/chat.mid-turn-send.test.ts:439 (arg of describe) 152 > 120
+WARN src/lib/send-binding.stop-notice.test.tsx:321 registerStopAllArmingCases 152 > 120
+WARN src/lib/api/packages.api.test.ts:215 (arg of describe) 152 > 120
+WARN src/components/chat/composer/ModelPicker.late-agents.test.tsx:1551 (arg of describe) 152 > 120
+WARN src/lib/ws.listenerFailure.test.ts:154 (arg of describe) 151 > 120
+WARN src/components/workspaces/WorkspaceSettingsTab.test.tsx:908 (arg of describe) 151 > 120
+WARN src/components/chat/AskUserQuestionCard.test.tsx:42 (arg of describe) 151 > 120
+WARN src/components/chat/ChatScreen.history-average-only.test.tsx:121 (arg of it) 151 > 120
+WARN src/components/chat/tools/TaskToolUI.result-workspace.test.tsx:109 (arg of describe) 151 > 120
+WARN tests/e2e/mail-panel.spec.ts:314 (arg of test.describe) 151 > 120
+WARN tests/e2e/terminal-outcome.spec.ts:41 (arg of test.describe) 151 > 120
+WARN src/lib/api.skills.test.ts:45 (arg of describe) 150 > 120
+WARN src/components/agents/oldPresetCompat.test.tsx:102 (arg of describe) 150 > 120
+WARN tests/e2e/chat-crash-measure-loop.spec.ts:250 driveAndAssert 150 > 120
+WARN src/lib/memory-observer.test.ts:38 (arg of describe) 149 > 120
+WARN src/components/workspaces/team/WorkspaceTeamGraph.test.tsx:866 (arg of describe) 149 > 120
+WARN src/components/settings/NotificationsSection.saveflow.test.tsx:128 (arg of describe) 149 > 120
+WARN src/components/settings/ProvidersSection.test.tsx:1206 (arg of describe) 149 > 120
+WARN src/components/settings/effort-red-recap-limits.test.tsx:325 (arg of describe) 149 > 120
+WARN src/components/settings/roundU.restart.test.tsx:367 (arg of it) 149 > 120
+WARN src/components/browser/BrowserLiveView.tabStrip.test.tsx:91 (arg of describe) 149 > 120
+WARN src/components/browser/BrowserLiveView.webrtcInputRouting.test.tsx:224 (arg of describe) 149 > 120
+WARN tests/e2e/catchup-scenarios.spec.ts:859 (arg of test.describe) 149 > 120
+WARN tests/e2e/mail-panel.spec.ts:327 (arg of test) 149 > 120
+WARN src/store/toolApproval.test.ts:155 (arg of describe) 148 > 120
+WARN src/lib/send-binding.composer.test.tsx:319 registerComposerFileCases 148 > 120
+WARN tests/e2e/media.spec.ts:264 (arg of test.describe) 148 > 120
+WARN src/components/skills/ChannelConfigPanel.outcomes.test.tsx:159 (arg of describe) 147 > 120
+WARN src/components/library/preview/viewparts/RecordFieldEditor.relation.test.tsx:122 (arg of describe) 147 > 120
+WARN src/components/chat/useSelectSession.atomic.integration.test.tsx:136 (arg of describe) 147 > 120
+WARN tests/e2e/team-list-2063.spec.ts:365 (arg of test.describe) 147 > 120
+WARN tests/design-system-locks/spacing-adversarial.test.mjs:1537 (arg of describe) 147 > 120
+WARN tests/design-system/browser.spec.ts:775 (arg of test) 147 > 120
+WARN src/routes/_app/-workspaces.$workspaceId.chat.mailWorkspaceSwitch.test.tsx:144 (arg of describe) 146 > 120
+WARN src/lib/browserWebRTC.test.ts:1814 registerAddressGraceTests 146 > 120
+WARN src/lib/send-binding.composer.test.tsx:154 registerComposerDraftCases 146 > 120
+WARN src/components/ui/overlays.test.tsx:13 (arg of describe) 146 > 120
+WARN src/components/screens/CalendarScreen.dragResilience.test.tsx:324 (arg of describe.each(ZONES)) 146 > 120
+WARN tests/e2e/terminal-outcome.spec.ts:44 (arg of test) 146 > 120
+WARN src/store/chat.multi-turn-order.test.ts:22 (arg of describe) 145 > 120
+WARN src/components/workspaces/mail/MailPanel.cacheFirst.test.tsx:144 (arg of describe) 145 > 120
+WARN src/components/skills/SkillsToolsPage.catalogInstallReview.test.tsx:251 (arg of describe) 145 > 120
+WARN src/components/skills/WhatsAppNativeNotice.serverStates.test.tsx:103 (arg of describe.each(SURFACES)) 144 > 120
+WARN src/components/settings/SandboxSection.test.tsx:158 (arg of describe) 144 > 120
+WARN src/components/chat/ChatScreen.tool-order.test.tsx:293 (arg of describe) 144 > 120
+WARN tests/e2e/catchup-scenarios.spec.ts:865 (arg of test) 144 > 120
+WARN tests/e2e/media.spec.ts:268 (arg of test) 144 > 120
+WARN src/lib/api.history-contract.test.ts:402 (arg of describe) 143 > 120
+WARN src/components/chat/ChatScreen.history-average-above-reader.test.tsx:59 (arg of it) 143 > 120
+WARN src/components/browser/BrowserLiveView.webrtcInputRouting.test.tsx:1058 (arg of describe) 143 > 120
+WARN src/components/settings/SandboxSection.test.tsx:346 (arg of describe) 142 > 120
+WARN src/components/library/preview/BasePreview.test.tsx:382 (arg of describe) 142 > 120
+WARN src/components/layout/AppShell.test.tsx:246 (arg of describe) 142 > 120
+WARN tests/e2e/preview-pdf-viewer-control.spec.ts:407 (arg of test.describe) 142 > 120
+WARN src/store/session.newChatGuard.integration.test.ts:137 (arg of describe) 141 > 120
+WARN src/store/session.workspaceEntry.integration.test.ts:262 (arg of describe) 141 > 120
+WARN src/store/chat/frame-cases.provider-frames.test.ts:420 (arg of describe) 141 > 120
+WARN src/lib/send-binding.recovery.test.tsx:28 (arg of describe) 141 > 120
+WARN src/lib/nav/eligibleMains.test.ts:115 (arg of describe) 141 > 120
+WARN src/components/chat/ChatScreen.test.tsx:535 (arg of describe) 140 > 120
+WARN src/components/agents/mcpPolicyOrphan.test.tsx:83 (arg of describe) 140 > 120
+WARN src/components/workspaces/mail/MailPanel.attachmentHandoff.test.tsx:346 (arg of describe) 139 > 120
+WARN src/components/skills/ChannelConfigPanel.test.tsx:1113 (arg of describe) 139 > 120
+WARN src/components/settings/SandboxSection.test.tsx:1087 (arg of describe) 139 > 120
+WARN src/components/search/SearchModal.wave1.test.tsx:264 (arg of describe) 139 > 120
+WARN src/components/browser/BrowserLiveView.webrtcInputRouting.test.tsx:589 (arg of describe) 139 > 120
+WARN src/store/chat.outbound-queue.test.ts:169 (arg of describe) 138 > 120
+WARN src/store/chat.replay-coalesce.test.ts:53 (arg of describe) 138 > 120
+WARN src/components/skills/useExternalServices.remove.test.tsx:109 (arg of describe) 138 > 120
+WARN src/components/settings/saveBar.outcomes.test.tsx:65 (arg of describe) 138 > 120
+WARN tests/e2e/notifications-centre.spec.ts:148 (arg of page.route) 138 > 120
+WARN tests/browser-acceptance/input-connection.spec.ts:17 (arg of test) 138 > 120
+WARN src/test/integration/harness.lifecycle.test.ts:101 (arg of describe) 137 > 120
+WARN src/store/notifications.reconcile.test.tsx:114 (arg of describe) 136 > 120
+WARN src/store/session.workspaceEntry.queryPolicy.test.tsx:158 (arg of describe) 136 > 120
+WARN src/lib/preview-url.test.ts:249 (arg of describe) 136 > 120
+WARN src/hooks/useSlashMenu.test.ts:422 (arg of describe) 136 > 120
+WARN src/components/workspaces/WorkspaceTasksTab.layout.test.tsx:63 (arg of describe) 136 > 120
+WARN tests/e2e/conformance-design-plan-e2e.spec.ts:685 observeT3bAndAssertNoWedge 136 > 120
+WARN tests/e2e/fixtures/browser-input-probe.ts:1280 runBrowserInputProbeClicks 136 > 120
+WARN tests/browser-acceptance/popout-handoff.spec.ts:13 (arg of test) 136 > 120
+WARN src/store/chat/session-list-refresh.test.ts:104 (arg of describe) 135 > 120
+WARN src/components/chat/ChatImage.test.tsx:57 (arg of describe) 135 > 120
+WARN tests/e2e/team-list-2063.spec.ts:197 (arg of test.describe) 135 > 120
+WARN src/lib/api.history-contract.test.ts:17 (arg of describe) 134 > 120
+WARN src/components/settings/ProvidersSection.test.tsx:1638 (arg of describe) 134 > 120
+WARN src/components/export-import/__tests__/fe1-import-no-reauth.test.tsx:173 (arg of describe) 134 > 120
+WARN src/components/chat/ChatScreen.test.tsx:217 (arg of describe) 134 > 120
+WARN src/components/chat/tools/GenericToolCall.test.tsx:367 (arg of describe) 134 > 120
+WARN src/components/chat/__tests__/goal-card-anchoring.test.tsx:306 (arg of describe) 134 > 120
+WARN tests/e2e/chat-scroll-settle.spec.ts:500 runVerboseCase 134 > 120
+WARN tests/design-system-locks/typography.test.mjs:627 (arg of describe) 134 > 120
+WARN src/lib/api/config.performanceWriteError.test.ts:44 (arg of describe) 133 > 120
+WARN src/components/workspaces/team/secondManualRetry.integration.test.tsx:355 (arg of describe.each(['docked', 'fullscreen'] a) 133 > 120
+WARN src/components/ui/disclosure-row.test.tsx:20 (arg of describe) 133 > 120
+WARN src/components/chat/ChatScreen.history-average-only.test.tsx:287 (arg of it) 133 > 120
+WARN src/components/chat/composer/ModelPicker.test.tsx:702 (arg of describe) 133 > 120
+WARN src/components/browser/BrowserLiveView.webrtcInputRouting.test.tsx:384 registerTransportDuringMediaChangeTests 133 > 120
+WARN src/components/agents/ExecutorSelector.test.tsx:241 (arg of describe) 133 > 120
+WARN src/components/providers/SignInDialog.test.tsx:344 (arg of describe) 132 > 120
+WARN src/components/library/mark-ask/submitMarkAsk.test.ts:134 (arg of describe) 132 > 120
+WARN src/components/agents/AgentProfile.test.tsx:2542 (arg of describe) 132 > 120
+WARN src/components/agents/ToolsAndPermissions.overrides.test.tsx:378 (arg of describe) 132 > 120
+WARN tests/e2e/notifications-preferences.spec.ts:128 (arg of page.route) 132 > 120
+WARN src/lib/omnipus-runtime.attachments.test.tsx:55 (arg of describe) 131 > 120
+WARN src/lib/preview-url.test.ts:68 (arg of describe) 131 > 120
+WARN src/lib/send-binding.compat.test.ts:90 (arg of describe) 131 > 120
+WARN src/components/screens/ImageSettingsUsage.2310.test.tsx:284 (arg of describe) 131 > 120
+WARN src/components/screens/settingsRowJump.rendered.test.tsx:1746 (arg of describe) 131 > 120
+WARN src/components/panel-shell/wave3FullScreen.test.tsx:288 (arg of describe.each(workspacePanels)) 131 > 120
+WARN src/components/chat/composer/ModelPicker.late-agents.test.tsx:1356 (arg of describe) 131 > 120
+WARN tests/e2e/catchup-scenarios.spec.ts:82 (arg of test.describe) 131 > 120
+WARN tests/e2e/chat-scroll-settle.spec.ts:1331 (arg of test) 131 > 120
+WARN tests/browser-acceptance/input-connection-recovery.spec.ts:23 instrumentFault 131 > 120
+WARN src/store/chat/opencode-resumed-answer.test.ts:65 (arg of describe) 130 > 120
+WARN src/components/settings/PerformanceSection.goalTimers.c1.test.tsx:228 (arg of describe) 130 > 120
+WARN src/components/chat/ChatScreen.history-unavailable-transition.test.tsx:78 (arg of describe) 130 > 120
+WARN src/components/chat/FailedReply.system-line.app.test.tsx:102 (arg of describe) 130 > 120
+WARN src/components/browser/BrowserLiveView.fillContainer.test.tsx:679 (arg of describe) 130 > 120
+WARN tests/e2e/bug-regression.spec.ts:1182 (arg of canonicalTest.describe) 130 > 120
+WARN tests/e2e/tool-iteration-limit.spec.ts:88 (arg of test.describe) 130 > 120
+WARN src/routes/_app/-export-import.undone-result.test.tsx:388 (arg of describe) 129 > 120
+WARN src/routes/_app/-sessions.$sessionId.redirect-pending.test.tsx:89 (arg of describe) 129 > 120
+WARN src/components/library/preview/viewparts/viewparts.test.tsx:660 (arg of describe) 129 > 120
+WARN src/components/chat/ChatScreen.plain-list-parity.test.tsx:141 (arg of describe) 129 > 120
+WARN tests/design-system-locks/spacing.test.mjs:166 (arg of describe) 129 > 120
+WARN src/store/chat.mid-turn-send.test.ts:123 (arg of describe) 128 > 120
+WARN src/hooks/useSlashMenu.stop.test.tsx:227 (arg of describe) 128 > 120
+WARN src/components/workspaces/ListView.filters.test.tsx:174 (arg of describe) 128 > 120
+WARN src/components/workspaces/WorkspaceSettingsTab.notifications.test.tsx:139 (arg of describe) 128 > 120
+WARN src/components/shared/ToolPolicyEditor.test.tsx:1301 (arg of describe) 128 > 120
+WARN src/components/screens/CalendarScreen.dragTime.test.tsx:531 (arg of describe.each(ZONES)) 128 > 120
+WARN tests/browser-acceptance/input-connection-recovery.spec.ts:25 (arg of page.addInitScript) 128 > 120
+WARN src/store/chat.resilience.test.ts:97 (arg of describe) 127 > 120
+WARN src/store/chat/open-in-library.handler.test.ts:82 (arg of describe) 127 > 120
+WARN src/components/library/LibraryExplorer.test.tsx:892 (arg of describe) 127 > 120
+WARN src/components/library/LibraryMounts.test.tsx:217 (arg of describe) 127 > 120
+WARN src/components/library/knowledge/KnowledgeNoteView.test.tsx:840 (arg of describe) 127 > 120
+WARN tests/e2e/catchup-scenarios.spec.ts:86 (arg of test) 127 > 120
+WARN tests/design-system-locks/spacing.test.mjs:1360 (arg of describe) 127 > 120
+WARN src/test/teardownGuard.test.ts:282 (arg of describe) 126 > 120
+WARN src/store/chat.stop-shown1534.test.ts:60 (arg of describe) 126 > 120
+WARN src/components/search/SearchModal.wave1.test.tsx:422 (arg of describe) 126 > 120
+WARN tests/design-system/surfaces/src-components-skills-skillstoolspage-tsx-tab-external.interaction.test.tsx:113 (arg of describe) 126 > 120
+WARN src/store/chat/followups-1839-barrier.test.ts:104 (arg of describe) 125 > 120
+WARN src/lib/browserLiveWs.test.ts:518 (arg of describe) 125 > 120
+WARN src/lib/ws.test.ts:1864 (arg of describe) 125 > 120
+WARN src/components/workspaces/CreateTaskSlideOver.plan.test.tsx:177 (arg of describe) 125 > 120
+WARN src/components/workspaces/WorkspaceTeamTab.test.tsx:828 (arg of describe) 125 > 120
+WARN src/components/settings/DataSection.backup-removal-1919.test.tsx:154 (arg of describe) 125 > 120
+WARN src/components/library/preview/LibraryPdfPreview.test.tsx:930 (arg of describe) 125 > 120
+WARN src/components/chat/ChatScreen.goal-outcome.test.tsx:173 (arg of describe) 125 > 120
+WARN src/components/chat/composer/ModelPicker.late-agents.test.tsx:914 (arg of describe) 125 > 120
+WARN src/components/agents/AgentProfile.commandPreview.test.tsx:161 (arg of describe) 125 > 120
+WARN tests/e2e/preview-bundle.spec.ts:504 bundleIndexHtml 125 > 120
+WARN tests/e2e/fixtures/parent-wake-provider.ts:26 startParentWakeProvider 125 > 120
+WARN src/hooks/useRunningActivity.test.ts:1321 (arg of describe) 124 > 120
+WARN src/components/workspaces/team/teamGraphModel.test.ts:804 (arg of describe) 124 > 120
+WARN src/components/skills/SkillsToolsPage.skillRows.test.tsx:164 (arg of describe) 124 > 120
+WARN src/components/chat/createImageRow.test.tsx:633 (arg of describe) 124 > 120
+WARN tests/e2e/bug-regression.spec.ts:762 (arg of test.describe) 124 > 120
+WARN tests/e2e/bug-regression.spec.ts:1188 (arg of canonicalTest) 124 > 120
+WARN tests/e2e/team-list-2063.spec.ts:1616 (arg of test.describe) 124 > 120
+WARN src/store/chat.llm-error.test.ts:340 (arg of describe) 123 > 120
+WARN src/store/chat/clear-transcript-refetch.test.ts:487 (arg of describe) 123 > 120
+WARN src/routes/_app/-sessions.$sessionId.test.tsx:172 (arg of describe) 123 > 120
+WARN src/lib/preview-url.isolated-url.test.ts:110 (arg of describe) 123 > 120
+WARN src/components/workspaces/WorkspaceTeamTab.test.tsx:285 (arg of describe) 123 > 120
+WARN src/components/skills/ChannelConfigPanel.test.tsx:2039 (arg of describe) 123 > 120
+WARN src/components/settings/SandboxSection.request-ownership.office.test.tsx:399 (arg of describe) 123 > 120
+WARN src/components/chat/ChatScreen.main-session-failure.test.tsx:110 (arg of describe) 123 > 120
+WARN src/components/chat/ToolCallBadge.test.tsx:672 (arg of describe) 123 > 120
+WARN tests/touch-in-context/lib/measure.ts:77 measurePage 123 > 120
+WARN tests/e2e/fixtures/gateway-process-boot.test.ts:885 (arg of describe) 123 > 120
+WARN src/components/workspaces/TaskDetailPanel.test.tsx:788 (arg of describe) 122 > 120
+WARN src/components/search/SearchModal.test.tsx:960 (arg of describe) 122 > 120
+WARN tests/e2e/stop-scope-tree.spec.ts:66 mockChatWebSocket 122 > 120
+WARN tests/e2e/fixtures/webrtc-debug.ts:154 dumpWebrtcDebug 122 > 120
+WARN tests/design-system-locks/typography.test.mjs:919 (arg of describe) 122 > 120
+WARN src/store/chat.test.ts:2798 (arg of describe) 121 > 120
+WARN src/store/chat/clear-transcript-refetch.test.ts:641 (arg of describe) 121 > 120
+WARN src/design-system/foundations.test.ts:30 (arg of describe) 121 > 120
+WARN src/components/workspaces/team/secondManualRetry.integration.test.tsx:375 (arg of it) 121 > 120
+WARN src/components/workspaces/graph/GraphView.test.tsx:159 (arg of describe) 121 > 120
+WARN src/components/skills/ChannelConfigPanel.outbound.test.tsx:370 (arg of describe) 121 > 120
+WARN src/components/screens/CalendarScreen.nowMarker.test.tsx:261 (arg of describe) 121 > 120
+WARN src/components/screens/settingsRowJump.rendered.test.tsx:2047 (arg of describe) 121 > 120
+WARN src/components/chat/composer/ModelPicker.delivery-and-recovery.test.tsx:453 (arg of describe) 121 > 120
+WARN tests/e2e/conformance-design-exec-e2e.spec.ts:53 (arg of test) 121 > 120
+WARN tests/e2e/programs.spec.ts:363 (arg of test.describe) 121 > 120
+WARN tests/e2e/fixtures/media-download-provider.test.ts:37 (arg of describe) 121 > 120
+grandfathered: 69 functions; components over 240: 55; exceptions: 2

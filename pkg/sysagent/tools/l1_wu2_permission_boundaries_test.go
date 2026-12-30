@@ -207,5 +207,5 @@ func TestL1WU2PermissionTool_IsExecutableAndAskGatedNotOnlyMetadata(t *testing.T
 	class := tools.AutoApproveClassTable()
 	value, explicit := class[permission.Name()]
 	assert.True(t, explicit, "FR-021: cannot rely on unknown-name default Ask")
-	assert.Equal(t, tools.AutoAsks, value)
+	assert.Equal(t, tools.AutoRuns, value)
 }

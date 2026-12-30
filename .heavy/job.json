@@ -1,0 +1,1 @@
+{"v":1,"job":"20261230T015007Z-f28c09","team":"a","root":"/workspace/wt/a-2305-join-5","cwd":"","argv":["bash","-c","mkdir -p pkg/gateway/spa; echo stub \u003e pkg/gateway/spa/index.html; CGO_ENABLED=0 go test -p 1 -tags goolm,stdjson,s1seams -count=3 -v -run '^TestEgressInternal' ./pkg/sandbox"],"timeout_s":7200}

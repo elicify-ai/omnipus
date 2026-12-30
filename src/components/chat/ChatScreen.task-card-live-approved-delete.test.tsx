@@ -266,8 +266,7 @@ const APPROVE_APPROVAL: ToolApprovalRequiredFrame = {
   turn_id: 'turn-p5',
   expires_in_ms: 600000,
   // C-24/C-26: the card offers exactly the server's choices — the wire type
-  // makes offered_actions required. delete_task is an always-ask tool, so no
-  // time choice rides along.
+  // makes offered_actions required. This fixture exercises Approve Once.
   offered_actions: ['allow_once', 'deny', 'cancel'],
   allow_durations: [],
 }
