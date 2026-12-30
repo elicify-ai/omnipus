@@ -153,6 +153,9 @@ properties:
           minLength: 1
           maxLength: 300
           description: Plain text saying what happens on the other install when this item is left out.
+        everything_only:
+          type: boolean
+          description: True for an owned part that only a full backup (scope "everything") carries, today the shared memory of a workspace that holds nothing but end-of-chat summaries of built-in agents. The full backup's overview counts it under its part and leaves it out with that part; picking single items does not offer it. Absent means false.
         bytes:
           type: integer
           format: int64

@@ -93,18 +93,32 @@ function accessibleName(el: Element): string {
 }
 
 describe('Export Choose — the own-agent list on Chosen (US-2.1, B2A-01)', () => {
-  it('lists only own agents sorted by name, with kind labels, and the empty Chosen hint', async () => {
+  it('lists exportable own agents sorted by name and shows why an unavailable own agent cannot be chosen', async () => {
     renderPage()
     expect(await screen.findByRole('heading', { name: 'Chosen (0)' })).toBeInTheDocument()
     expect(screen.getByText('Nothing chosen yet')).toBeInTheDocument()
     expect(screen.getByText('Add at least one item.')).toBeInTheDocument()
     const dialog = await openAdd()
-    const boxes = within(matches(dialog)).getAllByRole('checkbox')
-    // The catalog supplies display order; built-ins are absent (194), while
-    // the listed own agent that cannot export must still be filtered out.
-    expect(boxes.map(accessibleName)).toEqual(['Coder Agent', 'Helper Agent', 'Writer Agent'])
-    for (const name of ['Mia', 'Planner', 'Judge', 'Unavailable writer']) expect(within(dialog).queryByText(name)).toBeNull()
-    expect(within(matches(dialog)).getAllByText('Agent')).toHaveLength(3)
+    const list = within(matches(dialog))
+    const boxes = list.getAllByRole('checkbox')
+    // Built-ins stay absent; an unavailable own agent
+    // stays visible with its reason and cannot be selected, even by Select all.
+    const reason = "Can't be exported. This agent has no prompt, so it cannot be exported."
+    expect(boxes.map(accessibleName)).toEqual(['Coder Agent', 'Helper Agent', 'Writer Agent', `Unavailable writer Agent ${reason}`])
+    for (const name of ['Mia', 'Planner', 'Judge']) expect(within(dialog).queryByText(name)).toBeNull()
+    const unavailable = list.getAllByRole('listitem').find((row) => within(row).queryByText('Unavailable writer', { exact: true }))
+    expect(unavailable).toBeDefined()
+    const blocked = within(unavailable!)
+    expect(blocked.getByText('Unavailable writer', { exact: true })).toBeVisible()
+    expect(blocked.getByText(reason, { exact: true })).toBeVisible()
+    const blockedBox = blocked.getByRole('checkbox')
+    expect(blockedBox).toBeDisabled()
+    expect(blockedBox).not.toBeChecked()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Select all 3 matches' }))
+    for (const box of boxes.slice(0, 3)) expect(box).toBeChecked()
+    expect(blockedBox).not.toBeChecked()
+    expect(within(dialog).getByRole('button', { name: 'Add 3 items' })).toBeEnabled()
+    expect(list.getAllByText('Agent')).toHaveLength(4)
     expect(mockAgents).toHaveBeenCalledTimes(0)
   })
 
@@ -175,7 +189,12 @@ describe('Export Choose — the filter field (FR-016, D3)', () => {
   it('a matching query narrows the list to the matching agent', async () => {
     const dialog = await openList()
     await filterTo(dialog, 'wri')
-    expect(within(dialog).getAllByRole('checkbox').map(accessibleName)).toEqual(['Writer Agent'])
+    expect(within(dialog).getAllByRole('checkbox').map(accessibleName)).toEqual([
+      'Writer Agent', expect.stringMatching(/^Unavailable writer Agent\b.*\bno prompt\b/),
+    ])
+    const unavailable = within(dialog).getByRole('checkbox', { name: /^Unavailable writer\b/ })
+    expect(unavailable).toBeDisabled()
+    expect(unavailable).not.toBeChecked()
     expect(within(dialog).queryByRole('checkbox', { name: /Coder|Helper/ })).toBeNull()
   })
 
@@ -193,7 +212,12 @@ describe('Export Choose — the filter field (FR-016, D3)', () => {
     expect(within(dialog).getByText('Nothing matches “zzz”')).toBeInTheDocument()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Clear search' }))
     expect(within(dialog).queryByText('Nothing matches “zzz”')).toBeNull()
-    expect(within(dialog).getAllByRole('checkbox').map(accessibleName)).toEqual(['Coder Agent', 'Helper Agent', 'Writer Agent'])
+    expect(within(dialog).getAllByRole('checkbox').map(accessibleName)).toEqual([
+      'Coder Agent', 'Helper Agent', 'Writer Agent', expect.stringMatching(/^Unavailable writer Agent\b.*\bno prompt\b/),
+    ])
+    const unavailable = within(dialog).getByRole('checkbox', { name: /^Unavailable writer\b/ })
+    expect(unavailable).toBeDisabled()
+    expect(unavailable).not.toBeChecked()
     expect(within(dialog).queryByRole('button', { name: 'Clear search' })).toBeNull()
     // The catalogue search-field contract (base Part 3; B2 component table)
     // still applies: clear is available with a MATCHING query too, not just
@@ -211,7 +235,12 @@ describe('Export Choose — the filter field (FR-016, D3)', () => {
     expect(field, 'one Escape clears a nonempty filter, not the dialog').toHaveValue('')
     expect(screen.getByRole('dialog', { name: 'Add to export' })).toBeInTheDocument()
     expect(within(dialog).queryByText('Nothing matches “zzz”')).toBeNull()
-    expect(within(dialog).getAllByRole('checkbox').map(accessibleName)).toEqual(['Coder Agent', 'Helper Agent', 'Writer Agent'])
+    expect(within(dialog).getAllByRole('checkbox').map(accessibleName)).toEqual([
+      'Coder Agent', 'Helper Agent', 'Writer Agent', expect.stringMatching(/^Unavailable writer Agent\b.*\bno prompt\b/),
+    ])
+    const unavailable = within(dialog).getByRole('checkbox', { name: /^Unavailable writer\b/ })
+    expect(unavailable).toBeDisabled()
+    expect(unavailable).not.toBeChecked()
   })
 })
 

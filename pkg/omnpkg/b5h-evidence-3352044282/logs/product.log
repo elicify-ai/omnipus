@@ -1,0 +1,4 @@
+{"level":"debug","component":"b5h-instrument","phase":"review","time":"2026-12-30T03:16:36Z","caller":"/workspace/team-d/omnipus-exportmem-2/pkg/logger/logger.go:504","message":"phase captured"}
+{"level":"debug","component":"b5h-instrument","phase":"capture","time":"2026-12-30T03:16:36Z","caller":"/workspace/team-d/omnipus-exportmem-2/pkg/logger/logger.go:504","message":"phase captured"}
+{"level":"debug","component":"b5h-instrument","phase":"upload-refusal","time":"2026-12-30T03:16:36Z","caller":"/workspace/team-d/omnipus-exportmem-2/pkg/logger/logger.go:504","message":"phase captured"}
+{"level":"debug","component":"b5h-instrument","phase":"final","time":"2026-12-30T03:16:36Z","caller":"/workspace/team-d/omnipus-exportmem-2/pkg/logger/logger.go:504","message":"phase captured"}

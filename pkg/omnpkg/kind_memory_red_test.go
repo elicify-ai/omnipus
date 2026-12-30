@@ -23,6 +23,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -237,6 +238,53 @@ func b5CaptureBytes(t *testing.T, el BundleElement) string {
 		b.Write(raw)
 	}
 	return b.String()
+}
+
+// b5CountingPrivateStore observes every private-store operation, including a
+// transient Create/Open/Remove before the run ends, not only the final List.
+type b5CountingPrivateStore struct {
+	PrivateStore
+	mu      sync.Mutex
+	creates []string
+	opens   []string
+	removes []string
+}
+
+type b5PrivateOps struct {
+	creates []string
+	opens   []string
+	removes []string
+}
+
+func (s *b5CountingPrivateStore) Create(name string) (io.WriteCloser, error) {
+	s.mu.Lock()
+	s.creates = append(s.creates, name)
+	s.mu.Unlock()
+	return s.PrivateStore.Create(name)
+}
+
+func (s *b5CountingPrivateStore) Open(name string) (io.ReadCloser, error) {
+	s.mu.Lock()
+	s.opens = append(s.opens, name)
+	s.mu.Unlock()
+	return s.PrivateStore.Open(name)
+}
+
+func (s *b5CountingPrivateStore) Remove(name string) error {
+	s.mu.Lock()
+	s.removes = append(s.removes, name)
+	s.mu.Unlock()
+	return s.PrivateStore.Remove(name)
+}
+
+func (s *b5CountingPrivateStore) snapshot() b5PrivateOps {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return b5PrivateOps{
+		creates: append([]string(nil), s.creates...),
+		opens:   append([]string(nil), s.opens...),
+		removes: append([]string(nil), s.removes...),
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -1019,6 +1067,175 @@ func TestB5QuietParserContract(t *testing.T) {
 			require.Empty(t, logged)
 		})
 	}
+}
+
+// #1094 FR-16/FR-22 and the capture contract (spec-large-files-jobs.md
+// DLJ-3): a wrong-format note is rejected before it is captured, so it uses
+// neither the 8 MiB in-memory capture budget nor the run's private store.
+func TestB5CollectWrongFormatNoteUsesNoCaptureBudgetOrPrivateStore(t *testing.T) {
+	const capBytes = int(CapMemoryFileBytes)
+	atCap := func(id string, n int) string {
+		base := b5Note(id, "Fill "+strconv.Itoa(n), "w1", "s"+strconv.Itoa(n), "")
+		pad := capBytes - len(base)
+		require.GreaterOrEqual(t, pad, 0, "fixture: the note header fits under the cap")
+		raw := base + strings.Repeat("x\n", pad/2) + strings.Repeat("x", pad%2)
+		require.Len(t, raw, capBytes, "fixture: one at-cap valid note")
+		return raw
+	}
+
+	t.Run("rejected note uses no capture or private store", func(t *testing.T) {
+		k := memoryKind{}
+		h := newB5Host(t)
+		h.b5Agent(t, "w1", "Writer")
+		room := b5AgentRoom(t, h.homeDirs["w1"])
+		var wantUsed int64
+		wantPaths := make([]string, 0, 8)
+		for i := 1; i <= 7; i++ {
+			id := "fill-" + strconv.Itoa(i)
+			raw := atCap(id, i)
+			b5WriteFile(t, room, "memories/"+id+".md", raw)
+			wantUsed += int64(len(raw))
+			wantPaths = append(wantPaths, "omnipus/memory/agent/w1/memories/"+id+".md")
+		}
+		b5WriteFile(t, room, "memories/malformed.md", "no front matter at all\n")
+		const nextID = "z-next"
+		nextRaw := atCap(nextID, 8)
+		b5WriteFile(t, room, "memories/"+nextID+".md", nextRaw)
+		wantUsed += int64(len(nextRaw))
+		wantPaths = append(wantPaths, "omnipus/memory/agent/w1/memories/"+nextID+".md")
+
+		counted := &b5CountingPrivateStore{PrivateStore: h.run.Private}
+		h.run.Private = counted
+		malformedOpens := 0
+		restoreOpen := SetBeforeLeafOpenForTest(func(rel string) {
+			if rel == "memories/malformed.md" {
+				malformedOpens++
+			}
+		})
+		t.Cleanup(restoreOpen)
+
+		kc, err := k.Collect(context.Background(), h, []ElementRef{memoryRef(ElementRef{Type: ElementTypeAgent, ID: "w1"})})
+		require.NoError(t, err, "B5-04: a wrong-format note never blocks the export")
+		bad := b5LeftOutOf(t, kc, "wrong_format")
+		require.Equal(t, []string{"memories/malformed.md"}, bad.Items, "the malformed note is listed by room-relative path")
+		require.Equal(t, 1, malformedOpens, "B5-25: the unchanged malformed note is read once, never reopened")
+		require.Len(t, kc.Elements, 1)
+		gotPaths := make([]string, 0, len(kc.Elements[0].Files))
+		for _, f := range kc.Elements[0].Files {
+			gotPaths = append(gotPaths, f.Path)
+		}
+		require.Equal(t, wantPaths, gotPaths, "the seven fill notes and the note after the malformed one travel")
+		run, err := captureRunFor(h.run)
+		require.NoError(t, err)
+		require.Equal(t, wantUsed, run.memUsed(), "the malformed note must not consume the capture memory budget")
+		ops := counted.snapshot()
+		require.Empty(t, ops.creates, "the malformed note must not create any private-store capture, even transiently")
+		require.Empty(t, ops.opens, "the malformed note must not reopen any private-store capture, even transiently")
+		require.Empty(t, ops.removes, "the malformed note must not leave or remove a private-store capture")
+		names, err := h.run.Private.List("")
+		require.NoError(t, err)
+		require.Empty(t, names, "the malformed note must not create a private-store capture")
+	})
+
+	t.Run("positive control observes a valid spill", func(t *testing.T) {
+		k := memoryKind{}
+		h := newB5Host(t)
+		h.b5Agent(t, "w1", "Writer")
+		room := b5AgentRoom(t, h.homeDirs["w1"])
+		wantPaths := make([]string, 0, 9)
+		wantRaw := make(map[string]string, 9)
+		for i := 1; i <= 9; i++ {
+			id := "spill-" + strconv.Itoa(i)
+			raw := atCap(id, i)
+			b5WriteFile(t, room, "memories/"+id+".md", raw)
+			path := "omnipus/memory/agent/w1/memories/" + id + ".md"
+			wantPaths = append(wantPaths, path)
+			wantRaw[path] = raw
+		}
+
+		counted := &b5CountingPrivateStore{PrivateStore: h.run.Private}
+		h.run.Private = counted
+
+		kc, err := k.Collect(context.Background(), h, []ElementRef{memoryRef(ElementRef{Type: ElementTypeAgent, ID: "w1"})})
+		require.NoError(t, err)
+		require.Len(t, kc.Elements, 1)
+		gotPaths := make([]string, 0, len(kc.Elements[0].Files))
+		for _, f := range kc.Elements[0].Files {
+			gotPaths = append(gotPaths, f.Path)
+		}
+		require.Equal(t, wantPaths, gotPaths, "all nine valid at-cap notes travel")
+		run, err := captureRunFor(h.run)
+		require.NoError(t, err)
+		require.Equal(t, int64(8*capBytes), run.memUsed(), "the in-memory budget holds eight at-cap notes")
+		names, err := h.run.Private.List("")
+		require.NoError(t, err)
+		require.Equal(t, []string{"capture-1"}, names, "the ninth valid note spills to the private store")
+		ops := counted.snapshot()
+		require.Equal(t, []string{"capture-1"}, ops.creates, "positive control: the counting store observes the real spill Create")
+		require.Empty(t, ops.opens, "the spilled capture has not been opened yet")
+		require.Empty(t, ops.removes, "the valid spill is not removed")
+
+		for _, f := range kc.Elements[0].Files {
+			r, openErr := f.Open()
+			require.NoError(t, openErr)
+			raw, readErr := io.ReadAll(r)
+			require.NoError(t, readErr)
+			require.NoError(t, r.Close())
+			require.Equal(t, wantRaw[f.Path], string(raw), "captured bytes of %s", f.Path)
+		}
+		ops = counted.snapshot()
+		require.Equal(t, []string{"capture-1"}, ops.opens, "positive control: the counting store observes the real spill Open")
+		names, err = h.run.Private.List("")
+		require.NoError(t, err)
+		require.Equal(t, []string{"capture-1"}, names)
+	})
+}
+
+// #1094 FR-22 row 28: unreadable built-in memory is left out by name with the
+// real reason and does not stop the backup; healthy memory in the same
+// collection still travels.
+func TestB5CollectUnreadableBuiltInMemoryIsLeftOutAndHealthyMemoryTravels(t *testing.T) {
+	k := memoryKind{}
+	h := newB5Host(t)
+	h.b5Agent(t, "mia", "Mia")
+	h.b5Agent(t, "w1", "Writer")
+	miaRoom := filepath.Join(h.homeDirs["mia"], ".omnipus")
+	require.NoError(t, os.MkdirAll(miaRoom, 0o755))
+	const obstructing = "Synthetic file obstructing the built-in memory folder.\n"
+	b5WriteFile(t, miaRoom, "memories", obstructing)
+	_, err := os.ReadDir(filepath.Join(miaRoom, "memories"))
+	require.Error(t, err, "fixture: the built-in memory folder cannot be listed even as root")
+
+	writerRoom := b5AgentRoom(t, h.homeDirs["w1"])
+	healthy := b5Note("keep", "Keep", "w1", "s1", "Healthy note body.\n")
+	b5WriteFile(t, writerRoom, "memories/keep.md", healthy)
+
+	kc, err := k.Collect(context.Background(), h, []ElementRef{
+		memoryRef(ElementRef{Type: ElementTypeAgent, ID: "mia"}),
+		memoryRef(ElementRef{Type: ElementTypeAgent, ID: "w1"}),
+	})
+	require.NoError(t, err, "FR-22: unreadable built-in memory must not stop the backup")
+	var unreadable *LeftOutItem
+	for i := range kc.LeftOut {
+		if kc.LeftOut[i].Ref == "agent_memory:agent:mia" {
+			unreadable = &kc.LeftOut[i]
+		}
+	}
+	require.NotNil(t, unreadable, "the unreadable built-in memory must be left out explicitly")
+	require.Equal(t, ElementTypeAgentMemory, unreadable.Type)
+	require.Equal(t, "agent:mia", unreadable.SourceID)
+	require.Equal(t, CheckUnreadable, unreadable.Reason)
+	require.Equal(t, []string{"Memory of Mia"}, unreadable.Items)
+	require.Regexp(t, `(?i)\b(read\w*|list\w*|access\w*)\b`, unreadable.Message)
+	require.NotContains(t, unreadable.Message, obstructing)
+
+	require.Len(t, kc.Elements, 1, "healthy writer memory still travels")
+	el := kc.Elements[0]
+	require.Equal(t, "agent_memory:agent:w1", el.Element.Ref)
+	require.Equal(t, "agent:w1", el.Element.Owner)
+	require.Len(t, el.Files, 1)
+	require.Contains(t, el.Files[0].Path, "memories/keep.md")
+	require.Equal(t, healthy, b5CaptureBytes(t, el))
 }
 
 // B5-19 / DB5-3: this internal companion checks actual capture metadata and
