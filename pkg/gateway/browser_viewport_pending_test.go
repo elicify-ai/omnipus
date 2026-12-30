@@ -16,10 +16,9 @@ func TestViewportPendingAttachmentKeepsOriginalQueueOrder(t *testing.T) {
 			name = "replacement cannot inherit viewport"
 		}
 		t.Run(name, func(t *testing.T) {
-			h, _ := newBrowserWSTestHandler(t, nil)
-			wc, state := newControlTestFixtures(t)
+			f := newHandlerContextFixture(t, false)
+			h, wc, state := f.handler, f.conn, f.state
 			mgr, session, panel := state.attachment()
-			require.True(t, mgr.Live().TakeControl(panel, "controller"))
 			epoch := state.beginAttach()
 			entered, releaseJob := make(chan struct{}), make(chan struct{})
 			committed := make(chan bool, 1)
@@ -36,7 +35,7 @@ func TestViewportPendingAttachmentKeepsOriginalQueueOrder(t *testing.T) {
 			case <-time.After(time.Second):
 				t.Fatal("attachment work did not enter")
 			}
-			h.dispatchViewport(wc, state, "other-viewer", marshalViewportFrame(t, 900, 700))
+			h.dispatchViewport(wc, state, "fixture-viewer", oversizedViewportFrame2334(t))
 			if replace {
 				replacement := state.beginAttach()
 				require.True(t, state.bindAttachment(replacement, mgr, session, panel))
@@ -53,7 +52,7 @@ func TestViewportPendingAttachmentKeepsOriginalQueueOrder(t *testing.T) {
 				var body map[string]any
 				require.NoError(t, json.Unmarshal(queued.data, &body))
 				require.Equal(t, session, body["session_id"])
-				require.Equal(t, true, body["operation_only"], "real viewport control policy must run after original attachment commits")
+				require.Equal(t, true, body["operation_only"], "real viewport rejection must run after original attachment commits")
 				require.True(t, wc.canSendFrame(queued))
 			default:
 				t.Fatal("viewport queued after pending attachment was silently discarded")
