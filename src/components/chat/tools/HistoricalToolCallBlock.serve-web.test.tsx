@@ -103,6 +103,7 @@ describe('renderHistoricalToolCall — serve_web replay (F3)', () => {
   it('a saved serve_web call that failed renders the preview block in its error state, not the generic badge', () => {
     renderReplay({ ...savedCall('serve_web', 'error'), result: undefined, error: 'port in use' } as ToolCall)
     expect(screen.getByTestId('webserve-tool-header')).toBeInTheDocument()
+    expect(screen.getByText('port in use', { exact: true })).toBeVisible()
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
   })
 
