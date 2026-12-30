@@ -1,0 +1,1 @@
+{"v":1,"job":"20261230T012413Z-0e4f9e","team":"a","root":"/workspace/wt/a-2305-fix-4","cwd":"","argv":["bash","-c","sha256sum pkg/fspolicy/secretset_kernel.go; df -h /tmp \"$PWD\"; CGO_ENABLED=0 go test -p 1 -tags goolm,stdjson,s1seams -count=1 -timeout 8m -v ./pkg/fspolicy"],"timeout_s":7200}
