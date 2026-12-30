@@ -51,6 +51,8 @@ type DevServerChild struct {
 	// fallen out of the registry's recent failures. It already holds this
 	// child, so the outcome does not lengthen the registry's retention.
 	stop atomic.Pointer[devServerStop]
+
+	logIssue BackgroundLogIssue // fixed before StartDevServerChild returns
 }
 
 // errDevServerChildCollected: the program has been collected, so nothing is
@@ -99,6 +101,9 @@ func (c *DevServerChild) watch() {
 // PID is the program's process number, for records. It says nothing about
 // whether the program still runs.
 func (c *DevServerChild) PID() int { return c.pid }
+
+// LogIssue reports a known reason this start has no diagnostic reader.
+func (c *DevServerChild) LogIssue() BackgroundLogIssue { return c.logIssue }
 
 // Ended is closed when the program has been seen to end.
 func (c *DevServerChild) Ended() <-chan struct{} { return c.ended }

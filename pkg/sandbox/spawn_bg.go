@@ -88,15 +88,14 @@ func SpawnBackgroundChild(
 ) (*exec.Cmd, error) {
 	// No wider root is known here: the log's folder is its own root. Nobody
 	// reads the output back, so it goes straight to the folder's log.
-	cmd, _, err := spawnBackgroundChild(parts, workspaceDir, workspaceDir, env, port, limits, false, nil)
+	cmd, _, _, err := spawnBackgroundChild(parts, workspaceDir, workspaceDir, env, port, limits, false, nil)
 	return cmd, err
 }
 
 // SpawnBackgroundChildWithLog is SpawnBackgroundChild for a caller that shows
 // the child's output: it also returns the child's open output (BackgroundLog),
 // which reads back what this child wrote and nothing else. The caller closes
-// it when the child has ended. When output is discarded, the handle may be
-// nil or may describe why no output was kept.
+// it when the child has ended. When output is discarded the reader is nil.
 //
 // logRoot is the allowed folder that contains workspaceDir (it can be
 // workspaceDir itself). It is opened by its path; from there down to the log
@@ -110,12 +109,14 @@ func SpawnBackgroundChildWithLog(
 	port int32,
 	limits Limits,
 ) (*exec.Cmd, *BackgroundLog, error) {
-	return spawnBackgroundChild(parts, workspaceDir, logRoot, env, port, limits, true, nil)
+	cmd, log, _, err := spawnBackgroundChild(parts, workspaceDir, logRoot, env, port, limits, true, nil)
+	return cmd, log, err
 }
 
 // StartDevServerChild is SpawnBackgroundChildWithLog for a caller that hands
 // the program to the DevServerRegistry: instead of the command it returns the
 // program's owner (DevServerChild), which nobody else waits for or signals.
+// A known reason output was discarded is available on the owner, not the reader.
 func StartDevServerChild(
 	parts []string,
 	workspaceDir string,
@@ -136,15 +137,18 @@ func startDevServerChild(
 	limits Limits,
 	postStartFault func() error,
 ) (*DevServerChild, *BackgroundLog, error) {
-	cmd, childLog, err := spawnBackgroundChild(parts, workspaceDir, logRoot, env, port, limits, true, postStartFault)
+	cmd, childLog, logIssue, err := spawnBackgroundChild(parts, workspaceDir, logRoot, env, port, limits, true, postStartFault)
 	if err != nil {
 		return nil, nil, err
 	}
-	return ownDevServerChild(cmd), childLog, nil
+	child := ownDevServerChild(cmd)
+	child.logIssue = logIssue
+	return child, childLog, nil
 }
 
 // spawnBackgroundChild is the one start of a background child. readBack says
-// whether the caller reads the output back (it then gets a BackgroundLog).
+// whether the caller wants a reader. If output is discarded, the reader stays
+// nil and the issue describes why, when known.
 // postStartFault, when set, runs at the step that sets the limits after the
 // start, and its error stands in for that step's; it is nil outside test
 // builds.
@@ -157,9 +161,9 @@ func spawnBackgroundChild(
 	limits Limits,
 	readBack bool,
 	postStartFault func() error,
-) (*exec.Cmd, *BackgroundLog, error) {
+) (*exec.Cmd, *BackgroundLog, BackgroundLogIssue, error) {
 	if len(parts) == 0 {
-		return nil, nil, fmt.Errorf("SpawnBackgroundChild: empty command parts")
+		return nil, nil, backgroundLogIssueUnspecified, fmt.Errorf("SpawnBackgroundChild: empty command parts")
 	}
 
 	// #nosec G204 -- parts is the sandboxed dev-server tool's command-line
@@ -202,6 +206,7 @@ func spawnBackgroundChild(
 		cmd.Stdin = bytes.NewReader(nil)
 	}
 	var childLog *BackgroundLog
+	var logIssue BackgroundLogIssue
 	// Output handles nobody reads back: closed here after the start, the
 	// child keeps its copies.
 	var afterStart []*os.File
@@ -221,14 +226,14 @@ func spawnBackgroundChild(
 			switch {
 			case err != nil:
 				if readBack && errors.Is(err, errChildLogNotOrdinary) {
-					childLog = &BackgroundLog{notOrdinary: true}
+					logIssue = BackgroundLogNotOrdinary
 				}
 				slog.Warn("spawn_bg: dev-server log file could not be opened — output will be discarded",
 					"path", filepath.Join(workspaceDir, backgroundLogName), "error", err)
 			case readBack:
-				var out *os.File
-				if childLog, out = startChildLog(f, logRoot, workspaceDir); out != nil {
-					logSink = out
+				childLog, logIssue = startChildLog(f, logRoot, workspaceDir)
+				if childLog != nil {
+					logSink = childLog.f
 				}
 			default:
 				afterStart = append(afterStart, f)
@@ -260,7 +265,7 @@ func spawnBackgroundChild(
 		if err := ApplyChildHardening(cmd, limits); err != nil {
 			childLog.Close()
 			closeAfterStart()
-			return nil, nil, fmt.Errorf("SpawnBackgroundChild: apply hardening: %w", err)
+			return nil, nil, backgroundLogIssueUnspecified, fmt.Errorf("SpawnBackgroundChild: apply hardening: %w", err)
 		}
 		// Background dev servers must outlive the goroutine that forked
 		// them. PR_SET_PDEATHSIG fires when the parent OS *thread* exits
@@ -283,7 +288,7 @@ func spawnBackgroundChild(
 	if err := StartLockedWithPolicy(cmd, limits.KernelPolicy); err != nil {
 		childLog.Close()
 		closeAfterStart()
-		return nil, nil, fmt.Errorf("SpawnBackgroundChild: start %s: %w", strings.Join(parts, " "), err)
+		return nil, nil, backgroundLogIssueUnspecified, fmt.Errorf("SpawnBackgroundChild: start %s: %w", strings.Join(parts, " "), err)
 	}
 	closeAfterStart()
 
@@ -297,11 +302,11 @@ func spawnBackgroundChild(
 			hardeningErr = ApplyChildPostStartHardening(cmd, limits)
 		}
 		if hardeningErr != nil {
-			return nil, nil, endPartlyLimitedChild(cmd, childLog, hardeningErr)
+			return nil, nil, backgroundLogIssueUnspecified, endPartlyLimitedChild(cmd, childLog, hardeningErr)
 		}
 	}
 
-	return cmd, childLog, nil
+	return cmd, childLog, logIssue, nil
 }
 
 // endPartlyLimitedChild is the end of a start whose limits could not be set

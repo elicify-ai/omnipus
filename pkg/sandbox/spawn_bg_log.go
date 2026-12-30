@@ -51,6 +51,19 @@ func childLogBase(root, dir string) (base, rel string, err error) {
 // is kept for the folder's log: the end, at most this many bytes.
 const backgroundLogKeep = 1 << 20
 
+// BackgroundLogIssue describes why a start discarded its output, separately
+// from the reader. A zero value carries no specific reason.
+type BackgroundLogIssue uint8
+
+const (
+	backgroundLogIssueUnspecified BackgroundLogIssue = iota
+	// BackgroundLogNotOrdinary means the log name was not an ordinary file.
+	BackgroundLogNotOrdinary
+	// BackgroundLogFolderInUse means another start owns the folder's log
+	// and no separate output file could be made.
+	BackgroundLogFolderInUse
+)
+
 // BackgroundLog is the open output of one background child, for the caller
 // that reads it back: the file the child writes to, opened before the start
 // and handed to the child as its output. What the child wrote is read back
@@ -60,16 +73,14 @@ const backgroundLogKeep = 1 << 20
 // Which file that is, startChildLog decides: the folder's log (claim is then
 // set, and from is the log's size at the claim), or a file of this start's own
 // without a name (folder is then the folder's log, which gets the end of the
-// own file later). A nil *BackgroundLog is valid: there is no log, the child's
-// output is discarded.
+// own file later). A nil *BackgroundLog means the child's output is discarded.
+// A non-nil reader has a file from creation until Close releases it.
 type BackgroundLog struct {
-	f    *os.File // what is read back; nil when the output is not kept
+	f    *os.File // what is read back
 	from int64
 
-	claim       *childLogClaim // this start's claim on the folder's log
-	folder      *os.File       // the folder's log, when another start has it
-	folderInUse bool           // not kept: another start has the folder's log
-	notOrdinary bool           // not kept: the log name is not an ordinary file
+	claim  *childLogClaim // this start's claim on the folder's log
+	folder *os.File       // the folder's log, when another start has it
 }
 
 // childLogClaim is one start's claim on its folder's log: until it ends, only
@@ -170,8 +181,8 @@ func (k *keptOutput) writeTo(f *os.File) error {
 
 // startChildLog decides where a child writes whose caller reads the output
 // back. f is the folder's log as openChildLog returned it; root and dir are
-// what it was opened with. It returns the child's BackgroundLog and the file
-// the child gets as its output (nil: the output is discarded).
+// what it was opened with. It returns the child's open BackgroundLog, or nil
+// and the reason (if known) when the output is discarded.
 //
 //   - No other running child has the folder's log: the child writes to it and
 //     keeps it to itself until the BackgroundLog is closed.
@@ -182,16 +193,16 @@ func (k *keptOutput) writeTo(f *os.File) error {
 //     behind and nothing piles up.
 //   - No own file can be made: the output is discarded. In the folder's log it
 //     would come between the other child's words.
-func startChildLog(f *os.File, root, dir string) (*BackgroundLog, *os.File) {
+func startChildLog(f *os.File, root, dir string) (*BackgroundLog, BackgroundLogIssue) {
 	claim, from, err := claimChildLog(f)
 	if err != nil {
 		slog.Warn("spawn_bg: dev-server log file could not be read — output will be discarded",
 			"path", filepath.Join(dir, backgroundLogName), "error", err)
 		closeUnusedLog(f)
-		return nil, nil
+		return nil, backgroundLogIssueUnspecified
 	}
 	if claim != nil {
-		return &BackgroundLog{f: f, from: from, claim: claim}, f
+		return &BackgroundLog{f: f, from: from, claim: claim}, backgroundLogIssueUnspecified
 	}
 	own, err := openChildOutput(root, dir)
 	if err != nil {
@@ -199,9 +210,9 @@ func startChildLog(f *os.File, root, dir string) (*BackgroundLog, *os.File) {
 			"output will be discarded",
 			"path", filepath.Join(dir, backgroundLogName), "error", err)
 		closeUnusedLog(f)
-		return &BackgroundLog{folderInUse: true}, nil
+		return nil, BackgroundLogFolderInUse
 	}
-	return &BackgroundLog{f: own, folder: f}, own
+	return &BackgroundLog{f: own, folder: f}, backgroundLogIssueUnspecified
 }
 
 // closeUnusedLog closes a log nothing was written through.
@@ -244,13 +255,6 @@ func readEnd(f *os.File, from, limit int64) (out []byte, cut bool, err error) {
 	}
 	return buf[:n], size > limit, nil
 }
-
-// FolderInUse reports that this start's output is not kept, because another
-// start writes to the folder's log and no separate file could be made.
-func (l *BackgroundLog) FolderInUse() bool { return l != nil && l.folderInUse }
-
-// NotOrdinary reports that the log name was not a regular file at open time.
-func (l *BackgroundLog) NotOrdinary() bool { return l != nil && l.notOrdinary }
 
 // Close releases the handles; call it when the child has ended. Safe on nil
 // and more than once. The end of a start's own file (at most backgroundLogKeep

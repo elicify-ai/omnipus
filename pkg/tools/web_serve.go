@@ -761,7 +761,7 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 		t.devReg.ReleaseReservation(token)
 		return devErrorResult(fmt.Sprintf("web_serve: failed to start dev server: %v", spawnErr), "I couldn’t start the development command.", "")
 	}
-	started := devStarted{token: token, port: exposePort, child: child, out: newDevOutput(devLog)}
+	started := devStarted{token: token, port: exposePort, child: child, out: newDevOutput(devLog, child.LogIssue())}
 
 	// When the program has been collected its output is complete: keep its
 	// end and give the log back.

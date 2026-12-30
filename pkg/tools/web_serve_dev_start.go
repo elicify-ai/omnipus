@@ -28,6 +28,7 @@ const (
 	webServeDevProbeEvery   = 250 * time.Millisecond
 	webServeDevProbeTimeout = 200 * time.Millisecond
 	webServeDevLogName      = ".dev-server.log" // sandbox.SpawnBackgroundChild writes it
+	webServeDevLogUnread    = " Its output could not be read back from " + webServeDevLogName + " in the served folder. "
 	webServeDevLogTail      = 2000
 	// webServeDevCollectWait is how long a result waits for a program that
 	// has ended to be collected, when its stop did not end everything.
@@ -102,16 +103,8 @@ func devLogRoot(h *PathHandle) (root string, release func()) {
 // path, and log holds only this start's output.
 func devLogSince(log *sandbox.BackgroundLog) (agentText, lastOutput string) {
 	tail, ok := log.Tail(webServeDevLogTail)
-	if !ok && log.FolderInUse() {
-		return " Another dev server was running in the same folder, so this start's output was not kept. " +
-			"To see it, start again when the other one has ended. ", ""
-	}
 	if !ok {
-		text := " Its output could not be read back from " + webServeDevLogName + " in the served folder. "
-		if log.NotOrdinary() {
-			text += "Remove " + webServeDevLogName + " before trying again; it is not an ordinary file. "
-		}
-		return text, ""
+		return webServeDevLogUnread, ""
 	}
 	out := strings.TrimSpace(strings.ToValidUTF8(string(tail), ""))
 	if out == "" {
@@ -127,31 +120,46 @@ func devLogSince(log *sandbox.BackgroundLog) (agentText, lastOutput string) {
 type devOutput struct {
 	mu         sync.Mutex
 	log        *sandbox.BackgroundLog
+	logIssue   sandbox.BackgroundLogIssue
 	last       string
 	lastOutput string
 	closed     bool
 	finished   chan struct{} // closed by finish
 }
 
-func newDevOutput(log *sandbox.BackgroundLog) *devOutput {
-	return &devOutput{log: log, finished: make(chan struct{})}
+func newDevOutput(log *sandbox.BackgroundLog, issue sandbox.BackgroundLogIssue) *devOutput {
+	return &devOutput{log: log, logIssue: issue, finished: make(chan struct{})}
 }
 
-// text is devLogSince of the output so far, or of all of it after finish.
+// readLog explains a known loss of output, or reads only this start's log.
+// The caller holds o.mu.
+func (o *devOutput) readLog() (agentText, lastOutput string) {
+	switch o.logIssue {
+	case sandbox.BackgroundLogFolderInUse:
+		return " Another dev server was running in the same folder, so this start's output was not kept. " +
+			"To see it, start again when the other one has ended. ", ""
+	case sandbox.BackgroundLogNotOrdinary:
+		return webServeDevLogUnread + "Remove " + webServeDevLogName + " before trying again; it is not an ordinary file. ", ""
+	default:
+		return devLogSince(o.log)
+	}
+}
+
+// text returns the output so far, or all of it after finish.
 func (o *devOutput) text() (agentText, lastOutput string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.closed {
 		return o.last, o.lastOutput
 	}
-	return devLogSince(o.log)
+	return o.readLog()
 }
 
 // finish keeps the output's end and closes the log. Call it once, when the
 // program has been collected.
 func (o *devOutput) finish() {
 	o.mu.Lock()
-	o.last, o.lastOutput = devLogSince(o.log)
+	o.last, o.lastOutput = o.readLog()
 	o.log.Close()
 	o.closed = true
 	o.mu.Unlock()
