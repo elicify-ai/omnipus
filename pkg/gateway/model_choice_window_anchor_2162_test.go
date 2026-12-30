@@ -33,8 +33,9 @@ const (
 )
 
 type windowChoiceMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string `json:"role"`
+	Content    string `json:"content"`
+	ToolCallID string `json:"tool_call_id"`
 } // not-wire-format: external provider wire fixture
 
 type windowChoiceRequest struct {
@@ -111,7 +112,14 @@ func TestModelChoice2162Row41b_PaddedRevivalKeepsPersonInputAfterRealTrim(t *tes
 	for i := 1; i < len(paths); i++ {
 		current.readFile(t, i, paths[i])
 		current = f.take(t)
-		require.Equalf(t, 1, current.request.count("tool", windowChoiceFileMark(i)), "request %d must include its real file result", i+2)
+		callID := windowChoiceReadID(i)
+		var matchingResults int
+		for _, msg := range current.request.Messages {
+			if msg.Role == "tool" && msg.ToolCallID == callID {
+				matchingResults++
+			}
+		}
+		require.Equal(t, 1, matchingResults, "the newest result must still answer exactly its own call: %s", callID)
 		running := f.al.GetActiveTurnBySession(sid)
 		require.NotNil(t, running)
 		require.Equal(t, active.TurnID, running.TurnID, "pressure and the later input must happen in the same execution")
@@ -127,6 +135,21 @@ func TestModelChoice2162Row41b_PaddedRevivalKeepsPersonInputAfterRealTrim(t *tes
 	require.Zero(t, current.request.count("user", windowChoiceTask), "the old task seen before relief must be gone from the later request")
 	require.Zero(t, current.request.count("tool", windowChoiceFileMark(0)), "the first real result seen before relief must also be gone")
 	assert.Equal(t, 1, current.request.count("user", windowChoiceInput), "the initiating person message must survive actual eviction exactly once")
+
+	archive, err := f.al.GetSessionStore().ReadArchive(f.ctx, sid)
+	require.NoError(t, err)
+	for i, path := range paths {
+		expected, err := os.ReadFile(path)
+		require.NoError(t, err)
+		var archived []string
+		for _, msg := range archive {
+			if msg.Role == "tool" && msg.ToolCallID == windowChoiceReadID(i) {
+				archived = append(archived, msg.Content)
+			}
+		}
+		require.Len(t, archived, 1, "the archive retains exactly one real result for read %d", i)
+		require.Contains(t, archived[0], strings.TrimSuffix(string(expected), "\n"), "projection may shorten the wire result, not the archived file text for read %d", i)
+	}
 }
 
 func TestModelChoice2162Row41c_OrdinaryTurnPreservesOuterWhitespace(t *testing.T) {
@@ -291,6 +314,7 @@ func (f *windowChoiceGateway) toolFiles(t *testing.T) []string {
 }
 
 func windowChoiceFileMark(i int) string { return fmt.Sprintf("[scope2162:tool-result-%d]", i) }
+func windowChoiceReadID(i int) string   { return fmt.Sprintf("scope2162-window-read-%d", i) }
 
 func (f *windowChoiceGateway) send(conn *wsConn, sid, agentID, text, model, clientID string) {
 	f.handler.handleChatMessageWithChoice(f.ctx, "scope2162-window", sid, text, agentID,
@@ -359,7 +383,7 @@ func (e windowChoiceExchange) readFile(t *testing.T, round int, path string) {
 	require.NoError(t, err)
 	e.reply <- windowChoiceReply{message: map[string]any{
 		"role": "assistant", "tool_calls": []any{map[string]any{
-			"id": fmt.Sprintf("scope2162-window-read-%d", round), "type": "function",
+			"id": windowChoiceReadID(round), "type": "function",
 			"function": map[string]any{"name": "read_file", "arguments": string(args)},
 		}},
 	}, finish: "tool_calls"}

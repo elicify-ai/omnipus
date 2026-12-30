@@ -194,14 +194,12 @@ type OmnipusSandboxConfig struct {
 	// zero.
 	DevServerPortRange PortRange `json:"dev_server_port_range,omitempty"`
 
-	// EgressAllowList is the operator-controlled host allow-list for the
-	// egress proxy used by Tier 2 (build_static) and Tier 3 (web_serve dev
-	// mode) child processes, plus "bash" (ADR-036 unified the retired
-	// "exec"/"workspace_shell"/"workspace_shell_bg" tools into it) for its
-	// background-session mode's proxied egress. Entries may be exact
-	// hostnames or "*.x" wildcard patterns. Default: ["registry.npmjs.org",
-	// "github.com", "raw.githubusercontent.com"] applied by the boot
-	// validator when empty.
+	// EgressAllowList is the list of hosts the egress proxy always admits, on
+	// every port. For bash the list only adds: a command that may run also
+	// reaches public hosts on the web ports. environment_setup and web_serve
+	// dev servers reach only these hosts through the proxy. Entries may be
+	// exact hostnames or "*.x" wildcard patterns. Empty means the built-in
+	// list (applyServiceDefaults); an operator's list replaces it.
 	EgressAllowList []string `json:"egress_allow_list,omitempty"`
 
 	// Tier3Commands extends the baseline Tier 3 dev-server command allow-list
@@ -254,12 +252,6 @@ type OmnipusSandboxConfig struct {
 	// UnmarshalJSON. An empty Mode on a fresh config is treated as
 	// "enforce on capable kernels" by the gateway boot path.
 	Mode SandboxMode `json:"mode,omitempty" env:"OMNIPUS_SANDBOX_MODE"`
-
-	// AllowNetworkOutbound permits sandboxed processes to make outbound TCP
-	// connections. When false (default), outbound connections are blocked
-	// at the Landlock/seccomp layer. Has effect only when Mode is enforce
-	// or permissive.
-	AllowNetworkOutbound bool `json:"allow_network_outbound,omitempty"`
 
 	// EgressAllowCIDRs is the operator-supplied list of CIDR ranges that are
 	// explicitly permitted for outbound connections from sandboxed children
@@ -530,7 +522,7 @@ type OmnipusSandboxConfig struct {
 
 	// SSRF configures outbound-HTTP SSRF protection (SEC-24).
 	// When Enabled is true, all tool HTTP clients (web_search, skills installer,
-	// browser, exec proxy) route through the SSRFChecker which blocks
+	// browser) route through the SSRFChecker which blocks
 	// connections to private/internal IP ranges and cloud metadata endpoints.
 	// AllowInternal lists hosts, IPs, or CIDRs that are exempted from SSRF
 	// blocking (e.g. ["localhost", "10.0.0.0/8"] to allow an internal search

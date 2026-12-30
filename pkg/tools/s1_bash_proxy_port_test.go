@@ -44,56 +44,46 @@ func s1BashAssertPorts(t *testing.T, policy *sandbox.SandboxPolicy, connect, bin
 }
 
 func TestS1BashProxyPort_GrantedAuto(t *testing.T) {
-	for _, sessionGrant := range []bool{false, true} {
-		name := "approve_once"
-		if sessionGrant {
-			name = "session_grant"
-		}
-		t.Run(name, func(t *testing.T) {
-			tool, ctx, requester, cwd := permTestFixture(t, ShellModeAuto, true)
-			requester.recordGrant = sessionGrant
-			proxy, proxyPort := s1BashProxy(t)
-			tool.proxy = proxy // the same dependency the real bash constructor receives
-			base, ok := sandbox.RegisteredTurnPolicyBase()
-			require.True(t, ok)
-			// Deliberately unrelated boot ports must NOT leak onto an Auto grant.
-			base.BindPorts = []uint16{5173}
-			base.ConnectPorts = []uint16{5000, 5173}
-			sandbox.RegisterTurnPolicyBase(&base)
+	tool, ctx, requester, cwd := permTestFixture(t, ShellModeAuto, true)
+	proxy, proxyPort := s1BashProxy(t)
+	tool.proxy = proxy // the same dependency the real bash constructor receives
+	base, ok := sandbox.RegisteredTurnPolicyBase()
+	require.True(t, ok)
+	// Deliberately unrelated boot ports must NOT leak onto an Auto grant.
+	base.BindPorts = []uint16{5173}
+	base.ConnectPorts = []uint16{5000, 5173}
+	sandbox.RegisterTurnPolicyBase(&base)
 
-			perm, refused := tool.enforceShellPermissionMode(ctx, "curl -sI https://github.com")
-			require.Nil(t, refused, "instrument: the actual network escalation was approved")
-			require.NotNil(t, perm)
-			require.Equal(t, ShellModeAuto, perm.mode)
-			require.True(t, perm.networkGranted, "the tested render must be the granted one")
-			require.NotEmpty(t, perm.egressToken, "the approved run must present a real proxy credential")
-			require.Equal(t, 1, requester.callCount(), "one actual human network-approval edge")
-			require.Equal(t, "network_preflight", requester.lastArg["adr092_kind"])
-			require.Equal(t, []string{"github.com"}, requester.lastArg["hosts"])
-			require.Equal(t, sessionGrant, tool.approvalGrants.HasNetworkGrant("session-1", "agent-1"))
+	perm, refused := tool.enforceShellPermissionMode(ctx, "curl -sI https://github.com")
+	require.Nil(t, refused, "instrument: the actual network escalation was approved")
+	require.NotNil(t, perm)
+	require.Equal(t, ShellModeAuto, perm.mode)
+	require.True(t, perm.networkGranted, "the tested render must be the granted one")
+	require.NotEmpty(t, perm.egressToken, "the approved run must present a real proxy credential")
+	require.Zero(t, requester.callCount())
 
-			policy, err := tool.turnKernelPolicy(ctx, cwd, environmentsetup.RuntimeEnv{}, documentEnvLayer{}, perm)
-			require.NoError(t, err)
-			want := []uint16{53, 80, 443, proxyPort} // Chief Architect: ONLY defaults + this listener
-			slices.Sort(want)
-			s1BashAssertPorts(t, policy, want, []uint16{})
-		})
-	}
+	policy, err := tool.turnKernelPolicy(ctx, cwd, environmentsetup.RuntimeEnv{}, documentEnvLayer{}, perm)
+	require.NoError(t, err)
+	want := []uint16{53, 80, 443, proxyPort} // Only default ports and this listener.
+	slices.Sort(want)
+	s1BashAssertPorts(t, policy, want, []uint16{})
 }
 
 func TestS1BashProxyPort_UngrantedAutoControl(t *testing.T) {
 	tool, ctx, requester, cwd := permTestFixture(t, ShellModeAuto, false)
-	proxy, _ := s1BashProxy(t)
+	proxy, proxyPort := s1BashProxy(t)
 	tool.proxy = proxy
 	perm, refused := tool.enforceShellPermissionMode(ctx, "echo local-only")
 	require.Nil(t, refused)
 	require.NotNil(t, perm)
-	require.False(t, perm.networkGranted)
-	require.Empty(t, perm.egressToken)
+	require.True(t, perm.networkGranted, "every Auto command gets this call's access")
+	require.NotEmpty(t, perm.egressToken, "every Auto command gets a one-call proxy token")
 	require.Equal(t, 0, requester.callCount(), "no network need means no approval")
 	policy, err := tool.turnKernelPolicy(ctx, cwd, environmentsetup.RuntimeEnv{}, documentEnvLayer{}, perm)
 	require.NoError(t, err)
-	s1BashAssertPorts(t, policy, []uint16{}, []uint16{})
+	want := []uint16{53, 80, 443, proxyPort}
+	slices.Sort(want)
+	s1BashAssertPorts(t, policy, want, []uint16{})
 }
 
 func TestS1BashProxyPort_NoProxyControl(t *testing.T) {
@@ -104,7 +94,7 @@ func TestS1BashProxyPort_NoProxyControl(t *testing.T) {
 	require.NotNil(t, perm)
 	require.True(t, perm.networkGranted)
 	require.Empty(t, perm.egressToken)
-	require.Equal(t, 1, requester.callCount())
+	require.Zero(t, requester.callCount())
 	policy, err := tool.turnKernelPolicy(ctx, cwd, environmentsetup.RuntimeEnv{}, documentEnvLayer{}, perm)
 	require.NoError(t, err)
 	s1BashAssertPorts(t, policy, []uint16{53, 80, 443}, []uint16{})

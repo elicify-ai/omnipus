@@ -211,7 +211,7 @@ func TestP8SetupNetworkKernel(t *testing.T) {
 				require.Equal(t, "p8-upstream-success", result.Body)
 			} else {
 				require.Equal(t, http.StatusForbidden, result.Status)
-				require.Contains(t, result.Body, "not in allow-list")
+				require.Contains(t, result.Body, "Omnipus refused the connection to pypi.org.")
 			}
 			require.Equal(t, list, proxy.AllowList(), "neither setup nor a request may alter the operator's list")
 		}
