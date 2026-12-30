@@ -24,6 +24,7 @@ func TestLateHoverStaysSilentAfterControl(t *testing.T) {
 		frame := releaseBudgetFrame("mouse_move", seq, 0)
 		frame.Type, frame.Button, frame.ReliableSeq = "browser_input", nil, nil
 		frame.ControlEpoch, frame.HoverSeq = &epoch, &seq
+		frame.TabId = "t1"
 		return frame
 	}
 	send := func(frame generated.BrowserInputFrame) {

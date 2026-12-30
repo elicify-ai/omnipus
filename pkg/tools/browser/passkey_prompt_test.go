@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -271,13 +272,14 @@ func assertPasskeyKeepsPageUsable(t *testing.T, tab context.Context, expression 
 }
 
 func TestBrowserPasskeyPromptImmediatePopupRecoversOnReload(t *testing.T) {
+	proven := 0
 	for _, method := range []string{"panel", "agent"} {
 		t.Run(method, func(t *testing.T) {
 			site := newPasskeyTestSite(t)
 			mgr, _ := newPasskeyTestManager(t, site+"/opener-immediate")
 			popup, start := openPasskeyPopupBeforeAdoption(t, mgr)
 			if start.refusedAtOnce() {
-				t.Skipf("popup reload not proven here: request refused at once (%s: %s)", start.Name, start.Message)
+				skipPopupReloadOnLinuxf(t, "request refused at once (%s: %s)", start.Name, start.Message)
 			}
 			require.Equal(t, "pending", start.Name, "precondition: the popup request must be pending before adoption")
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -288,21 +290,20 @@ func TestBrowserPasskeyPromptImmediatePopupRecoversOnReload(t *testing.T) {
 				evaluateScript(passkeyPopupObservationScript, &before)))
 			require.Zero(t, before.Clicks, "the recovery probe must send the first click")
 			if before.refusedAtOnce() {
-				t.Skipf("popup reload not proven here: request refused at once (%s: %s)", before.Name, before.Message)
+				skipPopupReloadOnLinuxf(t, "request refused at once (%s: %s)", before.Name, before.Message)
 			}
 			require.Equal(t, "pending", before.Name, "precondition: the request must still be open when the click is sent")
 			require.NoError(t, runTab(popup, tabStep(chromedp.MouseClickXY(40, 25)),
 				evaluateScript(passkeyPopupObservationScript, &after)))
 			if after.Clicks == 1 {
-				t.Skip("popup reload not proven here: click went through")
+				skipPopupReloadOnLinuxf(t, "click went through")
 			}
 			require.Zero(t, after.Clicks, "precondition: the popup's first passkey request must have swallowed a click")
 			require.Equal(t, "pending", after.Name, "precondition: a blocked click must leave the request pending")
 
 			if method == "panel" {
 				live := mgr.Live()
-				_, err := live.AttachContext(ctx, testSessionID, "passkey-reload-viewer", nil, nil, nil)
-				require.NoError(t, err)
+				require.NoError(t, live.AttachContext(ctx, testSessionID, "passkey-reload-viewer", nil, nil))
 				defer live.Detach(testSessionID, "passkey-reload-viewer")
 				require.NoError(t, live.InputContext(ctx, testSessionID, "passkey-reload-viewer", LiveInput{Kind: "reload"}))
 			} else {
@@ -315,8 +316,22 @@ func TestBrowserPasskeyPromptImmediatePopupRecoversOnReload(t *testing.T) {
 				return runTab(popup, evaluateScript(`document.readyState === 'complete' ? performance.timeOrigin : 0`, &current)) == nil && current > original
 			}, 3*time.Second, 20*time.Millisecond, "reload did not produce a new document in the popup")
 			assertPasskeyKeepsPageUsable(t, popup, `outcome`)
+			proven++
 		})
 	}
+	if proven == 0 && !t.Failed() {
+		t.Skip("popup reload not proven here: see the reason of each case")
+	}
+}
+
+// skipPopupReloadOnLinuxf ends a case whose popup did not swallow the first
+// click. Chrome on Linux often doesn't block there, so there is nothing to
+// recover from. On every other system it must block, so the test fails.
+func skipPopupReloadOnLinuxf(t *testing.T, format string, args ...any) {
+	t.Helper()
+	reason := fmt.Sprintf(format, args...)
+	require.Equal(t, "linux", runtime.GOOS, "the popup must block here: %s", reason)
+	t.Skip("popup reload not proven here: " + reason)
 }
 
 type passkeyPopupObservation struct {

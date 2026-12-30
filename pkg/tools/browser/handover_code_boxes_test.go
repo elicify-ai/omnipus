@@ -26,14 +26,18 @@ func TestHandover_BoxesForACode(t *testing.T) {
 		"three fields": {html: strings.Repeat(`<input>`, 3), over: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := newSignInTest(t, tc.html)
+			notices := captureHandoverNotices(t)
+			cfg := parityCfg(t)
+			cfg.LiveViewEnabled, cfg.TakeControlEnabled = true, true
+			s := newSignInTestWithConfig(t, tc.html, cfg)
 			res := parityExec(t, s.registry, "browser_handover", tc.args)
-			require.Equal(t, tc.over, s.mgr.Live().IsStoodDown(testSessionID), res.ForLLM)
 			if tc.over {
+				require.Equal(t, testTranscriptSessionID, receiveHandoverNotice(t, notices).ChatSessionID)
 				require.False(t, res.IsError, res.ForLLM)
 				return
 			}
 			require.True(t, res.IsError, res.ForLLM)
+			requireNoHandoverNotice(t, notices)
 			require.Equal(t, "browser_handover: this page asks for a code, and the person can give it in the chat. Use browser_type "+
 				"with ask_person. Only if the person wants to do it in the browser: call this again with person_asked: true.", res.ForLLM)
 		})
@@ -59,7 +63,10 @@ func TestHandover_AFormIsNoCode(t *testing.T) {
 		"only one says it":        shown("", "", "", "City"),
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := newSignInTest(t, html)
+			notices := captureHandoverNotices(t)
+			cfg := parityCfg(t)
+			cfg.LiveViewEnabled, cfg.TakeControlEnabled = true, true
+			s := newSignInTestWithConfig(t, html, cfg)
 			for tool, args := range pageCalls {
 				res := s.chat(t, context.Background(), tool, args)
 				require.False(t, res.IsError, res.ForLLM)
@@ -67,7 +74,7 @@ func TestHandover_AFormIsNoCode(t *testing.T) {
 			}
 			res := parityExec(t, s.registry, "browser_handover", nil)
 			require.False(t, res.IsError, "the first call hands over; got: %s", res.ForLLM)
-			require.True(t, s.mgr.Live().IsStoodDown(testSessionID))
+			require.Equal(t, testTranscriptSessionID, receiveHandoverNotice(t, notices).ChatSessionID)
 		})
 	}
 }
@@ -87,7 +94,10 @@ func TestHandover_BoxesStayACode(t *testing.T) {
 		"the mark, next to a form":      shown("First name", "Last name", "Street", "City") + codeField,
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := newSignInTest(t, html)
+			notices := captureHandoverNotices(t)
+			cfg := parityCfg(t)
+			cfg.LiveViewEnabled, cfg.TakeControlEnabled = true, true
+			s := newSignInTestWithConfig(t, html, cfg)
 			for tool, args := range pageCalls {
 				res := s.chat(t, context.Background(), tool, args)
 				require.False(t, res.IsError, res.ForLLM)
@@ -95,8 +105,8 @@ func TestHandover_BoxesStayACode(t *testing.T) {
 			}
 			res := parityExec(t, s.registry, "browser_handover", nil)
 			require.True(t, res.IsError, res.ForLLM)
+			requireNoHandoverNotice(t, notices)
 			require.Contains(t, res.ForLLM, "this page asks for a code")
-			require.False(t, s.mgr.Live().IsStoodDown(testSessionID))
 		})
 	}
 }
