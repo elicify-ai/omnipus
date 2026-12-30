@@ -5,6 +5,9 @@
 package plan
 
 import (
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
+	"github.com/elicify-ai/omnipus/pkg/logger"
+
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -91,6 +94,9 @@ func (s *Store) load(id string) (*Plan, error) {
 	var p Plan
 	if err := json.Unmarshal(data, &p); err != nil {
 		return nil, fmt.Errorf("plan: parse %q: %w", id, err)
+	}
+	if p.Provenance == joborigin.Damaged {
+		logger.WarnCF("plan", "saved plan origin is unreadable", map[string]any{"plan_id": id, "file": s.path(id)})
 	}
 	if p.ID == "" {
 		p.ID = id
@@ -324,13 +330,8 @@ type Patch struct {
 	SupervisionCorrectionRounds *int
 	SupervisionSessionID        *string
 
-	// Provenance, when non-nil, joins these origins into Plan.Provenance in
-	// the same write (I-2, FR-041): set by an agent path that changes the
-	// plan's instructions, with the writer turn's origins. It never replaces
-	// or shrinks; an empty list (an unresolved writer) makes the plan
-	// unresolved. Nil (a person's edit, a state or counter change) joins
-	// nothing.
-	Provenance *[]string
+	// Provenance replaces the origin on an instruction write. Nil preserves it.
+	Provenance *joborigin.Value
 }
 
 // Update applies patch to the plan identified by id and persists the result.
@@ -392,7 +393,7 @@ func (su *storeUpdateLocked) applyPlainTextAndLinkFields() {
 		su.p.InitiatedBy = *su.patch.InitiatedBy
 	}
 	if su.patch.Provenance != nil {
-		su.p.Provenance = task.JoinOrigins(su.p.Provenance, *su.patch.Provenance)
+		su.p.Provenance = *su.patch.Provenance
 	}
 }
 

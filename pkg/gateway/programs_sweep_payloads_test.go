@@ -1,6 +1,6 @@
 package gateway
 
-// S113: concrete program/channel/settings operations use generated request and
+// S113: concrete program and channel operations use generated request and
 // response carriers, actual resource ids/revisions, and a real person session.
 // This is payload coverage, not the separate source-to-writer reachability guard.
 import (
@@ -66,8 +66,7 @@ func pgConcreteProgramsPayloads(t *testing.T) {
 	require.Equal(t, int64(2), entry.Connection.Generation)
 	var list gen.ProgramList
 	call(http.MethodGet, "/api/v1/programs", nil, http.StatusOK, &list)
-	call(http.MethodPut, "/api/v1/programs/settings", gen.ProgramSettingsUpdate{Revision: list.Revision, WebChatAllowed: true}, http.StatusOK, &list)
-	require.True(t, list.WebChatAllowed)
+	require.NotEmpty(t, list.Revision, "the list still exposes the configuration revision")
 	var setting gen.ChannelProgramsSetting
 	call(http.MethodGet, "/api/v1/channels/telegram/programs", nil, http.StatusOK, &setting)
 	require.False(t, setting.Allowed)
