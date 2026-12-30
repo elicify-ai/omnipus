@@ -57,12 +57,22 @@ func (al *AgentLoop) autoApproveActiveFor(ts *turnState) bool {
 	return al.autoApproveActive(ts.transcriptSessionID)
 }
 
+// skillAsksSettled reports whether every question about a skill is settled in
+// sessionID without a person: God Mode is in force, or Auto-approve is on.
+// One answer for loading a skill and for the files in its folder. A Deny is
+// never settled by it, and nothing is recorded as approved.
+func (al *AgentLoop) skillAsksSettled(sessionID string) bool {
+	if al == nil {
+		return false
+	}
+	return GodModeActive(al.GetConfig()) || al.autoApproveActive(sessionID)
+}
+
 // autoApproveFor returns the Auto verdict for one call whose effective
 // policy has already resolved to "ask". It returns an "asks" verdict for
 // bash (bash has its own ADR-092 shell mode) and whenever Auto is not
-// active; otherwise it consults pkg/tools' classifier with the agent's own
-// registered instance and the turn context the tool will execute under, so
-// the classifier resolves paths exactly as the tool will.
+// active; otherwise it asks pkg/tools' table, and for an MCP tool the
+// agent's own registered instance.
 func (ex *agentLoopRunTurnToolsExecute) autoApproveFor() tools.AutoVerdict {
 	rt := ex.rx.rr.rq.ri.rf.rt
 	ts := rt.ts
@@ -91,10 +101,6 @@ func (al *AgentLoop) emitToolAutoApprovedAudit(ctx context.Context, ts *turnStat
 	if ts == nil {
 		return
 	}
-	var paths []string
-	for _, p := range verdict.Paths {
-		paths = append(paths, p.Real)
-	}
-	audit.EmitToolAutoApproved(ctx, al.auditLogger, ts.agentID, ts.sessionKey, toolName, string(verdict.Class), verdict.Reason, paths,
+	audit.EmitToolAutoApproved(ctx, al.auditLogger, ts.agentID, ts.sessionKey, toolName, string(verdict.Class), verdict.Reason, nil,
 		sandbox.TurnPolicyBaseInstalled())
 }

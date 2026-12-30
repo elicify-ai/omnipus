@@ -3,8 +3,6 @@ package tools
 import (
 	"context"
 	"errors"
-
-	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 )
 
 // ResolveReadablePath gives another tool the file that read_file would open for
@@ -20,5 +18,5 @@ func ResolveReadablePath(ctx context.Context, agentHome string, restrict bool, t
 			return nil, errors.New(refused.ForLLM)
 		}
 	}
-	return resolveAutoCheckedPath(ctx, policy, toolName, FSOpRead, path, nil, fspolicy.PathGrantAccessRead)
+	return ResolvePathAllowingPatterns(ctx, policy, toolName, "", FSOpRead, path, nil)
 }

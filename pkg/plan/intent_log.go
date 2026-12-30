@@ -47,6 +47,7 @@ import (
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/task"
 )
 
@@ -122,6 +123,7 @@ type RevisionEntry struct {
 // Kept as plain fields (not *pointers) because an intent record is an
 // immutable, self-contained historical document, not a live Patch.
 type IntentRecordPatch struct {
+	Provenance joborigin.Value `json:"provenance,omitempty"`
 	// ClearLastUnmetTerminalSignature requests the plan's durable unmet
 	// signature be cleared (a correction means new activity — the F2 gate
 	// must allow a fresh round, INV-7).

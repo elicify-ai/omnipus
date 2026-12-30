@@ -13,6 +13,7 @@ import (
 	"context"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/session"
 )
 
@@ -54,7 +55,7 @@ type SessionMessageEvent struct {
 	Principal session.Principal
 	// Provenance is the publishing turn's provenance (I-2); a steer message
 	// joins it into the receiving turn. Zero value = unresolved.
-	Provenance Provenance
+	Provenance joborigin.Value
 }
 
 // PublishSessionMessage publishes evt on the bus's dedicated session-message
