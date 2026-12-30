@@ -8,7 +8,6 @@ import {
   planGoalPillTrayIconAndPulse,
   planFileWriteConfirmTextClass,
   planTablePartInertProps,
-  planBrowserLiveViewDriveChip,
   planSite,
   runCodemod,
   SITES,
@@ -308,120 +307,9 @@ test('IDEMPOTENCY (site 4): a second run on the rewritten output is a clean no-o
 })
 
 // ════════════════════════════════════════════════════════════════════════
-// Site 5 — BrowserLiveView.tsx: if-chain IIFE -> named switch dispatcher
-// ════════════════════════════════════════════════════════════════════════
-// This recipe matches the ORIGINAL source by exact text (see
-// codemod-finite-branch.mjs's DRIVE_CHIP_IIFE_ORIGINAL comment for why: the
-// rewrite is a bespoke restructuring unique to this one component's
-// branching, so an exact-text match is the honest way to guarantee it never
-// silently reproduces stale behaviour against a since-changed source). The
-// fixture below is therefore the anchor + IIFE text verbatim, inside a
-// minimal wrapping component — this doubles as documentation of exactly
-// what shape the recipe requires.
-
-const DRIVE_CHIP_ANCHOR = `/** Presentation state; only annotation and connectivity gate input. */
-type DriveMode = 'annotating' | 'agent-working' | 'you-driving' | 'disconnected' | 'other-driving' | 'idle'
-`
-
-const DRIVE_CHIP_IIFE = `// ── ADR-040 D6 — header chip config (icon + text label + colour), derived
-  // from \`visualState\`. Words + icon back up the colour for accessibility
-  // (never colour alone). The 'idle' bucket further distinguishes connection
-  // lifecycle (connecting/reconnecting) from a genuinely idle, ready-to-drive
-  // frame — the old corner pill's connecting/disconnected states still need
-  // SOME visible home now that the pill itself is gone.
-  const driveChip = (() => {
-    if (visualState === 'agent-working') {
-      return { label: \`\${agentDisplayName} is browsing…\`, Icon: Robot, textClass: 'text-[var(--color-info)]', dotClass: 'bg-[var(--color-info)]', pulse: true }
-    }
-    if (visualState === 'you-driving') {
-      return { label: "You're driving", Icon: Cursor, textClass: 'text-[var(--color-accent)]', dotClass: 'bg-[var(--color-accent)]', pulse: true }
-    }
-    if (visualState === 'annotating') {
-      return { label: "You're annotating", Icon: ChatCircleDots, textClass: 'text-[var(--color-accent)]', dotClass: 'bg-[var(--color-accent)]', pulse: false }
-    }
-    if (visualState === 'error') {
-      return { label: 'Error', Icon: WarningCircle, textClass: 'text-[var(--color-error)]', dotClass: 'bg-[var(--color-error)]', pulse: false }
-    }
-    // 'idle' visualState — visualDriveMode further distinguishes
-    // disconnected/other-driving/genuinely-idle, reading the SAME display
-    // source of truth \`visualState\` itself derives from, instead of
-    // re-deriving \`!connected\`/\`controlledByOther\` here too.
-    if (visualDriveMode === 'disconnected') {
-      return {
-        label: statusState === 'disconnected' ? 'Reconnecting…' : 'Connecting…',
-        Icon: SpinnerGap,
-        textClass: 'text-[var(--color-muted)]',
-        dotClass: 'bg-[var(--color-muted)]',
-        pulse: false,
-      }
-    }
-    if (visualDriveMode === 'other-driving') {
-      // Informational, NOT a lock-out. Control is shared — this viewer's mouse,
-      // keyboard and omnibox all still work while someone else is also active
-      // (operator directive, 2026-08-03). The old label read "Someone else is
-      // driving", which told the user their input would be ignored — and it
-      // was, because the client and server both gated on the lock. Both gates
-      // are gone; the chip now just says who else is here.
-      return { label: 'Also viewing', Icon: Eye, textClass: 'text-[var(--color-muted)]', dotClass: 'bg-[var(--color-muted)]', pulse: false }
-    }
-    return { label: 'Click to drive', Icon: Eye, textClass: 'text-[var(--color-muted)]', dotClass: 'bg-[var(--color-muted)]', pulse: false }
-  })()`
-
-const BROWSER_LIVE_VIEW_FIXTURE = `type VisualState = 'agent-working' | 'you-driving' | 'annotating' | 'error' | 'idle'
-
-${DRIVE_CHIP_ANCHOR}
-function BrowserLiveView({ visualState, visualDriveMode, statusState, agentDisplayName }: any) {
-  ${DRIVE_CHIP_IIFE}
-  return (
-    <driveChip.Icon size={12} weight={driveChip.pulse ? 'fill' : 'regular'} />
-  )
-}
-`
-
-test('MATCH (site 5): if-chain IIFE replaced with a call to a top-level composite-key switch dispatcher', () => {
-  const { ok, edits, text, filePath } = plan(planBrowserLiveViewDriveChip, BROWSER_LIVE_VIEW_FIXTURE)
-  assert.equal(ok, true)
-  assert.equal(edits.length, 2, 'insert top-level declarations + replace the IIFE call site')
-  const out = editedText(text, edits)
-  assert.match(out, /function driveChipKeyFor\(visualState: VisualState, visualDriveMode: DriveMode\): DriveChipKey/)
-  assert.match(out, /function driveChipConfig\(visualState: VisualState, visualDriveMode: DriveMode, statusState: LiveStatus, agentDisplayName: string\)/)
-  assert.match(out, /const driveChip = driveChipConfig\(visualState, visualDriveMode, statusState, agentDisplayName\)/)
-  assert.doesNotMatch(out, /const driveChip = \(\(\) => \{/)
-  // Every literal from every original branch survives verbatim in the switch.
-  for (const literal of [
-    "'text-[var(--color-info)]'", "'text-[var(--color-accent)]'", "'text-[var(--color-error)]'",
-    "'text-[var(--color-muted)]'", "'Also viewing'", "'Click to drive'", 'Reconnecting…', 'Connecting…',
-  ]) {
-    assert.ok(out.includes(literal), `expected literal ${literal} to survive the rewrite`)
-  }
-  assertParses(filePath, out)
-})
-
-test('NO-MATCH (site 5): a file with no driveChip IIFE is refused cleanly', () => {
-  const { ok, reason } = plan(planBrowserLiveViewDriveChip, `export function Comp() { return <div>hi</div> }\n`)
-  assert.equal(ok, false)
-  assert.match(reason, /could not find the exact original driveChip IIFE text/)
-})
-
-test('REFUSAL (site 5): a single changed label text is refused rather than silently reproducing stale behaviour', () => {
-  const mutated = BROWSER_LIVE_VIEW_FIXTURE.replace("label: 'Also viewing'", "label: 'Someone else is here'")
-  const { ok, reason } = plan(planBrowserLiveViewDriveChip, mutated)
-  assert.equal(ok, false)
-  assert.match(reason, /could not find the exact original driveChip IIFE text/)
-})
-
-test('IDEMPOTENCY (site 5): a second run on the rewritten output is a clean no-op', () => {
-  const first = plan(planBrowserLiveViewDriveChip, BROWSER_LIVE_VIEW_FIXTURE)
-  const after1 = editedText(first.text, first.edits)
-  const second = plan(planBrowserLiveViewDriveChip, after1)
-  assert.equal(second.ok, true)
-  assert.equal(second.alreadyApplied, true)
-})
-
-// ════════════════════════════════════════════════════════════════════════
 // Mutation proof on isolated copies of the pre-apply production fixtures
 // ════════════════════════════════════════════════════════════════════════
-// For every one of the five real P8 sites: copy the PRE-APPLY fixture (the
+// For every one of the four remaining P8 sites: copy the PRE-APPLY fixture (the
 // exact pre-commit-0650b3c23 shape of the real src/ file — see
 // scripts/design-system/fixtures/codemod-finite-branch/README.md) into an
 // isolated fixture repo, prove the codemod plans the expected edit count
@@ -475,12 +363,6 @@ const REAL_SITE_EXPECTATIONS = [
     mutate: (text) => text.replace(": { className: '' }", ": { className: '', title: 'inert' }"),
     refusalMatch: /more than just/,
   },
-  {
-    id: 'browser-live-view-drive-chip',
-    sanity: /const driveChip = \(\(\) => \{/,
-    mutate: (text) => text.replace("label: 'Also viewing'", "label: 'Somebody else is here'"),
-    refusalMatch: /could not find the exact original driveChip IIFE text/,
-  },
 ]
 
 for (const expectation of REAL_SITE_EXPECTATIONS) {
@@ -505,33 +387,33 @@ for (const expectation of REAL_SITE_EXPECTATIONS) {
 }
 
 // ════════════════════════════════════════════════════════════════════════
-// End-to-end (a): runCodemod dry-run against a fixture tree — the five
+// End-to-end (a): runCodemod dry-run against a fixture tree — the four
 // pre-apply fixtures placed at their original relative paths under a fresh
-// temp root — plans exactly the five sites with zero refusals, and --apply
+// temp root — plans exactly the four sites with zero refusals, and --apply
 // there is idempotent. This is the fixture-pinned equivalent of what the old
 // "against the real repo" test proved before the codemod was committed.
 // ════════════════════════════════════════════════════════════════════════
 
-test('END-TO-END (a) dry-run against a fixture tree: runCodemod plans all 5 sites with zero refusals, and --apply is idempotent', () => {
+test('END-TO-END (a) dry-run against a fixture tree: runCodemod plans all 4 sites with zero refusals, and --apply is idempotent', () => {
   const root = fixtureRepo()
   for (const site of SITES) write(root, site.file, readFixture(site))
 
   const dryRun = runCodemod({ repoRoot: root, apply: false })
-  assert.equal(dryRun.totalSites, 5)
+  assert.equal(dryRun.totalSites, 4)
   assert.equal(dryRun.totalRefused, 0, JSON.stringify(dryRun.results.filter((r) => !r.ok).map((r) => ({ id: r.id, reason: r.reason }))))
-  assert.equal(dryRun.totalApplied, 5)
+  assert.equal(dryRun.totalApplied, 4)
   for (const r of dryRun.results) {
     assertParses(r.filePath, r.after)
   }
 
   const applied = runCodemod({ repoRoot: root, apply: true })
   assert.equal(applied.totalRefused, 0)
-  assert.equal(applied.totalApplied, 5)
+  assert.equal(applied.totalApplied, 4)
 
   const secondRun = runCodemod({ repoRoot: root, apply: true })
   assert.equal(secondRun.totalRefused, 0)
   assert.equal(secondRun.totalApplied, 0, '--apply is idempotent: a second run over already-applied output makes no further edits')
-  assert.equal(secondRun.totalAlreadyApplied, 5)
+  assert.equal(secondRun.totalAlreadyApplied, 4)
 })
 
 // ════════════════════════════════════════════════════════════════════════
@@ -547,8 +429,8 @@ test('END-TO-END (a) dry-run against a fixture tree: runCodemod plans all 5 site
 test('END-TO-END (b) dry-run against the real repo: already applied, plans ZERO sites (idempotent on the live tree)', () => {
   const repoRoot = resolve('.')
   const dryRun = runCodemod({ repoRoot, apply: false })
-  assert.equal(dryRun.totalSites, 5, 'the site registry itself is still 5 entries')
+  assert.equal(dryRun.totalSites, 4, 'the site registry has 4 entries')
   assert.equal(dryRun.totalRefused, 0, JSON.stringify(dryRun.results.filter((r) => !r.ok).map((r) => ({ id: r.id, reason: r.reason }))))
   assert.equal(dryRun.totalApplied, 0, 'zero sites should still need the rewrite — it was already applied and committed in 0650b3c23')
-  assert.equal(dryRun.totalAlreadyApplied, 5)
+  assert.equal(dryRun.totalAlreadyApplied, 4)
 })

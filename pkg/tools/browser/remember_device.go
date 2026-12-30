@@ -311,9 +311,6 @@ func (a *approval) tickRemember(record rememberRecorder) (refused *tools.ToolRes
 		return nil
 	}
 	mgr, key, owner := a.scope.mgr, a.scope.key, a.scope.owner
-	if personTookWheel(a.turn, mgr, key, owner) {
-		return nil // the card notices it
-	}
 	busy, release := leaseWrite(a.turn, mgr, key, owner, tools.ToolAgentID(a.turn), a.tool)
 	if busy != nil {
 		a.ticked.note = tickNotLookedNote
