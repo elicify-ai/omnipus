@@ -1,15 +1,10 @@
 package agent
 
-// Spec rev8 S144 / FR-050 / I-2 (R5-M1): stored records written WITHOUT
-// provenance_mode (a record from before the feature), woken by a real web turn
-// in the real loop. Such a record cannot come from a producer that stamps the
-// mode, so each is written through the real session and lifecycle stores with
-// the mode left empty; the classification table decides on load.
-// Oracle (spec S144): the old parentless task session and the record with no
-// origin are lineage/unresolved and print 0; the old main session is root and
-// a web turn in it prints 16.
+// A new person message starts its own job in an old conversation (rules 1 and 6).
 import (
 	"testing"
+
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/stretchr/testify/assert"
@@ -43,7 +38,7 @@ func programsLegacySession(t *testing.T, f *wu5Fixture, kind session.UnifiedSess
 }
 
 func TestProgramProvenance_LegacyRecordsRuntime(t *testing.T) {
-	t.Run("S144_parentless_task_record_without_provenance_mode_fails_closed", func(t *testing.T) {
+	t.Run("parentless_task_record_accepts_new_web_job", func(t *testing.T) {
 		f := newProgramsTurnFixture(t)
 		programsWireMessaging(t, f)
 		control, _ := programsCountInput(t, f, f.mainSession("sales", "dev"), "s144-task-control", programsWebInput())
@@ -52,11 +47,11 @@ func TestProgramProvenance_LegacyRecordsRuntime(t *testing.T) {
 		sid := programsLegacySession(t, f, session.SessionTypeTask, taskID)
 		programsLegacyRecord(t, f, sid, &session.Origin{Kind: session.OriginKindTask, TaskID: taskID})
 		count, result := programsCountInput(t, f, sid, "s144-legacy-task", programsWebInput())
-		assert.Equal(t, "0", count, "S144: the old parentless task session is lineage/unresolved and prints 0")
-		assert.Contains(t, result, programsUnresolvedNotice, "S144: no stored provenance is unresolved, never a permissive fallback")
+		assert.Equal(t, "16", count, "the new person message starts a web job")
+		assert.NotContains(t, result, programsDamagedOriginNotice, "absence is not damaged storage")
 	})
 
-	t.Run("S144_main_record_without_provenance_mode_is_root_and_web_turn_prints_16", func(t *testing.T) {
+	t.Run("main_record_saves_the_new_web_job_origin", func(t *testing.T) {
 		f := newProgramsTurnFixture(t)
 		programsWireMessaging(t, f)
 		sid := f.mainSession("sales", "dev")
@@ -66,10 +61,10 @@ func TestProgramProvenance_LegacyRecordsRuntime(t *testing.T) {
 		assert.NotContains(t, result, "Connected programs were not used for this command:")
 		record, err := f.al.GetSessionLifecycleStore().Load(sid)
 		require.NoError(t, err)
-		assert.Empty(t, record.Provenance, "I-2: a root stores no accumulated provenance")
+		assert.Equal(t, joborigin.Web, record.Provenance, "the session stores its last job origin")
 	})
 
-	t.Run("S144_parentless_record_with_missing_origin_fails_closed", func(t *testing.T) {
+	t.Run("record_without_old_work_kind_accepts_new_web_job", func(t *testing.T) {
 		f := newProgramsTurnFixture(t)
 		programsWireMessaging(t, f)
 		control, _ := programsCountInput(t, f, f.mainSession("sales", "dev"), "s144-origin-control", programsWebInput())
@@ -77,7 +72,7 @@ func TestProgramProvenance_LegacyRecordsRuntime(t *testing.T) {
 		sid := programsLegacySession(t, f, session.SessionTypeChat, "")
 		programsLegacyRecord(t, f, sid, nil)
 		count, result := programsCountInput(t, f, sid, "s144-legacy-no-origin", programsWebInput())
-		assert.Equal(t, "0", count, "S144: unknown identity fails closed: lineage/unresolved prints 0")
-		assert.Contains(t, result, programsUnresolvedNotice, "S144: unresolved, never a permissive fallback")
+		assert.Equal(t, "16", count, "the new person message starts a web job")
+		assert.NotContains(t, result, programsDamagedOriginNotice, "absence is not damaged storage")
 	})
 }

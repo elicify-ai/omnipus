@@ -1,22 +1,13 @@
 package gateway
 
-// Spec rev8 S144 / FR-041 / FR-050 / I-2 / S-111 / S-124: the isolated scheduled
-// kind of S144 through the real schedule writers, the real cron lane and the real
-// runner. A command in each fired session counts the program token. The test
-// writes no origin, record or session: the fired session, its lifecycle record,
-// its turn origin and the count are what production wrote.
-// Producers: a person's schedule is created through the real REST handler
-// (HandleSchedules with run_isolated), which stores {independent}. The catalog
-// has no tool that creates a schedule (/loop and task triggers make other kinds of
-// job), so the Telegram-created schedule is written through the real cron writer
-// (AddJobFull) with the provenance a Telegram-origin turn's creation stores,
-// {connector:telegram}. The last row is a twin: a job with neither stored
-// provenance nor a creating user, which no current writer produces.
-// Oracle (spec S-144, row 5 of the classification table, the notice table): the
-// session is lineage; a Telegram-created schedule prints 0 with the Telegram
-// notice, a person's schedule is {independent} and follows the web-chat setting
-// (A-1), and a record with no origin is unresolved and prints 0.
-// The connected identity is Ops (this fixture assigns GitHub to Ops, not Dev).
+// Drive isolated schedules through the real writers, cron lane and runner. A
+// command in each fired session counts the program token; the test reads the
+// lifecycle record and the tool turn's origin from production sinks.
+// The app schedule is created through REST. The cron writer also seeds a
+// connector-authored schedule and an older record with no saved writer.
+// One origin per job, rules 4 and 6: the connector row withholds with the
+// connection note, the app writer stores web, and the missing writer grants
+// no login without reporting a damaged value. Ops is the connected identity.
 import (
 	"bytes"
 	"context"
@@ -34,6 +25,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/cron"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -45,9 +37,6 @@ const (
 	programsScheduleCall = "s144-scheduled-count"
 	// A day: a schedule only ever runs when the test fires it.
 	programsScheduleEveryMS = int64(24 * 60 * 60 * 1000)
-	// Spec notice table, "unresolved" and "withheld by web chat" rows.
-	programsScheduleUnresolvedNotice = "Connected programs were not used for this command: where this work came from could not be confirmed."
-	programsScheduleWebOffNotice     = "Connected programs were not used for this command: programs are off for the web chat. A person can switch them on in Settings → Programs."
 )
 
 // programsScheduleProvider is the model edge for a session whose id does not
@@ -101,7 +90,7 @@ func newProgramsScheduleFixture(t *testing.T) *programsScheduleFixture {
 		inst.Provider = p
 	}
 	controlPath := f.scriptCount(f.ops, "s144-schedule-control")
-	require.NoError(t, f.bus.PublishInbound(context.Background(), bus.InboundMessage{Channel: "webchat", SessionID: f.ops, ChatID: f.ops, Content: "connected Ops control", Provenance: bus.NewProvenance(bus.OriginWeb)}))
+	require.NoError(t, f.bus.PublishInbound(context.Background(), bus.InboundMessage{Channel: "webchat", SessionID: f.ops, ChatID: f.ops, Content: "connected Ops control", Provenance: joborigin.Web}))
 	f.waitEnds(t, f.ops)
 	control, result := programsPeerCount(t, f, controlPath, "s144-schedule-control")
 	require.Equal(t, "16", control, "instrument: this actual Ops identity receives the real checked program on trusted web input before any schedule fires")
@@ -160,7 +149,7 @@ func (x *programsScheduleFixture) personCreate(t *testing.T) cron.CronJob {
 // requests (the command and its consumed result) and the session's real record.
 type programsScheduleRun struct {
 	sid, count, result string
-	origins            []bus.Provenance
+	origins            []joborigin.Value
 	record             *session.LifecycleRecord
 }
 
@@ -185,58 +174,40 @@ func (x *programsScheduleFixture) fire(t *testing.T, job cron.CronJob) programsS
 }
 
 func TestProgramProvenance_ActualIsolatedScheduledSession(t *testing.T) {
-	t.Run("S144_telegram_created_schedule_session_is_lineage_with_telegram_provenance_and_prints_0", func(t *testing.T) {
+	t.Run("S144_telegram_created_schedule_keeps_telegram_origin_and_withholds_login", func(t *testing.T) {
 		x := newProgramsScheduleFixture(t)
-		run := x.fire(t, x.writeJob(t, "S144 telegram schedule", cron.JobSpec{Provenance: []string{"connector:telegram"}}))
-		assert.Equal(t, session.ProvenanceModeLineage, run.record.ProvenanceMode, "S144: a scheduled session is lineage")
+		run := x.fire(t, x.writeJob(t, "S144 telegram schedule", cron.JobSpec{Provenance: joborigin.Connector("telegram")}))
 		assert.Equal(t, session.OriginKindScheduled, run.record.Origin.Kind)
-		assert.Equal(t, []string{"connector:telegram"}, run.record.Provenance, "S144/I-2: the session's record stores its schedule's provenance")
+		assert.Equal(t, joborigin.Connector("telegram"), run.record.Provenance, "S144/I-2: the session's record stores its schedule's provenance")
 		for _, actual := range run.origins {
-			assert.Equal(t, []bus.Origin{bus.ConnectorOrigin("telegram")}, actual.Origins(), "S144: the scheduled turn is {connector:telegram}, never web or independent")
+			assert.Equal(t, joborigin.Connector("telegram"), actual, "S144: the scheduled turn is {connector:telegram}, never web or independent")
 		}
 		assert.Equal(t, "0", run.count, "S144: the Telegram-created schedule's session prints 0")
 		assert.Contains(t, run.result, programsPeerTelegramNotice, "S144: the Telegram-off notice, not unresolved")
 	})
 
-	for _, tc := range []struct {
-		name       string
-		webAllowed bool
-		count      string
-		notice     string
-	}{
-		{"S144_person_created_schedule_session_is_independent_with_web_on_prints_16", true, "16", ""},
-		{"S144_person_created_schedule_session_is_independent_with_web_off_prints_0", false, "0", programsScheduleWebOffNotice},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			x := newProgramsScheduleFixture(t)
-			x.al.GetConfig().Programs.WebChatAllowed = tc.webAllowed
-			run := x.fire(t, x.personCreate(t))
-			assert.Equal(t, session.ProvenanceModeLineage, run.record.ProvenanceMode, "S144: a scheduled session is lineage")
-			assert.Equal(t, []string{"independent"}, run.record.Provenance, "S144/I-2: a person's schedule stores {independent}")
-			for _, actual := range run.origins {
-				assert.Equal(t, []bus.Origin{bus.OriginIndependent}, actual.Origins(), "S144: a person's schedule's turn is {independent}, never web or a connector")
-			}
-			assert.Equal(t, tc.count, run.count, "S144/A-1: the person's schedule follows the web-chat setting")
-			if tc.notice == "" {
-				assert.NotContains(t, run.result, "Connected programs were not used for this command:", "S144/A-1: allowed, so nothing is withheld")
-			} else {
-				assert.Contains(t, run.result, tc.notice, "S144/A-1: independent is governed by the web setting, not unresolved")
-			}
-		})
-	}
+	t.Run("S144_person_created_schedule_runs_as_web", func(t *testing.T) {
+		x := newProgramsScheduleFixture(t)
+		run := x.fire(t, x.personCreate(t))
+		assert.Equal(t, joborigin.Web, run.record.Provenance, "a person's actual app schedule stores web")
+		for _, actual := range run.origins {
+			assert.Equal(t, joborigin.Web, actual)
+		}
+		assert.Equal(t, "16", run.count)
+		assert.NotContains(t, run.result, "Connected programs were not used for this command:")
+	})
 
-	t.Run("S144_schedule_without_stored_provenance_or_creator_is_unresolved_and_prints_0", func(t *testing.T) {
+	t.Run("S144_legacy_schedule_without_stored_writer_withholds_login", func(t *testing.T) {
 		x := newProgramsScheduleFixture(t)
 		job := x.writeJob(t, "S144 legacy schedule", cron.JobSpec{})
-		require.Empty(t, job.Provenance, "instrument: the twin stores no origin set")
-		require.Empty(t, job.CreatedBy, "instrument: and no creating user, so nothing makes it independent")
+		require.Empty(t, job.Provenance, "instrument: the legacy schedule has no saved origin")
+		require.Empty(t, job.CreatedBy, "instrument: it has no recorded creator")
 		run := x.fire(t, job)
-		assert.Equal(t, session.ProvenanceModeLineage, run.record.ProvenanceMode, "S144: still a lineage session")
-		assert.Empty(t, run.record.Provenance, "S144: nothing to store, so the record has no origin set")
+		assert.Empty(t, run.record.Provenance, "a missing saved writer does not become web")
 		for _, actual := range run.origins {
-			assert.True(t, actual.IsUnresolved(), "S144: the turn of a schedule with no recorded origin is unresolved, never a permissive fallback")
+			assert.Empty(t, actual, "the scheduled turn does not infer a login grant")
 		}
-		assert.Equal(t, "0", run.count, "S144: an unresolved schedule session prints 0")
-		assert.Contains(t, run.result, programsScheduleUnresolvedNotice, "S144: unresolved notice, not the Telegram or web one")
+		assert.Equal(t, "0", run.count, "the actual command runs without the login")
+		assert.NotContains(t, run.result, originSavedDamageNote, "a missing writer is not damaged storage")
 	})
 }

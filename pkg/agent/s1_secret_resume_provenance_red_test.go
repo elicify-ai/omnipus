@@ -1,17 +1,6 @@
 package agent
 
-// #1960 / S1 #1991, Chief Architect ruling 2026-11-29 (decisions/
-// 2026-11-29-ca-s1-secret-resume-provenance.md), option C: a program token
-// card keeps the provenance of the turn that raised it, and the continuation
-// after submit resumes with it (live dispatch and post-restart dispatch).
-//
-// RED: today dispatchSecretResume stamps bus.UnresolvedProvenance(), so the
-// first resumed command never gets the program token.
-//
-// The server-side field is secretrequest.Record.RaisedFromOrigin ([]string,
-// the stored form storedProvenance reads). The tests that must name it use a
-// reflection bridge so a missing field fails loudly instead of breaking the
-// build (same pattern as pkg/sandbox/s1_proxy_port_test.go).
+// Persist the origin server-side and reuse it after a card submission or restart.
 import (
 	"context"
 	"encoding/json"
@@ -25,6 +14,7 @@ import (
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/secretrequest"
 	"github.com/stretchr/testify/require"
@@ -32,7 +22,6 @@ import (
 
 const (
 	s1ResumeToken       = "tok_valid_12345" // the fixture's connected GitHub token, 15 bytes + newline = 16
-	s1ResumeFieldName   = "RaisedFromOrigin"
 	s1ResumeAskCall     = "s1-resume-ask"
 	s1ResumeCommandCall = "s1-resume-count"
 )
@@ -42,27 +31,11 @@ func s1ResumeConfigure(cfg *config.Config) {
 	cfg.Channels = map[string]config.ChannelInstanceConfig{"telegram": {Type: "telegram", WorkspaceID: "sales", ProgramsAllowed: false}}
 }
 
-// s1ResumeRaisedFrom reads secretrequest.Record.RaisedFromOrigin; a missing or
-// wrongly typed field is a loud failure, never a skip.
-func s1ResumeRaisedFrom(t *testing.T, rec secretrequest.Record) []string {
-	t.Helper()
-	field := reflect.ValueOf(rec).FieldByName(s1ResumeFieldName)
-	if !field.IsValid() {
-		t.Fatal("BLOCKED: secretrequest.Record.RaisedFromOrigin []string not implemented — required by the Chief Architect 2026-11-29 ruling (card request keeps the origin of the turn that raised it)")
-	}
-	require.Equal(t, reflect.TypeFor[[]string](), field.Type(), "the stored origin is the []string form storedProvenance reads")
-	origins, ok := field.Interface().([]string)
-	require.True(t, ok)
-	return origins
-}
-
-// s1ResumeClearRaisedFrom returns rec with the field cleared (a planted or
-// legacy record without it).
+// s1ResumeClearRaisedFrom models a legacy record with no saved origin.
 func s1ResumeClearRaisedFrom(t *testing.T, rec secretrequest.Record) secretrequest.Record {
 	t.Helper()
-	_ = s1ResumeRaisedFrom(t, rec) // fails loudly while the field does not exist
-	field := reflect.ValueOf(&rec).Elem().FieldByName(s1ResumeFieldName)
-	field.Set(reflect.Zero(field.Type()))
+	require.NotEmpty(t, rec.RaisedFromOrigin, "instrument: the card initially stored the raising origin")
+	rec.RaisedFromOrigin = ""
 	return rec
 }
 
@@ -116,13 +89,13 @@ func s1ResumeRunWake(t *testing.T, f *wu5Fixture, sid string, wake bus.InboundMe
 }
 
 func s1ResumeWebInput() bus.InboundMessage {
-	return bus.InboundMessage{Channel: "webchat", Content: "connect GitHub", Provenance: bus.NewProvenance(bus.OriginWeb)}
+	return bus.InboundMessage{Channel: "webchat", Content: "connect GitHub", Provenance: joborigin.Web}
 }
 
 // A turn carried by the web chat whose work came from the telegram
 // connection (no channel person on the turn, so request_secret admits it).
 func s1ResumeTelegramWorkInput() bus.InboundMessage {
-	return bus.InboundMessage{Channel: "webchat", Content: "connect GitHub", Provenance: bus.NewProvenance(bus.ConnectorOrigin("telegram"))}
+	return bus.InboundMessage{Channel: "webchat", Content: "connect GitHub", Provenance: joborigin.Connector("telegram")}
 }
 
 // Test (a): raised from web chat -> the continuation is web provenance and the
@@ -135,7 +108,7 @@ func TestS1ResumeProvenance_WebChatCardResumesWithWebProvenanceAndToken(t *testi
 	_, wake := s1ResumeRaise(t, f, sid, s1ResumeWebInput())
 
 	count, result := s1ResumeRunWake(t, f, sid, wake)
-	require.Equal(t, bus.NewProvenance(bus.OriginWeb), wake.Provenance,
+	require.Equal(t, joborigin.Web, wake.Provenance,
 		"the continuation inbound message carries the web-chat provenance of the turn that raised the card, not unresolved")
 	require.NotContains(t, result, programsUnresolvedNotice, "the web-chat card is not withheld as unconfirmed")
 	require.Equal(t, "16", count, "the first resumed bash command gets the program token the person just saved")
@@ -152,7 +125,7 @@ func TestS1ResumeProvenance_ConnectionWorkCardStaysWithheldWithConnectionNotice(
 	_, wake := s1ResumeRaise(t, f, sid, s1ResumeTelegramWorkInput())
 
 	count, result := s1ResumeRunWake(t, f, sid, wake)
-	require.Equal(t, bus.NewProvenance(bus.ConnectorOrigin("telegram")), wake.Provenance,
+	require.Equal(t, joborigin.Connector("telegram"), wake.Provenance,
 		"the continuation keeps the telegram origin of the turn that raised the card")
 	require.Equal(t, "0", count, "no widening: submitting the card in the web app does not turn telegram work into web work")
 	require.Contains(t, result, programsTelegramNotice, "withheld with the origin's own notice")
@@ -172,10 +145,10 @@ func TestS1ResumeProvenance_RecordWithoutFieldStaysUnresolved(t *testing.T) {
 	require.NoError(t, f.al.dispatchSecretResume(planted))
 	wake := f.takeWake(submitted.Card.RequestId)
 
-	require.True(t, wake.Provenance.IsUnresolved(), "a missing field fails closed")
+	require.Empty(t, wake.Provenance, "a missing field does not invent an origin")
 	count, result := s1ResumeRunWake(t, f, sid, wake)
 	require.Equal(t, "0", count)
-	require.Contains(t, result, programsUnresolvedNotice)
+	require.NotContains(t, result, programsDamagedOriginNotice, "missing is not damaged storage")
 }
 
 // The stored field survives a registry save/load, and the post-restart
@@ -184,11 +157,11 @@ func TestS1ResumeProvenance_StoredFieldSurvivesRestartAndRedispatchKeepsIt(t *te
 	for _, row := range []struct {
 		name   string
 		input  bus.InboundMessage
-		stored []string
+		stored joborigin.Value
 		want   string
 	}{
-		{"web", s1ResumeWebInput(), []string{"web"}, "16"},
-		{"telegram", s1ResumeTelegramWorkInput(), []string{"connector:telegram"}, "0"},
+		{"web", s1ResumeWebInput(), joborigin.Web, "16"},
+		{"telegram", s1ResumeTelegramWorkInput(), joborigin.Connector("telegram"), "0"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			f := newProgramsTurnFixtureFor(t, s1ResumeConfigure)
@@ -196,7 +169,7 @@ func TestS1ResumeProvenance_StoredFieldSurvivesRestartAndRedispatchKeepsIt(t *te
 			sid := f.mainSession("sales", "dev")
 			submitted, _ := s1ResumeRaise(t, f, sid, row.input) // the live wake is lost, as in a crash
 
-			require.Equal(t, row.stored, s1ResumeRaisedFrom(t, submitted), "the card request recorded the origin of the turn that raised it")
+			require.Equal(t, row.stored, submitted.RaisedFromOrigin, "the card request recorded the origin of the turn that raised it")
 			f.al.secretRequests.mu.Lock()
 			f.al.secretRequests.registry = nil // a restart: new registry, same disk
 			f.al.secretRequests.mu.Unlock()
@@ -204,11 +177,11 @@ func TestS1ResumeProvenance_StoredFieldSurvivesRestartAndRedispatchKeepsIt(t *te
 			require.NoError(t, reg.Recover())
 			loaded, err := reg.Get(submitted.Card.RequestId, submitted.Owner)
 			require.NoError(t, err)
-			require.Equal(t, row.stored, s1ResumeRaisedFrom(t, loaded), "the field is persisted with the record and read back after restart")
+			require.Equal(t, row.stored, loaded.RaisedFromOrigin, "the field is persisted with the record and read back after restart")
 
 			require.NoError(t, reg.RetryResumes())
 			wake := f.takeWake(submitted.Card.RequestId)
-			require.Equal(t, row.stored, provenanceOrigins(wake.Provenance), "the post-restart dispatch resumes with the stored origin")
+			require.Equal(t, row.stored, wake.Provenance, "the post-restart dispatch resumes with the stored origin")
 			count, _ := s1ResumeRunWake(t, f, sid, wake)
 			require.Equal(t, row.want, count)
 		})
@@ -222,7 +195,7 @@ func TestS1ResumeProvenance_FieldIsNotOnTheCardWireType(t *testing.T) {
 	programsWireMessaging(t, f)
 	sid := f.mainSession("sales", "dev")
 	submitted, _ := s1ResumeRaise(t, f, sid, s1ResumeWebInput())
-	require.Equal(t, []string{"web"}, s1ResumeRaisedFrom(t, submitted), "instrument: the field exists and is set, so its absence from the card below is meaningful")
+	require.Equal(t, joborigin.Web, submitted.RaisedFromOrigin, "instrument: the field exists and is set, so its absence from the card below is meaningful")
 
 	raw, err := json.Marshal(submitted.Card)
 	require.NoError(t, err)

@@ -2,19 +2,17 @@ package goal
 
 import (
 	"errors"
-	"reflect"
 	"testing"
 	"time"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/task"
 )
 
-// I-2 / S-111 (ruling-check-delta "S-111 writers"): Store.Update takes an
-// explicit Write. A write with only Mutate leaves Goal.Provenance unchanged; a
-// write with Provenance joins it after the mutation, in the same write; a
-// failed mutation joins nothing.
-func TestGoalProvenance_UpdateJoinsOnlyAnExplicitProvenance(t *testing.T) {
+// A state-only update preserves the origin, an instruction write replaces it,
+// and a refused mutation writes nothing.
+func TestGoalProvenance_UpdateReplacesOnlyAnExplicitOrigin(t *testing.T) {
 	s := NewStore(t.TempDir())
 	criterion := task.AcceptanceCriterion{
 		Kind: task.KindProse, Judgment: task.JudgmentBoolean, Text: "the tests pass",
@@ -25,7 +23,7 @@ func TestGoalProvenance_UpdateJoinsOnlyAnExplicitProvenance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	g.Provenance = []string{"web"}
+	g.Provenance = joborigin.Web
 	if cerr := s.Create(g); cerr != nil {
 		t.Fatalf("Create: %v", cerr)
 	}
@@ -41,12 +39,12 @@ func TestGoalProvenance_UpdateJoinsOnlyAnExplicitProvenance(t *testing.T) {
 	if updated.ZeroOutputPushes != 3 {
 		t.Fatalf("instrument: the mutation did not apply")
 	}
-	if want := []string{"web"}; !reflect.DeepEqual(updated.Provenance, want) {
+	if want := joborigin.Web; updated.Provenance != want {
 		t.Fatalf("a mutate-only write changed provenance to %v, want unchanged %v", updated.Provenance, want)
 	}
 
 	// A failed mutation writes nothing, provenance included.
-	telegram := []string{"connector:telegram"}
+	telegram := joborigin.Connector("telegram")
 	boom := errors.New("refused")
 	if _, ferr := s.Update(g.GoalID, Write{Provenance: &telegram, Mutate: func(*Goal) error { return boom }}); !errors.Is(ferr, boom) {
 		t.Fatalf("Update with a failing mutation: err = %v, want %v", ferr, boom)
@@ -55,23 +53,23 @@ func TestGoalProvenance_UpdateJoinsOnlyAnExplicitProvenance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
-	if want := []string{"web"}; !reflect.DeepEqual(got.Provenance, want) {
+	if want := joborigin.Web; got.Provenance != want {
 		t.Fatalf("a refused write changed provenance to %v, want %v", got.Provenance, want)
 	}
 
-	// An explicit provenance is joined in the same write.
-	joined, err := s.Update(g.GoalID, Write{Provenance: &telegram, Mutate: func(cur *Goal) error {
+	// An explicit origin replaces the old value in the same write.
+	replaced, err := s.Update(g.GoalID, Write{Provenance: &telegram, Mutate: func(cur *Goal) error {
 		cur.Definition = "changed by an agent"
 		return nil
 	}})
 	if err != nil {
-		t.Fatalf("Update (join): %v", err)
+		t.Fatalf("Update (replace origin): %v", err)
 	}
-	want := []string{"connector:telegram", "web"}
-	if !reflect.DeepEqual(joined.Provenance, want) {
-		t.Fatalf("joined provenance = %v, want %v", joined.Provenance, want)
+	want := joborigin.Connector("telegram")
+	if replaced.Provenance != want {
+		t.Fatalf("replaced provenance = %v, want %v", replaced.Provenance, want)
 	}
-	if got, _ := s.Get(g.GoalID); got == nil || !reflect.DeepEqual(got.Provenance, want) {
+	if got, _ := s.Get(g.GoalID); got == nil || got.Provenance != want {
 		t.Fatalf("persisted provenance = %v, want %v", got, want)
 	}
 
