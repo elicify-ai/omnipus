@@ -3,16 +3,13 @@
 // Copyright (c) 2026 Omnipus contributors
 
 // #920 RED pack — US-3 unit level. Tests 11 and 12 of
-// read-boundary-consistency-spec.md, plus DS-2 R1 at the pin level.
+// read-boundary-consistency-spec.md, plus DS-2 R1 checked through the real
+// write tool.
 //
-// Oracles: decision D8 (a pin of class "runs" skips the mid-call re-check;
-// the zero-value class stays fail-closed; RUNS-IF pins unchanged), D3 and
-// MV-5 (read_file, list_directory, grep classified "runs"; the write/send
-// tools stay "runs_if_args"), DS-2 rows R1, R4, R5 and 13.
-//
-// Built only on symbols that exist today: the D8 class is carried from the
-// verdict into the pin by AutoPinForVerdict, so the tests below never name
-// the new AutoPin.Class field and keep compiling before GREEN.
+// #2305 §1 removed the Auto-approve pin (AutoPin, RecheckAutoPin,
+// AutoPinForVerdict); real tools resolve their path at execution. The read
+// tools are class "runs"; the write and send tools are class "runs" too. DS-2
+// rows R1, R4, R5 and 13 stay as direct tool checks.
 package tools
 
 import (
@@ -25,8 +22,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 )
 
 // rbPNG writes a 1x1 PNG.
@@ -46,52 +41,35 @@ func rbPNG(t *testing.T, p string) {
 	}
 }
 
-// TestAutoPin_RunsClassSkipsRecheck is test 11 (S-3.4, DS-2 R4/R5, SL-7).
-//
-// Traces: S-3.4; FR-018.
-func TestAutoPin_RunsClassSkipsRecheck(t *testing.T) {
+// #2305 §1: ordinary reads, inspection, and the protected-file boundary do
+// not depend on a prior Auto decision on the context.
+func TestReadBoundary_ReadsAndInspectionDoNotNeedAnAutoDecision(t *testing.T) {
 	f := newRBFixture(t)
-	policy, err := ResolveTurnFSPolicy(f.ctx, f.ws, true)
-	if err != nil {
-		t.Fatalf("ResolveTurnFSPolicy: %v", err)
-	}
 	outsideFile := filepath.Join(f.ext, "ext", "notes.txt")
-	insideFile := filepath.Join(f.ws, "notes", "a.md")
-	read := fspolicy.PathGrantAccessRead
 
-	runsVerdict := AutoVerdict{Run: true, Class: AutoVerdictClassRuns, Reason: "read_file runs under Auto"}
-	runsPin := AutoPinForVerdict("read_file", runsVerdict)
-
-	t.Run("R4 a runs-class pin with no paths passes the re-check outside the workspace", func(t *testing.T) {
-		ctx := WithAutoApproved(f.ctx, runsPin)
-		if err := RecheckAutoPin(ctx, "read_file", policy, outsideFile, read); err != nil {
-			t.Fatalf("D8: a pin of class %q must skip the re-check; got %v", AutoVerdictClassRuns, err)
-		}
-	})
-
-	t.Run("R4 through the tool: read_file under a runs-class pin returns the content", func(t *testing.T) {
-		ctx := WithAutoApproved(f.ctx, runsPin)
+	t.Run("R4 through the tool: read_file under a runs-class Auto decision returns the content", func(t *testing.T) {
+		ctx := f.ctx
 		res := f.read.Execute(ctx, map[string]any{"path": outsideFile})
 		if res.IsError {
-			t.Fatalf("D8: read_file under a runs-class pin must not be refused as moved; got %s (err %v)", res.ForLLM, res.Err)
+			t.Fatalf("D8: read_file under a runs-class Auto decision must return the content; got %s (err %v)", res.ForLLM, res.Err)
 		}
 		if !strings.Contains(res.ForLLM, "needle outside") {
-			t.Fatalf("read_file under a runs-class pin did not return the content:\n%s", res.ForLLM)
+			t.Fatalf("read_file under a runs-class Auto decision did not return the content:\n%s", res.ForLLM)
 		}
-		lr := f.list.Execute(WithAutoApproved(f.ctx, AutoPinForVerdict("list_directory", runsVerdict)),
+		lr := f.list.Execute(f.ctx,
 			map[string]any{"path": filepath.Join(f.ext, "ext")})
 		if lr.IsError || !strings.Contains(lr.ForLLM, "notes.txt") {
-			t.Fatalf("D8: list_directory under a runs-class pin must list <EXT>/ext; IsError=%v: %s", lr.IsError, lr.ForLLM)
+			t.Fatalf("D8: list_directory under a runs-class Auto decision must list <EXT>/ext; IsError=%v: %s", lr.IsError, lr.ForLLM)
 		}
 	})
 
-	t.Run("DS-2 row 13 image inspection passes both authorisation steps under a runs-class pin", func(t *testing.T) {
+	t.Run("DS-2 row 13 image inspection passes both authorisation steps under a runs-class Auto decision", func(t *testing.T) {
 		pic := filepath.Join(f.ext, "pic.png")
 		rbPNG(t, pic)
-		ctx := WithAutoApproved(f.ctx, runsPin)
+		ctx := f.ctx
 		res := f.read.Execute(ctx, map[string]any{"path": pic})
 		if res.IsError {
-			t.Fatalf("S-3.3: image inspection outside the workspace under a runs-class pin failed: %s", res.ForLLM)
+			t.Fatalf("S-3.3: image inspection outside the workspace under a runs-class Auto decision failed: %s", res.ForLLM)
 		}
 		if !strings.Contains(res.ForLLM, "[image: ") || len(res.InspectionImages) != 1 {
 			t.Fatalf("S-3.3: want one inspection image and an image marker, got %d images:\n%s", len(res.InspectionImages), res.ForLLM)
@@ -101,55 +79,23 @@ func TestAutoPin_RunsClassSkipsRecheck(t *testing.T) {
 		}
 	})
 
-	t.Run("R5 a pin with no class and no paths still fails the re-check (fail-closed)", func(t *testing.T) {
-		ctx := WithAutoApproved(f.ctx, AutoPin{Tool: "read_file"})
-		err := RecheckAutoPin(ctx, "read_file", policy, outsideFile, read)
-		if !errors.Is(err, ErrAutoPinMoved) || !errors.Is(err, ErrOutsideScope) {
-			t.Fatalf("SL-7: an empty-class pin must still be re-checked and refused with ErrAutoPinMoved+ErrOutsideScope; got %v", err)
-		}
-		// Inside the workspace too: no paths pinned means no access pinned.
-		if err := RecheckAutoPin(ctx, "read_file", policy, insideFile, read); !errors.Is(err, ErrAutoPinMoved) {
-			t.Fatalf("SL-7: an empty-class, pathless pin must fail even inside the workspace; got %v", err)
-		}
-	})
-
-	t.Run("RUNS-IF pins re-check exactly as before", func(t *testing.T) {
-		insideWrite := filepath.Join(f.ws, "out.md")
-		v := AutoVerdict{
-			Run: true, Class: AutoVerdictClassRunsIfArgs, Reason: "inside",
-			Paths: []PinnedPath{{Real: insideWrite, Access: fspolicy.PathGrantAccessWrite}},
-		}
-		ctx := WithAutoApproved(f.ctx, AutoPinForVerdict("write_file", v))
-		if err := RecheckAutoPin(ctx, "write_file", policy, insideWrite, fspolicy.PathGrantAccessWrite); err != nil {
-			t.Fatalf("a RUNS-IF pin must still pass inside the workspace; got %v", err)
-		}
-		err := RecheckAutoPin(ctx, "write_file", policy, filepath.Join(f.ext, "x.md"), fspolicy.PathGrantAccessWrite)
-		if !errors.Is(err, ErrAutoPinMoved) {
-			t.Fatalf("a RUNS-IF pin must still refuse a path outside the workspace; got %v", err)
-		}
-	})
-
-	t.Run("a runs-class pin never reopens the secret set", func(t *testing.T) {
+	t.Run("a runs-class Auto decision never reopens the secret set", func(t *testing.T) {
 		secret := filepath.Join(f.home, "master.key")
 		rbWrite(t, secret, "MASTER-KEY-MATERIAL\n")
-		res := f.read.Execute(WithAutoApproved(f.ctx, runsPin), map[string]any{"path": secret})
+		res := f.read.Execute(f.ctx, map[string]any{"path": secret})
 		if !res.IsError || strings.Contains(res.ForLLM, "MASTER-KEY-MATERIAL") {
-			t.Fatalf("DS-2 row 8: master.key must stay refused under a runs-class pin; IsError=%v: %s", res.IsError, res.ForLLM)
+			t.Fatalf("DS-2 row 8: master.key must stay refused under a runs-class Auto decision; IsError=%v: %s", res.IsError, res.ForLLM)
 		}
 	})
 }
 
-// TestAutoPin_WritePinStillCatchesSwap is DS-2 R1 (S-3.5) at the pin level:
-// write_file approved by Auto for <WS>/out/x.txt, then <WS>/out swapped for
-// a symlink to <EXT> before the write — refused as moved, nothing written.
-// It is a RUNS-IF regression pin and passes on today's code BY DESIGN. The
-// swap cannot be placed deterministically between the loop's decision and
-// its dispatch without a loop seam, so this row is driven through the real
-// pin API (WithAutoApproved + AutoPinForVerdict) that the loop itself calls
-// (pkg/agent/loop_run_turn_tools.go).
+// TestWriteFile_WriteStillCatchesSwap is DS-2 R1 (S-3.5) at the tool level:
+// write_file is class "runs" under Auto, then <WS>/out is swapped for a
+// symlink to <EXT> before the write — the tool resolves its path at execution
+// and refuses as outside scope, nothing written.
 //
 // Traces: S-3.5; FR-018.
-func TestAutoPin_WritePinStillCatchesSwap(t *testing.T) {
+func TestWriteFile_WriteStillCatchesSwap(t *testing.T) {
 	f := newRBFixture(t)
 	outDir := filepath.Join(f.ws, "out")
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
@@ -157,15 +103,15 @@ func TestAutoPin_WritePinStillCatchesSwap(t *testing.T) {
 	}
 	tool := NewWriteFileTool(f.ws, true)
 	v := ClassifyAutoApprove(f.ctx, "write_file", tool, map[string]any{"path": "out/x.txt", "content": "x"})
-	if !v.Run || v.Class != AutoVerdictClassRunsIfArgs {
-		t.Fatalf("precondition: write_file inside the workspace must be RUNS-IF approved, got %+v", v)
+	if !v.Run || v.Class != AutoVerdictClassRuns {
+		t.Fatalf("precondition: write_file inside the workspace must be class runs approved, got %+v", v)
 	}
 	if err := os.Remove(outDir); err != nil {
 		t.Fatal(err)
 	}
 	rbSymlink(t, f.ext, outDir)
 
-	res := tool.Execute(WithAutoApproved(f.ctx, AutoPinForVerdict("write_file", v)),
+	res := tool.Execute(f.ctx,
 		map[string]any{"path": "out/x.txt", "content": "PWNED"})
 	if !res.IsError {
 		t.Fatalf("S-3.5: the swapped write must be refused, got success: %s", res.ForLLM)
@@ -180,8 +126,8 @@ func TestAutoPin_WritePinStillCatchesSwap(t *testing.T) {
 
 // TestAutoApproveClasses_ReadToolsRun is test 12 (MV-5, S-3.1
 // classification): the three reading tools are class "runs"; the write and
-// send tools keep "runs_if_args"; ClassifyAutoApprove runs read_file
-// outside the workspace with class "runs".
+// send tools are also class "runs" (#2305 §1); ClassifyAutoApprove runs
+// read_file outside the workspace with class "runs".
 //
 // Traces: S-3.1; FR-017.
 func TestAutoApproveClasses_ReadToolsRun(t *testing.T) {
@@ -191,8 +137,8 @@ func TestAutoApproveClasses_ReadToolsRun(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"write_file", "edit_file", "append_file", "send_file", "browser_screenshot"} {
-		if got := AutoApproveClassOf(name); got != AutoRunsIfArgs {
-			t.Errorf("AutoApproveClassOf(%q) = %s, want runs_if_args (unchanged, MV-5)", name, got)
+		if got := AutoApproveClassOf(name); got != AutoRuns {
+			t.Errorf("AutoApproveClassOf(%q) = %s, want runs (#2305 §1)", name, got)
 		}
 	}
 
