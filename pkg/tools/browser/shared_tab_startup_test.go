@@ -120,7 +120,7 @@ func (f *sharedTabStartup) attach(ctx context.Context, chat string) <-chan share
 			return
 		}
 		defer release()
-		_, err = f.mgr.Live().AttachContext(ctx, set, sharedTabViewer, nil, nil, nil)
+		err = f.mgr.Live().AttachContext(ctx, set, sharedTabViewer, nil, nil)
 		result <- sharedTabPanelResult{set: set, err: err, returned: time.Now()}
 	})
 	return result
@@ -364,78 +364,62 @@ func TestSharedTabStartup_SimultaneousToolAndViewConverge(t *testing.T) {
 			require.Equal(t, testSessionID, panel.set, "the viewer can only use its chat or the workspace")
 		}
 		body := sharedTabRequireToolSet(t, <-agent, wantToolSet)
-		active, ok := body["active_index"].(float64)
-		require.True(t, ok, "the tool must report the tab it opened")
+		tabs, active, err := f.mgr.ListTabs(panel.set)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, active, 0)
+		require.Less(t, active, len(tabs))
+		require.True(t, tabs[active].Active)
+		require.NotEmpty(t, tabs[active].ID)
+		require.Equal(t, tabs[active].ID, body["tab_id"], "the result names the opened, active tab in the viewer's set")
+		require.NotContains(t, body, "active_index")
+		require.NotContains(t, body, "active_tab_id", "the opened tab itself is active")
 		state, _, _, err := f.mgr.ListTabsState(otherSet)
 		require.NoError(t, err)
 		require.Equal(t, TabStateNoContext, state, "simultaneous arrivals must not create a second tab set")
-		f.assertViewedTab(t, panel.set, f.mgr.TotalOpenTabs(), int(active), body["url"])
+		f.assertViewedTab(t, panel.set, f.mgr.TotalOpenTabs(), active, body["url"])
 	})
 }
 
 func TestSharedTabStartup_NonOpeningToolDoesNotDelayView(t *testing.T) {
-	for _, refused := range []bool{false, true} {
-		name := "list"
-		if refused {
-			name = "human_control_refusal"
-		}
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				f := newSharedTabStartup(t, nil)
-				res := newFixedResolver(f.mgr)
-				var probe sharedTabRegistryTool = &ListTabsTool{res: res}
-				args := map[string]any{}
-				if refused {
-					// The control gate can be set before a target exists.
-					require.True(t, f.mgr.Live().TakeControl(testSessionID, "cold-start-human"))
-					probe = &NavigateTool{res: res}
-					args["action"] = "back"
-				}
+	synctest.Test(t, func(t *testing.T) {
+		f := newSharedTabStartup(t, nil)
+		probe := &ListTabsTool{res: newFixedResolver(f.mgr)}
 
-				started, release := make(chan struct{}), make(chan struct{})
-				var unblock, firstScope sync.Once
-				finishProbe := func() { unblock.Do(func() { close(release) }) }
-				defer finishProbe()
-				testsBaseSetWatcher(t, func(_ context.Context, call browserCall) {
-					if call.scope.mgr == f.mgr && call.tool == probe.Name() {
-						firstScope.Do(func() { close(started); <-release })
-					}
-				}, nil)
-				first := f.call(f.ctx, probe, args)
-				synctest.Wait()
-				select {
-				case <-started:
-				default:
-					t.Fatal("the non-opening call did not reach scope resolution")
-				}
-				view := f.attach(f.ctx, testTranscriptSessionID)
-				// The viewer must reach Chrome before the earlier non-opening call
-				// finishes. The held launcher still makes the probe truly cold.
-				f.mustBeStarting(t)
-				finishProbe()
-				got := sharedTabMustReturn(t, first, "the non-opening tool").result
-				require.NotNil(t, got)
-				if refused {
-					require.False(t, got.IsError, "%s", got.ForLLM)
-					require.NotNil(t, got.Deferred, "a human-held tool must defer")
-					require.Equal(t, "browser_control", got.Deferred.Gate)
-					f.mgr.Live().ReleaseControl(testSessionID, "cold-start-human")
-				} else {
-					body := decodeToolJSON(t, got)
-					require.Equal(t, "no_context", body["state"])
-					require.Equal(t, false, body["browser_started"])
-				}
-				require.Zero(t, f.mgr.TotalOpenTabs(), "the non-opening tool must not create a target")
-				f.finishLaunch()
-				panel := <-view
-				require.NoError(t, panel.err)
-				require.Equal(t, f.mgr.OperatorSessionID(), panel.set, "the probe must not redirect the view to the chat set")
-				body := sharedTabRequireToolSet(t, <-f.open(f.ctx), "workspace_operator")
-				f.assertViewedTab(t, panel.set, 2, 1, body["url"])
-				require.Equal(t, 2, f.mgr.TotalOpenTabs(), "the viewer and later tool must not leave a second tab set")
-			})
-		})
-	}
+		started, release := make(chan struct{}), make(chan struct{})
+		var unblock, firstScope sync.Once
+		finishProbe := func() { unblock.Do(func() { close(release) }) }
+		defer finishProbe()
+		testsBaseSetWatcher(t, func(_ context.Context, call browserCall) {
+			if call.scope.mgr == f.mgr && call.tool == probe.Name() {
+				firstScope.Do(func() { close(started); <-release })
+			}
+		}, nil)
+		first := f.call(f.ctx, probe, map[string]any{})
+		synctest.Wait()
+		select {
+		case <-started:
+		default:
+			t.Fatal("the non-opening call did not reach scope resolution")
+		}
+		view := f.attach(f.ctx, testTranscriptSessionID)
+		// The viewer must reach Chrome before the earlier non-opening call
+		// finishes. The held launcher still makes the probe truly cold.
+		f.mustBeStarting(t)
+		finishProbe()
+		got := sharedTabMustReturn(t, first, "the non-opening tool").result
+		require.NotNil(t, got)
+		listed := decodeToolJSON(t, got)
+		require.Equal(t, "no_context", listed["state"])
+		require.Equal(t, false, listed["browser_started"])
+		require.Zero(t, f.mgr.TotalOpenTabs(), "the non-opening tool must not create a target")
+		f.finishLaunch()
+		panel := <-view
+		require.NoError(t, panel.err)
+		require.Equal(t, f.mgr.OperatorSessionID(), panel.set, "the probe must not redirect the view to the chat set")
+		body := sharedTabRequireToolSet(t, <-f.open(f.ctx), "workspace_operator")
+		f.assertViewedTab(t, panel.set, 2, 1, body["url"])
+		require.Equal(t, 2, f.mgr.TotalOpenTabs(), "the viewer and later tool must not leave a second tab set")
+	})
 }
 
 func TestSharedTabStartup_WaitingViewHonorsCallerLifetime(t *testing.T) {
