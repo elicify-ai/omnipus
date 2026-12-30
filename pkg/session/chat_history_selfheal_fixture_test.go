@@ -48,6 +48,7 @@ func selfHealSeed(t *testing.T) *selfHealFixture {
 	first, err := s.AppendTranscriptAddressed(sid, historyUserEntry("selfheal-first", selfHealBody, 0))
 	require.NoError(t, err)
 	require.Equal(t, historyLaterDay, first.PartitionKey)
+	settleChatPages(t, s, sid)
 	info, err := os.Stat(filepath.Join(s.BaseDir(), sid, historyEarlierDay+".jsonl"))
 	require.NoError(t, err, "the first next-day append must really roll yesterday's empty transcript")
 	require.Zero(t, info.Size(), "the earlier day carries no record address")
