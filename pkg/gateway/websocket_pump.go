@@ -120,7 +120,7 @@ func (wc *wsConn) toolFrameBytes(msg []byte) []byte {
 	if wc.toolFrameExt {
 		return msg
 	}
-	var peek struct { // not-wire-format: a decode-only view of the gated fields.
+	var peek struct { // not-wire-format: local decode-only view for selecting fields to omit from legacy frames.
 		Type                string          `json:"type"`
 		StartedAt           json.RawMessage `json:"started_at"`
 		ActivityDescription json.RawMessage `json:"activity_description"`
