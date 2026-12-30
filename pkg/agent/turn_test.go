@@ -591,6 +591,7 @@ func newRateLimitTranscript(t *testing.T, ts *turnState) (*session.UnifiedStore,
 	require.NoError(t, err)
 	meta, err := store.NewSession(session.SessionTypeChat, "test", ts.agentID)
 	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	ts.transcriptStore = store
 	ts.transcriptSessionID = meta.ID
 	return store, ts.transcriptSessionID
