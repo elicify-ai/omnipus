@@ -10,6 +10,15 @@ import { isBashToolName } from './BashOutput'
 import { detectToolResultSentinels, isHistoryResultPreview } from './toolResultSentinels'
 import { isMarshalErrorResult, resolveToolResult, ToolResultSentinelBody } from './toolResultDisplay'
 
+const INLINE_FAILURE_PREVIEW_LIMIT = 4 * 1024
+
+function inlineFailurePreview(text: string): string {
+  const preview = displayShortenedToolText(text)
+  return preview.length > INLINE_FAILURE_PREVIEW_LIMIT
+    ? `${preview.slice(0, INLINE_FAILURE_PREVIEW_LIMIT)}…`
+    : preview
+}
+
 export function hasStepFailureResult(result: unknown): boolean {
   return isMarshalErrorResult(result) || detectToolResultSentinels(result).any
 }
@@ -59,16 +68,21 @@ function ChatToolStep({ rows }: { rows: readonly (StepRow & { call: StepCall })[
       <div id={bodyId} hidden={!expanded} className="pl-[var(--space-2-5)]">
         {expanded && rows.map(({ key, node, call }) => {
           const detail = call.failed ? resolveToolResult(call.result, call.error) : undefined
-          const reason = call.error?.trim() || savedResultText(call.result)
+          const reason = call.failed ? call.error?.trim() || savedResultText(call.result) : undefined
+          // References already carry a bounded preview. Never open the
+          // shared result disclosure, which offers a full-output action.
+          const preview = detail?.kind === 'ref' ? displayShortenedToolText(detail.sentinel.preview)
+            : detail?.kind === 'json' && typeof reason !== 'string' ? inlineFailurePreview(detail.text)
+            : undefined
           return (
             <Fragment key={key}>
               {node}
               {call.failed && (
                 <div className="whitespace-pre-wrap break-words text-[length:var(--type-caption-size)] text-[var(--color-error)]">
                   <span>Failed</span>
-                  {detail?.kind === 'ref' ? (
+                  {preview !== undefined ? (
                     <pre tabIndex={0} role="region" aria-label="Tool output preview" className="whitespace-pre-wrap break-all max-h-48 overflow-auto">
-                      {displayShortenedToolText(detail.sentinel.preview)}
+                      {preview}
                     </pre>
                   ) : detail && detail.kind !== 'text' && detail.kind !== 'json' && detail.kind !== 'empty'
                     ? <ToolResultSentinelBody resolved={detail} />
@@ -87,18 +101,24 @@ function ChatToolStep({ rows }: { rows: readonly (StepRow & { call: StepCall })[
  * is not itself a boundary. Invisible rows supply no entry. */
 export function groupToolSteps(sections: readonly (readonly (StepRow | null)[])[]): ReactNode[][] {
   const grouped: ReactNode[][] = sections.map(() => [])
-  let start = 0
+  let anchorSection = 0
+  let anchorKey = ''
   let run: (StepRow & { call: StepCall })[] = []
   function flush() {
     if (!run.length) return
-    grouped[start].push(<ChatToolStep key={`step-${run[0].key}`} rows={run} />)
+    grouped[anchorSection].push(<ChatToolStep key={`step-${anchorKey}`} rows={run} />)
     run = []
   }
   sections.forEach((rows, section) => {
     for (const row of rows) {
       if (!row) continue
       if (row.call) {
-        if (!run.length) start = section
+        // Keep the Step under its newest source wrapper so older paging
+        // can prepend rows without remounting the focused disclosure.
+        if (!run.length || anchorSection !== section) {
+          anchorSection = section
+          anchorKey = row.key
+        }
         run.push({ ...row, call: row.call })
       } else {
         flush()
