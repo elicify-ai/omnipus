@@ -477,6 +477,7 @@ function AssistantTextPart() {
 function InlineThinkingIndicator({ agentId }: { agentId: string | null }) {
   const message = useMessage()
   const owners = useLiveToolCallOwners()
+  const fallbackReply = useOwnerlessLiveStepReply(message.id)
   const events = useContext(LiveStepEvents)
   const turnId = useChatStore((state) => state.messagesById[message.id]?.turnId ?? null)
   const isRunning = message.status?.type === 'running'
@@ -512,7 +513,7 @@ function InlineThinkingIndicator({ agentId }: { agentId: string | null }) {
     ? runningStepLabel(message.content?.flatMap(part => {
       if (part.type !== 'tool-call') return []
       const key = part.toolCallId
-      if (events?.get(key)?.length || !isOwnedRunningCall(message.id, owners?.[key], storeToolCalls[key])) return []
+      if (events?.get(key)?.length || !isOwnedRunningCall(message.id, owners?.[key], storeToolCalls[key], key, fallbackReply)) return []
       const call = liveGenericStepCall(part, true, goalRecordEmpty)
       return call ? [{ key, call }] : []
     }) ?? [])
@@ -1032,14 +1033,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
   // association (no goalId) is neutral.
   const goalPills = useChatStore((s) => s.goalPills)
   const goalRecordEmpty = isGoalRecordEmpty(message.goalId, goalPills)
-  const isLastAssistant = useChatStore((s) => {
-    if (!liveRow) return false
-    const list = s.messages
-    for (let i = list.length - 1; i >= 0; i--) {
-      if (list[i]?.role === 'assistant') return list[i]?.id === message.id
-    }
-    return false
-  })
+  const isLastAssistant = useChatStore((s) => liveRow && lastAssistantReply(s.messages)?.id === message.id)
 
   // Replay finalizes saved bubbles even when their producing turn is still
   // running. Keep the existing indicator on the last confirmed active reply,
@@ -1185,7 +1179,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
     return { ...row, call: {
       tool: tc.tool, result: tc.result, error: tc.error, failed,
       running: replyStreaming && running && !tc.savedFromHistory
-        && isOwnedRunningCall(message.id, owner, toolCalls[callId]),
+        && isOwnedRunningCall(message.id, owner, toolCalls[callId], callId, isLastAssistant ? message : undefined),
       sessionId: activeSessionId ?? undefined,
     } }
   }))
@@ -1456,12 +1450,32 @@ function useLiveToolCallOwners() {
   return useChatStore((s) => sessionId ? s.sessionsById[sessionId]?.toolCallOwnerMessageId : undefined)
 }
 
+function lastAssistantReply(messages: readonly ChatMessage[]) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]
+    if (message?.role === 'assistant') return message
+  }
+}
+
+function useOwnerlessLiveStepReply(replyId: string) {
+  return useChatStore((s) => {
+    const last = lastAssistantReply(s.messages)
+    return last?.id === replyId ? last : undefined
+  })
+}
+
 function isOwnedRunningCall(
   replyId: string,
   owner: string | undefined,
   call: Pick<PositionedToolCall, 'status' | 'savedFromHistory'> | undefined,
+  callId: string,
+  fallbackReply: ChatMessage | undefined,
 ): boolean {
-  return owner === replyId && call?.status === 'running' && !call.savedFromHistory
+  if (call?.status !== 'running' || call.savedFromHistory) return false
+  if (owner !== undefined) return owner === replyId
+  // The caller is already rendering this part. Only a loose call (not a
+  // baked part) could have been placed by the last-assistant fallback.
+  return fallbackReply?.id === replyId && !fallbackReply.tool_calls?.some((baked) => baked.id === callId)
 }
 
 // null is invisible; undefined is visible but rendered outside a Step.
@@ -1487,6 +1501,7 @@ function LiveToolStepGroup({ children, startIndex, endIndex }: React.ComponentPr
   const goalPills = useChatStore((s) => s.goalPills)
   const toolCalls = useChatStore((s) => s.toolCalls)
   const owners = useLiveToolCallOwners()
+  const fallbackReply = useOwnerlessLiveStepReply(message.id)
   const events = useContext(LiveStepEvents)
   const createdImages = useContext(CreatedImageProjectionContext).byMessage.get(message.id)
   if (!normal) return <DelegationToolGroup startIndex={startIndex} endIndex={endIndex}>{children}</DelegationToolGroup>
@@ -1506,7 +1521,8 @@ function LiveToolStepGroup({ children, startIndex, endIndex }: React.ComponentPr
       const slot = createdImages?.get(key)
       return slot?.inRow && !slot.row && !running ? null : row
     }
-    const liveRunning = message.status?.type === 'running' && isOwnedRunningCall(message.id, owners?.[key], toolCalls[key])
+    const liveRunning = message.status?.type === 'running'
+      && isOwnedRunningCall(message.id, owners?.[key], toolCalls[key], key, fallbackReply)
     const call = liveGenericStepCall(part, liveRunning, goalRecordEmpty)
     return call === null ? null : call ? { ...row, call } : row
   })
