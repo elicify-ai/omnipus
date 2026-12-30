@@ -5,6 +5,7 @@
 // Design:
 // - Approvals are queued in arrival order; the modal shows one at a time.
 // - expires_in_ms is relative to receipt: expiresAt = Date.now() + expires_in_ms.
+//   A request without it has no time limit: expiresAt is Infinity.
 // - session_state reset (FR-052, FR-073, FR-081): on WS connect, clear any
 //   queued approvals NOT present in the session_state payload, refresh
 //   expiresAt for those that are, and add a COMPLETE entry for any approval
@@ -33,7 +34,10 @@ export interface PendingToolApproval {
   agentId: string
   sessionId: string
   turnId: string
-  /** Absolute local clock expiry (ms). Computed as Date.now() + expires_in_ms on receipt. */
+  /**
+   * Absolute local clock expiry (ms). Computed as Date.now() + expires_in_ms on
+   * receipt; Infinity when the server sent none, so it never expires.
+   */
   expiresAt: number
   /**
    * Workspace of the session that asked (frame workspace_id). Undefined when
@@ -52,8 +56,8 @@ export interface PendingToolApproval {
    */
   segments?: CommandSegmentInfo[]
   /**
-   * omnipus-system-agent K7 / L1 amendment §1.2 R6: the chat the approval
-   * belongs in — the root of the acting session's chain, server-derived.
+   * The chat the approval is shown in, server-derived: the root of the acting
+   * session's chain, or the person's chat an agent started the task from.
    * Undefined when the server omitted it (equal to `sessionId`, or a server
    * that does not send it yet); `approvalChatId` falls back to `sessionId`.
    */
@@ -93,7 +97,9 @@ function k7Fields(source: {
   'rootSessionId' | 'actingAgentName' | 'originLabel' | 'roomRef' | 'offeredActions' | 'allowDurations' | 'skill'
 > {
   return {
-    ...(source.root_session_id ? { rootSessionId: source.root_session_id } : {}),
+    // Always set, so a chat the server no longer names is cleared on an entry
+    // this tab already holds: the card then shows in the asking session.
+    rootSessionId: source.root_session_id || undefined,
     ...(source.acting_agent_name ? { actingAgentName: source.acting_agent_name } : {}),
     ...(source.origin_label ? { originLabel: source.origin_label } : {}),
     ...(source.room_ref ? { roomRef: source.room_ref } : {}),
@@ -161,12 +167,17 @@ interface ToolApprovalStore {
   reconcileWithSessionState: (frame: SessionStateFrame) => void
 }
 
+/** Local expiry of a request received now; without a time limit it never expires. */
+function expiryFromNow(expiresInMs: number | undefined): number {
+  return expiresInMs === undefined ? Infinity : Date.now() + expiresInMs
+}
+
 export const useToolApprovalStore = create<ToolApprovalStore>((set) => ({
   queue: [],
   resolvedIds: [],
 
   enqueue: (frame) => {
-    const expiresAt = Date.now() + frame.expires_in_ms
+    const expiresAt = expiryFromNow(frame.expires_in_ms)
     set((state) => {
       // A resolution already reached this tab (frames can cross): never show it.
       if (state.resolvedIds.includes(frame.approval_id)) return state
@@ -236,7 +247,7 @@ export const useToolApprovalStore = create<ToolApprovalStore>((set) => ({
           if (!serverEntry) return a
           return {
             ...a,
-            expiresAt: Date.now() + serverEntry.expires_in_ms,
+            expiresAt: expiryFromNow(serverEntry.expires_in_ms),
             workspaceId: serverEntry.workspace_id ?? a.workspaceId,
             ...k7Fields(serverEntry),
           }
@@ -272,7 +283,7 @@ export const useToolApprovalStore = create<ToolApprovalStore>((set) => ({
           // near the 1970 epoch and render every reconnected approval as
           // already expired. A delta at/near 0 lands exactly on the card's
           // existing hasExpired state (Dismiss-only).
-          expiresAt: Date.now() + s.expires_in_ms,
+          expiresAt: expiryFromNow(s.expires_in_ms),
           workspaceId: s.workspace_id,
         }))
 

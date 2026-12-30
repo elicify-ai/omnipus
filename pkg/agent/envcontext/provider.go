@@ -1,7 +1,7 @@
 // Package envcontext provides the "new-office onboarding" preamble that sits
 // above an agent's identity in the system prompt (Fix A, spec v7). Each agent
-// — core, custom, subagent — sees the same paths, sandbox mode, network
-// policy, and active warnings derived from live runtime state. The preamble
+// — core, custom, subagent — sees the same paths, sandbox mode,
+// and active warnings derived from live runtime state. The preamble
 // is rebuilt only when the outer system-prompt cache invalidates (FR-053);
 // operator config changes trigger that invalidation via
 // ContextBuilderRegistry.InvalidateAllContextBuilders (FR-061).
@@ -16,14 +16,6 @@ type Platform struct {
 	Kernel string
 }
 
-// NetworkPolicy reports whether outbound network is permitted. Host-level
-// allow-list is not yet wired into the sandbox config, so the preamble only
-// exposes the boolean today — a future addition can extend this struct
-// without a behavioral change for existing consumers. FR-045.
-type NetworkPolicy struct {
-	OutboundAllowed bool
-}
-
 // Provider is the read-only view of runtime environment state rendered into
 // the preamble. Each method is invoked at most once per cache-rebuild cycle.
 //
@@ -33,7 +25,6 @@ type NetworkPolicy struct {
 type Provider interface {
 	Platform() (Platform, error)
 	SandboxMode() (string, error)
-	NetworkPolicy() NetworkPolicy
 	WorkspacePath() string
 	OmnipusHome() string
 	ActiveWarnings() []string
