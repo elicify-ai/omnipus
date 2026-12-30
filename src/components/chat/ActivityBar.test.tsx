@@ -461,6 +461,20 @@ describe('ActivityBar — #2313: idle entry to retained history', () => {
     expect(row).toHaveAttribute('data-status', 'success')
   })
 
+  it('closes Activity and hides its retained-chat entry when access is lost', async () => {
+    selectChatWithHelper(finishedSpan({ agentId: 'ray', status: 'success', lifecycleState: 'completed', taskLabel: 'retained helper' }))
+    const client = makeClient()
+    const view = (accessLost: boolean) => (
+      <QueryClientProvider client={client}><ActivityBar accessLost={accessLost} /></QueryClientProvider>
+    )
+    const { rerender } = render(view(false))
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Open Activity' }))
+    expect(await screen.findByRole('dialog', { name: 'Activity' })).toBeInTheDocument()
+    rerender(view(true))
+    expect(screen.queryByRole('dialog', { name: 'Activity' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Open Activity' })).not.toBeInTheDocument()
+  })
+
   it('keeps the Agents pill as the entry point when a helper is running alongside retained history', () => {
     act(() => {
       useChatStore.setState({

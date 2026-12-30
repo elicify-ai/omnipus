@@ -157,19 +157,17 @@ export function ActivityBar({ messageInputRef, accessLost = false }: ActivityBar
   const workspaceId = useWorkspacesStore((s) => s.activeWorkspaceId)
   const workspaceEntryBlocked = useSessionStore((s) => workspaceEntryBlocksSend(s, workspaceId))
   const refused = useAttachRefusalStore((s) => s.refusal !== null && s.refusal.sessionId === sessionId)
-  if (refused) return null
-  const accessBlocked = accessLost || workspaceEntryBlocked
+  if (refused || accessLost || workspaceEntryBlocked) return null
   // Opening state belongs to this chat, not to the composer that hosts it.
   return <ChatActivityBar
-    key={JSON.stringify([workspaceId, sessionId, accessBlocked])}
+    key={JSON.stringify([workspaceId, sessionId])}
     sessionId={sessionId}
     workspaceId={workspaceId}
-    accessLost={accessBlocked}
     messageInputRef={messageInputRef}
   />
 }
 
-function ChatActivityBar({ sessionId, workspaceId, accessLost, messageInputRef }: ActivityBarProps & {
+function ChatActivityBar({ sessionId, workspaceId, messageInputRef }: Pick<ActivityBarProps, 'messageInputRef'> & {
   sessionId: string | null
   workspaceId: string | null
 }) {
@@ -286,7 +284,7 @@ function ChatActivityBar({ sessionId, workspaceId, accessLost, messageInputRef }
     currentOpening.current = null
     const selection = useSessionStore.getState()
     if (
-      !sessionId || sessionId === '__pending' || accessLost ||
+      !sessionId || sessionId === '__pending' ||
       selection.activeSessionId !== sessionId ||
       useWorkspacesStore.getState().activeWorkspaceId !== workspaceId ||
       useAttachRefusalStore.getState().refusal?.sessionId === sessionId ||
