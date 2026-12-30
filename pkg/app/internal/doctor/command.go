@@ -36,7 +36,6 @@ reports warnings about potentially unsafe settings.
 
 Currently checks:
   - Channels with no allow_from restriction (US-15)
-  - Exec tool enabled without an HTTP egress proxy (SEC-29 / FR-030)
   - Binary built without version metadata, e.g. via a plain "go build"
     instead of "make build" or an official release
   - Browser live-view WebRTC video/audio capture availability (disabled in
@@ -88,7 +87,6 @@ func runDoctor() error {
 func checkConfig(cfg *config.Config) []warning {
 	warnings := make([]warning, 0, 8)
 	warnings = append(warnings, checkDMPolicies(cfg)...)
-	warnings = append(warnings, checkExecEgress(cfg)...)
 	warnings = append(warnings, checkBuildIntegrity()...)
 	warnings = append(warnings, checkBrowserVideoCapability(cfg)...)
 	warnings = append(warnings, checkBrowserPackageChrome()...)
@@ -220,24 +218,6 @@ func checkBrowserVideoCapability(cfg *config.Config) []warning {
 	// condition that can actually be true.
 
 	return nil
-}
-
-// checkExecEgress warns when the exec tool is enabled but no HTTP proxy or
-// network egress control is configured, per SEC-29 / FR-030.
-func checkExecEgress(cfg *config.Config) []warning {
-	exec := cfg.Tools.Exec
-	if !exec.Enabled {
-		return nil
-	}
-	if exec.EnableProxy {
-		return nil
-	}
-	return []warning{
-		{
-			code:    "WARN-EXEC-001",
-			message: "Exec tool is enabled without an HTTP egress proxy. Child processes can make unrestricted outbound HTTP requests. Set tools.exec.enable_proxy=true to enforce SSRF controls (SEC-29).",
-		},
-	}
 }
 
 // dmChannel pairs a channel's enabled/allowFrom state with its warning metadata.
