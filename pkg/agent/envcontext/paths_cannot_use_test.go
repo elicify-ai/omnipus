@@ -19,7 +19,6 @@ func TestRender_PathsCannotUse_ConditionalOnSandboxMode(t *testing.T) {
 	base := func(mode string) *mockProvider {
 		return &mockProvider{
 			sandboxMode:   mode,
-			networkPolicy: envcontext.NetworkPolicy{OutboundAllowed: false},
 			workspacePath: "/workspace",
 			omnipusHome:   "/home/.omnipus",
 		}

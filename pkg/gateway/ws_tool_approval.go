@@ -56,63 +56,124 @@ const (
 )
 
 // approvalContext is what every approval carrier derives from the acting
-// session (#1263 §1.3): the workspace the approval belongs to and the root
-// chat of the session chain the card renders in.
+// session (#1263 §1.3): the chat the card renders in and the workspace of
+// that chat.
 type approvalContext struct {
 	// WorkspaceID is the first workspace found walking up from the acting
 	// session ("" = none, or unreadable — the SPA shows it everywhere).
 	WorkspaceID string
-	// RootSessionID is the session at the top of the ParentSessionID chain.
+	// RootSessionID is the session at the top of the ParentSessionID chain, or
+	// the task run's own session when one is on the chain. approvalCardContext
+	// puts the person's chat here when an agent started the task from one.
 	// On a failed walk it is the acting session itself, so the card shows in
 	// the acting chat (plus the banner), never nowhere.
 	RootSessionID string
+	// TaskRun is true when a task run's own session is on the chain: the
+	// acting session is that run or one of its helpers, on any level.
+	TaskRun bool
+}
+
+// approvalChainFailure is why a walk up the ParentSessionID chain ended early.
+type approvalChainFailure struct {
+	hops   int
+	reason string // fixed diagnostic from walkApprovalChain
+}
+
+// logAttrs reports where and why the walk failed without exposing session
+// identifiers or storage error text.
+func (f *approvalChainFailure) logAttrs() []any {
+	return []any{"parent_hops", f.hops, "reason", f.reason}
+}
+
+// approvalCardContext says where the approval card of sessionID is shown, for
+// every kind of card. A task run or a helper of one that an agent started from
+// a person's chat shows its cards in that chat; chat and workspace then both
+// come from it. Every other card is shown where approvalSessionContext says:
+// a run a person or the calendar started in the run's own chat, a helper of an
+// ordinary chat in that chat. A person's chat that no longer exists is not
+// named, so its cards are shown in the chat of the run.
+func (h *WSHandler) approvalCardContext(sessionID string) approvalContext {
+	out := h.approvalSessionContext(sessionID)
+	if !out.TaskRun {
+		return out
+	}
+	chat := h.agentLoop.AskApprovalSessionFor(sessionID)
+	if chat == "" || chat == out.RootSessionID {
+		return out
+	}
+	shown := h.approvalSessionContext(chat)
+	return approvalContext{WorkspaceID: shown.WorkspaceID, RootSessionID: chat, TaskRun: true}
 }
 
 // approvalSessionContext walks the acting session's ParentSessionID chain once
-// (the one derivation every approval carrier uses, amendment §1.3). A helper's
-// approval therefore names its root chat — the chat where a person is — while
+// (approvalCardContext builds on it; an agent's own question uses it as it
+// is). A helper's session therefore names its root chat, while
 // session_id stays the acting helper (the Open-run target). A task run's own
 // session ends the walk (#2181 B4 case (a)): it is that run's chat.
+//
+// A failed walk keeps the card in the acting chat (never nowhere) and says so
+// loudly: it only happens on an unreadable or corrupt chain, never on a normal
+// path, and a helper's card then shows outside its root chat.
 func (h *WSHandler) approvalSessionContext(sessionID string) approvalContext {
+	out, failure := h.walkApprovalChain(sessionID)
+	switch {
+	case failure == nil:
+	case out.TaskRun:
+		// The run chat was already found (#2181 B4 case (a)); only the
+		// workspace lookup above it failed.
+		slog.Error("ws: approval workspace could not be derived above the task run's chat", failure.logAttrs()...)
+	default:
+		slog.Error("ws: approval root chat could not be derived; the card is shown in the acting session's chat instead", failure.logAttrs()...)
+	}
+	return out
+}
+
+// sessionInTaskRun reports whether sessionID belongs to a task run: it is the
+// run's own session or a helper below it, on any level. A chain that cannot be
+// read counts as an ordinary chat, so its card keeps the time limit and never
+// waits without an end by mistake.
+func (h *WSHandler) sessionInTaskRun(sessionID string) bool {
+	out, failure := h.walkApprovalChain(sessionID)
+	if failure != nil && !out.TaskRun {
+		slog.Warn("ws: could not tell whether the session belongs to a task run; it is treated as an ordinary chat", failure.logAttrs()...)
+	}
+	return out.TaskRun
+}
+
+// walkApprovalChain is the walk behind approvalSessionContext and
+// sessionInTaskRun. It does not log: on a failure the context holds what was
+// found until then and the caller logs what that means for it.
+func (h *WSHandler) walkApprovalChain(sessionID string) (approvalContext, *approvalChainFailure) {
 	out := approvalContext{RootSessionID: sessionID}
 	if h == nil || h.agentLoop == nil || sessionID == "" {
-		return out
+		return out, nil
 	}
 	// runRoot is the first task run session on the chain (#2181 B4 case
 	// (a)): once found it is the root, whatever lies above it.
 	runRoot := ""
-	// fallback keeps the card in the acting chat (never nowhere) and says so
-	// loudly: it only happens on an unreadable or corrupt chain, never on a
-	// normal path, and a helper's card then shows outside its root chat.
-	fallback := func(hopID, reason string, err error) approvalContext {
-		attrs := []any{"acting_session_id", sessionID, "failing_session_id", hopID, "reason", reason}
-		if err != nil {
-			attrs = append(attrs, "error", err)
-		}
+	// failed ends the walk early: the root is the run chat if it was already
+	// found, else the acting session.
+	failed := func(hops int, reason string) (approvalContext, *approvalChainFailure) {
 		if runRoot != "" {
-			// The run chat was already found (#2181 B4 case (a)); only the
-			// workspace lookup above it failed.
-			slog.Error("ws: approval workspace could not be derived above the task run's chat", attrs...)
-			return approvalContext{WorkspaceID: out.WorkspaceID, RootSessionID: runRoot}
+			out.RootSessionID = runRoot
 		}
-		slog.Error("ws: approval root chat could not be derived; the card is shown in the acting session's chat instead", attrs...)
-		return approvalContext{WorkspaceID: out.WorkspaceID, RootSessionID: sessionID}
+		return out, &approvalChainFailure{hops: hops, reason: reason}
 	}
 	seen := make(map[string]struct{}, 4)
 	sid := sessionID
 	workspaceKnown := false
 	for hop := 0; hop < approvalChainMaxHops && sid != ""; hop++ {
 		if _, dup := seen[sid]; dup {
-			return fallback(sid, "parent chain has a cycle", nil)
+			return failed(hop, "parent chain has a cycle")
 		}
 		seen[sid] = struct{}{}
 		store := h.resolveSessionStore(sid)
 		if store == nil {
-			return fallback(sid, "session not found in any store", nil)
+			return failed(hop, "session not found in any store")
 		}
 		meta, err := store.GetMeta(sid)
 		if err != nil || meta == nil {
-			return fallback(sid, "session meta unreadable", err)
+			return failed(hop, "session meta unreadable")
 		}
 		if !workspaceKnown && meta.WorkspaceID != "" {
 			workspaceKnown = true
@@ -120,35 +181,33 @@ func (h *WSHandler) approvalSessionContext(sessionID string) approvalContext {
 				out.WorkspaceID = meta.WorkspaceID
 			}
 		}
-		// #2181 B4 case (a) (spec §4 US-4 T2/P1, hands-on H-3a): a task
-		// run's own session is the chat a person answers that run's
-		// approvals in, so the walk stops there even when the run is a
-		// child of its assignee's main session. The agent loop raises an
-		// attended run's approval for exactly this session (turn_attendance
-		// .go::askApprovalSessionFor); walking past it put the card in the
-		// main chat while the run chat showed only "Waiting for your
-		// approval". Unattended runs never raise an approval.
+		// A task run's own session is the chat of that run, so the walk
+		// stops there even when the run is a child of its assignee's main
+		// session: that main chat has nothing to do with the run.
+		// approvalCardContext moves the card on to the person's chat when
+		// an agent started the task from one.
 		// The workspace is still the first one found walking up, so a run
 		// session that names none keeps its main's workspace: the rest of
 		// the walk then only looks for it, and a failure there keeps the
 		// run chat as the root.
 		if meta.TaskID != "" && runRoot == "" {
 			runRoot = sid
+			out.TaskRun = true
 		}
 		if runRoot != "" && workspaceKnown {
 			out.RootSessionID = runRoot
-			return out
+			return out, nil
 		}
 		if meta.ParentSessionID == "" {
 			out.RootSessionID = sid
 			if runRoot != "" {
 				out.RootSessionID = runRoot
 			}
-			return out
+			return out, nil
 		}
 		sid = meta.ParentSessionID
 	}
-	return fallback(sid, "parent chain longer than the hop bound", nil)
+	return failed(approvalChainMaxHops, "parent chain longer than the hop bound")
 }
 
 // fitsWireLength reports whether s fits a contract maxLength as BOTH ends of
@@ -233,7 +292,7 @@ func (h *WSHandler) broadcastToolApprovalRequired(entry *approvalEntry) {
 	// original for execution after approval. Never nil (see above).
 	args := tools.ApprovalDisplayArguments(entry.Args)
 
-	ctx := h.approvalSessionContext(entry.SessionID)
+	ctx := h.approvalCardContext(entry.SessionID)
 	frame := generated.ToolApprovalRequiredFrame{
 		Type:            string(generated.WsFrameTypeToolApprovalRequired),
 		ApprovalId:      entry.ApprovalID,
@@ -243,7 +302,7 @@ func (h *WSHandler) broadcastToolApprovalRequired(entry *approvalEntry) {
 		AgentId:         entry.AgentID,
 		SessionId:       entry.SessionID,
 		TurnId:          entry.TurnID,
-		ExpiresInMs:     int(entry.expiresInMs()), // OBS-004: relative, not absolute
+		ExpiresInMs:     entry.expiresInMsField(), // OBS-004: relative, not absolute
 		WorkspaceId:     ctx.workspaceField(),
 		RootSessionId:   ctx.rootSessionField(entry.SessionID),
 		ActingAgentName: h.approvalActingAgentName(entry.AgentID),
@@ -320,8 +379,8 @@ func (h *WSHandler) broadcastToolApprovalResolved(entry *approvalEntry, state Ap
 	if entry.SessionID != "" {
 		sid := entry.SessionID
 		frame.SessionId = &sid
-		// K7: the root chat's card clears without a lookup.
-		frame.RootSessionId = h.approvalSessionContext(entry.SessionID).rootSessionField(entry.SessionID)
+		// K7: the card clears without a lookup in the chat that shows it.
+		frame.RootSessionId = h.approvalCardContext(entry.SessionID).rootSessionField(entry.SessionID)
 	}
 	raw, err := json.Marshal(frame)
 	if err != nil {
@@ -434,8 +493,10 @@ func (h *WSHandler) sessionStateBytes(wc *wsConn, sessionID string, historyState
 	// per-chat OFF is stored with the chat and restored at startup, so it is
 	// still carried after a gateway restart; a per-chat ON is session-only,
 	// so after a restart it is absent and the UI follows the server.
+	//
+	// The value of the Auto button is taken here and nowhere else.
 	if sessionID != "" && h.agentLoop != nil {
-		if v, ok := h.agentLoop.SessionModes().Get(sessionID); ok {
+		if v, ok := h.agentLoop.SessionAutoApproveModifier(sessionID); ok {
 			frame.AutoApproveModifier = &v
 		}
 	}
@@ -486,7 +547,7 @@ func (h *WSHandler) sessionStateBytes(wc *wsConn, sessionID string, historyState
 func (h *WSHandler) pendingApprovalSnapshot(e *approvalEntry) generated.SessionStatePendingApproval {
 	// r17 SR-1 / 10.4: every reconnect masks exactly like the live frame.
 	args := tools.ApprovalDisplayArguments(e.Args)
-	ctx := h.approvalSessionContext(e.SessionID)
+	ctx := h.approvalCardContext(e.SessionID)
 	offered, durations := offeredActions(e)
 	return generated.SessionStatePendingApproval{
 		OfferedActions:  offered,
@@ -495,7 +556,7 @@ func (h *WSHandler) pendingApprovalSnapshot(e *approvalEntry) generated.SessionS
 		SessionId:       e.SessionID,
 		ToolName:        e.ToolName,
 		AgentId:         e.AgentID,
-		ExpiresInMs:     int(e.expiresInMs()),
+		ExpiresInMs:     e.expiresInMsField(),
 		ToolCallId:      e.ToolCallID,
 		TurnId:          e.TurnID,
 		Args:            args,
