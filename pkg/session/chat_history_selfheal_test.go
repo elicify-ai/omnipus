@@ -113,7 +113,8 @@ func TestChatHistorySelfHeal_NonemptyUnknownEarlierDayStaysUnavailable(t *testin
 	logs := selfHealCaptureLogs(t)
 	f := newSelfHealFixture(t)
 	cp := historyCheckpointOf(t, f.store, f.sid)
-	require.NotContains(t, cp.ArchiveEnds, historyEarlierDay)
+	require.Contains(t, cp.ArchiveEnds, historyEarlierDay, "the live publication records the rolled empty earlier partition as a known-empty catalog fact")
+	require.Equal(t, int64(0), cp.ArchiveEnds[historyEarlierDay], "the earlier day carries no record address")
 	current, err := os.ReadFile(filepath.Join(f.store.BaseDir(), f.sid, archiveCurrentFile))
 	require.NoError(t, err)
 	firstRecord := current[:f.addresses[1].ByteOffset]

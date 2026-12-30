@@ -132,6 +132,7 @@ func TestB6DeleteWorkspace(t *testing.T) {
 	for _, count := range []int{1, 2} {
 		t.Run(fmt.Sprintf("FullDeleteVerifiedByID/%d_tasks_and_mains", count), func(t *testing.T) {
 			f := newB6DeleteFixture(t, count)
+			b6SettleSeedChats(t, f)
 			before := b6ControlSnapshot(t, f)
 			// oracle: lead brief / BE1 a->d (field a removed from packageHost and packageWorkspaceAccess, BE1 production commit follows); existing behavior oracle retained.
 			out, err := f.api.newPackageHost("alice", nil).Workspaces().DeleteWorkspace(context.Background(), f.id, "", f.manifest, nil)
@@ -156,6 +157,7 @@ func TestB6DeleteWorkspace(t *testing.T) {
 // Given a crash with the record and mailbox config already gone, both attempts use the original manifest.
 func TestB6DeleteWorkspaceRecordGoneResumesManifest(t *testing.T) {
 	f := newB6DeleteFixture(t, 2)
+	b6SettleSeedChats(t, f)
 	before := b6ControlSnapshot(t, f)
 	manifest := append([]string(nil), f.manifest...)
 	// D6-12, spec-b6-workspace.md line 191: stage the persisted crash boundary, not a mocked delete result.

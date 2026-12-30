@@ -71,6 +71,7 @@ func loadedAutoApproveOff(t *testing.T, baseDir, sessionID string) (value any, p
 	if err != nil {
 		t.Fatalf("cold open: %v", err)
 	}
+	closeStoreAtCleanup(t, cold)
 	meta, err := cold.GetMeta(sessionID)
 	if err != nil || meta == nil {
 		t.Fatalf("cold open: GetMeta(%s): %v", sessionID, err)
@@ -103,6 +104,7 @@ func TestAutoApproveOff_S1_OffIsWrittenAndReloadedAfterColdOpen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SETUP: %v", err)
 	}
+	closeStoreAtCleanup(t, us)
 	id := newChatForAutoApproveTest(t, us)
 
 	patchAutoApproveOff(t, us, id, true)
@@ -123,6 +125,7 @@ func TestAutoApproveOff_S2_OnOrClearRemovesTheKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SETUP: %v", err)
 	}
+	closeStoreAtCleanup(t, us)
 	id := newChatForAutoApproveTest(t, us)
 
 	patchAutoApproveOff(t, us, id, true)
@@ -147,6 +150,7 @@ func TestAutoApproveOff_S3_UnrelatedIdentityUpdateKeepsOff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SETUP: %v", err)
 	}
+	closeStoreAtCleanup(t, us)
 	id := newChatForAutoApproveTest(t, us)
 	patchAutoApproveOff(t, us, id, true)
 
@@ -170,6 +174,7 @@ func TestAutoApproveOff_S4_DeleteChatLeavesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SETUP: %v", err)
 	}
+	closeStoreAtCleanup(t, us)
 	id := newChatForAutoApproveTest(t, us)
 	patchAutoApproveOff(t, us, id, true)
 
@@ -216,6 +221,7 @@ func TestAutoApproveOff_S5_NeverSetMeansNoKeyAndOldFilesLoad(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SETUP: %v", err)
 	}
+	closeStoreAtCleanup(t, us)
 	id := newChatForAutoApproveTest(t, us)
 	title := "plain rename"
 	if err := us.SetMeta(id, MetaPatch{Title: &title}); err != nil {
@@ -248,6 +254,7 @@ func TestAutoApproveOff_S6_SecondChatUnaffected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SETUP: %v", err)
 	}
+	closeStoreAtCleanup(t, us)
 	a := newChatForAutoApproveTest(t, us)
 	b := newChatForAutoApproveTest(t, us)
 	patchAutoApproveOff(t, us, a, true)
