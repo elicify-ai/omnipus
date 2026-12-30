@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	pion "github.com/pion/webrtc/v4"
 	"github.com/stretchr/testify/require"
 )
@@ -40,8 +41,13 @@ func TestGatewayReplacementDoesNotInheritLateInputFeedback(t *testing.T) {
 	nextCommand(old, "old-pending")
 
 	// Replace only the input connection, on the same socket, attached panel,
-	// and control round. Let the old answer arrive only after epoch 2 is ready.
-	fresh := offerGatewayInputClient(t, old.fixture, 2, 2)
+	// and control round. Require exactly one notice before the replacement
+	// answer, and let the old CDP reply arrive only after epoch 2 is ready.
+	fresh := offerGatewayInputClient(t, old.fixture, 2, 2, generated.BrowserStatusFrame{
+		Type: "browser_status", State: "error", SessionId: strPtr("chat"),
+		Message: strPtr(cutOffSentence), OperationOnly: boolPtr(true),
+	})
+	require.Empty(t, fresh.fixture.conn.sendCh, "replacement must not send another notice after the answer and ready frames")
 	lateReply <- struct{}{}
 	fresh.send(t, 1, 0, `{"kind":"text","text":"new-first"}`)
 	nextCommand(fresh, "new-first") // The CDP endpoint writes the held answer before reading this command.
@@ -52,5 +58,14 @@ func TestGatewayReplacementDoesNotInheritLateInputFeedback(t *testing.T) {
 	require.Empty(t, old.feedback, "a late answer must not emit a receipt for the retired connection")
 	require.Empty(t, fresh.feedback, "no duplicate or late receipt may follow the new connection's own receipts")
 	require.Empty(t, commands)
+	require.Equal(t, pion.DataChannelStateOpen, fresh.reliable.ReadyState())
+}
+
+func TestGatewayReplacingIdleInputConnectionStaysSilent(t *testing.T) {
+	old := openGatewayInputClient(t, nil)
+	// No work was sent. The replacement's answer and ready frame must arrive
+	// with no operation notice before or between them.
+	fresh := offerGatewayInputClient(t, old.fixture, 2, 2)
+	require.Empty(t, fresh.fixture.conn.sendCh, "an idle replacement must not send a notice after ready")
 	require.Equal(t, pion.DataChannelStateOpen, fresh.reliable.ReadyState())
 }

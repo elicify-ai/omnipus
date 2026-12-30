@@ -197,7 +197,9 @@ func runProvenanceWorkload(t *testing.T, res *provenanceResolver) {
 			require.False(t, list.Execute(ctx, map[string]any{}).IsError, turnID)
 			require.False(t, open.Execute(ctx, map[string]any{}).IsError, turnID)
 			require.False(t, open.Execute(ctx, map[string]any{}).IsError, turnID)
-			require.False(t, sw.Execute(ctx, map[string]any{"index": float64(0)}).IsError, turnID)
+			listed := decodeToolJSON(t, list.Execute(ctx, map[string]any{}))
+			firstID := testListedTabIDAt(t, listed, "tabs", 0)
+			require.False(t, sw.Execute(ctx, map[string]any{"tab_id": firstID}).IsError, turnID)
 			require.False(t, list.Execute(ctx, map[string]any{}).IsError, turnID)
 		}
 	}

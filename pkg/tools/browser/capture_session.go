@@ -214,6 +214,20 @@ type ingestLiveNotifier interface {
 	SetOnIngestLive(fn func())
 }
 
+// soundTargeter is the optional RelaySession capability to send only the sound
+// of the shown tab. Detected by type assertion, like the interfaces above.
+type soundTargeter interface {
+	ShowSoundOf(targetID string)
+}
+
+// showSoundOf selects the tab whose sound may be sent without waiting for its
+// picture. No new sound writes start for the tab that was just left.
+func (cs *CaptureSession) showSoundOf(targetID string) {
+	if relay, ok := cs.relay.(soundTargeter); ok && targetID != "" {
+		relay.ShowSoundOf(targetID)
+	}
+}
+
 // bitrateTargetNotifier is the optional RelaySession capability that reports a
 // congestion target derived from the VIEWER leg's RTCP receiver reports
 // (ADR-069 Finding 2). Detected by type assertion for the same reason as the
@@ -366,6 +380,7 @@ type CaptureSession struct {
 	ingestOfferCancel   context.CancelFunc
 	frameCtx            context.Context
 	frameCancel         context.CancelFunc
+	soundTarget         string // the tab of the last frame generation
 	// viewers maps an attached viewerID to its MOST RECENT registration
 	// attempt's viewerRegistration (generation token + relay identity
 	// handle) -- see AddViewer, RemoveViewerIfCurrent, recordViewerRelayHandle
@@ -1671,7 +1686,7 @@ func (cs *CaptureSession) stopWhen(allowed func() bool) bool {
 }
 
 // Stats returns the relay's current point-in-time stats (viewer count,
-// codec/track presence) — used to populate has_audio on browser_webrtc_state.
+// codec/track presence).
 func (cs *CaptureSession) Stats() webrtc.Stats {
 	return cs.relay.Stats()
 }
