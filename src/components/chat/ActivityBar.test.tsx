@@ -489,7 +489,9 @@ describe('ActivityBar — #2313: idle entry to retained history', () => {
     })
     act(() => useWorkspacesStore.setState({ activeWorkspaceId: workspaceId }))
     renderBar()
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Open Activity' }))
+    const user = userEvent.setup()
+    const opener = screen.getByRole('button', { name: 'Open Activity' })
+    await user.click(opener)
     const dialog = await screen.findByRole('dialog', { name: 'Activity' })
     act(() => {
       if (status === 'resolving') {
@@ -502,6 +504,9 @@ describe('ActivityBar — #2313: idle entry to retained history', () => {
       }
     })
     expect(screen.getByRole('dialog', { name: 'Activity' })).toBe(dialog)
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(opener).toHaveFocus())
+    expect(screen.queryByRole('dialog', { name: 'Activity' })).not.toBeInTheDocument()
   })
 
   it('keeps the Agents pill as the entry point when a helper is running alongside retained history', () => {

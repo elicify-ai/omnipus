@@ -286,8 +286,7 @@ function ChatActivityBar({ sessionId, workspaceId, messageInputRef }: Pick<Activ
       !sessionId || sessionId === '__pending' ||
       selection.activeSessionId !== sessionId ||
       useWorkspacesStore.getState().activeWorkspaceId !== workspaceId ||
-      useAttachRefusalStore.getState().refusal?.sessionId === sessionId ||
-      workspaceEntryBlocksSend(selection, workspaceId)
+      useAttachRefusalStore.getState().refusal?.sessionId === sessionId
     ) return
 
     const { button } = opening
@@ -303,6 +302,8 @@ function ChatActivityBar({ sessionId, workspaceId, messageInputRef }: Pick<Activ
       button.focus({ preventScroll: true })
       if (!focusIsUnclaimed()) return
     }
+    // Send blocking applies to the composer fallback, not the surviving opener.
+    if (workspaceEntryBlocksSend(selection, workspaceId)) return
     // Only the owning composer's live input is a fallback, never another pill.
     const input = messageInputRef?.current
     if (input?.isConnected && !input.matches(':disabled') && input.getAttribute('aria-disabled') !== 'true') {
