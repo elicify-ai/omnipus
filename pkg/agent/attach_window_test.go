@@ -53,6 +53,7 @@ func newAttachHarness(t *testing.T, agentID string) *attachHarness {
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	al.sharedSessionStore = store
 
 	agentCfg := &config.AgentConfig{ID: agentID, Name: "Attach"}

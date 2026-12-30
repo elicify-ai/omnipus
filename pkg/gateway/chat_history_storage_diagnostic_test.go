@@ -24,6 +24,7 @@ func pagingRequiredEffectStorageDiagnostic(t *testing.T) {
 	effect, err := s.SettleToolCall(sid, a, "pending", session.ToolCall{ID: "required-call", Tool: "read_file", Status: "success", Result: map[string]any{"text": "PRIVATE_REQUIRED_EFFECT_CANARY"}})
 	require.NoError(t, err)
 	pagingSeed(t, s, sid, "later-anchor", 1)
+	settleChatPages(t, s, sid)
 	require.NoError(t, session.VerifyChatHistoryIndex(context.Background(), filepath.Join(s.BaseDir(), sid)), "actual healthy baseline before corrupting one required body")
 	path := filepath.Join(s.BaseDir(), sid, "transcript.jsonl")
 	f, err := os.OpenFile(path, os.O_WRONLY, 0)

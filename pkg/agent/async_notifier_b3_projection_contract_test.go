@@ -217,6 +217,7 @@ func b3Rows(t *testing.T, al *AgentLoop, sid string) []session.TranscriptEntry {
 	t.Helper()
 	store, err := session.NewUnifiedStore(al.GetSessionStore().BaseDir())
 	require.NoError(t, err)
+	closeLoopAndStoreAtCleanup(t, nil, store)
 	view, err := store.ReadTranscriptView(sid)
 	require.NoError(t, err)
 	var out []session.TranscriptEntry
