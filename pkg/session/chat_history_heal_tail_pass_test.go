@@ -184,6 +184,7 @@ func healFixLiveSavedFooter(t *testing.T, pending int) gate0SavedNodeTail {
 	s, sid := newEffectsSession(t)
 	s.stopStatsFlusher()
 	addresses := historyRows(t, s, sid, "base", 2)
+	settleChatPages(t, s, sid)
 	cp := historyCheckpointOf(t, s, sid)
 	path := filepath.Join(historyIndexDir(s, sid), "generations", cp.File)
 	prefix, err := os.ReadFile(path)

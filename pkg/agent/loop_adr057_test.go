@@ -88,6 +88,7 @@ func u9IsolateSharedStore(t *testing.T, al *AgentLoop) *session.UnifiedStore {
 	t.Helper()
 	store, err := session.NewUnifiedStore(t.TempDir())
 	require.NoError(t, err)
+	closeLoopAndStoreAtCleanup(t, al)
 	al.sharedSessionStore = store
 	return store
 }
