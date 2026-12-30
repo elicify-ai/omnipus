@@ -253,13 +253,6 @@ func (rc *agentLoopRunTurnConductor) registerTurnContext() {
 		rc.rx.rr.rq.ri.rf.rt.ts.origin = tools.NewTurnOrigin()
 	}
 	rc.rx.rr.rq.ri.rf.rt.al.recordTurnInputs(&rc.rx.rr.rq.ri.rf.rt.ts.opts, rc.rx.rr.rq.ri.rf.rt.ts.origin)
-	// I-2: a lineage session's stored provenance is joined into every turn
-	// (wake, restart, a person's message into a task session); a root
-	// stores none, so only the inputs this turn consumed count.
-	if stored, lineage := rc.rx.rr.rq.ri.rf.rt.al.sessionLineageProvenance(
-		attendanceSessionID(&rc.rx.rr.rq.ri.rf.rt.ts.opts), rc.rx.rr.rq.ri.rf.rt.ts.opts.OriginKind); lineage {
-		rc.rx.rr.rq.ri.rf.rt.ts.origin.AddProvenance(stored)
-	}
 	rc.rx.rr.rq.ri.rf.rt.turnCtx = tools.WithTurnOrigin(rc.rx.rr.rq.ri.rf.rt.turnCtx, rc.rx.rr.rq.ri.rf.rt.ts.origin)
 	// Inject the session key so tools can address the session.
 	if rc.rx.rr.rq.ri.rf.rt.ts.sessionKey == "" {
@@ -271,6 +264,11 @@ func (rc *agentLoopRunTurnConductor) registerTurnContext() {
 	// The session key is a routing key; the transcript session ID is the
 	// real session directory (e.g., "session_01KP30THP63YFESKGECYYHYQWY").
 	rc.rx.rr.rq.ri.rf.rt.turnCtx = tools.WithTranscriptSessionID(rc.rx.rr.rq.ri.rf.rt.turnCtx, rc.rx.rr.rq.ri.rf.rt.ts.opts.TranscriptSessionID)
+	// The files of a skill that asks are open while this run settles such
+	// questions without a person; asked again for every tool call.
+	skillLoop, skillSession := rc.rx.rr.rq.ri.rf.rt.al, rc.rx.rr.rq.ri.rf.rt.ts.transcriptSessionID
+	rc.rx.rr.rq.ri.rf.rt.turnCtx = tools.WithSkillAsksSettled(rc.rx.rr.rq.ri.rf.rt.turnCtx,
+		func() bool { return skillLoop.skillAsksSettled(skillSession) })
 	// Delegate-session-id carrier (ADR-053): the session's OWN durable id
 	// for a steered/delegated turn, sourced from
 	// processOptions.SteeredSessionID (steer_reconstruct.go::

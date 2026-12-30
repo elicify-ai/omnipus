@@ -10,6 +10,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/preview/component"
+	"github.com/elicify-ai/omnipus/pkg/shellrule"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 	"github.com/elicify-ai/omnipus/tests/officepreview"
 	"github.com/stretchr/testify/assert"
@@ -83,11 +84,13 @@ func TestOfficePreviewShellRefusesProgramWriteApproval(t *testing.T) {
 	}
 	t.Run("unrelated_write_asks_once", func(t *testing.T) {
 		tool, ctx, requester, _ := permTestFixture(t, ShellModeAuto, true)
-		outside, err := filepath.EvalSymlinks(t.TempDir())
-		require.NoError(t, err)
-		_, result := tool.enforceShellPermissionMode(ctx, "printf 'control' > '"+filepath.Join(outside, "control")+"'")
+		tool.commandRules = []shellrule.Rule{{Binary: "printf", Action: shellrule.ActionAsk}}
+		const command = "printf 'control' > control.txt"
+		_, result := tool.enforceShellPermissionMode(ctx, command)
 		require.Nil(t, result)
-		require.Equal(t, 1, requester.callCount(), "instrument: this requester really sees outside writes")
+		require.Equal(t, 1, requester.callCount(), "instrument: the requester sees the unrelated operator Ask")
+		require.Equal(t, "rule_ask", requester.lastArg["adr092_kind"])
+		require.Equal(t, command, requester.lastArg["command"])
 	})
 	t.Run("program_read_not_refused", func(t *testing.T) {
 		tool, ctx, requester, _ := permTestFixture(t, ShellModeAuto, true)
