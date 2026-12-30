@@ -737,6 +737,9 @@ type ToolCall struct {
 	DurationMS int64          `json:"duration_ms,omitempty"`
 	Parameters map[string]any `json:"parameters,omitempty"`
 	Result     map[string]any `json:"result,omitempty"`
+	// DurationMeasured records an explicit elapsed measurement, including zero.
+	// A legacy nonzero DurationMS does not imply a measurement.
+	DurationMeasured bool `json:"duration_measured,omitempty"`
 	// StartedAt is the admitted execution start, not the transcript write time.
 	// It is absent when the execution start is unknown or the call did not start.
 	StartedAt *time.Time `json:"started_at,omitempty"`
