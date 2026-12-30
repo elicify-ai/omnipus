@@ -53,6 +53,16 @@ func (a *restAPI) HandleWorkspaceMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// POST /workspaces/{id}/media/from-library (rest_workspace_media_from_library.go)
+	if len(parts) == 3 && parts[2] == "from-library" {
+		if r.Method != http.MethodPost {
+			jsonErr(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		a.handleWorkspaceMediaFromLibrary(w, r, workspaceID)
+		return
+	}
+
 	// GET /workspaces/{id}/media/{media_id} or DELETE /workspaces/{id}/media/{media_id}
 	if len(parts) == 3 && parts[2] != "" {
 		mediaID := parts[2]
