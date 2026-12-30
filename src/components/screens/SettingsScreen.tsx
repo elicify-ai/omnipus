@@ -57,6 +57,12 @@ export interface SettingsScreenProps { // not-wire-format: React props from the 
   view?: 'list'
 }
 
+/**
+ * How long the "Restart now?" window waits for the pending-restart list when
+ * the write itself already said that a restart is needed.
+ */
+const RESTART_LIST_WAIT_MS = 1000
+
 // How long Stay waits for the history's own restore (its step forward) to
 // arrive before deciding nothing moved. Only used where the browser has no
 // Navigation API to answer the question up front.
@@ -252,26 +258,26 @@ export function SettingsScreen({
           setRestartLabels(labels)
           setRestartOpen(true)
         }
-        // The write's own answer already says a saved value is not in use
-        // until a restart: offer it at once.
-        if (opts?.notApplied) {
-          open(items.map((i) => i.label))
-          return
-        }
-        // Round U (U-01 to U-03): the pending list read after this Save
-        // decides, one rule for every key (restartOfferLabels). The Save bar
-        // started that read (refreshPendingRestart) just before; join it
-        // rather than start another. A read that fails counts as unknown.
-        void Promise.resolve(pending.refetch({ cancelRefetch: false }))
-          .then(
-            (r) => (r?.status === 'success' && Array.isArray(r.data) ? r.data : null),
-            () => null,
-          )
-          .then((after) => {
-            if (seq !== offerSeqRef.current) return // a newer Save decides
-            const labels = restartOfferLabels(items, after)
-            if (labels.length) open(labels)
-          })
+        // The pending list read after this Save decides for every key the
+        // same way (restartOfferLabels). The Save bar starts that read just
+        // before this call: join it rather than start another. A read that
+        // fails counts as unknown. When the write's own answer already says a
+        // restart is needed, the window opens in every case: a read slower
+        // than RESTART_LIST_WAIT_MS counts as unknown, and a list that names
+        // none of the saved settings leaves them all shown.
+        const read = Promise.resolve(pending.refetch({ cancelRefetch: false }))
+          .then((r) => (r?.status === 'success' && Array.isArray(r.data) ? r.data : null), () => null)
+        let waitTimer: ReturnType<typeof setTimeout> | undefined
+        const answer = opts?.notApplied
+          ? Promise.race([read, new Promise<null>((resolve) => { waitTimer = setTimeout(() => resolve(null), RESTART_LIST_WAIT_MS) })])
+          : read
+        void answer.then((after) => {
+          clearTimeout(waitTimer)
+          if (seq !== offerSeqRef.current) return // a newer Save decides
+          const labels = restartOfferLabels(items, after)
+          if (labels.length) open(labels)
+          else if (opts?.notApplied) open(items.map((i) => i.label))
+        })
       },
       refreshPendingRestart: () => void pending.refetch(),
       requestPassword,
