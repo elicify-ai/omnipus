@@ -18,13 +18,13 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/pkg/shellrule"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
 
-// Oracle: round-2 requirement 2 / pr-test-analyzer F2. A tool-internal
-// pre-flight approval must cancel the real waiting execution, not merely
-// refuse the command and let the scripted model report ordinary completion.
+// Stop must cancel the helper waiting on a command-rule approval, not just
+// refuse the command and let the helper report ordinary completion.
 func TestStopHelperShellPreflight_CancelsAndRetiresExecution(t *testing.T) {
 	f, canary, expected := newStopShellPreflightFixture(t)
 	parent := f.newChat(t)
@@ -77,19 +77,23 @@ func TestStopHelperShellPreflight_CancelsAndRetiresExecution(t *testing.T) {
 	late, gone := f.reg.resolve(entry.ApprovalID, ApprovalActionApprove, true)
 	require.False(t, late)
 	require.True(t, gone)
+	_, err = os.Stat(canary)
+	require.ErrorIs(t, err, os.ErrNotExist, "a late Yes must not run the cancelled command")
 
 	// Positive control: the exact real command can run after explicit approval
 	// in another chat. File absence above is not a broken shell/target fixture.
 	other := f.newChat(t)
 	control := f.launch(t, other, "Run the same harmless shell pre-flight probe once.")
 	controlEntry := awaitStopShellPreflight(t, f, control)
+	_, err = os.Stat(canary)
+	require.ErrorIs(t, err, os.ErrNotExist, "the control must also wait for Yes")
 	approved, gone := f.reg.resolve(controlEntry.ApprovalID, ApprovalActionApprove, false)
 	require.True(t, approved)
 	require.False(t, gone)
 	f.awaitState(t, control, session.LifecycleCompleted)
 	content, err := os.ReadFile(canary)
 	require.NoError(t, err)
-	require.Equal(t, expected, string(content))
+	require.Equal(t, expected, string(content), "only the control runs, exactly once after Yes")
 }
 
 type stopShellPreflightProvider struct {
@@ -112,12 +116,11 @@ func newStopShellPreflightFixture(t *testing.T) (*stopHelperApprovalFixture, str
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", home)
-	canary := filepath.Join(t.TempDir(), "preflight-canary.txt")
-	const marker = "shell-preflight-canary"
-	command := "printf '%s\\n' '" + marker + "' > '" + strings.ReplaceAll(canary, "'", "'\\''") + "'"
+	const file, marker = "preflight-canary.txt", "shell-preflight-canary"
+	bin, command := "echo", "echo "+marker+">>"+file
 	expected := marker + "\n"
 	if runtime.GOOS == "windows" {
-		command = "echo " + marker + ">\"" + canary + "\""
+		bin, command = "cmd.exe", "cmd.exe /c 'echo "+marker+">>"+file+"'"
 		expected = marker + "\r\n"
 	}
 	cfg := &config.Config{
@@ -126,7 +129,10 @@ func newStopShellPreflightFixture(t *testing.T) (*stopHelperApprovalFixture, str
 			List:     []config.AgentConfig{{ID: "mia", Home: home}},
 		},
 		Performance: config.PerformanceConfig{MaxParallelAgents: 4, MaxDelegationDepth: 2},
-		Sandbox:     config.OmnipusSandboxConfig{Mode: config.SandboxModeOff, AutoApprove: true, ToolPolicies: map[string]string{"bash": "ask"}},
+		Sandbox: config.OmnipusSandboxConfig{
+			Mode: config.SandboxModeOff, AutoApprove: true, ToolPolicies: map[string]string{"bash": "allow"},
+			CommandRules: []shellrule.Rule{{Binary: bin, Action: shellrule.ActionAsk}},
+		},
 	}
 	msgBus := bus.NewMessageBus()
 	t.Cleanup(msgBus.Close)
@@ -148,7 +154,8 @@ func newStopShellPreflightFixture(t *testing.T) (*stopHelperApprovalFixture, str
 	t.Cleanup(func() { close(parent.release); reg.cancelAllPendingForRestart() })
 	workDir, err := workspace.EnsureWorkDir(home, testHarnessWorkspaceMembershipID)
 	require.NoError(t, err)
-	require.False(t, strings.HasPrefix(canary, workDir+string(filepath.Separator)), "probe must really be outside the workspace")
+	canary := filepath.Join(workDir, file)
+	require.NoFileExists(t, canary, "the workspace canary must start absent")
 	return &stopHelperApprovalFixture{al: al, h: h, wc: wc, reg: reg, provider: parent, workDir: workDir}, canary, expected
 }
 
@@ -165,6 +172,6 @@ func awaitStopShellPreflight(t *testing.T, f *stopHelperApprovalFixture, id stri
 		return false
 	}, cancelTestTurnStartDeadline, 10*time.Millisecond, "real bash pre-flight must raise an approval")
 	require.Equal(t, "bash", found.ToolName)
-	require.Equal(t, "fs_preflight", found.Args["adr092_kind"], "must be a tool-internal filesystem pre-flight, not a classic bash Ask")
+	require.Equal(t, "rule_ask", found.Args["adr092_kind"], "must be the operator rule, not classic bash Ask")
 	return found
 }
