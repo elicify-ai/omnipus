@@ -166,7 +166,7 @@ func TestBrowserLatestStateWriterDeliversAndKeepsCriticalTransitions(t *testing.
 	wc := <-ready
 	t.Cleanup(wc.close)
 	require.True(t, wc.sendLatestGen(browserLatestTabs, latestTestFrame(browserLatestTabs, 7), context.Background()))
-	wc.sendCriticalGen(generated.BrowserStatusFrame{Type: "browser_status", State: "controlling"}, "test-control")
+	wc.sendCriticalGen(generated.BrowserStatusFrame{Type: "browser_status", State: "attached"}, "test-control")
 	require.NoError(t, client.SetReadDeadline(time.Now().Add(time.Second)))
 	got := make(map[string]bool)
 	for i := 0; i < 2; i++ {
