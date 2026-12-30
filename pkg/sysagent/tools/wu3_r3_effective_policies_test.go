@@ -21,7 +21,7 @@ func TestWU3EffectivePoliciesMatchTheRuntimeResolver(t *testing.T) {
 	stored := map[string]config.ToolPolicy{
 		"read_file":       config.ToolPolicyAllow, // global ask
 		"write_file":      config.ToolPolicyDeny,  // per-agent deny survives God Mode
-		"edit_file":       config.ToolPolicyAsk,   // per-agent ask survives God Mode
+		"edit_file":       config.ToolPolicyAsk,   // active God Mode lifts own Ask; the stored value stays Ask
 		"mcp_docs_search": config.ToolPolicyAllow, // global wildcard mcp_* deny
 		"ToolSearch":      config.ToolPolicyDeny,  // SPEC.md compact effective-policy contract / CR-03: runtime discovery remains Allow.
 	}
@@ -34,7 +34,7 @@ func TestWU3EffectivePoliciesMatchTheRuntimeResolver(t *testing.T) {
 			"read_file": "ask", "write_file": "deny", "edit_file": "ask", "mcp_docs_search": "deny", "ToolSearch": "allow",
 		}},
 		{"god mode on", true, map[string]string{
-			"read_file": "allow", "write_file": "deny", "edit_file": "ask", "mcp_docs_search": "allow", "ToolSearch": "allow",
+			"read_file": "allow", "write_file": "deny", "edit_file": "allow", "mcp_docs_search": "allow", "ToolSearch": "allow",
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -66,7 +66,7 @@ func TestWU3EffectivePoliciesMatchTheRuntimeResolver(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, policies, storedAfter.Tools.Builtin.Policies, "compact read must not change stored overrides")
 
-			// The runtime resolver itself is the oracle for every non-infrastructure stored tool.
+			// Compare the runtime resolver as an independent parity check after the literal expectations.
 			resolver := &tools.ToolPolicyCfg{Policies: policies, GodMode: tc.godMode,
 				GlobalPolicies: map[string]config.ToolPolicy{"read_file": "ask", "write_file": "allow", "edit_file": "allow", "mcp_*": "deny"}}
 			for name := range stored {

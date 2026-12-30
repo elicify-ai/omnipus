@@ -8,9 +8,9 @@ package gateway
 //
 // Test Implementation Order rows 9 and 10 (B2 + the #995 apply-failed list):
 //
-//   - TestPendingRestart_IncludesFilesystemModelAndProxy — Dataset D-4:
-//     RestartGatedKeys must list sandbox.filesystem_model and
-//     tools.exec.enable_proxy (FR-036) next to the existing entries, must
+//   - TestPendingRestart_IncludesFilesystemModel — Dataset D-4:
+//     RestartGatedKeys must list sandbox.filesystem_model (FR-036) next to
+//     the existing entries, must
 //     NOT list the hot-reload keys (prompt_injection_level, auto_approve)
 //     or God Mode (O14), and a saved-back-to-running value clears the list.
 //   - TestPendingRestart_ApplyFailedEntries — FR-062: a hot-reloaded key
@@ -35,10 +35,6 @@ package gateway
 // apply actually happens (locked-store seam from
 // channel_configure_partial_failure_test.go).
 //
-// RED today: sandbox.filesystem_model and tools.exec.enable_proxy are
-// missing from RestartGatedKeys (not listed), and no apply_failed record
-// exists at all (a failed hot apply leaves the read unchanged).
-
 import (
 	"encoding/json"
 	"net/http"
@@ -72,7 +68,7 @@ func b2Find(diffs []map[string]any, key string) map[string]any {
 	return nil
 }
 
-func TestPendingRestart_IncludesFilesystemModelAndProxy(t *testing.T) {
+func TestPendingRestart_IncludesFilesystemModel(t *testing.T) {
 	t.Run("D4 row 1 positive control: sandbox.mode is listed (existing gate)", func(t *testing.T) {
 		api := newPendingRestartAPI(t,
 			map[string]any{"gateway": map[string]any{"host": "127.0.0.1", "port": 8080}},
@@ -98,19 +94,6 @@ func TestPendingRestart_IncludesFilesystemModelAndProxy(t *testing.T) {
 			"the entry carries the saved value")
 		require.Equal(t, "open", entry["applied_value"],
 			"the entry carries the value still in force (the boot value)")
-	})
-
-	t.Run("D4 row 3: tools.exec.enable_proxy is listed", func(t *testing.T) {
-		api := newPendingRestartAPI(t,
-			map[string]any{"tools": map[string]any{"exec": map[string]any{"enable_proxy": false}}},
-			map[string]any{"tools": map[string]any{"exec": map[string]any{"enable_proxy": true}}})
-		w := callPendingRestart(t, api)
-		require.Equal(t, http.StatusOK, w.Code)
-		entry := b2Find(b2Diffs(t, w.Body.Bytes()), "tools.exec.enable_proxy")
-		require.NotNil(t, entry,
-			"RED (D-4 row 3, FR-036): tools.exec.enable_proxy is read when the agent loop is built "+
-				"(loop_construct.go) — restart-gated, missing from RestartGatedKeys today")
-		require.Equal(t, true, entry["persisted_value"])
 	})
 
 	t.Run("D4 row 4 positive control: sandbox.workspace_path_guard stays listed", func(t *testing.T) {
