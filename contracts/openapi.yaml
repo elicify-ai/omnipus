@@ -328,6 +328,8 @@ components:
       $ref: ./components/schemas/MediaLibraryEntry.yaml
     MediaAttachmentRequest:
       $ref: ./components/schemas/MediaAttachmentRequest.yaml
+    MediaFromLibraryRequest:
+      $ref: ./components/schemas/MediaFromLibraryRequest.yaml
     LibraryWorkspaceNode:
       $ref: ./components/schemas/LibraryWorkspaceNode.yaml
     HostFolderListing:
@@ -11785,6 +11787,105 @@ paths:
           $ref: '#/components/responses/401Unauthorized'
         '404':
           $ref: '#/components/responses/404NotFound'
+
+  /workspaces/{id}/media/from-library:
+    post:
+      operationId: createWorkspaceMediaFromLibrary
+      summary: Attach a Library file to a chat message
+      description: >
+        Turns a file of the workspace's Library (its work tree) into a chat
+        attachment. The file is found exactly as GET
+        /library/{workspace_id}/download finds it: inside this workspace's
+        work tree only, never through a link that leaves it, and never one of
+        the Library's protected files. A final path component that is a
+        symbolic link is refused, so no link is followed. If a media-library
+        entry of this workspace already records this library_path and holds
+        the same bytes (same SHA-256), that entry is reused and its refcount
+        raised by one; no second copy is made. Otherwise the bytes are copied
+        into the workspace media library with the same checks and the same
+        100 MB (104,857,600 bytes) limit as a chat upload, the entry records
+        library_path (so a later Library rename follows it and a Library
+        delete removes it), and its refcount is 1. The answer is the
+        MediaLibraryEntry, re-read after the refcount change, the same answer
+        as POST /workspaces/{id}/media/attachments; the chat then sends it by
+        its id. The message carries a snapshot of the file as it was when
+        attached: later Library edits do not change it. Error codes (the
+        `code` field of ErrorResponse): library_path_invalid (400),
+        library_path_outside (403), workspace_not_found (404),
+        library_file_not_found (404), library_file_too_large (413). A body
+        that fails schema validation is a 400 without a code. Messages never
+        contain the path.
+      tags:
+      - Workspace Media
+      security:
+      - BearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Workspace ID.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MediaFromLibraryRequest'
+      responses:
+        '200':
+          description: >
+            The Library file was accepted as a chat attachment. Body is the
+            reused or newly created MediaLibraryEntry after the refcount
+            change.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MediaLibraryEntry'
+        '400':
+          description: >
+            Invalid workspace ID or body (no code); library_path is empty
+            after cleaning, absolute, contains a ".." segment, a backslash or
+            a control character, has a file where a folder is expected,
+            names something that is not a regular file (a device or pipe),
+            or names a file the media library cannot store under its name
+            (library_path_invalid).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          description: >
+            The path is outside the Library, answered as GET
+            /library/{workspace_id}/download answers it: it resolves outside
+            this workspace's work tree (through a link or otherwise), names
+            one of the Library's protected files, or ends in a symbolic link
+            (library_path_outside).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: >
+            The workspace does not exist (workspace_not_found), or nothing
+            exists at library_path or it names a folder
+            (library_file_not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          description: >
+            The Library file is larger than the 100 MB chat upload limit
+            (library_file_too_large).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/500InternalServerError'
 
   /workspaces/{id}/media/{media_id}:
     get:

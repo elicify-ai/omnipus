@@ -1,0 +1,1 @@
+{"v":1,"job":"20261230T163635Z-b7e9d5","team":"b","root":"/workspace/scratch/1604-library-server-1230","cwd":"","argv":["sh","-c","npm ci \u0026\u0026 ./scripts/gen-contracts.sh"],"timeout_s":7200}

@@ -110,7 +110,7 @@ echo "▸ Generating schemas.ts (Zod) from contracts/openapi.yaml …"
 # list is a deliberate manual mapping (W2-9 fix). The runtime result is the
 # same as if the YAML were `additionalProperties: false` AND we chained
 # `.strict()`: unknown fields are rejected.
-STRICT_SCHEMAS=${STRICT_SCHEMAS:-"FallbackModel AgentCreateRequestMain AgentCreateRequestSubagent AgentCreateRequestSubagent3p MediaLibraryEntry MediaAttachmentRequest IntegrationProviderUpdateRequest SearchProviderCheckRequest SearchProviderCheckResponse RoomHistoryResponse NotificationList NotificationPreferences NotificationPreferencesUpdate NotificationPreferencesConflict"}
+STRICT_SCHEMAS=${STRICT_SCHEMAS:-"FallbackModel AgentCreateRequestMain AgentCreateRequestSubagent AgentCreateRequestSubagent3p MediaLibraryEntry MediaAttachmentRequest MediaFromLibraryRequest IntegrationProviderUpdateRequest SearchProviderCheckRequest SearchProviderCheckResponse RoomHistoryResponse NotificationList NotificationPreferences NotificationPreferencesUpdate NotificationPreferencesConflict"}
 STRICT_RAW="$GEN/_schemas.generated.tmp.ts"
 # JSON Schema and Go count Unicode code points; Zod's string.max counts UTF-16
 # units. Keep the new Todo.active_form limit aligned without changing old fields.
@@ -151,7 +151,7 @@ done
 # validation point, defeating CR-01's intent. The narrow fix below
 # rewrites such inline bodies to add `.strict()` when they correspond to
 # a strict schema (matched by operation alias).
-STRICT_BODY_ALIASES=${STRICT_BODY_ALIASES:-"createWorkspaceMediaAttachment checkSearchProviderConnection"}
+STRICT_BODY_ALIASES=${STRICT_BODY_ALIASES:-"createWorkspaceMediaAttachment createWorkspaceMediaFromLibrary checkSearchProviderConnection"}
 node - "$STRICT_RAW" $STRICT_BODY_ALIASES <<'NODE_SCRIPT'
 const fs = require("fs");
 const [path, ...names] = process.argv.slice(2);

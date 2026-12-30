@@ -1,0 +1,21 @@
+title: MediaFromLibraryRequest
+description: >
+  Request to attach a file of the workspace's Library (its work tree) to a
+  chat message. The server reuses the chat copy that already records this
+  Library file with the same content, or copies the file into the workspace
+  media library; either way the answer is the MediaLibraryEntry the chat
+  then sends by its id, exactly like POST /workspaces/{id}/media/attachments.
+type: object
+additionalProperties: false
+required:
+  - library_path
+properties:
+  library_path:
+    type: string
+    minLength: 1
+    maxLength: 4096
+    description: >
+      Workspace-relative path of the Library file, forward-slash separated,
+      exactly as the Library list (GET /library/{workspace_id}/entries)
+      returns it. Never absolute and never containing a ".." segment.
+    example: ".library/report.pdf"
