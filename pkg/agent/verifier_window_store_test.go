@@ -30,7 +30,7 @@ func TestGoalSessionWindowText_ReadsSharedStore(t *testing.T) {
 	cfg := &config.Config{}
 	msgBus := bus.NewMessageBus()
 	al := mustNewAgentLoop(t, cfg, msgBus, &mockProvider{})
-	t.Cleanup(func() { al.Close() })
+	closeLoopAndStoreAtCleanup(t, al)
 
 	shared, err := session.NewUnifiedStore(filepath.Join(home, "sessions"))
 	if err != nil {
