@@ -14,12 +14,16 @@ package tools
 // These tests exercise the classifier end-to-end via
 // enforceShellPermissionMode (the same entry point
 // shell_permission_mode_test.go's DoD tests use, and permTestFixture
-// defined there), not ClassifyPathOperations in isolation, so a pass here
-// proves the whole D7 pipeline — classification, EvaluateFSPreflight
-// containment, and the escalation prompt — agrees for each command.
+// defined there), not ClassifyPathOperations in isolation. The table checks
+// which commands get a per-call path grant and which are refused before any
+// approval or access is granted.
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -27,6 +31,11 @@ import (
 )
 
 func TestEnforceShellPermissionMode_D7ClassifiesCommonWriteCommands(t *testing.T) {
+	const (
+		refusedSed        = "sed WITHOUT -i outside workspace is read-only, never escalates"
+		refusedScpOutside = "scp remote source, local dest outside escalates"
+		refusedScpInside  = "scp remote source, local dest inside"
+	)
 	cases := []struct {
 		name         string
 		cmd          func(workDir, outsideDir string) string
@@ -94,7 +103,7 @@ func TestEnforceShellPermissionMode_D7ClassifiesCommonWriteCommands(t *testing.T
 		{"sed -i inside workspace", func(w, o string) string {
 			return "sed -i s/a/b/ " + filepath.Join(w, "f")
 		}, false},
-		{"sed WITHOUT -i outside workspace is read-only, never escalates", func(w, o string) string {
+		{refusedSed, func(w, o string) string {
 			return "sed s/a/b/ " + filepath.Join(o, "f")
 		}, false},
 
@@ -104,10 +113,10 @@ func TestEnforceShellPermissionMode_D7ClassifiesCommonWriteCommands(t *testing.T
 		{"rsync two local paths, both inside", func(w, o string) string {
 			return "rsync -av " + filepath.Join(w, "src") + " " + filepath.Join(w, "dst")
 		}, false},
-		{"scp remote source, local dest outside escalates", func(w, o string) string {
+		{refusedScpOutside, func(w, o string) string {
 			return "scp user@host:/remote/file " + filepath.Join(o, "dst")
-		}, true},
-		{"scp remote source, local dest inside", func(w, o string) string {
+		}, false},
+		{refusedScpInside, func(w, o string) string {
 			return "scp user@host:/remote/file " + filepath.Join(w, "dst")
 		}, false},
 
@@ -121,19 +130,47 @@ func TestEnforceShellPermissionMode_D7ClassifiesCommonWriteCommands(t *testing.T
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// requester is intentionally unused here: a network-capable head
-			// (rsync/scp) also draws a D8 network pre-flight call independent
-			// of D7 (see TestEnforceShellPermissionMode_NetworkDeniedByDefaultThenWidened),
-			// so asserting on the aggregate approval-request count would
-			// conflate the two. perm.pathGrants below is D7's own verdict,
-			// which keeps this table a clean single-purpose proof of the
-			// write classifier regardless of a command's network shape.
-			tool, ctx, _, workDir := permTestFixture(t, ShellModeAuto, true)
+			// The approval counter covers both path and network questions.
+			// For commands that may run, perm.pathGrants isolates D7's verdict.
+			tool, ctx, requester, workDir := permTestFixture(t, ShellModeAuto, true)
 			outsideDir, err := filepath.EvalSymlinks(t.TempDir())
 			require.NoError(t, err)
-
+			newOutside := tc.wantEscalate && (strings.HasPrefix(tc.name, "mkdir ") || strings.HasPrefix(tc.name, "ln "))
+			// The refused scp row still exercises an existing outside destination.
+			if (tc.wantEscalate && !newOutside) || tc.name == refusedScpOutside {
+				for _, name := range []string{"new.txt", "f", "dst"} {
+					require.NoError(t, os.WriteFile(filepath.Join(outsideDir, name), nil, 0o600))
+				}
+			}
 			cmd := tc.cmd(workDir, outsideDir)
 			perm, result := tool.enforceShellPermissionMode(ctx, cmd)
+			// These named legacy rows keep the released tool's refusal, not
+			// the old preflight-only allowance. FR-010 puts it before any card.
+			var refusedPath, head string
+			switch tc.name {
+			case refusedSed:
+				refusedPath, head = filepath.Join(outsideDir, "f"), "sed"
+			case refusedScpOutside, refusedScpInside:
+				refusedPath, head = "/remote/file", "scp"
+			}
+			if refusedPath != "" {
+				require.Zero(t, requester.callCount(), "#2305 FR-010: no approval before a refusal")
+				require.Nil(t, perm, "refused command must not get per-call path or network access")
+				require.Empty(t, tool.approvalGrants.AllPathGrants(), "refused command must not leave a stored path grant")
+				require.NotNil(t, result, "refusal must return an error result")
+				require.True(t, result.IsError, "outside-path refusal must be an error")
+				require.Nil(t, result.ExitCode, "refusal must precede child execution")
+				require.Equal(t, d7OutsidePathRefusalText(refusedPath, workDir, head), result.ForLLM)
+				return
+			}
+			require.Zero(t, requester.callCount(), "#2305 FR-034: non-destructive writes leave no card")
+			if newOutside && runtime.GOOS == "linux" {
+				require.Nil(t, perm)
+				require.NotNil(t, result)
+				require.True(t, result.IsError)
+				require.Contains(t, result.ForLLM, "New files can't be created in this folder. Connect the folder to the workspace first; then it works.")
+				return
+			}
 			require.Nil(t, result, "an approved (or already-contained) command must not be refused: %q", cmd)
 			require.NotNil(t, perm)
 
@@ -141,6 +178,19 @@ func TestEnforceShellPermissionMode_D7ClassifiesCommonWriteCommands(t *testing.T
 			assert.Equal(t, tc.wantEscalate, gotEscalate, "command %q: D7 escalation mismatch (pathGrants=%v)", cmd, perm.pathGrants)
 		})
 	}
+}
+
+// FR-010 retains the released outside-path refusal for these three rows.
+// Keep the expected wording independent of the guard's formatter and allowlist.
+func d7OutsidePathRefusalText(path, workDir, head string) string {
+	return fmt.Sprintf("Command blocked by safety guard (path outside working dir): %q is outside the effective working directory %q and no mount covers it. "+
+		"The guard treats this reference as a WRITE because %q is not on the guard's read-only allowlist "+
+		"(basename, cat, cksum, cmp, diff, dirname, du, egrep, fgrep, grep, head, ls, md5sum, nl, readlink, realpath, rg, sha1sum, sha256sum, sha512sum, shasum, stat, strings, tail, wc) — "+
+		"it has a flag or mode that can write to a path named on its command line, so the guard cannot prove this use is a read. "+
+		"Reads outside the working directory are allowed (ADR-068) only when the guard can PROVE the reference is a read from the command text; every other reference needs an approved workspace mount. "+
+		"read_file and list_directory answer the same read without this limitation. "+
+		"Rule: bash workspace path guard (RestrictToWorkspace): writes, and references the guard cannot prove are reads, stay inside the working directory and approved mounts. "+
+		"To work in that folder, request a mount for it (request_mount).", path, workDir, head)
 }
 
 // Read-only commands must never escalate under Auto, even against a path

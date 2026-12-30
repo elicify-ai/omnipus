@@ -44,20 +44,18 @@ type doctorReport struct {
 // doctorSetup describes the install state a doctor test runs against. Mode 0
 // means the file is absent; the audit flag toggles ~/.omnipus/system/.
 type doctorSetup struct {
-	enableProxy bool
-	credMode    fs.FileMode
-	configMode  fs.FileMode
-	auditDir    bool
+	credMode   fs.FileMode
+	configMode fs.FileMode
+	auditDir   bool
 }
 
-// healthyDoctorSetup is an install with nothing to report: exec proxy on,
-// both sensitive files 0600, audit directory present.
+// healthyDoctorSetup is an install with nothing to report: both sensitive
+// files 0600, audit directory present.
 func healthyDoctorSetup() doctorSetup {
 	return doctorSetup{
-		enableProxy: true,
-		credMode:    0o600,
-		configMode:  0o600,
-		auditDir:    true,
+		credMode:   0o600,
+		configMode: 0o600,
+		auditDir:   true,
 	}
 }
 
@@ -68,7 +66,6 @@ func healthyDoctorSetup() doctorSetup {
 func newDoctorDeps(t *testing.T, s doctorSetup) *systools.Deps {
 	t.Helper()
 	cfg := config.DefaultConfig()
-	cfg.Tools.Exec.EnableProxy = s.enableProxy
 
 	home := t.TempDir()
 	writeFixedMode := func(name string, mode fs.FileMode) {
@@ -134,9 +131,7 @@ func TestDoctorRun_HealthyInstallReportsNothing(t *testing.T) {
 	if rep.ChecksFailedPct != 0 {
 		t.Errorf("checks_failed_pct = %d, want 0", rep.ChecksFailedPct)
 	}
-	// 3 pass counters: credentials, config, audit dir. A healthy exec-egress
-	// check adds no pass counter (the loop only counts warnings), so a fully
-	// healthy install reports 3, not 4.
+	// Three pass counters: credentials, config, audit directory.
 	if rep.ChecksPassed != 3 {
 		t.Errorf("checks_passed = %d, want 3 (credentials, config, audit dir)", rep.ChecksPassed)
 	}
@@ -145,23 +140,22 @@ func TestDoctorRun_HealthyInstallReportsNothing(t *testing.T) {
 	}
 }
 
-// TestDoctorRun_AllChecksFailTogether constructs the worst install — proxy
-// off, both sensitive files world-readable, audit directory missing — and
-// asserts every one of the four findings appears with its severity and a
+// TestDoctorRun_AllChecksFailTogether makes both sensitive files world-readable
+// and leaves the audit directory missing. It asserts every one of the three
+// findings appears with its severity and a
 // recommendation, plus the aggregate counters.
 func TestDoctorRun_AllChecksFailTogether(t *testing.T) {
-	s := doctorSetup{enableProxy: false, credMode: 0o644, configMode: 0o644, auditDir: false}
+	s := doctorSetup{credMode: 0o644, configMode: 0o644, auditDir: false}
 	rep := runDoctor(t, newDoctorDeps(t, s))
 
-	if len(rep.Issues) != 4 {
-		t.Fatalf("got %d issues, want 4: %+v", len(rep.Issues), rep.Issues)
+	if len(rep.Issues) != 3 {
+		t.Fatalf("got %d issues, want 3: %+v", len(rep.Issues), rep.Issues)
 	}
 	want := []struct {
 		message     string // distinctive substring of the finding
 		severity    string
 		recContains string
 	}{
-		{"exec HTTP proxy", "high", "SEC-29"},
 		{"credentials.json is world/group-readable", "high", "chmod 600 ~/.omnipus/credentials.json"},
 		{"config.json is world/group-readable", "medium", "chmod 600 ~/.omnipus/config.json"},
 		{"Audit log directory", "medium", "Restart Omnipus"},
@@ -179,8 +173,8 @@ func TestDoctorRun_AllChecksFailTogether(t *testing.T) {
 			t.Errorf("finding %q recommends %q, want it to mention %q", w.message, iss.Recommendation, w.recContains)
 		}
 	}
-	if rep.ChecksFailed != 4 {
-		t.Errorf("checks_failed = %d, want 4", rep.ChecksFailed)
+	if rep.ChecksFailed != 3 {
+		t.Errorf("checks_failed = %d, want 3", rep.ChecksFailed)
 	}
 	if rep.ChecksPassed != 0 {
 		t.Errorf("checks_passed = %d, want 0", rep.ChecksPassed)
@@ -194,12 +188,8 @@ func TestDoctorRun_AllChecksFailTogether(t *testing.T) {
 // otherwise healthy install. Each case asserts the specific finding appears
 // AND that nothing else does — proving each check reports exactly the
 // problem that exists, and that a healthy check stays quiet while a
-// neighbouring one fires.
-//
-// The expected pass/pct values differ by case because the exec-egress check
-// counts only when it FAILS (a healthy run adds no pass counter): an exec
-// failure yields 1 failed + 3 passed = 4 counted checks (25%), while a file
-// or audit-dir failure yields 1 failed + 2 passed = 3 counted checks (33%).
+// neighbouring one fires. A file or audit-directory failure has two passing
+// checks and one failed check, so the failed percentage is 33.
 func TestDoctorRun_SingleFindingIsolation(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -210,15 +200,6 @@ func TestDoctorRun_SingleFindingIsolation(t *testing.T) {
 		wantPassed  int
 		wantPct     int
 	}{
-		{
-			name:        "exec proxy disabled",
-			mutate:      func(s *doctorSetup) { s.enableProxy = false },
-			message:     "exec HTTP proxy",
-			severity:    "high",
-			recContains: "SEC-29",
-			wantPassed:  3,
-			wantPct:     25,
-		},
 		{
 			name:        "credentials world-readable 0644",
 			mutate:      func(s *doctorSetup) { s.credMode = 0o644 },

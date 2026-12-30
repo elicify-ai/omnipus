@@ -85,9 +85,8 @@ steps:
   ref: pkg/agent/loop_policy.go::resolveToolPolicyAtExec -> resolveSingleToolPolicy -> tools.FilterToolsByPolicy
   verified: true
 - over: policy
-  note: Global and agent policy combine strictest-wins (deny > ask > allow); God Mode floors the global layer at allow, except for always-ask tools (currently set_channel_outbound), whose allow becomes
-    ask even in God Mode; per-agent restrictions still apply; a tool not offered this round is always deny
-  ref: pkg/tools/compositor.go::resolveEffectivePolicyWith; pkg/tools/always_ask.go::IsAlwaysAsk; pkg/agent/instance.go::GodModeActive
+  note: Global and agent policy combine strictest-wins (deny > ask > allow); in God Mode only the agent's own deny survives the permission check. A tool not offered this round is always denied.
+  ref: pkg/tools/compositor.go::resolveEffectivePolicyWith; pkg/agent/instance.go::GodModeActive
   verified: true
 - from: policy
   to: turn

@@ -163,7 +163,6 @@ func newS03World(t *testing.T, serviceWildcardAsk, personApproves bool) *s03Worl
 	cfg.Agents.Defaults.Home = filepath.Join(home, "agents")
 	cfg.Agents.Defaults.DefaultModel = config.DefaultModel{Model: "scripted-model"}
 	cfg.Agents.Defaults.MaxToolIterations = 10
-	cfg.Tools.Exec.EnableProxy = false
 	cfg.Sandbox.AutoApprove = false
 	cfg.Tools.MCP.Enabled = true
 	cfg.Tools.MCP.Servers = map[string]config.MCPServerConfig{s03Service: {Enabled: true, Type: "http", URL: remote.url}}
