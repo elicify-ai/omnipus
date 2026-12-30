@@ -55,20 +55,25 @@ func TestParity_S052_25_HandoverHandsOver_FourCases(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := parityCfg(t)
-			cfg.TakeControlEnabled = true
+			cfg.LiveViewEnabled, cfg.TakeControlEnabled = true, true
 			ssrf := security.NewSSRFChecker([]string{"127.0.0.1", "localhost", "c.localhost"})
 			registry := tools.NewToolRegistry()
-			mgr := registerToolsForTestAs(t, registry, cfg, ssrf,
+			registerToolsForTestAs(t, registry, cfg, ssrf,
 				func(mgr *BrowserManager) ManagerResolver {
 					return &s052HandoverResolver{fixedResolver: newFixedResolver(mgr), j3LoginAccess: j3LoginAccess{mayAsk: tc.mayAsk}}
 				})
 			parityNavigate(t, registry, tc.url)
-			require.False(t, mgr.Live().IsStoodDown(testSessionID), "fixture: no earlier handover")
+			notices := captureHandoverNotices(t)
 			res := parityExec(t, registry, "browser_handover", map[string]any{
 				"reason": "the person can finish this step", "person_asked": tc.personAsked})
 			require.NotNil(t, res)
 			require.False(t, res.IsError, "%s is handed over (S-052.25); got: %s", tc.name, res.ForLLM)
-			require.True(t, mgr.Live().IsStoodDown(testSessionID), "the handover took effect (S-052.25)")
+			notice := receiveHandoverNotice(t, notices)
+			require.Equal(t, testTranscriptSessionID, notice.ChatSessionID)
+			require.Equal(t, "the person can finish this step", notice.Reason)
+			listed := parityExec(t, registry, "browser_list_tabs", nil)
+			require.False(t, listed.IsError, "the agent's next browser call must still work")
+			require.Nil(t, listed.Deferred, "the request must not lock the browser")
 		})
 	}
 }
