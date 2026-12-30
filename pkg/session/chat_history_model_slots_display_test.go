@@ -21,6 +21,7 @@ func TestReadModelSlots_FullBytesUnchangedByDisplayStreaming(t *testing.T) {
 	msg := providers.Message{Role: "user", Content: big}
 	_, _, err := s.AppendModelMessage(ctx, sid, ModelAppend{Message: msg, ViewMembership: ViewMembershipBoth, Source: EntrySource{Kind: "user"}, AgentID: "mia"})
 	require.NoError(t, err)
+	settleChatPages(t, s, sid)
 	mp, err := EncodeModelPayload(msg)
 	require.NoError(t, err)
 	wantRaw := historyEncodeJSON(t, mp)
