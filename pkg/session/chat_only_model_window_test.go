@@ -18,6 +18,9 @@ import (
 func TestChatOnlyEntryNeverEntersTheModelWindow(t *testing.T) {
 	store, err := NewUnifiedStore(t.TempDir())
 	require.NoError(t, err)
+	// Close drains the store's save worker before TempDir removes the
+	// directory: the seed's live page publication writes .chat-history there.
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	meta, err := store.NewSession(SessionTypeChat, "webchat", "mia")
 	require.NoError(t, err)
 	key := meta.ID
