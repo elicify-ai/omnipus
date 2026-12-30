@@ -82,9 +82,7 @@ func TestLiveInputQueuedBeforePictureChangeRuns(t *testing.T) {
 			return nil
 		})
 		picture := installInputTestPicture(t, lv)
-		lv.mu.Lock()
-		gate := lv.inputStateLocked().gate
-		lv.mu.Unlock()
+		gate := testViewerInputGate(lv, "viewer")
 		gate <- struct{}{}
 		result := make(chan error, 1)
 		go func() { result <- lv.dispatchInput("viewer", LiveInput{Kind: "text", Text: "queued text"}) }()

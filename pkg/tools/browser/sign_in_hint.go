@@ -70,13 +70,10 @@ func signInHint(ctx context.Context, call *browserCall, result *tools.ToolResult
 	if result.IsError || !call.readsPage() || result.CutText != nil && result.CutText.Cut {
 		return ""
 	}
-	mgr, key, owner := call.scope.mgr, call.scope.key, call.scope.owner
-	if personTookWheel(ctx, mgr, key, owner) {
+	mgr := call.scope.mgr
+	tab := call.look.tab // the page that the result shows
+	if tab == nil || tab.Err() != nil || hasMadeUpContent(tab) {
 		return ""
-	}
-	tab, err := mgr.activeTabContext(call.scope.sid)
-	if err != nil || hasMadeUpContent(tab) {
-		return "" // an error means that no page is open
 	}
 	asks, err := lookForSignIn(ctx, mgr, tab)
 	if err != nil {
@@ -89,9 +86,6 @@ func signInHint(ctx context.Context, call *browserCall, result *tools.ToolResult
 		logger.DebugCF("browser", "Embedded pages did not say in time whether they ask for a sign-in", map[string]any{
 			"tool": call.tool, "agent_id": tools.ToolAgentID(ctx), "pages": asks.leftOut,
 		})
-	}
-	if personTookWheel(ctx, mgr, key, owner) {
-		return ""
 	}
 	nobody := tools.NobodyForSignIn(ctx) != ""
 	switch {

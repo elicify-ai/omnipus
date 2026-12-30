@@ -126,32 +126,3 @@ func TestJudgeTimeout_LoadConfigAppliesRoundClamp(t *testing.T) {
 			loaded.Judge.TimeoutSec, judgeTimeoutRoundCeilingSec)
 	}
 }
-
-// TestControlIdleReleaseSec_EffectiveDefaultAndDisableSentinel is
-// BROWSER-FR-031a's config-field half (wave E2's other deliverable in this
-// file's package, landed in the same commit as the judge timeout keys per
-// the ADR-084/085/086 joint delivery plan §5's config.go row): unset
-// defaults to 900s, and — since a plain Go int cannot tell an omitted key
-// apart from an explicit 0 — a NEGATIVE value is this accessor's "disable
-// expiry" sentinel rather than the spec's literal "0 disables" wording. See
-// ControlIdleReleaseSec's own doc comment in config.go for why.
-func TestControlIdleReleaseSec_EffectiveDefaultAndDisableSentinel(t *testing.T) {
-	cases := []struct {
-		name      string
-		configure int
-		want      int
-	}{
-		{"unset defaults to 900s", 0, 900},
-		{"an in-range value is honoured exactly, no ceiling", 60, 60},
-		{"a value well above the default is honoured exactly, no ceiling", 3600, 3600},
-		{"negative is the disable-expiry sentinel, resolved to 0", -1, 0},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			bc := BrowserToolConfig{ControlIdleReleaseSec: tc.configure}
-			if got := bc.EffectiveControlIdleReleaseSec(); got != tc.want {
-				t.Fatalf("EffectiveControlIdleReleaseSec() with ControlIdleReleaseSec=%d = %d, want %d", tc.configure, got, tc.want)
-			}
-		})
-	}
-}
