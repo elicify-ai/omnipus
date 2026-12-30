@@ -20,6 +20,8 @@ export class BrowserLiveWsConnection {
       if (this.closed) return
       this.callbacks.onConnected?.()
       this.callbacks.onStatus?.({ type: 'browser_status', state: 'attached' })
+      // The gateway names the open tabs once on every attach; input goes out only for a named tab.
+      this.callbacks.onTabs?.({ type: 'browser_tabs', active_index: 0, tabs: [{ id: 't1-harness', title: 'Test page', url: 'https://example.com/', active: true }] })
       this.callbacks.onWebRTCState?.({ type: 'browser_webrtc_state', available: true, active: true })
     }, 0)
   }

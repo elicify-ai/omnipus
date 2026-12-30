@@ -94,13 +94,15 @@ func TestFileNames_AllReachThePageInEveryLocale(t *testing.T) {
 			setLocale(t, set)
 			registry, home := parityAreaRegistry(t)
 			srv := parityPages(t)
-			paths, want := writeNamedFiles(t, home, fileNames)
 
 			for way, where := range map[string]map[string]any{
 				"through the button": {"role": "button", "name": "Choose files"},
 				"into the field":     {"selector": "#files"},
 				"dropped":            {"text": "Drop here", "drop": true},
 			} {
+				dir := filepath.Join(home, way)
+				require.NoError(t, os.Mkdir(dir, 0o700))
+				paths, want := writeNamedFiles(t, dir, fileNames)
 				parityNavigate(t, registry, srv.MainURL("/upload"))
 				where["path"] = paths
 				res := parityExec(t, registry, "browser_upload_file", where)
