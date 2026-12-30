@@ -161,6 +161,17 @@ func mustNewAgentLoop(
 	if al.fallback != nil {
 		al.fallback = al.fallback.WithRetryWait(func(ctx context.Context, _ time.Duration) error { return ctx.Err() })
 	}
+	// Every loop built here owns a session store in its cfg home. A test that
+	// never closed its loop left that store's page writer working while
+	// t.TempDir removed the folder ("directory not empty" flakes; seen in
+	// TestProcessMessage_PublishesToolFeedbackWhenEnabled, TestReadImage_
+	// ProviderImageRejectionStaysIncomplete, TestLoop_StopsAtEffectiveLimit,
+	// TestSingleSessionStore_AgentsLoopAndReloadedRegistryShareOneStore). One
+	// teardown at the single choke point closes the loop, then its store. A
+	// test that already closes al is harmless: EventBus.Close, Registry.Close
+	// and releaseSharedSessionStore are idempotent/refcounted and
+	// UnifiedStore.Close is once-only. Registered first, so it runs last.
+	closeLoopAndStoreAtCleanup(t, al)
 	return al
 }
 
