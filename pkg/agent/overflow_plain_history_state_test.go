@@ -77,6 +77,7 @@ func TestContextOverflowPlain_CommittedReliefPreservesArchiveAndReload(t *testin
 	// message slice. Its metadata+archive projection must reproduce the view.
 	reopened, err := session.NewUnifiedStore(plainHistoryArchiveBase(t, agent))
 	require.NoError(t, err)
+	closeLoopAndStoreAtCleanup(t, nil, reopened)
 	reloadedBackend := reopened
 	reloaded, err := reloadedBackend.WindowView(context.Background(), key)
 	require.NoError(t, err)

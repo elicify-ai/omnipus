@@ -29,6 +29,7 @@ func BenchmarkTranscriptAppendContention(b *testing.B) {
 		if err != nil {
 			b.Fatalf("BenchmarkTranscriptAppendContention: NewUnifiedStore: %v", err)
 		}
+		closeStoreAtCleanup(b, store)
 
 		meta, err := store.NewSession(session.SessionTypeChat, "perf", "main")
 		if err != nil {
@@ -93,6 +94,7 @@ func TestNoTranscriptDataLossUnderContention(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TestNoTranscriptDataLossUnderContention: NewUnifiedStore: %v", err)
 	}
+	closeStoreAtCleanup(t, store)
 
 	meta, err := store.NewSession(session.SessionTypeChat, "perf", "main")
 	if err != nil {

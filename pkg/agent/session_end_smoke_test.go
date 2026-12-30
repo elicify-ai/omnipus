@@ -55,6 +55,7 @@ func TestAgentForSession_ErrorOnUnknownSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	closeLoopAndStoreAtCleanup(t, al)
 	al.sharedSessionStore = store
 
 	_, err = al.AgentForSession("nonexistent-session-xyz")

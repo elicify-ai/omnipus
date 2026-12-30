@@ -53,6 +53,7 @@ func requireOnlyControlChatListed(t *testing.T, store *session.UnifiedStore, con
 	// Both warm and cold readers must list the known control and no failed mint.
 	cold, err := session.NewUnifiedStore(store.BaseDir())
 	require.NoError(t, err)
+	closeStoreAtCleanup(t, cold)
 	for label, reader := range map[string]*session.UnifiedStore{"warm": store, "cold": cold} {
 		listed, err := reader.ListSessions()
 		require.NoError(t, err, "%s listing must succeed after restoring the filesystem", label)
