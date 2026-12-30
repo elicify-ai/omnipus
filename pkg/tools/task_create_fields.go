@@ -67,9 +67,9 @@ func callingRunAsksBeforeApproval(ctx context.Context, store *task.Store, lookup
 	if runTaskID == "" && lookup != nil {
 		found, err := lookup(ctx)
 		if err != nil {
-			// As everywhere, a chain that cannot be read counts as no task run.
-			slog.Warn(toolName+": could not tell whether the calling chat belongs to a task run; the new task "+
-				"does not take over ask_before_approval_steps", "agent_id", callerID, "error", err)
+			slog.Warn(toolName+": could not tell whether the calling chat belongs to a task run; no task was created",
+				"agent_id", callerID, "error", err)
+			return false, errors.New("could not tell whether the calling run asks before steps that need approval, so no task was created")
 		}
 		runTaskID = found
 	}

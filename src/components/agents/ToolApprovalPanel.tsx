@@ -30,8 +30,8 @@
 //
 // Error handling: 401 → forced logout; 403 → admin-only toast, or, for a
 // website login, a line on the card that a signed-in person must answer; 404/410 → the
-// approval is no longer pending (markResolved; an approval also warns that it
-// was not applied).
+// approval is no longer pending (markResolved; an approval reports whether
+// it was saved for later runs or not applied).
 //
 // Reload: the session_state snapshot carries the full request (bundle B3), so
 // a restored entry is as complete and approvable as a live one.
@@ -44,6 +44,7 @@ import { Progress } from '@/components/ui/progress'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { approvalChatId, useToolApprovalStore, type PendingToolApproval } from '@/store/toolApproval'
 import { submitToolApproval, isApiError, fetchAgents } from '@/lib/api'
+import { parseServerErrorField } from '@/lib/api-error'
 import type { Agent } from '@/lib/api'
 import type { ToolApprovalActionRequest } from '@/lib/api/generated/openapi-types'
 import type { CommandSegmentInfo } from '@/lib/api/generated/asyncapi-types'
@@ -232,11 +233,15 @@ function ToolApprovalCard({
           // Nothing is left to decide, so the card goes and stays gone.
           markResolved(approvalId)
           if (action !== 'deny' && action !== 'cancel') {
-            // Deny/cancel stay silent; an approval that did not land deserves a word.
-            addToast({
-              message: 'This request was already closed before your approval arrived, so your approval was not applied.',
-              variant: 'warning',
-            })
+            const savedMessage = err.status === 410 ? parseServerErrorField(err.body) : undefined
+            if (savedMessage === 'The approval is saved for later runs of this task. This request was already closed.') {
+              addToast({ message: savedMessage, variant: 'default' })
+            } else {
+              addToast({
+                message: 'This request was already closed before your approval arrived, so your approval was not applied.',
+                variant: 'warning',
+              })
+            }
           }
         } else {
           const reason = refusedAnswerMessage(err.status, err.body) ?? `Failed to submit approval: ${err.userMessage}`

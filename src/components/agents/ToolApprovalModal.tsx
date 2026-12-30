@@ -48,8 +48,8 @@
 //   403 → "you must be an admin to approve this tool" toast
 //   404 / 410 → the approval is no longer pending server-side (410 inside the
 //         registry's retention window, 404 after it) → markResolved: the
-//         card goes and cannot come back; allow_once/allow also gets a
-//         warning that it was not applied
+//         card goes and cannot come back; an approval reports whether it
+//         was saved for later runs or not applied
 //
 // Dismissal: Cancel and Close/Escape/overlay remove the card from this tab
 // FIRST and unconditionally, then send their request — a failing request can
@@ -91,6 +91,7 @@ import {
 } from '@/components/ui/dialog'
 import { useToolApprovalStore } from '@/store/toolApproval'
 import { submitToolApproval, isApiError, fetchAgents } from '@/lib/api'
+import { parseServerErrorField } from '@/lib/api-error'
 import type { Agent } from '@/lib/api'
 import type { ToolApprovalActionRequest } from '@/lib/api/generated/openapi-types'
 import type { CommandSegmentInfo } from '@/lib/api/generated/asyncapi-types'
@@ -296,10 +297,15 @@ function ToolApprovalCard({
             // No longer pending on the server: the card goes and stays gone.
             markResolved(approvalId)
             if (action !== 'deny' && action !== 'cancel') {
-              addToast({
-                message: 'This request was already closed before your approval arrived, so your approval was not applied.',
-                variant: 'warning',
-              })
+              const savedMessage = err.status === 410 ? parseServerErrorField(err.body) : undefined
+              if (savedMessage === 'The approval is saved for later runs of this task. This request was already closed.') {
+                addToast({ message: savedMessage, variant: 'default' })
+              } else {
+                addToast({
+                  message: 'This request was already closed before your approval arrived, so your approval was not applied.',
+                  variant: 'warning',
+                })
+              }
             }
           } else {
             const reason = refusedAnswerMessage(err.status, err.body) ?? `Failed to submit approval: ${err.userMessage}`
