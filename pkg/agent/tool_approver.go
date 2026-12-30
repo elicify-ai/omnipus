@@ -57,7 +57,22 @@ type PolicyApprovalReq struct {
 	// "" when it still does.
 	Skill        *generated.ToolApprovalSkill
 	SkillRecheck func() string
+	// Login names the website login this card asks to approve for a task; nil
+	// on every other card.
+	Login *TaskLoginApproval
 }
+
+// TaskLoginApproval is the question whether a task may use a website login.
+// Reference is the stored version of the login; the yes counts only for it.
+type TaskLoginApproval struct {
+	TaskID    string
+	Reference string
+}
+
+// LoginReplacedReason is the reason a login card ends with when its login was
+// replaced or deleted before the yes. The use of the login is checked again
+// then, and a new version gets a new card.
+const LoginReplacedReason = "the website login was replaced or deleted after this request"
 
 // PolicyApprover is implemented by the gateway to wire the central approval
 // registry and WebSocket broadcast into the agent loop (FR-011, FR-082).
