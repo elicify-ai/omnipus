@@ -869,7 +869,7 @@ func outsideWorkDirRefusal(p, cwdPath string, use pathUseVerdict, readWithheld b
 		if reason == "" {
 			reason = "the guard could not prove from the command text that the reference is a read"
 		}
-		what = fmt.Sprintf("The guard treats this reference as a WRITE because %s. Reads outside the working directory are allowed (ADR-068) only when the guard can PROVE the reference is a read from the command text; every other reference needs an approved workspace mount. "+
+		what = fmt.Sprintf("The guard treats this reference as a WRITE because %s. Reads outside the working directory are allowed (ADR-068) only when the guard can PROVE the reference is a read from the command text; every other reference needs a folder connected to the workspace. "+
 			"read_file and list_directory answer the same read without this limitation.", reason)
 	}
 	slog.Info("bash workspace path guard refused a command",
@@ -878,7 +878,7 @@ func outsideWorkDirRefusal(p, cwdPath string, use pathUseVerdict, readWithheld b
 			"(env OMNIPUS_AGENTS_DEFAULTS_RESTRICT_TO_WORKSPACE=false); this guard is separate from the kernel sandbox setting sandbox.mode")
 	return fmt.Sprintf(
 		outsideWorkDirMarker+" %q is outside the effective working directory %q and no mount covers it. %s "+
-			"Rule: bash workspace path guard (RestrictToWorkspace): writes, and references the guard cannot prove are reads, stay inside the working directory and approved mounts. "+
+			"Rule: bash workspace path guard (RestrictToWorkspace): writes, and references the guard cannot prove are reads, stay inside the working directory and connected folders. "+
 			"To work in that folder, request a mount for it (request_mount).",
 		p, cwdPath, what)
 }
