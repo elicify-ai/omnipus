@@ -280,7 +280,7 @@ func TestS027_5_ScheduledRun_NobodyThere_M35_NoHandover(t *testing.T) {
 	registry, _ := s027Registry(t)
 	pages := newS027Pages(t)
 	// The scheduled run: the turn has nobody to approve anything.
-	ctx := tools.WithAutoDenyAsk(testsBaseAgentCtx("s0275"), true)
+	ctx := tools.WithScheduledRun(testsBaseAgentCtx("s0275"), true)
 
 	res := mustGetTool(t, registry, "browser_navigate").Execute(ctx,
 		map[string]any{"url": pages.serveAt(t, "/robot", pages.wholePageRobot())})

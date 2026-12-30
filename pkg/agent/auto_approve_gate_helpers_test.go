@@ -74,8 +74,7 @@ func (a *autoRecordingApprover) countFor(tool string) int {
 }
 
 // autoStubTool stands in for a catalog tool by name. It records whether it
-// ran, whether the loop pinned an Auto decision on its context, and the
-// acting session/agent it ran under.
+// ran and the acting session/agent it ran under.
 type autoStubTool struct {
 	tools.BaseTool
 	name string
@@ -87,12 +86,9 @@ type autoStubTool struct {
 	// (pkg/tools/registry.go::ExecuteToolForAgent → validateToolArgs), so a
 	// stub that declares no properties rejects any argument as "unexpected
 	// property" before the permission layer under test is reached.
-	params map[string]any
-	calls  atomic.Int32
-	pinned atomic.Bool
-	mu     sync.Mutex
-	// session and agent are guarded by mu; everything above is written once
-	// before registration or atomic.
+	params  map[string]any
+	calls   atomic.Int32
+	mu      sync.Mutex
 	session string
 	agent   string
 }
@@ -108,9 +104,6 @@ func (s *autoStubTool) Parameters() map[string]any {
 func (s *autoStubTool) Scope() tools.ToolScope { return tools.ScopeGeneral }
 func (s *autoStubTool) Execute(ctx context.Context, _ map[string]any) *tools.ToolResult {
 	s.calls.Add(1)
-	if _, ok := tools.AutoPinFrom(ctx); ok {
-		s.pinned.Store(true)
-	}
 	s.mu.Lock()
 	s.session = tools.ToolTranscriptSessionID(ctx)
 	s.agent = tools.ToolAgentID(ctx)
@@ -129,8 +122,9 @@ func (s *autoStubTool) identity() (session, agent string) {
 // mutate applied last.
 func newAutoTestLoop(t *testing.T, provider providers.LLMProvider, autoApprove bool, mutate func(*config.Config)) *AgentLoop {
 	t.Helper()
-	t.Setenv("OMNIPUS_HOME", t.TempDir())
-	cfg, _ := baseLoopDenialTestConfig(t)
+	cfg, home := baseLoopDenialTestConfig(t)
+	// The task store and the goal lookup must share the same install root.
+	t.Setenv(config.EnvHome, home)
 	cfg.Sandbox.AutoApprove = autoApprove
 	if mutate != nil {
 		mutate(cfg)
