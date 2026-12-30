@@ -103,15 +103,12 @@ func writeModelRows(out *strings.Builder, models []catalog.Model) {
 func renderTools(groups []toolGroup) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "%s\n\n# Built-in tools\n\n", generatedHeader)
-	out.WriteString("The \"Under Auto\" column is ADR-092 D9's Auto-approve verdict — what happens " +
-		"to a call to this tool, on Ask, when Auto-approve is on. As of 2026-09-24 (founder decision), " +
-		"this no longer additionally requires an enforcing kernel sandbox for non-bash tools either — the " +
-		"kernel sandbox was never what confined them; the app-level check below always was. " +
-		"\"Runs\" never prompts. \"Runs if inside workspace\" prompts only when the call's file argument " +
-		"resolves outside the workspace and its mounts. \"Asks\" always prompts (and is auto-denied in an " +
-		"unattended run). `bash` keeps its own shell-permission mechanism (D3/D7/D8) and is not on this " +
-		"scale; without a kernel sandbox, bash's Auto is governed by D7/D8 and the surviving text-based " +
-		"guards only — see docs/security.md.\n\n")
+	out.WriteString("The \"Under Auto\" column says what happens to a call to this tool, on Ask, when " +
+		"Auto-approve is on, with or without a kernel sandbox. " +
+		"\"Runs\" means Auto-approve settles the tool's permission; the tool still refuses a path it may not use. " +
+		"\"Asks\" still prompts: the tool destroys something for good. A task waits for the answer; " +
+		"a run nobody can answer, such as a heartbeat, refuses the call. " +
+		"`bash` has its own check and is not on this scale — see [Security for users](../security.md).\n\n")
 	for _, group := range groups {
 		fmt.Fprintf(&out, "## %s\n\n| Tool | Description | Under Auto |\n|---|---|---|\n", group.Name)
 		rows := append([]toolRow(nil), group.Tools...)
@@ -169,8 +166,6 @@ func autoApproveLabel(name string) string {
 	switch tools.AutoApproveClassOf(name) {
 	case tools.AutoRuns:
 		return "Runs"
-	case tools.AutoRunsIfArgs:
-		return "Runs if inside workspace"
 	case tools.AutoShellMode:
 		return "Own shell-permission mechanism"
 	default: // tools.AutoAsks, including any tool with no explicit entry
