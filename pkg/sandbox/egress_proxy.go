@@ -7,8 +7,9 @@
 // features. The proxy is one of several controls (alongside per-agent
 // workspace + npm cache) that limit damage from a hostile build script.
 // - The proxy enforces an operator-controlled allow-list (cfg.Sandbox.
-// EgressAllowList) on the HTTP/HTTPS host. Hosts not on the list get
-// a 403 with a structured audit log entry (path.network_denied).
+// EgressAllowList) on the HTTP/HTTPS host. Without a run token, hosts
+// not on the list get a 403 with a structured audit log entry
+// (path.network_denied); a token can admit more (see admit).
 // - Wildcard convention follows the prevailing one: "*.x"
 // matches one-or-more leading labels (e.g. "*.npmjs.org" matches both
 // "registry.npmjs.org" and "foo.bar.npmjs.org") but NOT the apex
@@ -38,6 +39,8 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -87,31 +90,36 @@ type EgressProxy struct {
 	// (Spec-4 FR-5.3 — prevent a CLI from reaching internal services / cloud
 	// metadata via DNS rebinding or a literal-IP host). Nil on the Tier2/Tier3
 	// proxy, which relies on its host allow-list instead.
-	ssrf          *security.SSRFChecker
-	ssrfTransport *http.Transport // cached transport from ssrf.SafeTransport(); nil when ssrf == nil
+	ssrf *security.SSRFChecker
+
+	// ssrfTransport refuses the private and reserved ranges of
+	// security.SSRFChecker, also when a name resolves into one. The runner
+	// proxy (ssrf set) uses it for every request; the Tier2/Tier3 proxy for a
+	// request that only its token's outside mark admits.
+	ssrfTransport *http.Transport
 
 	// tunnels tracks active CONNECT-tunnel goroutines so Close can
 	// wait for them to drain rather than leaking them past Shutdown.
 	tunnels sync.WaitGroup
 
-	// runHosts is the D-13 fix (2026-09-24 security review): per-run or
-	// per-session DYNAMIC host grants, layered on top of the static
-	// operator allow-list above. Keyed by an opaque, per-(run|session)
-	// token a caller mints (security.ApprovalGrantStore.SessionEgressToken
-	// for a session-scoped "Always Allow", or a fresh crypto/rand token for
-	// a single-run "Approve Once") — never by session/agent id directly, so
-	// a process that cannot present the exact token gains nothing by
-	// guessing an id. A request carries its token as this proxy's own
-	// Proxy-Authorization username (see tokenFromRequest); a request with
-	// no token, or one whose token holds no grant for the host, falls
-	// through to the static allow-list exactly as before this fix — this
-	// is ADDITIVE, never a replacement for the operator's own
-	// cfg.Sandbox.EgressAllowList.
-	runHosts map[string]map[string]struct{}
+	// runHosts holds the hosts allowed for one run, on top of the static
+	// operator allow-list above. The key is an opaque random token minted for
+	// that run, never a session or agent id, so a process that cannot present
+	// the exact token gains nothing by guessing an id. A request carries its
+	// token as this proxy's own Proxy-Authorization user name (see
+	// tokenFromRequest); a request with no token, or one whose token holds no
+	// grant for the host, sees only the static allow-list.
+	runHosts map[string]*runGrant
 
 	closeOnce sync.Once
 	closed    bool
 	mu        sync.Mutex
+}
+
+// runGrant is what one run token reaches beyond the static allow-list.
+type runGrant struct {
+	hosts   map[string]struct{} // exact hosts (GrantRunHosts)
+	outside bool                // the outside mark, web ports only (GrantRunOutside)
 }
 
 // hostPattern is the precompiled form of an allow-list entry. Two kinds:
@@ -156,6 +164,8 @@ func NewEgressProxy(allowList []string, audit EgressAuditFunc) (*EgressProxy, er
 		listener:  listener,
 		audit:     audit,
 		addr:      listener.Addr().String(),
+
+		ssrfTransport: security.NewSSRFChecker(nil).SafeTransport(),
 	}
 	p.server = &http.Server{
 		Handler:           p,
@@ -216,7 +226,8 @@ func (p *EgressProxy) Addr() string {
 //     allow-list on top of SSRF (both must pass).
 //
 // This differs from NewEgressProxy (Tier2/Tier3 build/web_serve children), which
-// is deny-by-default on the host allow-list and applies no SSRF filtering.
+// is deny-by-default on the host allow-list and applies the SSRF filter only to
+// a host that a run token's outside mark admits.
 func NewRunnerEgressProxy(allowList []string, audit EgressAuditFunc) (*EgressProxy, error) {
 	p, err := NewEgressProxy(allowList, audit)
 	if err != nil {
@@ -228,7 +239,8 @@ func NewRunnerEgressProxy(allowList []string, audit EgressAuditFunc) (*EgressPro
 	return p, nil
 }
 
-// SSRFEnabled reports whether this proxy applies SSRF internal-CIDR blocking.
+// SSRFEnabled reports whether this proxy applies SSRF internal-CIDR blocking to
+// every request.
 // True for runner proxies (NewRunnerEgressProxy); false for the Tier2/Tier3
 // proxy (NewEgressProxy). Exposed for tests and audit tooling.
 func (p *EgressProxy) SSRFEnabled() bool {
@@ -293,8 +305,16 @@ func (p *EgressProxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "egress_proxy: missing host", http.StatusBadRequest)
 		return
 	}
-	if !p.hostAllowed(host, tokenFromRequest(r)) {
-		p.deny(w, host)
+	port := r.URL.Port()
+	if port == "" {
+		port = "80"
+		if r.URL.Scheme == "https" {
+			port = "443"
+		}
+	}
+	allowed, outsideOnly := p.admit(host, port, tokenFromRequest(r))
+	if !allowed {
+		p.deny(w, host, denyReasonNotListed)
 		return
 	}
 
@@ -310,11 +330,12 @@ func (p *EgressProxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	// Default Director sets r.URL.Host = target.Host but preserves the
 	// path; that's correct for proxy mode.
 	//
-	// SSRF (runner mode): route the upstream dial through the SSRF-safe
-	// transport so a host that passed the allow-list but resolves to an
-	// internal IP (DNS rebinding) or is a literal internal IP is blocked
-	// before connect. Tier2/Tier3 proxy leaves the default transport.
-	if p.ssrfTransport != nil {
+	// SSRF (runner mode, and a host only the token's outside mark admits):
+	// route the upstream dial through the SSRF-safe transport so a host that
+	// resolves to an internal IP (DNS rebinding) or is a literal internal IP
+	// is blocked before connect. A listed or granted host of the Tier2/Tier3
+	// proxy leaves the default transport.
+	if outsideOnly {
 		rp.Transport = p.ssrfTransport
 	}
 	//
@@ -329,7 +350,7 @@ func (p *EgressProxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		// SSRF block from the safe transport: surface as a distinct SSRF
 		// deny rather than a generic upstream error.
 		if p.isSSRFError(err) {
-			p.denySSRF(rw, host, err)
+			p.denyInternal(rw, host, err)
 			return
 		}
 		slog.Warn("egress_proxy: upstream error",
@@ -355,10 +376,11 @@ func (p *EgressProxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		http.Error(rw, "egress_proxy: upstream unavailable", http.StatusBadGateway)
 	}
-	// #nosec G704 -- host was already gated by p.hostAllowed(host) above
-	// (this function's only path here), and rp.Transport is p.ssrfTransport
-	// when set, which re-validates the resolved IP at dial time against
-	// DNS-rebinding. This is the SSRF enforcement point itself, not a bypass.
+	// #nosec G704 -- host was already gated by p.admit above (this
+	// function's only path here), and rp.Transport is p.ssrfTransport for a
+	// host that is not listed or granted, which re-validates the resolved IP
+	// at dial time against DNS-rebinding. This is the SSRF enforcement point
+	// itself, not a bypass.
 	rp.ServeHTTP(w, r)
 }
 
@@ -371,7 +393,7 @@ func (p *EgressProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 	if hostPort == "" {
 		hostPort = r.Host
 	}
-	host, _, err := net.SplitHostPort(hostPort)
+	host, port, err := net.SplitHostPort(hostPort)
 	if err != nil {
 		host = hostPort // No port — accept as-is.
 	}
@@ -380,19 +402,19 @@ func (p *EgressProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "egress_proxy: missing host", http.StatusBadRequest)
 		return
 	}
-	if !p.hostAllowed(host, tokenFromRequest(r)) {
-		p.deny(w, host)
+	allowed, outsideOnly := p.admit(host, port, tokenFromRequest(r))
+	if !allowed {
+		p.deny(w, host, denyReasonNotListed)
 		return
 	}
 
 	// Dial upstream first, BEFORE hijacking, so failures can be
 	// reported as a normal HTTP response.
 	//
-	// SSRF (runner mode): route the dial through the SSRF-safe transport so
-	// a literal internal-IP host or a DNS-rebound host that resolves to a
-	// private range is blocked before connect. The SSRF deny is surfaced as
-	// a distinct audit event (egress_ssrf_blocked) so operators can
-	// distinguish it from an allow-list deny or an upstream-unreachable error.
+	// SSRF (runner mode, and a host only the token's outside mark admits):
+	// route the dial through the SSRF-safe transport so a literal internal-IP
+	// host or a DNS-rebound host that resolves to a private range is blocked
+	// before connect. See denyInternal for how the refusal is reported.
 	//
 	// HIGH-2: as with handleHTTP, we do NOT echo the dial error back to
 	// the child (it can leak DNS / IP / firewall topology info). Operators
@@ -400,13 +422,13 @@ func (p *EgressProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 	// distinguishing prefix so the gateway can emit a structured
 	// upstream-error audit entry.
 	var upstream net.Conn
-	if p.ssrfTransport != nil {
+	if outsideOnly {
 		dialCtx, dialCancel := context.WithTimeout(r.Context(), 10*time.Second)
 		conn, dErr := p.ssrfTransport.DialContext(dialCtx, "tcp", hostPort)
 		dialCancel()
 		if dErr != nil {
 			if p.isSSRFError(dErr) {
-				p.denySSRF(w, host, dErr)
+				p.denyInternal(w, host, dErr)
 				return
 			}
 			err = dErr
@@ -414,16 +436,18 @@ func (p *EgressProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 			upstream = conn
 		}
 	} else {
-		// #nosec G704 -- fallback path when p.ssrfTransport is nil
-		// (Tier2/Tier3 proxy modes, see the comment block above). host was
-		// already gated by p.hostAllowed(host) earlier in handleConnect
-		// (the sole caller) before this dial is reached.
+		// #nosec G704 -- a listed or granted host of the Tier2/Tier3 proxy
+		// (see the comment block above). host was already gated by p.admit
+		// earlier in handleConnect (the sole caller) before this dial is
+		// reached.
 		upstream, err = net.DialTimeout("tcp", hostPort, 10*time.Second)
 	}
 	if err != nil {
-		// #nosec G706 -- host/err are discrete slog fields; escaped by both
-		// log sinks (see the sink detail noted on execproxy.go's SSRF-blocked
-		// log lines), no forgery surface.
+		// #nosec G706 -- host/err are passed as discrete slog key/value
+		// fields, never concatenated into the message string. Both log sinks
+		// (pkg/logger's JSON file writer and zerolog ConsoleWriter's
+		// needsQuote/strconv.Quote path for values containing control bytes)
+		// escape embedded newlines, so a crafted host cannot forge a log line.
 		slog.Warn("egress_proxy: connect dial failed",
 			"host", host, "error", err)
 		if p.audit != nil {
@@ -514,17 +538,20 @@ func (p *EgressProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 	}()
 }
 
+// The reasons deny records.
+const (
+	denyReasonNotListed = "host not in egress allow-list"
+	denyReasonInternal  = "host not in egress allow-list, and its address is internal or reserved"
+)
+
 // deny writes a 403 to the client and emits the audit entry.
 //
 // B1.2(c): the audit closure receives a fully-shaped audit.Entry with
 // event="egress_denied", decision="deny", and Details = {host, allow_list,
 // reason}. Falls back to slog.Warn when no closure is wired so denials are
 // always visible in logs even in tests/development.
-func (p *EgressProxy) deny(w http.ResponseWriter, host string) {
-	// #nosec G706 -- host/p.allowList are discrete slog fields; escaped by
-	// both log sinks (see the sink detail noted on execproxy.go's
-	// SSRF-blocked log lines), no forgery surface.
-	slog.Info("egress_proxy: denied", "host", host, "allow_list", p.allowList)
+func (p *EgressProxy) deny(w http.ResponseWriter, host, reason string) {
+	slog.Info("egress_proxy: denied", "internal_address", reason == denyReasonInternal, "allow_list_entries", len(p.allowList))
 	if p.audit != nil {
 		p.audit(&audit.Entry{
 			Event:    "egress_denied",
@@ -532,7 +559,7 @@ func (p *EgressProxy) deny(w http.ResponseWriter, host string) {
 			Details: map[string]any{
 				"host":       host,
 				"allow_list": p.AllowList(),
-				"reason":     "host not in egress allow-list",
+				"reason":     reason,
 			},
 		})
 	} else {
@@ -540,7 +567,20 @@ func (p *EgressProxy) deny(w http.ResponseWriter, host string) {
 		slog.Warn("egress_proxy: deny without audit hook (audit logger unavailable)",
 			"host", host, "allow_list", p.allowList)
 	}
-	http.Error(w, fmt.Sprintf("egress_proxy: host %q not in allow-list", host), http.StatusForbidden)
+	http.Error(w, fmt.Sprintf("Omnipus refused the connection to %s. To allow this address, "+
+		"add it to sandbox.egress_allow_list in config.json and restart Omnipus.", host), http.StatusForbidden)
+}
+
+// denyInternal answers a request whose dial the SSRF-safe transport refused.
+// The runner proxy reports it as an SSRF block. For the Tier2/Tier3 proxy the
+// address is one its allow-list does not name, so it is refused like every
+// other unlisted address and recorded with a reason of its own.
+func (p *EgressProxy) denyInternal(w http.ResponseWriter, host string, err error) {
+	if p.SSRFEnabled() {
+		p.denySSRF(w, host, err)
+		return
+	}
+	p.deny(w, host, denyReasonInternal)
 }
 
 // denySSRF writes a 403 for an SSRF-blocked destination and emits a distinct
@@ -549,8 +589,7 @@ func (p *EgressProxy) deny(w http.ResponseWriter, host string) {
 // when no audit hook is wired.
 func (p *EgressProxy) denySSRF(w http.ResponseWriter, host string, err error) {
 	// #nosec G706 -- host/err are discrete slog fields; escaped by both log
-	// sinks (see the sink detail noted on execproxy.go's SSRF-blocked log
-	// lines), no forgery surface.
+	// sinks (see the sink detail in handleConnect), no forgery surface.
 	slog.Info("egress_proxy: SSRF blocked", "host", host, "error", err)
 	if p.audit != nil {
 		p.audit(&audit.Entry{
@@ -575,7 +614,49 @@ func (p *EgressProxy) isSSRFError(err error) bool {
 	return strings.HasPrefix(err.Error(), "SSRF:")
 }
 
-// hostAllowed reports whether host matches any compiled pattern.
+// admit decides one request. The static allow-list and the hosts granted to
+// token come first (hostAllowed), on any port. A host they do not name is
+// admitted on a web port when token carries the outside mark; outsideOnly is
+// then true and the caller must dial with ssrfTransport, which refuses the
+// private and reserved ranges of security.SSRFChecker. The runner proxy dials
+// every host that way.
+func (p *EgressProxy) admit(host, port, token string) (allowed, outsideOnly bool) {
+	if p.hostAllowed(host, token) {
+		return true, p.SSRFEnabled()
+	}
+	if token == "" || !isWebPort(port) || !printableHost(host) {
+		return false, false
+	}
+	p.mu.Lock()
+	grant := p.runHosts[token]
+	outside := grant != nil && grant.outside
+	p.mu.Unlock()
+	return outside, outside
+}
+
+// isWebPort reports whether port is a web port: one of DefaultConnectPorts
+// other than DNS.
+func isWebPort(port string) bool {
+	n, err := strconv.ParseUint(port, 10, 16)
+	return err == nil && n != 53 && slices.Contains(DefaultConnectPorts, uint16(n))
+}
+
+// printableHost reports whether host is non-empty printable ASCII. Allow-list
+// entries are ASCII (operators write them as text); a non-ASCII host can only
+// arrive via IDN normalisation, and Go's net/url parser converts IDN to
+// punycode before this layer. If we still see non-ASCII, it is suspicious and
+// we fail closed.
+func printableHost(host string) bool {
+	for i := 0; i < len(host); i++ {
+		if b := host[i]; b < 0x21 || b > 0x7E {
+			return false
+		}
+	}
+	return host != ""
+}
+
+// hostAllowed reports whether host matches any compiled pattern or is granted
+// to token.
 //
 // Algorithm:
 // - Reject empty hosts and hosts with non-printable bytes (defense-in-
@@ -585,19 +666,8 @@ func (p *EgressProxy) isSSRFError(err error) bool {
 // Suffix patterns require host to END WITH "." + pattern.host AND
 // to have at least one label before the suffix.
 func (p *EgressProxy) hostAllowed(host, token string) bool {
-	if host == "" {
+	if !printableHost(host) {
 		return false
-	}
-	// Reject any non-printable / non-ASCII byte. Allow-list entries are
-	// ASCII (operators write them as text); a non-ASCII host can only
-	// arrive via IDN normalisation, and Go's net/url parser converts
-	// IDN to punycode before this layer. If we still see non-ASCII, it
-	// is suspicious and we fail closed.
-	for i := 0; i < len(host); i++ {
-		b := host[i]
-		if b < 0x21 || b > 0x7E {
-			return false
-		}
 	}
 
 	// Runner mode with no host allow-list: permit every host. SSRF
@@ -621,16 +691,16 @@ func (p *EgressProxy) hostAllowed(host, token string) bool {
 		}
 	}
 
-	// D-13 fix: a per-run/per-session dynamic grant, presented via this
-	// request's own token, additionally allows an exact host it names —
-	// no wildcard support here (a D8 approval card lists literal hosts,
-	// never a pattern), and NO effect at all without the matching token
-	// (an untokenised or wrongly-tokenised request sees only the static
-	// list above, unchanged from before this fix).
+	// A run's own grant, presented via this request's token, additionally
+	// allows an exact host it names — no wildcard support here, and no
+	// effect at all without the matching token (an untokenised or
+	// wrongly-tokenised request sees only the static list above).
 	if token != "" {
 		p.mu.Lock()
-		hosts := p.runHosts[token]
-		_, ok := hosts[host]
+		ok := false
+		if grant := p.runHosts[token]; grant != nil {
+			_, ok = grant.hosts[host]
+		}
 		p.mu.Unlock()
 		if ok {
 			return true
@@ -639,9 +709,9 @@ func (p *EgressProxy) hostAllowed(host, token string) bool {
 	return false
 }
 
-// GrantRunHosts is the D-13 fix's write side: it additively allows hosts
-// through this proxy for any request presenting token (see runHosts' own
-// doc comment for how a request supplies one). Idempotent — granting the
+// GrantRunHosts additively allows hosts through this proxy for any request
+// presenting token (see runHosts' own doc comment for how a request supplies
+// one). Idempotent — granting the
 // same host twice under the same token is a no-op the second time. No-op on
 // a nil proxy or an empty token (fail-closed: a caller that failed to mint
 // a token grants nothing, rather than accidentally becoming a global
@@ -652,27 +722,44 @@ func (p *EgressProxy) GrantRunHosts(token string, hosts []string) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.runHosts == nil {
-		p.runHosts = make(map[string]map[string]struct{})
-	}
-	set := p.runHosts[token]
-	if set == nil {
-		set = make(map[string]struct{}, len(hosts))
-		p.runHosts[token] = set
-	}
+	grant := p.runGrantLocked(token)
 	for _, h := range hosts {
 		if h = normaliseHost(h); h != "" {
-			set[h] = struct{}{}
+			grant.hosts[h] = struct{}{}
 		}
 	}
 }
 
-// RevokeRunToken removes every host granted under token — called once a
-// single "Approve Once" run's child has exited (the token was minted fresh
-// for that one run and is never reused), or once a session ends
-// (AgentLoop.CloseSession, for a session-scoped "Always Allow" token — see
-// security.ApprovalGrantStore.NetworkTokensForSession). No-op on a nil
-// proxy or an empty token.
+// runGrantLocked returns token's grant, creating it. Caller holds p.mu.
+func (p *EgressProxy) runGrantLocked(token string) *runGrant {
+	if p.runHosts == nil {
+		p.runHosts = make(map[string]*runGrant)
+	}
+	grant := p.runHosts[token]
+	if grant == nil {
+		grant = &runGrant{hosts: make(map[string]struct{})}
+		p.runHosts[token] = grant
+	}
+	return grant
+}
+
+// GrantRunOutside gives token the outside mark: a request presenting it is also
+// admitted for a host that neither the allow-list nor GrantRunHosts names, on a
+// web port. It is dialed with ssrfTransport, which refuses the private and
+// reserved ranges of security.SSRFChecker. No-op on a nil proxy or an empty
+// token.
+func (p *EgressProxy) GrantRunOutside(token string) {
+	if p == nil || token == "" {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.runGrantLocked(token).outside = true
+}
+
+// RevokeRunToken withdraws token: everything granted under it (GrantRunHosts,
+// GrantRunOutside) is removed. A token belongs to one command and is not used
+// again. No-op on a nil proxy or an empty token.
 func (p *EgressProxy) RevokeRunToken(token string) {
 	if p == nil || token == "" {
 		return
@@ -682,29 +769,36 @@ func (p *EgressProxy) RevokeRunToken(token string) {
 	p.mu.Unlock()
 }
 
-// ProxyLoginPassword is the fixed password kept for a command's proxy
-// login, for a later change that builds the proxy address with it: the
-// login's token goes in the username slot and this value would go in the
-// password slot. Today both address builders (mergeEnv here and the
-// background environment in pkg/tools) still send an empty password. The
-// proxy reads only the username (tokenFromRequest), so the password carries
-// no secret. Output hiding in pkg/tools (proxyLoginHiddenForms) already
-// covers both Basic forms: with an empty password and with this one.
+// ProxyLoginPassword is the fixed password of a command's proxy login: the
+// login's token goes in the username slot and this value in the password
+// slot (ChildProxyURL). The proxy reads only the username (tokenFromRequest),
+// so the password carries no secret. Output hiding in pkg/tools
+// (proxyLoginHiddenForms) covers both Basic forms: with an empty password and
+// with this one.
 const ProxyLoginPassword = "run"
 
-// tokenFromRequest extracts the D-13 run/session token from a proxied
-// request's own Proxy-Authorization header (RFC 7617 Basic auth, username
-// slot — note this is Proxy-Authorization, NOT Authorization: a forward
+// ChildProxyURL returns the proxy address a child process gets in its proxy
+// variables. A token becomes the address's user name, which programs send as
+// Proxy-Authorization (tokenFromRequest). The fixed password carries nothing;
+// it is there because some programs, Python's urllib among them, send no
+// login at all when the password is empty.
+func ChildProxyURL(addr, token string) string {
+	if token == "" {
+		return "http://" + addr
+	}
+	return "http://" + token + ":" + ProxyLoginPassword + "@" + addr
+}
+
+// tokenFromRequest extracts the run token from a proxied request's own
+// Proxy-Authorization header (RFC 7617 Basic auth, username slot — note this is Proxy-Authorization, NOT Authorization: a forward
 // proxy's own credential is a distinct header from the one an upstream
 // origin server would see, and Go's http.Request.BasicAuth only reads
 // the latter, so it cannot be reused here) — the standard mechanism curl,
 // wget, npm and Go's own http.ProxyFromEnvironment all populate
-// automatically from a proxy URL's userinfo (`http://TOKEN@host:port`,
-// exactly what hardened_exec.go now embeds —
-// pkg/sandbox/hardened_exec.go::Limits.EgressProxyToken). Returns "" for a
-// request with no such header, or one that fails to parse — never an
-// error, since an absent/malformed token must fall through to the static
-// allow-list, not break the request.
+// automatically from a proxy URL's userinfo (ChildProxyURL). Returns "" for a
+// request with no such header, or one that fails to parse — never an error,
+// since an absent/malformed token must fall through to the static allow-list,
+// not break the request.
 func tokenFromRequest(r *http.Request) string {
 	header := r.Header.Get("Proxy-Authorization")
 	const prefix = "Basic "
