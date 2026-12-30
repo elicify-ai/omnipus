@@ -1,8 +1,9 @@
 title: BrowserControlFrame
 description: >
-  Client → server. Request to take or release interactive control of the live
-  browser. While a viewer holds control, the agent's own browser tools defer
-  (cooperative turn-coordination, ADR-038 D6).
+  Client → server. Lets go of the mouse buttons and keys that THIS viewer holds
+  down in the live browser, for example when its input connection failed. What
+  another viewer or an agent holds stays held. Nobody takes or gives back the
+  browser: people and agents use it at the same time.
 type: object
 required:
   - type
@@ -15,7 +16,6 @@ properties:
   action:
     type: string
     enum:
-      - take
       - release
   input_epoch:
     type: integer

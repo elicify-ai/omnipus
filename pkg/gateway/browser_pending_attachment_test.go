@@ -215,7 +215,7 @@ func TestPendingAttachmentInvalidFrameCompletesWithoutRoute(t *testing.T) {
 	request := state.attachmentRequest()
 	t.Cleanup(func() { state.clearAttachment() })
 	h := &BrowserWSHandler{}
-	h.handleAttach(wc, state, "viewer", "user", []byte(`{`), nil, epoch)
+	h.handleAttach(wc, state, "viewer", []byte(`{`), nil, epoch)
 	if mgr, chat, panel := state.attachment(); mgr != nil || chat != "" || panel != "" {
 		t.Errorf("failed replacement retained previous route: manager=%p chat=%q panel=%q", mgr, chat, panel)
 	}
@@ -242,7 +242,7 @@ func TestPendingAttachmentStaleInvalidFrameCannotPublish(t *testing.T) {
 	t.Cleanup(func() { state.clearAttachment() })
 	before := state.commandAttachment()
 	h := &BrowserWSHandler{}
-	h.handleAttach(wc, state, "viewer", "user", []byte(`{`), nil, oldEpoch)
+	h.handleAttach(wc, state, "viewer", []byte(`{`), nil, oldEpoch)
 	if after := state.commandAttachment(); after != before || before.ctx.Err() != nil {
 		t.Fatalf("stale malformed work changed replacement: before=%+v after=%+v", before, after)
 	}
