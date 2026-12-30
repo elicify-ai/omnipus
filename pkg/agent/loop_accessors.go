@@ -38,16 +38,6 @@ func (al *AgentLoop) AuditLogger() *audit.Logger {
 	return al.auditLogger
 }
 
-// ExecProxy returns the SEC-28 SSRF proxy for exec child processes, or nil
-// when the proxy is disabled or failed to bind. Used by gateway handlers that
-// report the proxy status and by tests that exercise the proxy lifecycle.
-func (al *AgentLoop) ExecProxy() *security.ExecProxy {
-	if al == nil {
-		return nil
-	}
-	return al.execProxy
-}
-
 // PromptGuard returns the SEC-25 prompt-injection guard. Always non-nil after
 // NewAgentLoop — even when no config field is set, the factory returns a
 // medium-strictness guard. Used by runTurn and by gateway status handlers.
@@ -91,9 +81,30 @@ func (al *AgentLoop) SessionModes() *SessionModeStore {
 	return al.sessionModes
 }
 
+// SessionAutoApproveModifier returns the Auto-approve value that applies to
+// sessionID's chat instead of the global default: the chat's own choice, or,
+// without one, on when the chat belongs to a task run, itself or through its
+// helper chain. ok is false when the global default decides, also when the
+// chain cannot be read. It is the value a client shows for the chat.
+func (al *AgentLoop) SessionAutoApproveModifier(sessionID string) (autoApprove, ok bool) {
+	if al == nil {
+		return false, false
+	}
+	if v, chosen := al.sessionModes.Get(sessionID); chosen {
+		return v, true
+	}
+	taskID, err := al.taskRunOfSession(sessionID)
+	if err != nil {
+		logger.WarnCF("agent", "auto-approve: could not tell whether the chat belongs to a task run; "+
+			"the global switch counts", map[string]any{"session_id": sessionID, "error": err.Error()})
+		return false, false
+	}
+	return taskID != "", taskID != ""
+}
+
 // SessionAutoApprove reports the resolved Auto-approve setting for
-// sessionID's chat: the chat's own modifier when set, otherwise the global
-// default (ResolveAutoApprove). This is the
+// sessionID's chat: the chat's own modifier when set, then on for a chat of a
+// task run, otherwise the global default (ResolveAutoApprove). This is the
 // value the session_mode_updated frame reports; it does not fold in whether
 // a kernel sandbox is active (the SPA combines it with
 // SandboxStatus.kernel_sandbox_active).
@@ -102,7 +113,7 @@ func (al *AgentLoop) SessionAutoApprove(sessionID string) bool {
 		return false
 	}
 	var chat *bool
-	if v, ok := al.sessionModes.Get(sessionID); ok {
+	if v, ok := al.SessionAutoApproveModifier(sessionID); ok {
 		chat = &v
 	}
 	return ResolveAutoApprove(al.GetConfig(), chat)
