@@ -313,7 +313,6 @@ If the record was renamed into place but the folder could not be flushed to disk
 | A skill that is not installed here, or whose name is not a valid skill name | Dropped | `skill_dropped` |
 | Connector assignments | Always dropped. They are not matched by name | `mcp_binding_dropped` |
 | A tool permission for a tool this install does not have | Dropped | `tool_policy_dropped` |
-| Allow on a tool that must always ask | Stored as ask, which is stricter | `tool_policy_tightened` |
 | A provider name for a provider that is not configured here | The name is kept | `provider_not_configured` |
 | An old-style fallback list (`model.fallbacks`) | Left out. The current fallback list is kept when it fits the create rules (at most two, each with a provider) | `field_not_carried` |
 | The main chat could not be created | The agent is kept. The chat is created when you open it | `main_chat_pending` |
