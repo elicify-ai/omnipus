@@ -48,7 +48,8 @@ func (h *WSHandler) chatLabel(sessionID string) string {
 }
 
 // notifyApprovalRequested raises approval_requested for a pending approval.
-// The entry opens the root chat, where the card is shown.
+// The entry opens the chat where the card is shown (ctx.RootSessionID) and goes
+// to the owner of that chat.
 func (h *WSHandler) notifyApprovalRequested(entry *approvalEntry, ctx approvalContext) {
 	if h == nil || entry == nil {
 		return
@@ -74,7 +75,7 @@ func (h *WSHandler) notifyApprovalRequested(entry *approvalEntry, ctx approvalCo
 		CoalesceKey: "approval:" + entry.ApprovalID,
 		WorkspaceID: ctx.WorkspaceID,
 		AgentID:     entry.AgentID,
-		Audience:    h.notificationAudience(entry.SessionID),
+		Audience:    h.notificationAudience(ctx.RootSessionID),
 	}))
 }
 
