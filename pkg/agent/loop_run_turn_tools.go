@@ -79,21 +79,22 @@ type agentLoopRunTurnToolsExecute struct {
 	approvalPin any
 	// callArgsJSON is the call's recorded arguments as JSON, kept by
 	// prepareDispatch for the feedback line of announceCall. Set for every call.
-	callArgsJSON      []byte
-	toolCallID        string
-	asyncCallback     func(_ context.Context, result *tools.ToolResult)
-	asyncCallbackGate *asyncToolCallbackGate
-	toolCBSig         string
-	toolResult        *tools.ToolResult
-	pictureKeptInMain bool // set and read within deliverToolOutput (create_image_result.go)
-	toolDuration      time.Duration
-	contentForLLM     string
-	recallDecision    recallInjectionDecision
-	admitted          admittedToolResult
-	toolResultMsg     providers.Message
-	tcRecord          session.ToolCall
-	started           *startedToolOutcome
-	ret0              agentLoopRunTurnToolsFlow
+	callArgsJSON       []byte
+	toolCallID         string
+	asyncCallback      func(_ context.Context, result *tools.ToolResult)
+	asyncCallbackGate  *asyncToolCallbackGate
+	toolCBSig          string
+	toolResult         *tools.ToolResult
+	pictureKeptInMain  bool // set and read within deliverToolOutput (create_image_result.go)
+	toolDuration       time.Duration
+	contentForLLM      string
+	recallDecision     recallInjectionDecision
+	admitted           admittedToolResult
+	toolResultMsg      providers.Message
+	tcRecord           session.ToolCall
+	started            *startedToolOutcome
+	settleEarlierCalls func() agentLoopRunTurnToolsExecuteFlow
+	ret0               agentLoopRunTurnToolsFlow
 	// step is set when this call is a step of browser_steps (browser_steps.go).
 	step *stepCall
 	// turnEndedInStep: a step of this call ended the turn and left the outcome in
@@ -161,165 +162,6 @@ const (
 	agentLoopRunTurnToolsExecuteContinue
 	agentLoopRunTurnToolsExecuteBreak
 )
-
-// executeToolCalls executes and records the normalized tool calls returned for this iteration.
-func (rx *agentLoopRunTurnTools) executeToolCalls() agentLoopRunTurnToolsFlow {
-	ex := &agentLoopRunTurnToolsExecute{rx: rx}
-
-	ex.setGoalSucceededThisRound = false
-agentLoopRunTurnToolsExecuteLoop1:
-	for i, tc := range ex.rx.rr.normalizedToolCalls {
-		ex.started = nil
-		switch ex.validateCall(i, tc) {
-		case agentLoopRunTurnToolsExecuteReturn:
-			return ex.ret0
-		case agentLoopRunTurnToolsExecuteContinue:
-			continue agentLoopRunTurnToolsExecuteLoop1
-		}
-
-		// ADR-058 fix: ledgerToolName is the PRE-HOOK tool name, captured
-		// before hooks.BeforeTool below gets a chance to run. Every
-		// recordToolDenial/recordQuarantineReplay call for THIS call must
-		// key the ledger by this value, not by whatever toolName holds
-		// after hooks.BeforeTool's HookActionContinue/HookActionModify
-		// case (a few lines down) may have reassigned it to
-		// toolReq.Tool — because the quarantine gate immediately below
-		// looks a tool up BEFORE any hook runs, using exactly this
-		// pre-hook value, on EVERY call including the next one. A hook
-		// that renames a tool would otherwise store its quarantine entry
-		// under the RENAMED (post-hook) name while every future lookup
-		// for the same incoming call keys on the ORIGINAL (pre-hook)
-		// name — a latent key-shape mismatch that means the short-circuit
-		// silently never fires for a renaming hook, and every repeat call
-		// resumes a full approval round-trip. No in-tree hook renames a
-		// tool today, but nothing prevented one from doing so.
-
-		switch ex.applyQuarantineAndHooks(tc) {
-		case agentLoopRunTurnToolsExecuteReturn:
-			return ex.ret0
-		case agentLoopRunTurnToolsExecuteContinue:
-			continue agentLoopRunTurnToolsExecuteLoop1
-		}
-
-		switch ex.applyApprovalHook(tc) {
-		case agentLoopRunTurnToolsExecuteReturn:
-			return ex.ret0
-		case agentLoopRunTurnToolsExecuteContinue:
-			continue agentLoopRunTurnToolsExecuteLoop1
-		}
-
-		// FR-079 (M2): TOCTOU re-check. Re-load the policy pointer and re-resolve
-		// the effective policy for this specific tool right before execution.
-		// This closes the window between filter-time tools[] assembly and execution.
-
-		switch ex.enforceExecutionPolicy(tc) {
-		case agentLoopRunTurnToolsExecuteReturn:
-			return ex.ret0
-		case agentLoopRunTurnToolsExecuteContinue:
-			continue agentLoopRunTurnToolsExecuteLoop1
-		}
-
-		switch ex.resolveAskPolicy(tc) {
-		case agentLoopRunTurnToolsExecuteReturn:
-			return ex.ret0
-		case agentLoopRunTurnToolsExecuteContinue:
-			continue agentLoopRunTurnToolsExecuteLoop1
-		}
-
-		switch ex.prepareDispatch(tc) {
-		case agentLoopRunTurnToolsExecuteReturn:
-			return ex.ret0
-		case agentLoopRunTurnToolsExecuteContinue:
-			continue agentLoopRunTurnToolsExecuteLoop1
-		}
-
-		// UAT fix (fix/uat-defects-2026-08-22, Defect 1): dispatch-side
-		// circuit breaker for a tool call that has already failed with
-		// this exact same name+arguments toolFailureCircuitBreakThreshold
-		// times in a row THIS turn (see tool_failure_circuit_breaker.go).
-		// Mirrors the SEC-26 rate-limit denial immediately above — fail
-		// closed (do not even call Execute), surface the denial as a
-		// normal tool-result error so the model can react, keep the
-		// turn running rather than aborting it. Skipping Execute here
-		// (rather than only warning post-hoc) is what actually bounds
-		// the token burn: a model that ignores the warning notice below
-		// still cannot force more than toolFailureCircuitBreakThreshold
-		// real dispatch attempts of the identical call in one turn.
-
-		switch ex.guardAndDispatch(tc) {
-		case agentLoopRunTurnToolsExecuteReturn:
-			return ex.ret0
-		case agentLoopRunTurnToolsExecuteContinue:
-			continue agentLoopRunTurnToolsExecuteLoop1
-		}
-
-		// UAT 2026-09-13 D-23: a loop of SUCCESSFUL, mutually-cancelling
-		// calls (create X / delete X / create X …) never touches the
-		// streak above. Record every dispatched call's signature and warn
-		// once the turn's history repeats a short cycle; the pre-dispatch
-		// check above (toolCircuitBreakerTripped) refuses the call that
-		// would extend it past the break point.
-
-		ex.deliverToolOutput()
-
-		if err := ex.recordToolResult(tc); err != nil {
-			ex.contextWindowExit(err)
-			return ex.ret0
-		}
-
-		// RC-5 (ADR-057 UAT root-cause fix): for every OTHER failed tool
-		// call — bash, write_file, async delegate, anything not covered by
-		// the two Result-populating branches above — persist the same
-		// human-readable reason already sent to the LLM (contentForLLM,
-		// computed above) so the durable transcript is never left with a
-		// null result and no explanation. Gated on tcRecord.Result == nil
-		// so a call that already carries a richer Result (media
-		// descriptors, or buildSyncDelegateResult's {"text":…,"error":true}
-		// shape) is not given a redundant, differently-shaped Error too.
-		//
-		// No new data exposure: contentForLLM at this point has already
-		// passed through the SEC-25 prompt-guard sanitizer (untrusted
-		// tools only) and — CONDITIONALLY, only when
-		// cfg.Tools.IsFilterSensitiveDataEnabled() is true — cfg.
-		// FilterSensitiveData above (see the `if cfg.Tools.
-		// IsFilterSensitiveDataEnabled()` gate a few lines up); when that
-		// setting is off, contentForLLM here is unfiltered, matching what
-		// was actually sent to the LLM as the tool-result message and
-		// already logged via ToolExecEndPayload.Result a few lines up
-		// (Duration/IsError block) — this call is not introducing any
-		// exposure beyond what those two sinks already have. Truncated via
-		// truncateRunes (reusing task_completion_signal.go's existing
-		// rune-safe truncation convention, not inventing a new one) to
-		// bound transcript growth from a single pathological tool error.
-		//
-		// Not necessarily redundant with the in-memory session history:
-		// ts.agent.Sessions.AddFullMessage below (the tool-result message
-		// history write) is gated on `!ts.opts.NoHistory`, but
-		// appendToolCallTranscript (which persists tcRecord, including
-		// this Error field) is not — it only requires a wired
-		// transcriptStore/transcriptSessionID (turn.go's
-		// appendToolCallTranscript). So on a NoHistory turn (pre-ADR-091,
-		// e.g. a delegated sub-turn's ephemeral history — see the deleted
-		// spawnSubTurn, subturn.go), this durable transcript write is the
-		// ONLY copy of the failure reason that survives the turn at all.
-		// ADR-091 fix lane RX-SUBTURN finding (comment-only; code
-		// unchanged): grep finds NoHistory:true set nowhere in production
-		// code today — every delegated/task child is now a durable
-		// session.SessionTypeDelegate/SessionTypeTask session with its own
-		// real transcript (steer_launcher.go), so "ephemeral history" may no
-		// longer be this architecture's concept for a delegate child; this
-		// paragraph's own NoHistory example is likely stale for that reason,
-		// separate from the symbol-citation fix. Not resolved here.
-
-		switch ex.finishCall(i) {
-		case agentLoopRunTurnToolsExecuteReturn:
-			return ex.ret0
-		case agentLoopRunTurnToolsExecuteBreak:
-			break agentLoopRunTurnToolsExecuteLoop1
-		}
-	}
-	return agentLoopRunTurnToolsNext
-}
 
 // validateCall validates one call and handles early structural refusals.
 func (ex *agentLoopRunTurnToolsExecute) validateCall(i int, tc providers.ToolCall) agentLoopRunTurnToolsExecuteFlow {
@@ -565,32 +407,6 @@ func (ex *agentLoopRunTurnToolsExecute) applyQuarantineAndHooks(tc providers.Too
 		return agentLoopRunTurnToolsExecuteContinue
 	}
 
-	// ADR-085 BROWSER-FR-016/FR-016a: once this turn's control-gate
-	// deferral bound (BROWSER-FR-014, N=3) has been reached, every
-	// LATER control-gated browser tool call short-circuits HERE —
-	// before hooks.BeforeTool, before dispatch, before any CDP
-	// contact, no lease acquisition, no audit action row, no entry
-	// into pkg/tools/browser at all. This is a SEPARATE ledger and
-	// refusal from the quarantine gate immediately above: it shares
-	// this tool-dispatch point and nothing else (see loop.go's
-	// shared-file-chain doc). Never mixes with turnDenialBudget.
-	if isBrowserControlGatedTool(ex.ledgerToolName) && ex.rx.rr.rq.ri.rf.rt.ts.browserControlGateExhausted() {
-		// A held call is shown with a start and an end. One that Stop skips is not
-		// shown as started (#2310 FR-36), so the Stop comes first.
-		if flow, stop := ex.refuseAfterStop(tc); stop {
-			return flow
-		}
-		ex.rx.rr.rq.ri.rf.rt.al.emitEvent(
-			EventKindToolExecSkipped,
-			ex.rx.rr.rq.ri.rf.rt.ts.eventMeta("runTurn", "turn.tool.skipped"),
-			ToolExecSkippedPayload{
-				Tool:   ex.toolName,
-				Reason: "browser_control_gate_exhausted",
-			},
-		)
-		return ex.finishExhaustedBrowserCall(tc)
-	}
-
 	if ex.rx.rr.rq.ri.rf.rt.al.hooks != nil {
 		toolReq, decision := ex.rx.rr.rq.ri.rf.rt.al.hooks.BeforeTool(ex.rx.rr.rq.ri.rf.rt.turnCtx, &ToolCallHookRequest{
 			Meta:      ex.rx.rr.rq.ri.rf.rt.ts.eventMeta("runTurn", "turn.tool.before"),
@@ -796,6 +612,9 @@ func (ex *agentLoopRunTurnToolsExecute) enforceExecutionPolicy(tc providers.Tool
 		}
 	}
 	if ex.toctouPolicy == "deny" {
+		if flow := ex.waitForEarlierCalls(); flow != agentLoopRunTurnToolsExecuteNext {
+			return flow
+		}
 		if canonical, retired := tools.RetiredToolCanonical(ex.toolName); retired {
 			return ex.refuseRetiredToolName(tc, canonical)
 		}
@@ -946,6 +765,9 @@ func (ex *agentLoopRunTurnToolsExecute) resolveAskPolicy(tc providers.ToolCall) 
 			ex.ruleAskSettled = true
 		}
 		return agentLoopRunTurnToolsExecuteNext
+	}
+	if flow := ex.waitForEarlierCalls(); flow != agentLoopRunTurnToolsExecuteNext {
+		return flow
 	}
 	if ex.step != nil {
 		return ex.refuseStepApproval()
@@ -1250,43 +1072,6 @@ func (ex *agentLoopRunTurnToolsExecute) settleWaitingCall(tc providers.ToolCall,
 	return ex.settleWaitingRecord(tc, askDenialText(reason), reason, cls.Permanent)
 }
 
-// finishExhaustedBrowserCall records a call held by the turn's deferral bound,
-// without going through dispatch or touching the deferral counter again.
-func (ex *agentLoopRunTurnToolsExecute) finishExhaustedBrowserCall(tc providers.ToolCall) agentLoopRunTurnToolsExecuteFlow {
-	text := browserControlGateExhaustedMessage(ex.toolName)
-	if ex.step != nil {
-		ex.step.refuse(text, false) // Only the enclosing browser_steps owns a card.
-		return agentLoopRunTurnToolsExecuteContinue
-	}
-
-	rt := ex.rx.rr.rq.ri.rf.rt
-	admitted := rt.al.admitToolResult(rt.ts, toolResultAdmission{
-		Tool: tc.Name, ToolCallID: tc.ID, Content: text, ParallelN: len(ex.rx.rr.normalizedToolCalls),
-	})
-	if admitted.Err != nil {
-		return ex.contextWindowExit(admitted.Err)
-	}
-	result := &agentLoopRunTurnToolsExecute{
-		rx: ex.rx, toolName: ex.toolName, toolCallID: tc.ID, recordArgs: ex.recordArgs,
-		toolResult: tools.NewToolResult(text), admitted: admitted,
-		toolResultMsg: admitted.Message, contentForLLM: admitted.Archived.Content,
-		tcRecord: session.ToolCall{
-			ID:               session.ToolCallID(tc.ID),
-			Tool:             ex.toolName,
-			Status:           "cancelled",
-			Parameters:       cloneEventArguments(ex.recordArgs),
-			ParentToolCallID: session.ToolCallID(rt.ts.parentSpawnCallID),
-		},
-	}
-	projection, err := result.persistToolResult()
-	if err != nil {
-		return ex.contextWindowExit(err)
-	}
-	result.announceStart(tc) // no line to a chat app
-	result.emitCompletedToolResult(projection)
-	return agentLoopRunTurnToolsExecuteContinue
-}
-
 // announceCall shows the call in the chat: the start event and, in a chat
 // app, the tool line. A call that starts is announced by startCall, once its
 // start is admitted, so a call that Stop skips is never shown as started
@@ -1402,6 +1187,9 @@ func (ex *agentLoopRunTurnToolsExecute) prepareDispatch(tc providers.ToolCall) a
 			"tool_call",
 		)
 		if toolRLResult := toolWindow.Allow(); !toolRLResult.Allowed {
+			if flow := ex.waitForEarlierCalls(); flow != agentLoopRunTurnToolsExecuteNext {
+				return flow
+			}
 			ex.announceCall(tc)
 			ex.rx.rr.rq.ri.rf.rt.al.recordRateLimitDenial(
 				ex.rx.rr.rq.ri.rf.rt.ts,
@@ -1598,16 +1386,35 @@ func (ex *agentLoopRunTurnToolsExecute) handleAsyncResult(
 	}
 }
 
-// guardAndDispatch checks dispatch guards, executes the tool, and normalizes its result.
+// guardAndDispatch is the inline path, also used by nested browser steps.
 func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) agentLoopRunTurnToolsExecuteFlow {
+	toolStart := time.Now()
+	execCtx, flow := ex.prepareToolDispatch(tc)
+	if flow != agentLoopRunTurnToolsExecuteNext {
+		return flow
+	}
+	execCtx = ex.withOtherTools(execCtx, tc)
+	if flow := ex.startToolDispatch(execCtx, tc, toolStart); flow != agentLoopRunTurnToolsExecuteNext {
+		return flow
+	}
+	ex.toolResult = ex.executeOrPreRefused(execCtx)
+	ex.toolDuration = time.Since(toolStart)
+	return ex.finishToolDispatch(tc)
+}
+
+// prepareToolDispatch runs the final dispatch checks and builds one call context.
+func (ex *agentLoopRunTurnToolsExecute) prepareToolDispatch(tc providers.ToolCall) (context.Context, agentLoopRunTurnToolsExecuteFlow) {
 	ex.toolCBSig = toolCallSignature(ex.toolName, ex.toolArgs)
 	if cbReason, tripped := ex.rx.rr.rq.ri.rf.rt.ts.toolCircuitBreakerTripped(ex.toolCBSig); tripped {
+		if flow := ex.waitForEarlierCalls(); flow != agentLoopRunTurnToolsExecuteNext {
+			return nil, flow
+		}
 		ex.announceCall(tc)
 		errMsg := toolCircuitBreakerDenialMessage(ex.toolName, cbReason)
 		if err := ex.admitAndCheckpoint(toolResultAdmission{
 			Tool: tc.Name, ToolCallID: tc.ID, Content: errMsg, IsError: true, ParallelN: len(ex.rx.rr.normalizedToolCalls),
 		}); err != nil {
-			return ex.contextWindowExit(err)
+			return nil, ex.contextWindowExit(err)
 		}
 		ex.rx.rr.rq.ri.rf.rt.al.emitEvent(
 			EventKindToolExecSkipped,
@@ -1623,7 +1430,7 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 		if ex.rx.rr.rq.ri.rf.rt.ts.recordBrokenSignatureRefusal(ex.toolCBSig, ex.rx.rr.rq.ri.rf.rt.iteration) {
 			ex.rx.rr.rq.ri.rf.rt.ts.requestToolFailureStop(toolFailureStopNotice(ex.toolName))
 		}
-		return agentLoopRunTurnToolsExecuteContinue
+		return nil, agentLoopRunTurnToolsExecuteContinue
 	}
 
 	// ADR-071 §4.3.1(a) "Clear": a tool about to be dispatched is, by
@@ -1633,7 +1440,6 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 	// pending entry, e.g. a full-tier tool or a by-name load).
 	ex.rx.rr.rq.ri.rf.rt.al.clearPendingSearchPromotion(ex.rx.rr.rq.ri.rf.rt.ts.manifestBucket(), ex.toolName)
 
-	toolStart := time.Now()
 	// Inject the current tool call's ID into the context so that tools like
 	// spawn can read it as their parentSpawnCallID when they in turn call
 	// SpawnSubTurn (FR-H-003).
@@ -1684,7 +1490,7 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 	// Approval can wait while configuration changes. Recheck current authority
 	// immediately before dispatch, including connector assignments removed meanwhile.
 	if flow := ex.enforceExecutionPolicy(tc); flow != agentLoopRunTurnToolsExecuteNext {
-		return flow
+		return nil, flow
 	}
 	// Channels Q2-B: the state a tool checked and showed on its card rides
 	// the context, so the approved arguments are never rewritten (S1).
@@ -1711,7 +1517,7 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 		execCtx = tools.WithSkillWriteApproval(execCtx, ex.skillWriteKey)
 	}
 	if flow, stop := ex.refuseAfterStop(tc); stop {
-		return flow
+		return nil, flow
 	}
 	autoApproved := ex.autoPin.Run && ex.toctouPolicy == "ask"
 	if autoApproved {
@@ -1719,7 +1525,10 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 		// decision so a RUNS-IF tool re-checks its final path against it.
 		execCtx = tools.WithAutoApproved(execCtx, tools.AutoPinForVerdict(ex.toolName, ex.autoPin))
 	}
-	execCtx = ex.withOtherTools(execCtx, tc)
+	return execCtx, agentLoopRunTurnToolsExecuteNext
+}
+
+func (ex *agentLoopRunTurnToolsExecute) startToolDispatch(execCtx context.Context, tc providers.ToolCall, toolStart time.Time) agentLoopRunTurnToolsExecuteFlow {
 	started, stopped := ex.startCall(tc, toolStart)
 	if stopped {
 		return ex.skipAfterStop(tc)
@@ -1730,13 +1539,16 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 		ex.ret0 = agentLoopRunTurnToolsReturn
 		return agentLoopRunTurnToolsExecuteReturn
 	}
-	if autoApproved {
+	if ex.autoPin.Run && ex.toctouPolicy == "ask" {
 		// Exactly one tool.auto_approved row, and only for a call whose start
 		// was admitted: a call that Stop skipped did not run under Auto.
 		ex.rx.rr.rq.ri.rf.rt.al.emitToolAutoApprovedAudit(execCtx, ex.rx.rr.rq.ri.rf.rt.ts, ex.toolName, ex.autoPin)
 	}
-	ex.toolResult = ex.executeOrPreRefused(execCtx)
-	ex.toolDuration = time.Since(toolStart)
+	return agentLoopRunTurnToolsExecuteNext
+}
+
+// finishToolDispatch applies body results only on the owning turn.
+func (ex *agentLoopRunTurnToolsExecute) finishToolDispatch(tc providers.ToolCall) agentLoopRunTurnToolsExecuteFlow {
 	noteGoalExecutedTool(ex.rx.rr.rq.ri.rf.rt.ts, ex.toolName, ex.toolResult)
 
 	if ex.turnEndedInStep {
@@ -1800,25 +1612,6 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 
 	if ex.toolResult == nil {
 		ex.toolResult = tools.ErrorResult("hook returned nil tool result")
-	}
-
-	// ADR-085 BROWSER-FR-012a/FR-013/FR-015: a REAL dispatch (not the
-	// FR-016 short-circuit above, which never reaches here) came back
-	// deferred by the browser control gate. Record it on this turn's
-	// ledger via the STRUCTURAL Deferred field alone — never by
-	// parsing ForLLM's prose — and, on exactly the call that reaches
-	// BROWSER-FR-014's bound (the third), append FR-015's terminal
-	// instruction to this one result's own ForLLM.
-	if ex.toolName == browserOpenTabTool {
-		// The agent has a tab to go on in; a refused address or a failed opening
-		// doesn't count.
-		ts := ex.rx.rr.rq.ri.rf.rt.ts
-		ts.forgetBrowserRefusalsAfterNewTab(ex.rx.rr.rq.ri.rf.rt.al.browserTabsOpenedInTurn(ts.turnID))
-	}
-	if ex.toolResult.Deferred != nil && ex.toolResult.Deferred.Gate == browserControlDeferralGate {
-		if _, justReachedBound := ex.rx.rr.rq.ri.rf.rt.ts.recordBrowserControlDeferral(); justReachedBound {
-			ex.toolResult.ForLLM += browserControlGateBoundReachedNote
-		}
 	}
 
 	// UAT fix (fix/uat-defects-2026-08-22, Defect 1): update this
@@ -2100,20 +1893,17 @@ func persistAsyncToolErrorNotice(ts *turnState, toolCallID, content string) {
 // from an untrusted source (web fetch, web search, browser, read_file)
 // before it enters the LLM's context, and logs every actual mutation.
 //
-// Extracted from recordToolResult to hold that function inside the
-// 240-line budget. The guard runs BEFORE the sensitive-data filter and
-// the order matters: reversed, an injection payload that mentions a
-// secret pattern would be partially redacted, leaving the injection
-// prefix intact and feeding it to the model. Trusted tools (exec,
-// message, task_*, file writes) are never sanitized -- their output is
-// user-authored or produced by a peer inside the same trust boundary.
+// Only tools listed in untrustedToolResults have their output marked or
+// replaced; step results use the same list as standalone calls.
 func (ex *agentLoopRunTurnToolsExecute) sanitizeUntrustedToolResult() {
-	if ex.rx.rr.rq.ri.rf.rt.al.promptGuard == nil || !isUntrustedToolResult(ex.toolName) {
+	guard := ex.rx.rr.rq.ri.rf.rt.al.promptGuard
+	replaceAtHigh, untrusted := untrustedToolResults[ex.toolName]
+	if guard == nil || !untrusted {
 		return
 	}
 	original := ex.contentForLLM
 	var level security.Strictness
-	ex.contentForLLM, level = ex.rx.rr.rq.ri.rf.rt.al.promptGuard.SanitizeWithLevel(ex.contentForLLM, false)
+	ex.contentForLLM, level = guard.SanitizeToolResult(original, replaceAtHigh)
 	// Log every actual mutation to the operator stream AND to the
 	// audit log (when enabled). Mutation is the signal the security
 	// team cares about; logging no-op passes would drown real
@@ -2418,17 +2208,20 @@ func (ex *agentLoopRunTurnToolsExecute) emitCompletedToolResult(projection *wind
 	}
 }
 
-// finishCall persists the call outcome and handles post-call turn control.
-func (ex *agentLoopRunTurnToolsExecute) finishCall(i int) agentLoopRunTurnToolsExecuteFlow {
+// saveToolOutcome writes a tool result before making it visible.
+func (ex *agentLoopRunTurnToolsExecute) saveToolOutcome() agentLoopRunTurnToolsExecuteFlow {
 	projection, err := ex.persistToolResult()
 	if err != nil {
 		return ex.contextWindowExit(err)
 	}
 	ex.emitCompletedToolResult(projection)
 	ex.releaseAsyncCallback()
-	// The checkpoint already installed the candidate before the event or
-	// transcript record. Never append that result a second time.
+	return agentLoopRunTurnToolsExecuteNext
+}
 
+// finishCall handles post-call turn control. A group runs this only once all
+// its entered calls have been saved and published.
+func (ex *agentLoopRunTurnToolsExecute) finishCall(i int) agentLoopRunTurnToolsExecuteFlow {
 	// C2 (ADR-057 UAT 2026-08-03): a successful message_parent(kind=
 	// question, wait=true) call parks the CALLING child's own durable
 	// LifecycleRecord in needs_input (pkg/tools/message_parent.go's

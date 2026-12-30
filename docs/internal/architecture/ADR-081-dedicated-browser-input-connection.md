@@ -1,12 +1,22 @@
 # ADR-081 — Dedicated browser input connection
 
+## Amendment, 29 December 2026 (#2334)
+
+Where it differs from the amendment of 27 December or from older text, this section applies.
+
+**Nobody drives the browser any more.** A person and the agent use the same tab at the same time, see [ADR-085, Browser control handover](ADR-085-browser-control-handover.md). Two things decide whether a person's input is accepted: whether people may do more than watch (`tools.browser.take_control_enabled`), and whether the input connection is open.
+
+**A change of the page size holds clicks back only for a moment.** A click, a mouse move or a turn of the wheel is refused while the page size is changing, or if it arrived before the change ended. Input never waits for a picture in the new size, so a missing picture cannot stop it. Letting go of a mouse button always goes through, and keys are not affected.
+
+**Catch:** right after a change of size, the person may still see the old picture, and a click can hit something else. This is the same trade-off as for an interrupted picture below.
+
 ## Amendment, 27 December 2026 (#2334)
 
 Decided by the product owner on 27 December 2026. Where it differs from older text in this record, this section applies.
 
 **Input no longer depends on a picture number.**
 Before: both input channels fed a "current-frame" guard, and input paused when the current picture was unsafe. A page change, "Back", a resize or a dropped picture could stop input for good.
-Now: a click carries its position together with the size of the picture it was made on, and the server places it by that size. Two things decide whether input is accepted: who is driving, and whether the input connection is open. A click may be made on the last picture while the video reconnects.
+Now: a click carries its position together with the size of the picture it was made on, and the server places it by that size. Two things decide whether input is accepted: who is driving, and whether the input connection is open. (The first one was replaced on 29 December 2026, see the amendment above.) A click may be made on the last picture while the video reconnects.
 
 **A busy browser doesn't pause input.**
 Inputs that haven't started wait in order for at most 3 s; then they are dropped together, and every held button and key is released. A single input that has started is cut off after 3 s as well, and everything waiting at that moment is dropped with it. If something was waiting, the person is told once that the last clicks and keys were not carried out. A new picture does not cancel a running input. The next input works without a new connection. An input the browser had already started is never reported as lost, because it may still take effect. Dropped or uncertain clicks and text are never sent again.

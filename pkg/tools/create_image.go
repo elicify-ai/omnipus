@@ -406,7 +406,7 @@ func (t *CreateImageTool) finish(
 	}
 	fileName, savedAs := asked.name.forFormat(picture.Format)
 	testseam.BeforePictureSave(callID)
-	fileName, err = folder.WriteNew(fileName, answer.Data)
+	fileName, err = t.savePictureFile(ctx, folder, fileName, answer.Data)
 	if err != nil {
 		logPictureNotSaved(callID, asked.name.fromPrompt, err)
 		return imageFailure(images.KindOther,
