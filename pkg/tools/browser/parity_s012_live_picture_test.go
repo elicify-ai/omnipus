@@ -44,7 +44,7 @@ func TestParity_S012_9_LivePictureShowsTheFullPhoneWidth(t *testing.T) {
 	require.GreaterOrEqual(t, a25TouchPoints(t, registry), 1.0, "premise: /a has touch")
 
 	// The live view is open before the next page, as the row's given state.
-	_, err := mgr.Live().Attach(testSessionID, "person", func(string) {}, nil, nil)
+	err := mgr.Live().Attach(testSessionID, "person", func(string) {}, nil)
 	require.NoError(t, err, "the person's live view attaches")
 	cs, err := mgr.EnsureCaptureSessionForPanel(testSessionID, func() (*CaptureSession, error) {
 		return NewCaptureSession(mgr, "s012-9", testSessionID, webrtc.Config{}, func(string, []byte) {}, t.Logf)
@@ -84,7 +84,7 @@ func TestParity_S012_9_PhoneViewWithTheLivePictureOpenReportsNoFailure(t *testin
 	parityNavigate(t, registry, srv.MainURL("/a"))
 
 	told := make(chan string, 16)
-	_, err := mgr.Live().Attach(testSessionID, "person", func(message string) { told <- message }, nil, nil)
+	err := mgr.Live().Attach(testSessionID, "person", func(message string) { told <- message }, nil)
 	require.NoError(t, err, "the person's live view attaches")
 	cs, err := mgr.EnsureCaptureSessionForPanel(testSessionID, func() (*CaptureSession, error) {
 		return NewCaptureSession(mgr, "s012-9-phone", testSessionID, webrtc.Config{}, func(string, []byte) {}, t.Logf)
