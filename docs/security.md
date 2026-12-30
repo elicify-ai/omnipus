@@ -216,6 +216,8 @@ An agent's completed downloads go under `downloads` in its working folder, when 
 
 **Shell commands that write outside the workspace.** A command can change a file outside the workspace that already exists. On Linux with operating system protection it can't create new files there until the folder is connected. With Auto-approve on, the agent can connect it itself. A command that tries anyway is refused with: *"New files can't be created in this folder. Connect the folder to the workspace first; then it works."*
 
+**When folder rules can’t be read.** With Auto-approve on, a shell command is refused without an approval card, with or without operating system protection. A command also stops if a later check can no longer read the rules.
+
 **Deleting outside the workspace.** This is about `rm` on a file or folder that lies outside the workspace and its connected folders.
 
 - On a computer without operating system protection, it asks.

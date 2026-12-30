@@ -383,9 +383,12 @@ type autoPlan struct {
 	question   string
 }
 
-// folderRulesUnreadable begins the card of a deletion when the folder rules of
-// this turn cannot be resolved, so nobody can tell where it lies.
-const folderRulesUnreadable = "Omnipus can't read its folder rules right now."
+type shellFolderRulesError struct{ error }
+
+func (e shellFolderRulesError) Error() string {
+	return "resolve turn filesystem policy: " + e.error.Error()
+}
+func (e shellFolderRulesError) Unwrap() error { return e.error }
 
 // planAutoCommand decides one command under Auto-approve. It returns a refusal
 // for everything that is known to be refused, and asks nothing itself.
@@ -393,7 +396,10 @@ func (t *ExecTool) planAutoCommand(ctx context.Context, command string) (autoPla
 	sessionID, agentID := ToolTranscriptSessionID(ctx), ToolAgentID(ctx)
 	existing := t.approvalGrants.PathGrantsFor(sessionID, agentID)
 	readConfined := ReadConfined(ctx)
-	policy, policyErr := ResolveTurnFSPolicy(ctx, t.workingDir, t.restrictToWorkspace, existing)
+	policy, err := ResolveTurnFSPolicy(ctx, t.workingDir, t.restrictToWorkspace, existing)
+	if err != nil {
+		return autoPlan{}, ErrorResult(shellFolderRulesError{err}.Error())
+	}
 
 	// A command that cannot be read gets no extra folder.
 	grants := existing
@@ -402,22 +408,14 @@ func (t *ExecTool) planAutoCommand(ctx context.Context, command string) (autoPla
 	targets := deleteTargets(parts, cwd)
 	ops, readable := ClassifyPathOperations(command)
 	locked := sandbox.TurnPolicyBaseInstalled()
-	// Without the folder rules no command starts under the kernel sandbox, and
-	// a path outside cannot be judged. A plain read is left to the text guard.
-	if policyErr != nil && (locked || (readable && len(ops) > 0 && !onlyReads(command))) {
-		return autoPlan{}, ErrorResult(fmt.Sprintf("resolve turn filesystem policy: %v", policyErr))
-	}
-	if policyErr == nil && readable && len(ops) > 0 {
+	if readable && len(ops) > 0 {
 		var refused *ToolResult
 		if grants, refused = t.oneCallGrants(policy, ops, readConfined); refused != nil {
 			return autoPlan{}, refused
 		}
 	}
 
-	var found deletions
-	if policyErr == nil {
-		found = sortDeletions(policy, targets, locked, readConfined)
-	}
+	found := sortDeletions(policy, targets, locked, readConfined)
 
 	// The checks that run again right before the start, with the same folder
 	// and the same access.
@@ -447,30 +445,7 @@ func (t *ExecTool) planAutoCommand(ctx context.Context, command string) (autoPla
 			return autoPlan{}, ErrorResult(newFileOutsideRefusal)
 		}
 	}
-	if policyErr != nil && len(targets) > 0 {
-		return autoPlan{pathGrants: grants, question: folderRulesUnreadable + "\n" + destructiveNote(parts, targets, "")}, nil
-	}
 	return autoPlan{pathGrants: grants, question: destructiveNote(parts, found.ask, " outside the workspace")}, nil
-}
-
-// onlyReads reports whether every part of command is a plain call of a program
-// that has no option to write a file or to run another program.
-func onlyReads(command string) bool {
-	return !slices.ContainsFunc(splitShellSegments(command), func(segment string) bool {
-		part, ok := readCommandPart(segment)
-		if !ok || !shellRuleSimpleSegment(segment) {
-			return true
-		}
-		switch part.program {
-		case "rg":
-			return rgRunsCommands(segment)
-		case "echo", "pwd", "which", "true", "false", ":", "test", "[", "exit":
-			return false
-		case "git":
-			return len(part.args) == 0 || !slices.Contains([]string{"status", "log", "diff", "show"}, part.args[0].text)
-		}
-		return !readOnlyShellCommands[part.program]
-	})
 }
 
 // deletions are the delete targets of one command, sorted.
