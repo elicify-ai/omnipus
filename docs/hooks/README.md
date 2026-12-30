@@ -30,9 +30,9 @@ ToolApprover    ApproveTool(ctx, *ToolApprovalRequest) → (ApprovalDecision, er
 
 A single hook struct may implement any combination of these interfaces.
 
-**Where hooks are used in production today.** The non-test `MountHook` call sites at HEAD are:
+**Where hooks are wired in production.**
 
-- `pkg/gateway/websocket.go:478` — WebSocket-mounted `ToolApprover` driving the interactive tool-approval flow. Every `ask`/`always-ask` policy decision in the per-agent tool policy (see `docs/internal/specs/tool-registry-redesign-spec.md` "Approval round-trip" and `pkg/policy/admin_ask_fence.go`) eventually arrives at that hook.
+- `pkg/gateway/gateway_boot.go::wireInteractiveServices` installs the `ToolApprover` that sends interactive approval requests to connected clients. Calls that run without a question do not reach the approver.
 - `pkg/agent/hook_mount.go:153` — builtin hooks loaded from `hooks.builtins.<name>` config.
 - `pkg/agent/hook_mount.go:176` — process hooks loaded from `hooks.processes.<name>` config.
 - `pkg/agent/hook_process.go:507` — re-registration path inside the process-hook handshake helper.
