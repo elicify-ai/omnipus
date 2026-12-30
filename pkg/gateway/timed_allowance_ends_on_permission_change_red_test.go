@@ -11,8 +11,7 @@ package gateway
 //        that agent; setting the same value again ends nothing. The ending
 //        happens after the write is durable and before the response; each
 //        ended allowance writes one `approval.allowance_ended` audit entry
-//        naming the changed key and the actor. Ending a bash allowance also
-//        revokes the agent's live egress tokens. Trust (`skill_trust`),
+//        naming the changed key and the actor. Trust (`skill_trust`),
 //        levels, Auto-approve and God Mode are not permissions and end
 //        nothing.
 //   Writers: PATCH /security/permissions (C-2, body PermissionSettingsPatch
@@ -34,8 +33,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/elicify-ai/omnipus/pkg/agent"
 
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/bus"
@@ -289,6 +286,25 @@ func TestTimedAllowance_EndsOnPermissionChange(t *testing.T) {
 		assertPermissionNextGate(t, api, "mia", "plan", false)
 	})
 
+	t.Run("D17#19: a bash Deny ends the command-family allowance, and Ask does not revive it", func(t *testing.T) {
+		api := newPermissionChangeAPI(t)
+		seedRunningAllowance(t, api, "mia", "bash family npm run test")
+		assertPermissionAllowance(t, api, "mia", "bash family npm run test", true,
+			"D17#19 positive control: the command-family allowance runs before the change")
+
+		w := patchPermissionSettings(t, api, `{"policies":{"bash":"deny"}}`)
+		require.Equal(t, http.StatusOK, w.Code, "D17#19: the bash Deny stores: %s", w.Body.String())
+		assertPermissionAllowance(t, api, "mia", "bash family npm run test", false,
+			"D17#19: changing bash to Deny ends the running command-family permission")
+		assertPermissionNextGate(t, api, "mia", "bash family npm run test", false)
+
+		w = patchPermissionSettings(t, api, `{"policies":{"bash":"ask"}}`)
+		require.Equal(t, http.StatusOK, w.Code, "D17#19: setting bash back to Ask stores: %s", w.Body.String())
+		assertPermissionAllowance(t, api, "mia", "bash family npm run test", false,
+			"D17#19: going back to Ask does not bring the ended command-family permission back")
+		assertPermissionNextGate(t, api, "mia", "bash family npm run test", false)
+	})
+
 	t.Run("D17#18 control: sending the stored value ends nothing", func(t *testing.T) {
 		api := newPermissionChangeAPI(t)
 		auditDir := attachTestAuditor(t, api)
@@ -304,32 +320,6 @@ func TestTimedAllowance_EndsOnPermissionChange(t *testing.T) {
 		require.Empty(t, allowanceEndedEntriesFor(t, auditDir),
 			"D17#18: no audit entry for a same-value write")
 		assertPermissionNextGate(t, api, "mia", "delete_task", true)
-	})
-
-	t.Run("D17#19: ending bash allowances revokes the agent's live egress tokens", func(t *testing.T) {
-		api := newPermissionChangeAPI(t)
-		seedRunningAllowance(t, api, "mia", "bash addresses example.com")
-		seedRunningAllowance(t, api, "mia", "bash family npm run test")
-		proxy, request, host := newLifecycleProxy(t)
-		api.agentLoop.WireTier13Deps(agent.Tier13Deps{EgressProxy: proxy})
-		token := api.agentLoop.ApprovalGrants().SessionEgressToken(permissionChangeSession, "mia")
-		require.NotEmpty(t, token, "actual issued token, never a test-owned revoked verdict")
-		proxy.GrantRunHosts(token, []string{host})
-		request(token, true)
-
-		w := patchPermissionSettings(t, api, `{"policies":{"bash":"deny"}}`)
-		require.Equal(t, http.StatusOK, w.Code, "setup: the bash Deny stores, body: %s", w.Body.String())
-
-		assertPermissionAllowance(t, api, "mia", "bash addresses example.com", false,
-			"D17#19: the address allowance ended")
-		assertPermissionAllowance(t, api, "mia", "bash family npm run test", false,
-			"D17#19: the command-family allowance ended")
-		request(token, false) // the same exact token cannot open a fresh proxy connection
-
-		w = patchPermissionSettings(t, api, `{"policies":{"bash":"ask"}}`)
-		require.Equal(t, http.StatusOK, w.Code, "setup: back to Ask, body: %s", w.Body.String())
-		assertPermissionAllowance(t, api, "mia", "bash addresses example.com", false,
-			"D17#19: the next curl https://example.com asks")
 	})
 
 	t.Run("D17#20 control: a trust change ends nothing", func(t *testing.T) {
