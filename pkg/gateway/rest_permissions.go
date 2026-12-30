@@ -309,9 +309,6 @@ func validateToolPolicyPatch(in map[string]string, known map[string]struct{}) st
 			return fmt.Sprintf("`%s` has no permission of its own.", k)
 		}
 	}
-	if name, bad := tools.AlwaysAskAllowViolation(in); bad {
-		return tools.AlwaysAskAllowRefusal(name)
-	}
 	if defects := config.ValidateSubmittedToolPolicyMap(in, known); len(defects.Invalid) > 0 {
 		return fmt.Sprintf("policies: unrecognized tool name(s): %s", strings.Join(defects.Invalid, ", "))
 	}

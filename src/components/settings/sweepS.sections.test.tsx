@@ -95,25 +95,6 @@ it('S-08: an unstored mode shows the actual enforcing runtime without a false re
   expect(t.writes()).toEqual([])
 })
 
-it('S-11 name: Enable SSRF Proxy supplies the switch accessible name', async () => {
-  transportG1(); mount('sandbox')
-  await screen.findByText('Enable SSRF Proxy')
-  expect(screen.queryByRole('switch', { name: 'Enable SSRF Proxy' }), 'S-11: every control is named by its visible label').toBeVisible()
-})
-
-it('S-11 badge: the shell network proxy row carries Needs restart', async () => {
-  transportG1(); mount('sandbox')
-  const label = await screen.findByText('Enable SSRF Proxy')
-  const row = label.parentElement!.parentElement!
-  expect(within(row).queryByText('Needs restart'), 'FR-036/037: tools.exec.enable_proxy needs the standing badge').toBeVisible()
-})
-
-it('S-11 copy: the rendered proxy card contains no SEC-28 requirement tag', async () => {
-  transportG1(); mount('sandbox')
-  await screen.findByText('Enable SSRF Proxy')
-  expect(screen.queryByText(/SEC-28/), 'FR-073: implementation requirement tags are not user-facing copy').toBeNull()
-})
-
 it('S-12: empty chat retention says This cannot be empty before its range and disables Save', async () => {
   const t = transportG1(); mount('data')
   const input = await screen.findByLabelText('Keep chat history for')

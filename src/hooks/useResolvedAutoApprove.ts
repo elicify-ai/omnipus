@@ -12,9 +12,9 @@ export interface ResolvedAutoApprove {
    * this is WARNING-ONLY. Auto works for every tool, shell included, on
    * every platform (Windows too), whether or not the sandbox is enforcing —
    * this flag no longer gates `resolved` or switches Auto off. A caller
-   * (the composer Auto button) uses it only to decide whether to show a caution
-   * that shell commands, with no sandbox to check them against, are cleared
-   * by reading the command text only.
+   * (the composer Auto button) uses it only to decide whether to show the
+   * caution that shell commands run without a question and without operating
+   * system protection.
    */
   kernelSandboxActive: boolean
   /**
@@ -42,7 +42,9 @@ export interface ResolvedAutoApprove {
  *
  * Resolution order (most specific wins): this session's own
  * `autoApproveEffective` (once a `session_mode_updated` ack has arrived, or
- * SessionStateFrame.auto_approve_modifier survived a reload/reconnect) →
+ * SessionStateFrame.auto_approve_modifier survived a reload/reconnect; for the
+ * chat of a task run the server always sends it, because the task's own
+ * setting counts there and not the global one) →
  * otherwise, with no real session yet, a `pendingAutoApproveChoice` the user
  * already made in the composer for this not-yet-created chat (see
  * `ChatStore.pendingAutoApproveChoice`'s doc comment — the UX fix that lets
@@ -56,9 +58,8 @@ export interface ResolvedAutoApprove {
  * Founder decision (2026-09-24): Auto-approve no longer requires an
  * enforcing kernel sandbox — it is effective for every tool on every
  * platform regardless of `kernel_sandbox_active`. `kernelSandboxActive` is
- * exposed purely so a caller can WARN ("no kernel sandbox — shell commands
- * ask first, except read-only ones and commands an operator rule allows");
- * it must never be folded into `resolved`. `godModeActive` remains a
+ * exposed purely so a caller can WARN that shell commands run without a
+ * question and without that protection; it must never be folded into `resolved`. `godModeActive` remains a
  * separate, stronger floor a caller must check ahead of `resolved`.
  */
 export function useResolvedAutoApprove(): ResolvedAutoApprove {
