@@ -263,9 +263,7 @@ func (t *ExecTool) guardCommandClassified(ctx context.Context, command, cwd stri
 	// which WOULD allow it — ever runs, so the guard's own message described a
 	// mount check the function never performed. Resolve mount roots from that
 	// one authoritative source. On resolve error, fall back to NO mount
-	// exemption: the guard then stays exactly as strict as before, and (unlike
-	// the kernel path, which fails closed by ABORTING the spawn) it never aborts
-	// a command over a transient mount-resolution hiccup.
+	// exemption outside Auto. Auto refuses while the policy cannot be read.
 	//
 	// The KERNEL sandbox remains the authoritative boundary, not this text scan.
 	// This guard is deliberately COARSER than the kernel for the mount exemption:
@@ -326,6 +324,9 @@ func (t *ExecTool) guardCommandClassified(ctx context.Context, command, cwd stri
 		turnPolicy = authored
 		readPolicyOK = true
 	} else {
+		if t.resolveShellMode(ctx) == ShellModeAuto {
+			return shellFolderRulesError{ferr}.Error(), false
+		}
 		// The fail-closed direction is right, but silence is not: with no
 		// policy the agent loses BOTH its mounts and the ADR-068 read
 		// exemption, so an operator sees writes to a folder they demonstrably
@@ -837,6 +838,11 @@ func (t *ExecTool) checkPathSegment(raw, cwdPath string, mountRoots []string, tu
 	return ""
 }
 
+// outsideWorkDirMarker begins every message of outsideWorkDirRefusal. The
+// deletion check under Auto-approve recognizes the refusal by it and answers a
+// refused deletion with how deleting works (deleteOutsideRefusal).
+const outsideWorkDirMarker = "Command blocked by safety guard (path outside working dir):"
+
 // outsideWorkDirRefusal builds the message for an absolute path outside the
 // working directory that no mount covers. It says exactly which thing was
 // refused — a program in another agent's or workspace's files, a path glued
@@ -864,7 +870,7 @@ func outsideWorkDirRefusal(p, cwdPath string, use pathUseVerdict, readWithheld b
 		if reason == "" {
 			reason = "the guard could not prove from the command text that the reference is a read"
 		}
-		what = fmt.Sprintf("The guard treats this reference as a WRITE because %s. Reads outside the working directory are allowed (ADR-068) only when the guard can PROVE the reference is a read from the command text; every other reference needs an approved workspace mount. "+
+		what = fmt.Sprintf("The guard treats this reference as a WRITE because %s. Reads outside the working directory are allowed (ADR-068) only when the guard can PROVE the reference is a read from the command text; every other reference needs a folder connected to the workspace. "+
 			"read_file and list_directory answer the same read without this limitation.", reason)
 	}
 	slog.Info("bash workspace path guard refused a command",
@@ -872,8 +878,8 @@ func outsideWorkDirRefusal(p, cwdPath string, use pathUseVerdict, readWithheld b
 		"operator_remedy", "mount the folder into the workspace, or turn the guard off with sandbox.workspace_path_guard=false "+
 			"(env OMNIPUS_AGENTS_DEFAULTS_RESTRICT_TO_WORKSPACE=false); this guard is separate from the kernel sandbox setting sandbox.mode")
 	return fmt.Sprintf(
-		"Command blocked by safety guard (path outside working dir): %q is outside the effective working directory %q and no mount covers it. %s "+
-			"Rule: bash workspace path guard (RestrictToWorkspace): writes, and references the guard cannot prove are reads, stay inside the working directory and approved mounts. "+
+		outsideWorkDirMarker+" %q is outside the effective working directory %q and no mount covers it. %s "+
+			"Rule: bash workspace path guard (RestrictToWorkspace): writes, and references the guard cannot prove are reads, stay inside the working directory and connected folders. "+
 			"To work in that folder, request a mount for it (request_mount).",
 		p, cwdPath, what)
 }

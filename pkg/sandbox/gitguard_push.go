@@ -352,7 +352,13 @@ func (g *GitGuard) inspectShellPush(script, cwd string) (ExecDecision, bool) {
 	for i, words := range args {
 		for _, r := range pushOperands(words) {
 			if g.remoteIsProtectedTarget(r, cwd) {
-				return h55PushTargetDeny(verbs[i], r), true
+				d := h55PushTargetDeny(verbs[i], r)
+				if d.Verb == "push" {
+					if _, protected := g.enclosingProtectedWorkdir(cwd); protected {
+						d.Reason += ". " + pushHint
+					}
+				}
+				return d, true
 			}
 		}
 	}
