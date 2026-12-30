@@ -50,12 +50,10 @@ const (
 	// setting appear to take effect while the guard still enforces the old one.
 	SandboxWorkspacePathGuard ConfigKey = "sandbox.workspace_path_guard"
 	SessionDMScope            ConfigKey = "session.dm_scope"
-	// SandboxFilesystemModel and ToolsExecEnableProxy are restart-gated
-	// (Settings redesign #1519, FR-036): the filesystem model is read when
-	// the sandbox policy is built at boot, the shell network proxy when the
-	// agent loop is built.
+	// SandboxFilesystemModel is restart-gated (Settings redesign #1519,
+	// FR-036): the filesystem model is read when the sandbox policy is built
+	// at boot.
 	SandboxFilesystemModel ConfigKey = "sandbox.filesystem_model"
-	ToolsExecEnableProxy   ConfigKey = "tools.exec.enable_proxy"
 	GatewayHost            ConfigKey = "gateway.host"
 	GatewayPort            ConfigKey = "gateway.port"
 	GatewayUsers           ConfigKey = "gateway.users"

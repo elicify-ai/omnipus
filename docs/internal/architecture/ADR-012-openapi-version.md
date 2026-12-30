@@ -4,6 +4,8 @@
 **Date:** 2026-05-18
 **Deciders:** architect, backend-lead, frontend-lead
 
+**Correction 2026-12-28:** `ExecProxyStatus`, used below as an example, and its endpoint were removed with the unused shell command proxy. The decision does not change.
+
 ---
 
 ## Context
