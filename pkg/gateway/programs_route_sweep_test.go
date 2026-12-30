@@ -180,15 +180,6 @@ func pgSweepTarget(pattern, method string) (path, body string, isRow bool) {
 		default:
 			return generic("/api/v1/channels/telegram/programs")
 		}
-	case strings.Contains(pattern, "programs"): // settings and any other Programs route
-		switch method {
-		case http.MethodGet:
-			return "/api/v1/programs/settings", "", false
-		case http.MethodPut:
-			return "/api/v1/programs/settings", `{"web_chat_allowed":true,"revision":1}`, true
-		default:
-			return generic("/api/v1/programs/settings")
-		}
 	default:
 		return generic(base)
 	}
@@ -208,7 +199,7 @@ func pgRequiredSweepMethods(pattern string) []string {
 	case strings.Contains(pattern, "secret-requests"):
 		return []string{http.MethodPost}
 	case strings.Contains(pattern, "programs"):
-		if strings.Contains(pattern, "/channels/") || strings.Contains(pattern, "settings") {
+		if strings.Contains(pattern, "/channels/") {
 			return []string{http.MethodPut}
 		}
 		if strings.HasSuffix(pattern, "/") {

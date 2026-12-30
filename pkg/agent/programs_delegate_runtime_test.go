@@ -14,8 +14,8 @@ import (
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
-	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
@@ -105,8 +105,7 @@ func TestProgramProvenance_ActualDelegatedHelper(t *testing.T) {
 			children = append(children, child)
 			record, err := f.al.GetSessionLifecycleStore().Load(child)
 			require.NoError(t, err)
-			require.Equal(t, session.ProvenanceModeLineage, record.ProvenanceMode, "I-2: a real helper is durable lineage")
-			require.Equal(t, []string{"connector:telegram"}, record.Provenance, "S75: the real delegate producer stores only the launching input origin")
+			require.Equal(t, joborigin.Connector("telegram"), record.Provenance, "S75: the real delegate producer stores only the launching input origin")
 			result := f.provider.resultForCall(child, "program-helper-count")
 			require.Contains(t, result, "PROGRAM_HELPER_CHILD_RAN", "instrument: a tool refusal cannot satisfy the zero-output control")
 			count, err := os.ReadFile(filepath.Join(work, child+"-count"))

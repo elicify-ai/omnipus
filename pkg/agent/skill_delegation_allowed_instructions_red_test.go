@@ -4,8 +4,8 @@ package agent
 
 // RED tests — Skills & Tools redesign (#1963, epic #1519 page F), Part N.
 // TestSkillPolicyResolution_DelegationAllowedInstructions is C-11 E5 (delegation's
-// requested_skill) for the five Dataset D1 rows whose outcome is allow: D1#1, #7,
-// #8, #11 and #12. Part L's E5 check (epCheckE5 in
+// requested_skill) for the seven Dataset D1 rows whose outcome is allow: D1#1, #7,
+// #8, #9, #10, #11 and #12, including active God Mode (FR-006). Part L's E5 check (epCheckE5 in
 // skill_entry_points_one_outcome_red_test.go) asserts for these rows only that the
 // delegation launches; Part M (skill_delegation_ask_pending_red_test.go) takes the
 // ask_pending rows. This file asks what an allowed requested_skill is for: the
@@ -52,7 +52,7 @@ package agent
 // listing cannot stand in for the instructions.
 //
 // Instruments, so that a pass or a failure here is about the delegation and not
-// about the reader: the rows are the five allow rows; a child whose model calls
+// about the reader: the rows are the seven allow rows; a child whose model calls
 // Skill itself gets the instructions in its SECOND request and not in its first
 // (E1's route, which is what an implementation that leaves the load to the child
 // would give); a skill stored at the Full level puts its instructions in the child's
@@ -145,13 +145,13 @@ func epCheckE5AllowedInstructions(unattended bool) func(*testing.T, epRow) {
 	}
 }
 
-// epInstrumentAllowRows pins the table the rows run over: the five allow rows of
+// epInstrumentAllowRows pins the table the rows run over: the seven allow rows of
 // Dataset D1, in table order, all granted.
 func epInstrumentAllowRows(t *testing.T) {
 	t.Helper()
 	rows := epAllowRows()
-	prefixes := []string{"D1#1 ", "D1#7 ", "D1#8 ", "D1#11 ", "D1#12 "}
-	require.Len(t, rows, len(prefixes), "the allow rows of Dataset D1 are #1, #7, #8, #11 and #12")
+	prefixes := []string{"D1#1 ", "D1#7 ", "D1#8 ", "D1#9 ", "D1#10 ", "D1#11 ", "D1#12 "}
+	require.Len(t, rows, len(prefixes), "the allow rows are D1#1, #7, #8, #9, #10, #11 and #12")
 	for i, row := range rows {
 		require.True(t, strings.HasPrefix(row.name, prefixes[i]), "row %d is %s, got %q", i, strings.TrimSpace(prefixes[i]), row.name)
 		require.True(t, row.granted, "%s: an allowed row is granted to the agent", row.name)
@@ -214,10 +214,10 @@ func epInstrumentFullLevel(unattended bool) func(*testing.T) {
 // Traces to: spec C-11 E5 and its lead sentence, C-11 E1 ("allowed → loads"), C-11
 // E8 (the Full level, as the instrument), C-12, FR-066 (every entry point E1–E9
 // uses the one outcome), the delegate tool's requested_skill contract; Dataset D1
-// rows 1, 7, 8, 11 and 12. The spec has no BDD scenario of its own for a delegation
-// whose requested_skill is allowed.
+// rows 1, 7, 8, 9, 10, 11 and 12. #2305 FR-006 and S-09 govern the two
+// active God Mode rows (D1#9 and D1#10).
 func TestSkillPolicyResolution_DelegationAllowedInstructions(t *testing.T) {
-	t.Run("instrument: the rows are the five allow rows of Dataset D1", epInstrumentAllowRows)
+	t.Run("instrument: the rows are the seven allow rows of Dataset D1", epInstrumentAllowRows)
 	t.Run("instrument: interactive chain, a child that calls Skill itself gets the instructions in its second request, not its first", epInstrumentChildOwnLoad(false))
 	t.Run("instrument: unattended chain, a child that calls Skill itself gets the instructions in its second request, not its first", epInstrumentChildOwnLoad(true))
 	t.Run("instrument: interactive chain, a Full skill puts its instructions in the child's first request", epInstrumentFullLevel(false))
