@@ -13,16 +13,17 @@ import (
 // It owns only a dispatched call, never the remaining advertised/queued calls.
 // Normal model admission and its generation/abandonment fences remain separate.
 type startedToolOutcome struct {
-	// mu orders the writes of the call's record. It can be held for as long as
-	// the disk takes, so nothing is published while it is held, and a hard cut
-	// ends the contexts of the turn before it takes it.
-	mu        sync.Mutex
-	ts        *turnState
-	al        *AgentLoop
-	call      session.ToolCall
-	startedAt time.Time
-	settled   bool
-	cancelled bool
+	// mu only orders ownership of the start write and the single terminal
+	// write. A terminal writer follows an in-flight start outside the lock.
+	mu           sync.Mutex
+	ts           *turnState
+	al           *AgentLoop
+	call         session.ToolCall
+	startedAt    time.Time
+	startWritten chan struct{}
+	writeDone    chan struct{}
+	settled      bool
+	cancelled    bool
 
 	// showMu orders the live start and the live end of a cancelled call. It
 	// guards memory only.
@@ -61,6 +62,7 @@ func (ex *agentLoopRunTurnToolsExecute) reserveStartedTool(tc providers.ToolCall
 			Parameters:       cloneEventArguments(ex.recordArgs),
 			ParentToolCallID: session.ToolCallID(ts.parentSpawnCallID),
 		},
+		writeDone:  make(chan struct{}),
 		cancelDone: make(chan struct{}),
 	}
 	ts.startedTool = o
@@ -97,33 +99,26 @@ func (o *startedToolOutcome) showAfterStart(showEnd func()) {
 // writeStartedReceipt writes the running record of a reserved call, unless a
 // cancel has already written the record of the call.
 func (o *startedToolOutcome) writeStartedReceipt() {
-	ts := o.ts
 	o.mu.Lock()
-	if o.settled {
+	if o.settled || o.startWritten != nil {
 		o.mu.Unlock()
 		return
 	}
-	// 6c UAT U-D1-6 / AC-D1-6: the call's transcript record is written now, at
-	// dispatch, so its saved position is the live order (A, tool, a steer
-	// accepted while it runs, B). Its outcome settles this record in place.
-	// Holding mu across the write makes a racing cancel() settle that record
-	// instead of adding a second one.
+	startWritten := make(chan struct{})
+	o.startWritten = startWritten
+	o.mu.Unlock()
+
 	running := o.call
 	running.Status = toolCallStatusRunning
-	err := ts.appendToolCallTranscript(running)
-	o.mu.Unlock()
+	err := o.ts.appendToolCallTranscript(running)
+	close(startWritten)
 	if err != nil {
-		// 6c CHECK F1: a refused dispatch receipt is reported through the same
-		// visible session-save channel as cancel(), outside o.mu like there.
-		// The tool still runs: its execution is unaffected, and its outcome is
-		// then appended as a fresh record, so the call is never lost.
-		o.al.reportSessionSaveFailure(ts, &messageNotSavedError{role: "tool", cause: err})
+		o.al.reportSessionSaveFailure(o.ts, &messageNotSavedError{role: "tool", cause: err})
 	}
 }
 
-// cancelStartedTool settles the turn's started call as cancelled. It waits for
-// a write of the call's record that is under way, so a hard cut ends the
-// contexts of the turn first.
+// cancelStartedTool selects the cancelled outcome without joining the drive
+// or the tool. The writer owns the selected outcome from then on.
 func (ts *turnState) cancelStartedTool() {
 	if o := ts.currentStartedTool(); o != nil {
 		o.cancel()
@@ -162,14 +157,22 @@ func (o *startedToolOutcome) cancel() {
 		return
 	}
 	o.settled, o.cancelled = true, true
+	startWritten := o.startWritten
+	o.mu.Unlock()
+	go o.saveCancelled(startWritten, time.Since(o.startedAt))
+}
+
+func (o *startedToolOutcome) saveCancelled(startWritten <-chan struct{}, duration time.Duration) {
+	if startWritten != nil {
+		<-startWritten
+	}
 	call := o.call
 	call.Status = "cancelled"
-	duration := time.Since(o.startedAt)
 	call.DurationMS = duration.Milliseconds()
-	// No archive line/model admission is invented. This reuses the addressed
-	// append/guarded pending settlement used by ordinary display receipts.
-	err := o.ts.appendToolCallTranscript(call)
-	o.mu.Unlock()
+	// The cancellation controller owns this dispatched call even if the
+	// old turn was detached while the start write was in flight.
+	err := o.ts.writeToolCallTranscript(call)
+	close(o.writeDone)
 	if err != nil {
 		defer close(o.cancelDone)
 		// Surface failure through the existing failed-turn/save-error channel,
@@ -190,16 +193,22 @@ func (o *startedToolOutcome) cancel() {
 
 func (o *startedToolOutcome) complete(write func() error) error {
 	o.mu.Lock()
-	defer o.mu.Unlock()
 	if o.cancelled || o.ts.hardAbortRequested() || o.ts.abandoned.Load() {
+		o.mu.Unlock()
 		return context.Canceled
 	}
 	if o.settled {
+		o.mu.Unlock()
 		return nil
 	}
-	if err := write(); err != nil {
-		return err
-	}
+	// Claim before writing: a failure can happen after part of the terminal
+	// record was admitted, so it must not let another writer try a second end.
 	o.settled = true
-	return nil
+	startWritten := o.startWritten
+	o.mu.Unlock()
+	defer close(o.writeDone)
+	if startWritten != nil {
+		<-startWritten
+	}
+	return write()
 }
