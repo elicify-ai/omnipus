@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -130,28 +131,34 @@ func isolatedCLIEnv(home, bin, toolDir, scratch string) []string {
 		credentials.EnvMasterKey+"="+hex.EncodeToString(bytes.Repeat([]byte{0x52}, 32)), "OMNIPUS_BEARER_TOKEN=")
 }
 
-func newRealGatewayFixture(t *testing.T, bin string) *realGatewayFixture {
+// realGatewayPortDraw picks a currently-free loopback port the way the fixture
+// always did: bind :0, read the kernel's choice, close. The number is a hint,
+// never a reservation — between this close and the gateway's own bind another
+// server can take the port, which is exactly the race the ready proof and the
+// retry in newRealGatewayFixture exist for. A package var only so the
+// foreign-server row can pin the first draw to an occupied port; nothing else
+// may reassign it.
+var realGatewayPortDraw = func(t *testing.T) int {
 	t.Helper()
-	home := t.TempDir()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	tcpAddr, isTCP := listener.Addr().(*net.TCPAddr)
 	require.True(t, isTCP, "the loopback listener reports a TCP address")
 	port := tcpAddr.Port
 	require.NoError(t, listener.Close())
+	return port
+}
+
+// realGatewayMaxPorts bounds how many fresh ports one fixture tries. Only a
+// lost bind earns a new port; anything else is red on the first attempt.
+const realGatewayMaxPorts = 3
+
+func newRealGatewayFixture(t *testing.T, bin string) *realGatewayFixture {
+	t.Helper()
 	hash, err := bcrypt.GenerateFromPassword([]byte("s1-real-person-password"), bcrypt.DefaultCost)
 	require.NoError(t, err)
-	cfg := &config.Config{Version: 1, Gateway: config.GatewayConfig{Host: "127.0.0.1", Port: port,
-		Users: []config.UserConfig{{Username: "s1-real-person", PasswordHash: string(hash)}}}}
-	cfg.Agents.Defaults.Home = filepath.Join(home, "agents")
-	cfg.Sandbox.Mode = "off"
-	require.NoError(t, cfgfile.Save(filepath.Join(home, "config.json"), cfg))
 	body, err := os.ReadFile(bin)
 	require.NoError(t, err)
-	localBinDir := filepath.Join(home, "bin")
-	require.NoError(t, os.MkdirAll(localBinDir, 0700))
-	bin = filepath.Join(localBinDir, filepath.Base(bin))
-	require.NoError(t, os.WriteFile(bin, body, 0700))
 	// S-08 / FR-005: the account check does not run a program that lies in a
 	// folder agents can write to. That covers the Omnipus data folder (home) and
 	// the per-user temporary folder, which the product treats as agent-writable
@@ -163,44 +170,41 @@ func newRealGatewayFixture(t *testing.T, bin string) *realGatewayFixture {
 	// gh-starts record next to itself (cligateway/main.go), so that record lives
 	// in the same folder.
 	toolDir := t.TempDir()
-	scratch := filepath.Join(home, "tmp")
-	require.NoError(t, os.MkdirAll(scratch, 0700))
 	fake := filepath.Join(toolDir, "gh")
 	if runtime.GOOS == "windows" {
 		fake += ".exe"
 	}
 	require.NoError(t, os.WriteFile(fake, body, 0700))
-	f := &realGatewayFixture{home: home, bin: bin, base: fmt.Sprintf("http://127.0.0.1:%d", port), starts: filepath.Join(toolDir, "gh-starts")}
-	f.env = isolatedCLIEnv(home, bin, toolDir, scratch)
-	f.observe = t.TempDir()
-	gatewayEnv := append(append([]string(nil), f.env...), "S1_CLI_OBSERVE_DIR="+f.observe)
-	gateway := startActualCLI(t, bin, gatewayEnv, "gateway", "--allow-empty", "--sandbox", "off")
 	jar, err := cookiejar.New(nil)
 	require.NoError(t, err)
+	f := &realGatewayFixture{starts: filepath.Join(toolDir, "gh-starts")}
 	f.client = &http.Client{Jar: jar, Timeout: 10 * time.Second}
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		response, getErr := f.client.Get(f.base + "/health")
-		if getErr == nil {
-			_ = response.Body.Close()
+	f.observe = t.TempDir()
+	for attempt := 1; ; attempt++ {
+		port := realGatewayPortDraw(t)
+		f.home, f.bin, f.env = realGatewayAttemptHome(t, bin, body, hash, toolDir, port)
+		f.base = fmt.Sprintf("http://127.0.0.1:%d", port)
+		gatewayEnv := append(append([]string(nil), f.env...), "S1_CLI_OBSERVE_DIR="+f.observe)
+		gateway := startActualCLI(t, f.bin, gatewayEnv, "gateway", "--allow-empty", "--sandbox", "off")
+		started := time.Now()
+		if f.awaitOwnGateway(t, gateway) {
 			break
 		}
-		select {
-		case <-gateway.done:
-			t.Fatalf("actual gateway boot ended (setup, not behavior RED): %v\n%s", gateway.err, gateway.output.String())
-		default:
+		// The gateway ended by itself on a lost bind: the port was taken. Only
+		// that earns a fresh port with a fresh home — the old process has
+		// already ended, so nothing of the attempt is still running.
+		if attempt == realGatewayMaxPorts {
+			t.Fatalf("actual gateway lost its port %d times in a row (last port %d): the test gateway must hold its own port, refusing another draw", realGatewayMaxPorts, port)
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("actual gateway did not accept HTTP within the fixture startup budget")
-		}
-		time.Sleep(20 * time.Millisecond)
+		t.Logf("actual gateway port %d was taken (attempt %d/%d, %s from start to bind loss) — retrying with a fresh port and a fresh home",
+			port, attempt, realGatewayMaxPorts, time.Since(started).Round(time.Millisecond))
 	}
 	w := f.call(t, http.MethodPost, "/api/v1/auth/login", gen.LoginRequest{Username: "s1-real-person", Password: "s1-real-person-password"})
 	require.Equal(t, http.StatusOK, w.status, "%s", w.body)
 	w = f.call(t, http.MethodPut, "/api/v1/programs/github/credential", gen.ProgramCredentialRequest{Value: "tok_valid_12345"})
 	require.Equal(t, http.StatusOK, w.status, "%s", w.body)
 	f.awaitConnected(t, 1, "octocat")
-	f.store = credentials.NewStore(filepath.Join(home, "credentials.json"))
+	f.store = credentials.NewStore(filepath.Join(f.home, "credentials.json"))
 	require.NoError(t, f.store.UnlockWithKey(bytes.Repeat([]byte{0x52}, 32)))
 	t.Cleanup(f.store.Close)
 	f.canary = programstore.SeedCanary(t, f.store)
@@ -213,6 +217,95 @@ func newRealGatewayFixture(t *testing.T, bin string) *realGatewayFixture {
 	require.NoError(t, err)
 	require.Positive(t, f.checkStarts(t), "actual gh-start instrument must first observe a real connected check")
 	return f
+}
+
+// realGatewayAttemptHome prepares one fresh data folder for one gateway
+// attempt: the config naming this attempt's port, the isolated binary copy
+// and the scratch folder inside the home. Every attempt starts from a fresh
+// home, so nothing a failed attempt wrote can leak into the next one.
+func realGatewayAttemptHome(t *testing.T, bin string, body, hash []byte, toolDir string, port int) (string, string, []string) {
+	t.Helper()
+	home := t.TempDir()
+	cfg := &config.Config{Version: 1, Gateway: config.GatewayConfig{Host: "127.0.0.1", Port: port,
+		Users: []config.UserConfig{{Username: "s1-real-person", PasswordHash: string(hash)}}}}
+	cfg.Agents.Defaults.Home = filepath.Join(home, "agents")
+	cfg.Sandbox.Mode = "off"
+	require.NoError(t, cfgfile.Save(filepath.Join(home, "config.json"), cfg))
+	localBinDir := filepath.Join(home, "bin")
+	require.NoError(t, os.MkdirAll(localBinDir, 0700))
+	localBin := filepath.Join(localBinDir, filepath.Base(bin))
+	require.NoError(t, os.WriteFile(localBin, body, 0700))
+	scratch := filepath.Join(home, "tmp")
+	require.NoError(t, os.MkdirAll(scratch, 0700))
+	return home, localBin, isolatedCLIEnv(home, localBin, toolDir, scratch)
+}
+
+// awaitOwnGateway polls /health until the answer provably comes from the
+// process just started: status 200 AND the JSON pid field equal to the
+// child's process number. Any other 200 — another pid, no pid, no JSON — is a
+// foreign server holding the port and is never accepted as ready: no login
+// and no key may leave the fixture before this proof. Returns false only when
+// the gateway ended by itself on a lost bind, the one outcome that earns a
+// fresh port; every other early end is red at once with the gateway's output.
+func (f *realGatewayFixture) awaitOwnGateway(t *testing.T, gateway *cliRun) bool {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		pid, answered := realGatewayHealthPid(f.client, f.base)
+		if answered && pid == gateway.cmd.Process.Pid {
+			return true
+		}
+		select {
+		case <-gateway.done:
+			output := gateway.output.String()
+			if realGatewayBindLoss(f.home, output) {
+				return false
+			}
+			t.Fatalf("actual gateway boot ended (setup, not behavior RED): %v\n%s", gateway.err, output)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("actual gateway did not accept HTTP within the fixture startup budget")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// realGatewayHealthPid GETs base+/health once and returns the pid field of a
+// 200 JSON answer. answered=false covers every other shape — no connection, a
+// non-200 status, no JSON, no pid — each means "not proven ours", so the
+// caller keeps polling. pkg/health/server.go::healthHandler answers
+// os.Getpid() of the answering process, in the degraded answer too.
+func realGatewayHealthPid(client *http.Client, base string) (pid int, answered bool) {
+	response, err := client.Get(base + "/health")
+	if err != nil {
+		return 0, false
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK {
+		return 0, false
+	}
+	var body struct {
+		Pid int `json:"pid"`
+	}
+	if decodeErr := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&body); decodeErr != nil {
+		return 0, false
+	}
+	return body.Pid, true
+}
+
+// realGatewayBindLoss reports whether the ended gateway lost its listener
+// bind — the one boot end that earns a fresh port. The proof is the bind
+// failure chain "bind shared HTTP server at ..."
+// (pkg/channels/manager.go): runMain prints it to os.Stderr, which
+// logger.InitPanic has already moved into the home's panic log, so the panic
+// log is read beside the captured output. Anything else is not a lost port.
+func realGatewayBindLoss(home, output string) bool {
+	evidence := output
+	if raw, err := os.ReadFile(filepath.Join(home, "logs", "gateway_panic.log")); err == nil {
+		evidence += "\n" + string(raw)
+	}
+	return strings.Contains(evidence, "bind shared HTTP server")
 }
 
 // Test transport result, not a parallel gateway wire carrier.
@@ -323,4 +416,82 @@ func startHeldCLI(t *testing.T, f *realGatewayFixture) (*cliRun, func()) {
 	require.Eventually(t, func() bool { _, err := os.Stat(filepath.Join(dir, "after-read")); return err == nil }, 5*time.Second, 5*time.Millisecond,
 		"the ACTUAL CLI must reach the inside-read transaction barrier")
 	return cli, func() { require.NoError(t, os.WriteFile(filepath.Join(dir, "release"), []byte("release"), 0600)) }
+}
+
+// TestRealGatewayFixtureMovesOffAForeignHeldPort pins the port-race defence of
+// newRealGatewayFixture: the first drawn port is already held by a foreign
+// server that answers 200 with its own pid on every path — the shape of the
+// three lost-port reds of 27, 28 and 30 Dec, where another test server won
+// the port between the fixture's probe close and the gateway's bind and the
+// fixture signed in at the stranger. The fixture must not accept that 200 (a
+// bare status is not proof), must start its gateway on a fresh port with a
+// fresh home, and must work there; the foreign server may see /health probes
+// and nothing else — no login, no key.
+func TestRealGatewayFixtureMovesOffAForeignHeldPort(t *testing.T) {
+	foreign := newForeignHealthServer(t)
+	realDraw := realGatewayPortDraw
+	draws := 0
+	realGatewayPortDraw = func(tb *testing.T) int {
+		draws++
+		if draws == 1 {
+			return foreign.port
+		}
+		return realDraw(tb)
+	}
+	t.Cleanup(func() { realGatewayPortDraw = realDraw })
+
+	f := newRealGatewayFixture(t, buildActualCLI(t))
+
+	require.NotEqual(t, foreign.base, f.base, "the fixture must leave the foreign-held port")
+	require.GreaterOrEqual(t, draws, 2, "the fixture must have drawn a fresh port after the occupied one")
+	requests := foreign.requests()
+	require.NotEmpty(t, requests, "instrument: the fixture must have probed the foreign server before moving on")
+	for _, request := range requests {
+		require.Equal(t, "GET /health", request, "only /health probes may reach the foreign server — no login, no key")
+	}
+}
+
+// foreignHealthServer is a real second HTTP server that answers every request
+// 200 with the test process's pid in the JSON shape /health uses —
+// indistinguishable from a healthy gateway for a probe that checks only the
+// status, but never the pid of the gateway the fixture started. It records
+// every request line so the row can prove that nothing but /health arrived.
+type foreignHealthServer struct {
+	base string
+	port int
+	mu   sync.Mutex
+	seen []string
+}
+
+func newForeignHealthServer(t *testing.T) *foreignHealthServer {
+	t.Helper()
+	server := &foreignHealthServer{}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	tcpAddr, isTCP := listener.Addr().(*net.TCPAddr)
+	require.True(t, isTCP, "the loopback listener reports a TCP address")
+	server.port = tcpAddr.Port
+	server.base = fmt.Sprintf("http://127.0.0.1:%d", server.port)
+	answer := []byte(fmt.Sprintf(`{"status":"ok","pid":%d}`, os.Getpid()))
+	httpServer := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server.mu.Lock()
+		server.seen = append(server.seen, r.Method+" "+r.URL.Path)
+		server.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(answer)
+	})}
+	go func() { _ = httpServer.Serve(listener) }()
+	t.Cleanup(func() {
+		_ = httpServer.Close()
+		for _, request := range server.requests() {
+			t.Logf("foreign server saw: %s", request)
+		}
+	})
+	return server
+}
+
+func (s *foreignHealthServer) requests() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.seen...)
 }
