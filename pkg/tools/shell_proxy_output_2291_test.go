@@ -10,8 +10,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,58 +22,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 )
-
-const proxyBody2291 = "fixture origin response\n"
-
-func proxyOrigin2291(t *testing.T, body string) (string, *atomic.Int32, *atomic.Int32) {
-	t.Helper()
-	const path = "/fixture"
-	proxied, unexpected := new(atomic.Int32), new(atomic.Int32)
-	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.RequestURI() != path || r.Header.Get("X-Forwarded-For") == "" {
-			unexpected.Add(1)
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		proxied.Add(1)
-		_, _ = io.WriteString(w, body)
-	}))
-	t.Cleanup(origin.Close)
-	return origin.URL + path, proxied, unexpected
-}
-
-func proxyCommandFixture2291(t *testing.T) (*ExecTool, context.Context, *fakeShellApprovalRequester) {
-	t.Helper()
-	t.Setenv("OMNIPUS_HOME", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	tool, ctx, approval, _ := permTestFixtureNoSandbox(t, ShellModeAuto, true)
-	proxy, err := sandbox.NewEgressProxy(nil, nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = proxy.Close() })
-	tool.proxy = proxy
-	return tool, ctx, approval
-}
-
-func waitProxyCommand2291(t *testing.T, done <-chan *ToolResult) *ToolResult {
-	t.Helper()
-	select {
-	case result := <-done:
-		require.NotNil(t, result)
-		return result
-	case <-time.After(25 * time.Second):
-		t.Fatal("background command did not complete")
-		return nil
-	}
-}
 
 // #2291: an approved request reaches the website from a background command.
 func TestShellApprovedBackgroundRequestReachesWebsite2291(t *testing.T) {
 	target, proxied, unexpected := proxyOrigin2291(t, proxyBody2291)
 	tool, ctx, approval := proxyCommandFixture2291(t)
-	approval.recordGrant = false
 	done := make(chan *ToolResult, 1)
 	start := tool.ExecuteAsync(ctx, map[string]any{
 		"action":            "run",
@@ -82,8 +40,7 @@ func TestShellApprovedBackgroundRequestReachesWebsite2291(t *testing.T) {
 	require.NotNil(t, start)
 	require.False(t, start.IsError, "background command did not start")
 	result := waitProxyCommand2291(t, done)
-	require.Equal(t, 1, approval.callCount(), "the website must be approved once")
-	require.Equal(t, []string{"127.0.0.1"}, approval.lastArg["hosts"], "approval must name the fixture website")
+	require.Zero(t, approval.callCount(), "no card under Auto")
 	require.Zero(t, unexpected.Load(), "origin received a direct or malformed request")
 	require.Equal(t, int32(1), proxied.Load(), "approved background request did not reach the origin through the proxy (command failed: %t)", result.IsError)
 	require.False(t, result.IsError, "approved background request failed")
@@ -98,28 +55,51 @@ func runProxyCommand2291(t *testing.T, tool *ExecTool, ctx context.Context, comm
 	return res
 }
 
-const curl2291 = "curl -q -fsS --noproxy '' --max-time 10 "
-
-func equalProxyOutput2291(t *testing.T, surface, got, want string) {
-	t.Helper()
-	if got != want {
-		t.Errorf("%s did not match expected output (got %d bytes, want %d)", surface, len(got), len(want))
-	}
-}
-
 // #2291 row 1: the proxy address stays visible in foreground output.
 func TestShellProxyAddressKeepsAddressButHidesLogin2291(t *testing.T) {
 	target, proxied, unexpected := proxyOrigin2291(t, proxyBody2291)
 	tool, ctx, approval := proxyCommandFixture2291(t)
-	approval.recordGrant = false
 	writeProxyFixture2291(t, tool, "show-address.sh", `echo "$http_proxy"`+"\n")
 	result := runProxyCommand2291(t, tool, ctx, "sh show-address.sh && "+curl2291+"-o response.txt "+target)
-	require.Equal(t, 1, approval.callCount())
+	require.Zero(t, approval.callCount(), "no card under Auto")
 	require.Equal(t, int32(1), proxied.Load())
 	require.Zero(t, unexpected.Load())
-	want := "http://[FILTERED]:@" + tool.proxy.Addr() + "\n"
+	want := "http://[FILTERED]:run@" + tool.proxy.Addr() + "\n"
 	equalProxyOutput2291(t, "foreground result", result.ForLLM, want)
 	equalProxyOutput2291(t, "foreground feedback", result.ForUser, want)
+}
+
+// T-BC-4 / #2305 FR-009: Auto gives the command a real one-time login, but
+// the printed address hides that login from both the model and the person.
+func TestShellForegroundAutoMasksObservedOneTimeProxyLogin2291(t *testing.T) {
+	target, proxied, unexpected := proxyOrigin2291(t, proxyBody2291)
+	tool, ctx, approval := proxyCommandFixture2291(t)
+	writeProxyFixture2291(t, tool, "save-and-show-address.sh", `printf '%s\n' "$http_proxy" > address.txt && printf '%s\n' "$http_proxy"`+"\n")
+	result := runProxyCommand2291(t, tool, ctx, "sh save-and-show-address.sh && "+curl2291+"-o response.txt "+target)
+	require.Zero(t, approval.callCount(), "#2305 FR-009: no card under Auto")
+	require.Equal(t, int32(1), proxied.Load(), "exactly one request must reach the origin through the proxy")
+	require.Zero(t, unexpected.Load(), "the origin must not see a direct or malformed request")
+
+	address, err := os.ReadFile(filepath.Join(tool.workingDir, "address.txt"))
+	require.True(t, err == nil, "the workspace file with the actual proxy address must be readable")
+	// Never pass the raw address, parser error, login, or unfiltered output to a failure diagnostic.
+	require.False(t, bytes.Contains(address, []byte("[FILTERED]")), "the saved address must not be masked")
+	parsed, err := url.Parse(strings.TrimSpace(string(address)))
+	require.True(t, err == nil && parsed != nil && parsed.User != nil, "the saved address must be a URL with a login")
+	require.True(t, parsed.Scheme == "http" && parsed.Host == tool.proxy.Addr(), "the saved address must point to the fixture proxy")
+	password, present := parsed.User.Password()
+	require.True(t, present && password == "run", "the child proxy URL must carry the fixed proxy password")
+	login := parsed.User.Username()
+	require.True(t, regexp.MustCompile(`^once-[0-9a-f]+$`).MatchString(login), "the saved proxy login must be a one-time login")
+
+	want := "http://[FILTERED]:run@" + tool.proxy.Addr() + "\n"
+	for _, output := range []struct{ surface, text string }{
+		{"foreground model output", result.ForLLM},
+		{"foreground user output", result.ForUser},
+	} {
+		equalProxyOutput2291(t, output.surface, output.text, want)
+		require.False(t, strings.Contains(output.text, login), "%s still contains the actual proxy login", output.surface)
+	}
 }
 
 func checkVerboseProxyOutput2291(t *testing.T, result *ToolResult, login string) {
@@ -144,53 +124,15 @@ func checkVerboseProxyOutput2291(t *testing.T, result *ToolResult, login string)
 func TestShellVerboseRequestHidesOneCommandLogin2291(t *testing.T) {
 	target, proxied, unexpected := proxyOrigin2291(t, proxyBody2291)
 	tool, ctx, approval := proxyCommandFixture2291(t)
-	approval.recordGrant = false
 	result := runProxyCommand2291(t, tool, ctx, curl2291+"-v "+target)
-	require.Equal(t, 1, approval.callCount())
+	require.Zero(t, approval.callCount(), "no card under Auto")
 	require.Equal(t, int32(1), proxied.Load())
 	require.Zero(t, unexpected.Load())
-	require.Zero(t, len(tool.approvalGrants.NetworkTokensForSession(ToolTranscriptSessionID(ctx))), "one-command approval must not create a chat login")
 	checkVerboseProxyOutput2291(t, result, "")
-}
-
-func chatProxyLogin2291(t *testing.T, tool *ExecTool, ctx context.Context, target string) string {
-	t.Helper()
-	runProxyCommand2291(t, tool, ctx, curl2291+target)
-	logins := tool.approvalGrants.NetworkTokensForSession(ToolTranscriptSessionID(ctx))
-	require.Equal(t, 1, len(logins), "fixture must have one chat login")
-	require.NotZero(t, len(logins[0]), "fixture chat login must not be empty")
-	return logins[0]
 }
 
 func encodedProxyLogin2291(login string) string {
 	return base64.StdEncoding.EncodeToString([]byte(login + ":"))
-}
-
-// #2291 row 3: reusing a chat login does not change the masking.
-func TestShellVerboseRequestHidesReusedChatLogin2291(t *testing.T) {
-	target, proxied, unexpected := proxyOrigin2291(t, proxyBody2291)
-	tool, ctx, approval := proxyCommandFixture2291(t)
-	login := chatProxyLogin2291(t, tool, ctx, target)
-	result := runProxyCommand2291(t, tool, ctx, curl2291+"-v "+target)
-	// Without a kernel policy, the command can still ask to run, but must
-	// not ask to approve the website again or mint a new chat login.
-	switch approval.callCount() {
-	case 1:
-	case 2:
-		require.Equal(t, "no_sandbox_ask", approval.lastArg["adr092_kind"], "the second request must reuse the website approval")
-	default:
-		t.Fatalf("expected one website approval; got %d approval calls", approval.callCount())
-	}
-	logins := tool.approvalGrants.NetworkTokensForSession(ToolTranscriptSessionID(ctx))
-	require.True(t, len(logins) == 1 && logins[0] == login, "the chat login changed")
-	require.Equal(t, int32(2), proxied.Load())
-	require.Zero(t, unexpected.Load())
-	checkVerboseProxyOutput2291(t, result, login)
-}
-
-func writeProxyFixture2291(t *testing.T, tool *ExecTool, name, contents string) {
-	t.Helper()
-	require.NoError(t, os.WriteFile(filepath.Join(tool.workingDir, name), []byte(contents), 0o600))
 }
 
 func backgroundProxyWrites2291(t *testing.T, tool *ExecTool, ctx context.Context, target, first, ready, second string) (string, *ToolResult) {
@@ -211,9 +153,12 @@ func runProxyWrites2291(t *testing.T, tool *ExecTool, ctx context.Context, targe
 		`IFS= read -r part < second.txt; printf '%s\n' "$part"`+"\n")
 	done := make(chan *ToolResult, 1)
 	command := "sh writes.sh && curl -q -fs --noproxy '' --max-time 10 -o response.txt " + target
-	start := tool.ExecuteAsync(ctx, map[string]any{
-		"action": "run", "command": command, "run_in_background": true, "timeout_seconds": float64(20),
-	}, func(_ context.Context, result *ToolResult) { done <- result })
+	var start *ToolResult
+	withFixedRandom2291(func() {
+		start = tool.ExecuteAsync(ctx, map[string]any{
+			"action": "run", "command": command, "run_in_background": true, "timeout_seconds": float64(20),
+		}, func(_ context.Context, result *ToolResult) { done <- result })
+	})
 	require.NotNil(t, start)
 	require.False(t, start.IsError, "background fixture command did not start")
 	var started generated.BashSessionResult
@@ -262,7 +207,7 @@ func readLiveProxyWrite2291(t *testing.T, tool *ExecTool, ctx context.Context, s
 func TestShellBackgroundReadAndCompletionHideLogin2291(t *testing.T) {
 	target, _, _ := proxyOrigin2291(t, proxyBody2291)
 	tool, ctx, _ := proxyCommandFixture2291(t)
-	login := chatProxyLogin2291(t, tool, ctx, target)
+	login := madeUpOnceLogin2291
 	pair := login + "|" + encodedProxyLogin2291(login)
 	const ready = ":live-ready:"
 	live, completion := backgroundProxyWrites2291(t, tool, ctx, target,
@@ -282,7 +227,7 @@ func TestShellBackgroundReadAndCompletionHideLogin2291(t *testing.T) {
 func TestShellSplitWritesProduceOneLoginReplacement2291(t *testing.T) {
 	target, _, _ := proxyOrigin2291(t, proxyBody2291)
 	tool, ctx, _ := proxyCommandFixture2291(t)
-	login := chatProxyLogin2291(t, tool, ctx, target)
+	login := madeUpOnceLogin2291
 	const split = 6
 	const prefix = "split-start:.........."
 	const ready = "split-start:"
@@ -301,7 +246,7 @@ func TestShellApprovedRequestPreservesOrdinaryOutput2291(t *testing.T) {
 	target, proxied, unexpected := proxyOrigin2291(t, ordinaryProxyOutput2291)
 	tool, ctx, approval := proxyCommandFixture2291(t)
 	result := runProxyCommand2291(t, tool, ctx, curl2291+target)
-	require.Equal(t, 1, approval.callCount())
+	require.Zero(t, approval.callCount(), "no card under Auto")
 	require.Equal(t, int32(1), proxied.Load())
 	require.Zero(t, unexpected.Load())
 	equalProxyOutput2291(t, "ordinary result", result.ForLLM, ordinaryProxyOutput2291)
@@ -312,8 +257,14 @@ func TestShellApprovedRequestPreservesOrdinaryOutput2291(t *testing.T) {
 func TestShellWithoutProxyLoginLeavesOutputUnchanged2291(t *testing.T) {
 	tool, ctx, _ := proxyCommandFixture2291(t)
 	writeProxyFixture2291(t, tool, "ordinary.sh", `echo "$http_proxy" && printf '%s' '`+ordinaryProxyOutput2291+"'\n")
-	result := runProxyCommand2291(t, tool, ctx, "sh ordinary.sh")
-	require.Zero(t, len(tool.approvalGrants.NetworkTokensForSession(ToolTranscriptSessionID(ctx))))
+	// Ordinary Auto calls now mint a login (FR-009). Exercise real foreground
+	// execution with the address configured but no login at the spawn boundary.
+	lim, err := sandbox.BuildLimits(tool.workingDir, tool.proxy, 20)
+	require.NoError(t, err)
+	require.Empty(t, lim.EgressProxyToken)
+	result := tool.runForeground(ctx, "sh ordinary.sh", lim, 20, nil, programs.ResolvedPrograms{})
+	require.NotNil(t, result)
+	require.False(t, result.IsError, "the no-login fixture command must execute")
 	want := "http://" + tool.proxy.Addr() + "\n" + ordinaryProxyOutput2291
 	equalProxyOutput2291(t, "result without a login", result.ForLLM, want)
 	equalProxyOutput2291(t, "feedback without a login", result.ForUser, want)
@@ -332,7 +283,7 @@ func TestShellBackgroundSuccessiveReadsHideSplitLogin2291(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			target, _, _ := proxyOrigin2291(t, proxyBody2291)
 			tool, ctx, _ := proxyCommandFixture2291(t)
-			plain := chatProxyLogin2291(t, tool, ctx, target)
+			plain := madeUpOnceLogin2291
 			whole, split := encodedProxyLogin2291(plain), plain
 			if tc.splitEncoded {
 				whole, split = split, whole
@@ -421,7 +372,6 @@ func TestShellOnceApprovalRemainsValidDuringBackgroundRun2291(t *testing.T) {
 	}()
 
 	tool, ctx, approval := proxyCommandFixture2291(t)
-	approval.recordGrant = false
 	completed := make(chan *ToolResult, 1)
 	start := tool.ExecuteAsync(ctx, map[string]any{
 		"action": "run", "command": curl2291 + origin.URL + "/first " + origin.URL + "/second",
@@ -450,9 +400,7 @@ func TestShellOnceApprovalRemainsValidDuringBackgroundRun2291(t *testing.T) {
 	released = true
 
 	result := waitProxyCommand2291(t, completed)
-	require.Equal(t, 1, approval.callCount(), "both requests must use one approval")
-	require.Equal(t, []string{"127.0.0.1"}, approval.lastArg["hosts"], "approval must name the fixture website")
-	require.Zero(t, len(tool.approvalGrants.NetworkTokensForSession(ToolTranscriptSessionID(ctx))), "one-time approval must not create a chat login")
+	require.Zero(t, approval.callCount(), "no card under Auto")
 	require.Zero(t, unexpected.Load(), "the origin received a direct, repeated or unexpected request")
 	require.Equal(t, int32(1), firstHits.Load(), "expected one first request")
 	require.Equal(t, int32(1), secondHits.Load(), "approval did not carry over to the second request of the running command")
