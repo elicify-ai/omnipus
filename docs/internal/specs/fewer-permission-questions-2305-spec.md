@@ -49,11 +49,13 @@ A task whose box is off counts as "Auto on" everywhere in this text, whatever th
 
 | Kind | Asks | Everything else |
 |---|---|---|
-| Own tools | `delete_agent`, `delete_workspace`, `delete_task` | Runs. This includes `remove_secret`, email, installs, connectors, settings, agent permissions and connecting a folder (`request_mount`) |
+| Own tools | `delete_agent`, `delete_workspace`, `delete_task`; also the management and outbound exception below | Runs. This includes email and connecting a folder (`request_mount`). Secret removal (`remove_secret`), installs, connectors, settings and agent permissions run subject to the exception below. |
 | An own tool without an entry in the table | Asks | A test makes sure that this never happens for a tool we ship |
 | Connected services (MCP) | An action labelled destructive, unless the same action is also labelled read-only | Runs, **also without any label** |
 | Shell (`bash`) | A command that visibly destroys something; see section 2 | Runs |
 | A website login in the scheduled run of a task | Always, until a person has approved this login for this task; see point 8 | — |
+
+Except for workspace creation, management tools and outbound channel settings on **Ask** still follow the normal approval rules when an agent other than Omnipus has no matching permission of its own. An entry set when the agent was created counts as its own.
 
 What does not change: a Deny, the settings Allow and Ask themselves, the protected files of Omnipus, and the operator's own shell rules.
 
@@ -535,7 +537,7 @@ No new screen. The existing approval card puts the shell command first and keeps
 
 | No. | The system MUST |
 |---|---|
-| FR-001 | keep one table with two values for all own tools, destructive or not, and treat exactly `delete_agent`, `delete_workspace` and `delete_task` as destructive |
+| FR-001 | keep one table with two values for all own tools, destructive or not, and treat exactly `delete_agent`, `delete_workspace` and `delete_task` as destructive. Apply the management and outbound exception in section 1 separately |
 | FR-002 | ask for an own tool that has no entry |
 | FR-003 | under Auto ask for an action of a connected service only if it is labelled destructive and not read-only |
 | FR-004 | under Auto let folder access alone decide where a file tool writes, also in skill folders |

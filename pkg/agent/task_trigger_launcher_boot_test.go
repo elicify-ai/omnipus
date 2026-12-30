@@ -25,7 +25,7 @@ func TestU2bLauncherOnce_CrashAfterDispatchReturns_ReplaysOnceThenNoMore(t *test
 	p2 := bootU2bLauncherProcess(t, home, clk)
 	runs := p2.runs(t, fire.taskID)
 	original, replay := requireU2bAsyncReplay(t, fire, runs)
-	require.Equal(t, "abandoned: gateway restarted mid-execution", original.Result)
+	require.Equal(t, "Omnipus restarted before this run was finished, so it was stopped.", original.Result)
 	p2.requireMainChild(t, fire.taskID, replay.SessionID)
 	require.Len(t, jobsAtDeath, 1, "the delivered once job outlives actual MAIN dispatch")
 	require.Equal(t, fire.jobID, jobsAtDeath[0].ID)

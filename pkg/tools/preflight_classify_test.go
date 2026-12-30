@@ -187,9 +187,9 @@ func d7OutsidePathRefusalText(path, workDir, head string) string {
 		"The guard treats this reference as a WRITE because %q is not on the guard's read-only allowlist "+
 		"(basename, cat, cksum, cmp, diff, dirname, du, egrep, fgrep, grep, head, ls, md5sum, nl, readlink, realpath, rg, sha1sum, sha256sum, sha512sum, shasum, stat, strings, tail, wc) — "+
 		"it has a flag or mode that can write to a path named on its command line, so the guard cannot prove this use is a read. "+
-		"Reads outside the working directory are allowed (ADR-068) only when the guard can PROVE the reference is a read from the command text; every other reference needs an approved workspace mount. "+
+		"Reads outside the working directory are allowed (ADR-068) only when the guard can PROVE the reference is a read from the command text; every other reference needs a folder connected to the workspace. "+
 		"read_file and list_directory answer the same read without this limitation. "+
-		"Rule: bash workspace path guard (RestrictToWorkspace): writes, and references the guard cannot prove are reads, stay inside the working directory and approved mounts. "+
+		"Rule: bash workspace path guard (RestrictToWorkspace): writes, and references the guard cannot prove are reads, stay inside the working directory and connected folders. "+
 		"To work in that folder, request a mount for it (request_mount).", path, workDir, head)
 }
 

@@ -176,11 +176,13 @@ In an agent's **Tools & Permissions** panel, each tool set to Ask carries a smal
 | **Auto: runs** | Runs without a prompt. |
 | **Auto: asks** | Still asks with Auto-approve on. |
 
+The marker describes the tool in general. For a management tool without a matching permission of its own, the agent still asks, even if the marker says it runs.
+
 Tools set to Allow or Deny show no marker, because Auto-approve does not affect them. The shell tool, `bash`, shows no marker either, because it has its own check (below). Tools from connected servers get a marker too, based on how their server labels them.
 
 ### What Auto-approve runs and what still asks
 
-Auto-approve only matters for a tool set to **Ask**. Only actions that destroy something still ask. Three things to know beside that:
+Auto-approve only matters for a tool set to **Ask**. Except for workspace creation, management tools and outbound channel settings on **Ask** still follow the normal approval rules when an agent other than Omnipus has no matching permission of its own. Three other rules apply:
 
 - **Your own `ask` rules.** A shell command that matches one of your `ask` command rules asks, also when it destroys nothing.
 - **Connected services.** An action asks when its server marks it destructive. If the server marks the same action read-only as well, it runs.
@@ -188,7 +190,7 @@ Auto-approve only matters for a tool set to **Ask**. Only actions that destroy s
 
 | Kind | Still asks with Auto-approve on | Everything else |
 |---|---|---|
-| Omnipus's own tools | `delete_agent`, `delete_workspace`, `delete_task` | Runs. This includes email, installing a skill, connecting a server, changing settings, changing an agent's permissions and connecting a folder (`request_mount`) |
+| Omnipus's own tools | `delete_agent`, `delete_workspace`, `delete_task`; also the exception above | Email and connecting a folder (`request_mount`) run. For agents other than Omnipus, installing a skill, connecting a server, changing settings, and changing an agent's permissions run if the agent has a matching permission of its own. |
 | Tools from connected servers (MCP) | An action its server labels destructive, unless the server also labels it read-only | Runs, also when the server sends no label at all |
 | The shell tool, `bash` | A command that throws away git work, such as `git reset --hard` or `git push --force`, and some commands that delete outside the workspace (see "Deleting outside the workspace" below) | Runs, unless a check refuses the command |
 
@@ -212,7 +214,7 @@ An agent's completed downloads go under `downloads` in its working folder, when 
 
 **Messages, files and email go out with no prompt.** With Auto-approve on, `send_message`, `send_file`, `send_email` and `reply` run without a card. A message or a file can leave the machine to Telegram, Slack, a mailbox or another connected channel without anyone approving it. If that is not acceptable for an agent, turn Auto-approve off, or set those tools to Deny for that agent.
 
-**Changing what another agent may do.** With Auto-approve on, an agent that may use `set_agent_permissions` can change what another agent may do without a question. If you don't want that, set this tool to Deny.
+**Changing what another agent may do.** With Auto-approve on, an agent can use `set_agent_permissions` without a question when the tool is allowed. If the tool is set to Ask, an agent other than Omnipus still asks unless it has a matching permission of its own. If you don't want the agent to use this tool, set it to Deny.
 
 **Shell commands that write outside the workspace.** A command can change a file outside the workspace that already exists. On Linux with operating system protection it can't create new files there until the folder is connected. With Auto-approve on, the agent can connect it itself. A command that tries anyway is refused with: *"New files can't be created in this folder. Connect the folder to the workspace first; then it works."*
 

@@ -226,6 +226,22 @@ describe('#2305 approval screens', () => {
       expect(screen.getByText(WEBSITE_LOGIN_NOTICE)).toBeVisible()
       expect(screen.queryByText(ONE_REQUEST_NOTICE)).not.toBeInTheDocument()
     })
+
+    const loginField = { selector: '#password', saved_login: 'password' }
+    const plainField = { selector: '#label', text: 'Display name' }
+    for (const { name, fields, notice } of [
+      { name: 'one saved login', fields: [loginField], notice: WEBSITE_LOGIN_NOTICE },
+      { name: 'saved login and plain text', fields: [loginField, plainField], notice: WEBSITE_LOGIN_NOTICE },
+      { name: 'plain text only', fields: [plainField], notice: ONE_REQUEST_NOTICE },
+    ]) {
+      it(`${surface} website login fields: ${name}`, () => {
+        enqueue(baseCard({ toolName: 'browser_type', args: { fields } }))
+        renderSurface(surface)
+        const reach = screen.getByTestId('tool-approval-reach')
+        expect(reach).toBeVisible()
+        expect(reach.textContent).toBe(notice)
+      })
+    }
   }
 
   it('panel card with no expires_in_ms has no countdown and never expires', () => {
@@ -259,6 +275,7 @@ describe('#2305 approval screens', () => {
     ).toBeNull()
     expect(screen.queryByText(/Approval expired/i)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^Approve Once$/i })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: /^Approve$/i })).not.toBeInTheDocument()
   })
 
   it('CommandBox long command says scroll to see all, is reachable with Tab, and keeps the whole text', () => {
@@ -303,7 +320,7 @@ describe('#2305 approval screens', () => {
       }),
     )
     renderSurface('panel')
-    fireEvent.click(screen.getByRole('button', { name: /^Approve Once$/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^Approve$/i }))
     await waitFor(() => {
       const found = screen.queryByTestId('tool-approval-refused')
       expect(

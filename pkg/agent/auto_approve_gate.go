@@ -13,7 +13,9 @@ import (
 	"context"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
+	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
+	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -68,11 +70,8 @@ func (al *AgentLoop) skillAsksSettled(sessionID string) bool {
 	return GodModeActive(al.GetConfig()) || al.autoApproveActive(sessionID)
 }
 
-// autoApproveFor returns the Auto verdict for one call whose effective
-// policy has already resolved to "ask". It returns an "asks" verdict for
-// bash (bash has its own ADR-092 shell mode) and whenever Auto is not
-// active; otherwise it asks pkg/tools' table, and for an MCP tool the
-// agent's own registered instance.
+// autoApproveFor returns the Auto verdict for a call whose effective policy
+// is Ask. It applies the runtime exceptions before consulting the tool table.
 func (ex *agentLoopRunTurnToolsExecute) autoApproveFor() tools.AutoVerdict {
 	rt := ex.rx.rr.rq.ri.rf.rt
 	ts := rt.ts
@@ -81,6 +80,19 @@ func (ex *agentLoopRunTurnToolsExecute) autoApproveFor() tools.AutoVerdict {
 	}
 	if !rt.al.autoApproveActiveFor(ts) {
 		return tools.AutoVerdict{Class: tools.AutoVerdictClassAsks, Reason: "Auto-approve is not active"}
+	}
+	if name := ex.toolName; name != "create_workspace" &&
+		(coreagent.IsManagementTool(name) || name == systools.ChannelOutboundToolName) &&
+		coreagent.CoreAgentID(ts.agentID) != coreagent.IDOmnipus {
+		var policy *tools.ToolPolicyCfg
+		if registry := rt.al.GetRegistry(); registry != nil {
+			if current, ok := registry.GetAgent(ts.agentID); ok {
+				policy = current.LoadToolPolicy()
+			}
+		}
+		if !policy.HasOwnPolicy(name) {
+			return tools.AutoVerdict{Class: tools.AutoVerdictClassAsks, Reason: "No matching permission is set for this agent"}
+		}
 	}
 	var instance tools.Tool
 	if ts.agent != nil && ts.agent.Tools != nil {

@@ -154,20 +154,15 @@ func TestNobodyThere_MissingLoginIsNotAskedFor(t *testing.T) {
 			e := step52Start(t)
 			script := []providers.LLMResponse{browserAttendanceOpen2305(e.pages.MainURL("/login")),
 				browserAttendanceCall2305("2305-type", "browser_type", `{"selector":"#password","saved_login":"password"}`)}
-			if start == "person" {
-				script = append(script, browserAttendanceCall2305("2305-request", "request_secret", fmt.Sprintf(`{"website":%q,"purpose":%q}`, e.site, parityFireCardPurpose)))
-			}
 			sid := browserAttendanceStart2305(t, e, start, script...)
 			got := browserAttendanceReceipt2305(t, e, sid, "2305-type")
 			if start == "person" {
-				require.Equal(t, fmt.Sprintf("browser_type: no login is saved for %s. Ask for it now with request_secret and website %q; you go on after the person has answered.", e.site, e.site), got, "S-68: M-40")
-				card := step52WaitLoginCard(t, e, sid)
-				_, err := step52Cancel(e, card, step52Owner(t, e, sid))
-				require.NoError(t, err, "close the real pending card after observing it")
+				want := fmt.Sprintf("browser_type: no login is saved for %s, and you can't ask for one here. Say so in your answer: a person can store it in a chat with this agent, if request_secret is allowed in its settings, or an agent that may ask can do this step.", e.site)
+				require.Equal(t, want, got, "S-68: M-40b")
 			} else {
 				require.Equal(t, talk51M75(e.site), got, "S-68: M-75")
-				require.Empty(t, step52Snapshot(t, e, sid), "no website card was created")
 			}
+			require.Empty(t, step52Snapshot(t, e, sid), "no website card was created")
 			require.Empty(t, auditRowsFor(e.readAudit(), audit.EventBrowserPasswordFilled, ""), "no saved password was typed")
 		})
 	}

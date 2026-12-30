@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -758,6 +760,23 @@ func TestTaskRunApprovalHold2181_DenyEndsTheHold(t *testing.T) {
 }
 
 func TestTaskRunApprovalHold2181_CardHasNoExpiryAndNoEndsTheHold(t *testing.T) {
+	// The agent approval wait table is process-wide. Its change channel must
+	// not survive this bubble into an ordinary test in the same process.
+	const childEnv = "OMNIPUS_TEST_2181_CARD_NO_EXPIRY_CHILD"
+	if os.Getenv(childEnv) != "1" {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		name := t.Name()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+regexp.QuoteMeta(name)+"$", "-test.v", "-test.count=1", "-test.timeout=50s") // #nosec G204 -- owned test-binary self-exec, no shell
+		cmd.Env = append(os.Environ(), childEnv+"=1")
+		output, err := cmd.CombinedOutput()
+		t.Logf("isolated approval hold child:\n%s", output)
+		require.NoError(t, ctx.Err(), "isolated approval hold exceeded its process deadline")
+		require.NoError(t, err, "isolated approval hold process failed")
+		require.Contains(t, string(output), "=== RUN   "+name+"\n", "the child must select the exact test")
+		require.Contains(t, string(output), "\n--- PASS: "+name+" (", "a successful process alone does not prove that the child ran the assertions")
+		return
+	}
 	synctest.Test(t, func(t *testing.T) {
 		r := startHeldRun(t, l11263Script(l11263Write()), &holdScriptRoot{awaitHelperOutcome: true})
 		r.requireQuiet(t, "before advancing the clock")

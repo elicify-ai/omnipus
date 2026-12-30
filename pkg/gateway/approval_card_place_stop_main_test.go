@@ -418,7 +418,7 @@ func (f *placementMainStopFixture) read(t *testing.T, kind string) []byte {
 		if f.mainStopNoticePending && header.Type == "error" {
 			// The first main-chat Stop can publish this notice before or after
 			// the pong. It never substitutes for the frame being awaited.
-			const stopped = "This turn was stopped before it finished."
+			stopped := agent.UserMessageForCode(agent.CodeTurnCanceled)
 			var notice gen.ErrorFrame
 			require.NoError(t, json.Unmarshal(raw, &notice))
 			require.Equal(t, &f.main, notice.SessionId)

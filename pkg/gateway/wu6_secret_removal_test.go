@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,6 +37,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/channels"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
 	"github.com/elicify-ai/omnipus/pkg/health"
@@ -195,6 +197,11 @@ func newWU6FixtureWithAutoOff(t *testing.T, autoOff bool) *wu6Fixture {
 
 func newWU6FixtureWithRemovePolicy(t *testing.T, autoOff bool, own config.ToolPolicy) *wu6Fixture {
 	t.Helper()
+	return newWU6FixtureWithMiaTools(t, autoOff, own, nil)
+}
+
+func newWU6FixtureWithMiaTools(t *testing.T, autoOff bool, own config.ToolPolicy, miaTools *config.AgentToolsCfg) *wu6Fixture {
+	t.Helper()
 	f := newIssue1277Fixture(t)
 	if autoOff || own != "" {
 		f.cfg.Sandbox.AutoApprove = !autoOff
@@ -211,7 +218,7 @@ func newWU6FixtureWithRemovePolicy(t *testing.T, autoOff bool, own config.ToolPo
 		}}
 	}
 	require.NoError(t, astore.Create("omnipus", omnipus))
-	require.NoError(t, astore.Create("mia", &config.AgentConfig{ID: "mia", Name: "Mia", Type: config.AgentTypeCustom}))
+	require.NoError(t, astore.Create("mia", &config.AgentConfig{ID: "mia", Name: "Mia", Type: config.AgentTypeCustom, Tools: miaTools}))
 	// REST-surface tests drive the production route table, whose /api/v1/secrets
 	// handler sits behind withAuth (rest.go::registerAdditionalEndpoints).
 	// DevModeBypass is what admits the fixture's header-less do() requests:
@@ -672,6 +679,87 @@ func TestWU6RemoveSecret_AutoRespectsAgentDeny(t *testing.T) {
 	w.requireStoredRemovalValue(wu6AutoRemovalNeighbor, wu6AutoRemovalNeighborValue)
 }
 
+// Auto removes an in-use secret without asking, names the consumers, and
+// leaves both degraded after the live reload (BDD-15.6, #2305 §1).
+func TestWU6RemoveSecret_AutoDegradesEveryConsumerAndAuditsOnce(t *testing.T) {
+	f := newWU7LiveFixtureWithAuto(t, true)
+	w := f.wu6Fixture
+	const ref = issue1277HealthyRef
+	const secondProvider = "qa1277-second"
+	w.f1277.cfg.Sandbox.AutoApprove = true
+	w.f1277.cfg.Providers = append(w.f1277.cfg.Providers, &config.ModelConfig{
+		Provider: secondProvider, Model: "health-probe", Models: []string{"health-probe"}, Custom: true,
+		Protocol: "openai-compatible", APIBase: w.f1277.cfg.Providers[0].APIBase, APIKeyRef: ref,
+	})
+	require.NoError(t, cfgfile.Save(w.f1277.configPath, w.f1277.cfg))
+	require.NoError(t, waitForReload(w.al, w.svc.reloadOutcome), "load both consumers before removal")
+	require.True(t, w.al.GetConfig().Sandbox.AutoApprove)
+	_, err := w.store.Get(ref)
+	require.NoError(t, err, "the shared reference exists before removal")
+	before := issue1277ChannelRows(t, w.api)["line.healthy"]
+	require.Equal(t, "line.healthy", before.Id)
+	require.Nil(t, before.DegradedReason)
+	var connected bool
+	for _, row := range getProviders(t, w.api) {
+		connected = connected || (row.Id == secondProvider && row.Status == gen.ProviderStatusConnected)
+	}
+	require.True(t, connected, "the second provider must be connected before removal")
+	// The shared no-card harness uses these unrelated entries as witnesses if
+	// a card appears. Neither is used by the channel or provider.
+	require.NoError(t, w.store.Set(wu6AutoRemovalRef, wu6AutoRemovalValue))
+	require.NoError(t, w.store.Set(wu6AutoRemovalNeighbor, wu6AutoRemovalNeighborValue))
+
+	var report struct {
+		Outcome, Reference string
+		Consumers          []string
+	}
+	result := w.runAutoRemovalTurnFor("omnipus", ref)
+	require.NoError(t, json.Unmarshal([]byte(result), &report), "the removal must return a structured result")
+	wantConsumers := []string{"channels.line.healthy.channel_secret_ref", "providers.qa1277-second.api_key_ref"}
+	require.Equal(t, "working", report.Outcome)
+	require.Equal(t, ref, report.Reference)
+	require.ElementsMatch(t, wantConsumers, report.Consumers, "the result names exactly the two configured consumers")
+	_, err = w.store.Get(ref)
+	var missing *credentials.NotFoundError
+	require.ErrorAs(t, err, &missing, "the requested shared reference is gone")
+	after := issue1277ChannelRows(t, w.api)["line.healthy"]
+	require.NotNil(t, after.Degraded)
+	require.True(t, *after.Degraded, "the channel is degraded after live removal")
+	require.NotNil(t, after.DegradedReason)
+	require.Contains(t, *after.DegradedReason, ref)
+	issue1277RequireProviderError(t, w.api, secondProvider, ref)
+
+	logger := w.al.AuditLogger()
+	require.NotNil(t, logger, "read from the real audit logger")
+	require.NoError(t, logger.Close(), "flush the persisted audit rows")
+	auditDir := filepath.Join(w.f1277.home, "system")
+	require.NotEmpty(t, readAuditEntries(t, auditDir, "startup"), "the reader sees the real startup audit")
+	rows := readAuditEntries(t, auditDir, "secret.removed")
+	require.Len(t, rows, 1, "one removal produces one persisted secret.removed event")
+	fields, ok := rows[0]["fields"].(map[string]any)
+	require.True(t, ok, "the removal event carries a fields object")
+	require.Equal(t, ref, fields["reference"])
+	require.ElementsMatch(t, []any{wantConsumers[0], wantConsumers[1]}, fields["consumers"], "the event names exactly the affected consumers")
+}
+
+// A newly provisioned agent keeps its default Deny even with Auto on.
+func TestWU6RemoveSecret_AutoRespectsNewAgentPolicy(t *testing.T) {
+	w := newWU6FixtureWithMiaTools(t, false, config.ToolPolicyAsk, coreagent.NewCustomAgentToolsCfg())
+	require.True(t, w.al.GetConfig().Sandbox.AutoApprove)
+	require.NoError(t, w.store.Set(wu6AutoRemovalRef, wu6AutoRemovalValue))
+	require.NoError(t, w.store.Set(wu6AutoRemovalNeighbor, wu6AutoRemovalNeighborValue))
+	result := w.runAutoRemovalTurnFor("mia", wu6AutoRemovalRef)
+
+	var refusal gen.PermissionDenied
+	require.NoError(t, json.Unmarshal([]byte(result), &refusal), "the ordinary agent must receive a structured policy refusal")
+	require.Equal(t, "permission_denied", refusal.Error)
+	require.Equal(t, "policy_denied", refusal.Reason)
+	require.Equal(t, "remove_secret", refusal.Tool)
+	require.True(t, refusal.Permanent)
+	w.requireStoredRemovalValue(wu6AutoRemovalRef, wu6AutoRemovalValue)
+	w.requireStoredRemovalValue(wu6AutoRemovalNeighbor, wu6AutoRemovalNeighborValue)
+}
+
 const (
 	wu6AutoRemovalRef           = "WU6_AUTO_TARGET"
 	wu6AutoRemovalValue         = "fixture target value"
@@ -710,12 +798,17 @@ func (w *wu6Fixture) requireStoredRemovalValue(ref, want string) {
 
 func (w *wu6Fixture) runAutoRemovalTurn() string {
 	w.t.Helper()
+	return w.runAutoRemovalTurnFor("omnipus", wu6AutoRemovalRef)
+}
+
+func (w *wu6Fixture) runAutoRemovalTurnFor(agentID, ref string) string {
+	w.t.Helper()
 	const callID = "wu6-auto-removal-call"
 	w.provider.setDefaultScript([]providers.LLMResponse{
 		{ToolCalls: []providers.ToolCall{{ID: "wu6-auto-removal-load", Type: "function", Name: "ToolSearch",
 			Arguments: map[string]any{"names": []any{"remove_secret"}}}}},
 		{ToolCalls: []providers.ToolCall{{ID: callID, Type: "function", Name: "remove_secret",
-			Arguments: map[string]any{"reference_name": wu6AutoRemovalRef}}}},
+			Arguments: map[string]any{"reference_name": ref}}}},
 		{Content: "done", FinishReason: "stop"},
 	})
 	// Use the same turn entry as issueRemove, but never answer a card.
@@ -724,7 +817,7 @@ func (w *wu6Fixture) runAutoRemovalTurn() string {
 	var turnErr error
 	go func() {
 		defer close(done)
-		_, turnErr = w.al.ProcessDirectWithChannelAs(ctx, "omnipus", "Remove the fixture entry.", "wu6-turn", "webchat", "wu6-chat")
+		_, turnErr = w.al.ProcessDirectWithChannelAs(ctx, agentID, "Remove the fixture entry.", "wu6-turn", "webchat", "wu6-chat")
 	}()
 	defer func() {
 		cancel()

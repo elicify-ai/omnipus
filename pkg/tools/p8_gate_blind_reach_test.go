@@ -64,6 +64,8 @@ func TestP8BlindAutoExecutesExactCommandWithoutCardOrGrant(t *testing.T) {
 	require.NoError(t, err)
 	tool.SetAuditLogger(logger)
 	received := installP8CommandObserver(t, tool.workingDir)
+	call := autoShellAuditCall2305{id: "p8-blind-auto-call", command: command}
+	ctx = WithToolCallID(ctx, call.id)
 	result := tool.Execute(ctx, map[string]any{"command": command})
 	require.NotNil(t, result)
 	require.False(t, result.IsError, "the unreadable command must run under Auto: %s", result.ForLLM)
@@ -83,8 +85,11 @@ func TestP8BlindAutoExecutesExactCommandWithoutCardOrGrant(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, store.IsPrefixAllowed("session-1", "agent-1", "bash", printfBinary, []string{"%s%.0s", "literal  value", "unused;argument"}, false),
 		"there must be no saved prefix authority")
-	require.Empty(t, rowsForEventType(readAuditRows(t, logger, auditDir), audit.EventShellGrantRecorded),
+	rows := readAuditRows(t, logger, auditDir)
+	require.Empty(t, rowsForEventType(rows, audit.EventShellGrantRecorded),
 		"no authority was recorded even temporarily in the grant store")
+	// T-BC-10 / FR-027: the isolated log must contain only this action.
+	requireAutoShellAudit2305(t, rows, call)
 }
 
 func installP8CommandObserver(t *testing.T, workingDir string) string {

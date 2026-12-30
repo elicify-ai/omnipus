@@ -22,6 +22,7 @@ type approvalTaskCheck struct {
 	end               context.CancelFunc
 
 	mu      sync.Mutex
+	live    bool // guarded by mu; once true, never reset
 	waiters int
 	started bool
 	retryAt time.Time
@@ -43,14 +44,23 @@ func (te *TaskExecutor) approvalTask(taskID, sessionID string) (*approvalTaskChe
 		te.approvalTasks = make(map[string]*approvalTaskCheck)
 	}
 	check := te.approvalTasks[sessionID]
-	if check == nil {
+	created := check == nil
+	if created {
 		ended, end := context.WithCancel(context.Background())
 		check = &approvalTaskCheck{store: te.store, taskID: taskID, sessionID: sessionID,
 			quit: make(chan struct{}), ended: ended, end: end, checked: make(chan struct{})}
+		// Publish the check locked so readers wait for its first task read,
+		// without holding the executor lock during that read.
+		check.mu.Lock()
 		te.approvalTasks[sessionID] = check
 	}
 	check.refs++
 	te.mu.Unlock()
+	if created {
+		current, err := check.store.Get(taskID)
+		check.live = err != nil || (current.Status == task.StatusInProgress && current.SessionID == sessionID)
+		check.mu.Unlock()
+	}
 	return check, func() {
 		te.mu.Lock()
 		defer te.mu.Unlock()
@@ -139,8 +149,11 @@ func (c *approvalTaskCheck) readLocked() (*task.Task, bool) {
 		return nil, true
 	}
 	current, err := c.store.Get(c.taskID)
+	if err == nil && current.Status == task.StatusInProgress && current.SessionID == c.sessionID {
+		c.live = true
+	}
 	switch {
-	case err == nil && current.Status == task.StatusInProgress:
+	case err == nil && (current.Status == task.StatusInProgress || !c.live):
 		c.retryAt = time.Time{}
 		return current, false
 	case err != nil && !errors.Is(err, task.ErrNotFound) && c.retryAt.IsZero():

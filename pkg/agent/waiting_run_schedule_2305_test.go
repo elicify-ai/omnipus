@@ -49,7 +49,15 @@ func TestWaitingRun_Stop(t *testing.T) {
 			waiting, _ := approvalWaits.anyWaiting([]string{sid, child.SessionID})
 			return !waiting
 		}, waitingRunDeadline2305, 10*time.Millisecond, "Stop must end both approval waits without a person's answer")
-		stopped := waitForGeneration(t, w.al, child.SessionID, child.Generation)
+		var stopped *session.LifecycleRecord
+		waitFor(t, 20*time.Second, func() bool {
+			cur, err := w.al.GetSessionLifecycleStore().Load(child.SessionID)
+			if err != nil || cur == nil || cur.Generation != child.Generation || cur.State != session.LifecycleStopped {
+				return false
+			}
+			stopped = cur
+			return true
+		})
 		require.Equal(t, session.LifecycleStopped, stopped.State)
 		card.answer <- true
 		childCard.answer <- true

@@ -304,6 +304,16 @@ func (f *att2181Fixture) newAtt2181Task(t *testing.T, title, originSessionID str
 	return tk
 }
 
+// startAtt2181TaskNow mirrors the REST and run_task callers: the stored
+// task must be in progress before dispatch, including when approval resumes.
+func (f *att2181Fixture) startAtt2181TaskNow(t *testing.T, id string, initiator *task.Initiator) (string, error) {
+	t.Helper()
+	inProgress := task.StatusInProgress
+	_, err := f.tasks.Update(id, task.Patch{Status: &inProgress})
+	require.NoError(t, err, "store the task as in progress before starting it")
+	return f.te.StartTaskNowAs(context.Background(), id, initiator)
+}
+
 // att2181AwaitRun was removed with the 9b narrowing (CA 10:31Z); #2196 restores the 9b terminal check.
 
 // att2181RunSession reads the run session a task record bound to.
@@ -449,7 +459,7 @@ func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 				stored, err := f.tasks.Update(tk.ID, task.Patch{AskBeforeApprovalSteps: &ask})
 				require.NoError(t, err)
 				requireTaskBoxOn2305(t, stored)
-				sess, err := f.te.StartTaskNowAs(context.Background(), tk.ID, nil)
+				sess, err := f.startAtt2181TaskNow(t, tk.ID, nil)
 				require.NoError(t, err)
 				require.NotEmpty(t, sess)
 				runSession = sess
@@ -474,7 +484,7 @@ func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 				ask := true
 				_, err := f.tasks.Update(tk.ID, task.Patch{AskBeforeApprovalSteps: &ask})
 				require.NoError(t, err)
-				sess, err := f.te.StartTaskNowAs(context.Background(), tk.ID,
+				sess, err := f.startAtt2181TaskNow(t, tk.ID,
 					&task.Initiator{AgentID: testDefaultAgentID, Depth: 0})
 				require.NoError(t, err)
 				require.NotEmpty(t, sess)
@@ -484,7 +494,7 @@ func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 			case "run-task-noorigin":
 				tk := f.newAtt2181Task(t, "agent-run-task-no-chat", "")
 				require.False(t, tk.AskBeforeApprovalSteps, "fixture: the active run starts unchecked")
-				sess, err := f.te.StartTaskNowAs(context.Background(), tk.ID,
+				sess, err := f.startAtt2181TaskNow(t, tk.ID,
 					&task.Initiator{AgentID: testDefaultAgentID, Depth: 0})
 				require.NoError(t, err)
 				require.NotEmpty(t, sess)
@@ -608,7 +618,7 @@ func TestAttendance_OpenApprovalKeepsWaiting(t *testing.T) {
 	stored, err := f.tasks.Update(tk.ID, task.Patch{AskBeforeApprovalSteps: &ask})
 	require.NoError(t, err)
 	requireTaskBoxOn2305(t, stored)
-	sess, err := f.te.StartTaskNowAs(context.Background(), tk.ID, nil)
+	sess, err := f.startAtt2181TaskNow(t, tk.ID, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, sess)
 

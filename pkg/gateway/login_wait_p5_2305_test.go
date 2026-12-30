@@ -45,6 +45,16 @@ func TestLoginInScheduledRun_NotApproved_WaitsAndTypesNothing(t *testing.T) {
 			ref := seedWaitLogin2305(t, store, l11263Agent, site, "first")
 			id := fireLoginTask2305(t, h)
 			chat := h.awaitTaskRunSession(t, id)
+			if answer == "deny" {
+				// Cold Chrome and navigation are fixture setup, not time spent
+				// waiting for the approval card. Wait for navigation to return,
+				// then verify the exact page and its empty field in the real tab.
+				require.Eventually(t, func() bool {
+					_, delivered := model.result("2305-login-open")
+					return delivered
+				}, 45*time.Second, 10*time.Millisecond, "Chrome must finish navigation before the card wait")
+				assertPasswordField2305(t, h, chat, pages.MainURL("/login"), false)
+			}
 			card := awaitTaskCard2305(t, h, model, "2305-login-fill", "browser_type")
 			h.requireApprovalFrameTargets(t, card, chat, "login card belongs to the task's chat")
 			requireLoginOffer2305(t, h, chat, card.ApprovalID)
