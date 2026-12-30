@@ -7023,6 +7023,10 @@
       "lane": 8
     },
     {
+      "source": "src/components/browser/browserTabCommands.ts",
+      "lane": 8
+    },
+    {
       "source": "src/components/browser/dedicatedInputTestUtils.ts",
       "lane": 8
     },
