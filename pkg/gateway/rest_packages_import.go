@@ -24,7 +24,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
-	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 // packageFileInStaging is the uploaded package's file name inside its staging
@@ -615,8 +614,6 @@ func (t packageImportTarget) KnownTool(name string) bool {
 	_, ok := buildKnownBuiltinToolNames()[name]
 	return ok
 }
-
-func (t packageImportTarget) AlwaysAskTool(name string) bool { return tools.IsAlwaysAsk(name) }
 
 func (t packageImportTarget) ProviderConfigured(name string) bool {
 	return providerConfigured(t.a.agentLoop.GetConfig(), name)

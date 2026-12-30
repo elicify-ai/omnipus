@@ -4,6 +4,15 @@
 
 package tools
 
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+
+	"github.com/elicify-ai/omnipus/pkg/task"
+)
+
 // task_create_fields.go — create_task's description, tags, run_isolated and
 // max_attempts (tool-parity spec r17 §7.2 TK-02, TK-05, TK-08, TK-10: added to
 // create as well as update). Bounds are the store's (description ≤2000, tags
@@ -15,6 +24,76 @@ package tools
 // the max_attempts ceiling. Read at every call, never captured.
 func (t *TaskCreateTool) SetPlanningConfigFn(fn PlanningConfigFn) {
 	t.planningFn = fn
+}
+
+// CallingTaskRunFn returns the id of the task whose run the calling turn
+// belongs to, itself or as a helper on any level; "" when there is none.
+type CallingTaskRunFn func(ctx context.Context) (taskID string, err error)
+
+// SetCallingTaskRunFn installs the lookup that lets a helper of a run pass on
+// the run's ask_before_approval_steps setting to a task it creates.
+func (t *TaskCreateTool) SetCallingTaskRunFn(fn CallingTaskRunFn) {
+	t.callingTaskRunFn = fn
+}
+
+// inheritedApprovalNote tells the calling agent why a task it creates asks
+// before steps that need approval, whatever the call said.
+const inheritedApprovalNote = `"` + task.AskBeforeApprovalStepsLabel + `" is on for this task, because the run ` +
+	`that created it has it on. Only a person can turn it off.`
+
+// resolveApprovalSetting sets the new task's ask_before_approval_steps value:
+// what the call says, and always on when the task of the calling run has it on.
+func (tc *taskCreateToolExecute) resolveApprovalSetting() (*ToolResult, bool) {
+	if raw, sent := tc.args["ask_before_approval_steps"]; sent && raw != nil {
+		asks, ok := raw.(bool)
+		if !ok {
+			return ErrorResult("ask_before_approval_steps must be true or false"), true
+		}
+		tc.asksBeforeApproval = asks
+	}
+	runTaskID := ToolRunningTaskID(tc.ctx)
+	if runTaskID == "" && tc.t.callingTaskRunFn != nil {
+		found, err := tc.t.callingTaskRunFn(tc.ctx)
+		if err != nil {
+			// As everywhere, a chain that cannot be read counts as no task run.
+			slog.Warn("create_task: could not tell whether the calling chat belongs to a task run; the new task "+
+				"does not take over ask_before_approval_steps", "agent_id", tc.callerID, "error", err)
+		}
+		runTaskID = found
+	}
+	if runTaskID == "" || tc.t.store == nil {
+		return nil, false
+	}
+	running, err := tc.t.store.Get(runTaskID)
+	if errors.Is(err, task.ErrNotFound) {
+		return nil, false
+	}
+	if err != nil {
+		return ErrorResult(fmt.Sprintf("create_task failed: could not read whether the running task asks before "+
+			"steps that need approval, so no task was created: %v", err)), true
+	}
+	if running.AskBeforeApprovalSteps {
+		tc.asksBeforeApproval, tc.asksInherited = true, true
+	}
+	return nil, false
+}
+
+// approvalAndNoteFields renders the trailing fields of create_task's answer:
+// ask_before_approval_steps when the task took it over from the calling run,
+// and the note, which then ends with the reason.
+func (tc *taskCreateToolExecute) approvalAndNoteFields(note string) string {
+	fields := ""
+	if tc.asksInherited {
+		fields = `,"ask_before_approval_steps":true`
+		if note != "" {
+			note += " "
+		}
+		note += inheritedApprovalNote
+	}
+	if note == "" {
+		return fields
+	}
+	return fields + fmt.Sprintf(`,"note":%q`, note)
 }
 
 // stringListArg reads an optional JSON array of strings. present is false when

@@ -29,9 +29,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-// Type-only: the save callback's real contract is the Save bar's
-// WriteResponse (saveOutcome.ts), the shape classifyWrite reads.
-import type { WriteResponse } from './saveOutcome'
+import { ApiError } from '@/lib/api'
+import { toWriteResponse, type WriteResponse } from './saveOutcome'
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>()
@@ -93,6 +92,21 @@ describe('FR-020 — each write ends in one of four outcomes', () => {
     }))
     await waitFor(() => expect(screen.getByText(/must be one of/i)).toBeInTheDocument())
     expect(screen.getByLabelText('Log level')).toHaveValue('debug')
+  })
+
+  it('a 403 with no server message shows the default permission text under the setting and keeps the draft', async () => {
+    const save = vi.fn<(body: unknown) => Promise<WriteResponse>>(() => toWriteResponse(async () => {
+      throw await ApiError.fromResponse(new Response(null, { status: 403 }))
+    }))
+    await renderSaveBarWith(save)
+    const control = screen.getByLabelText('Log level')
+    const permission = "You don't have permission to perform this action."
+    expect(await screen.findByText(permission, { exact: true })).toBeVisible()
+    expect(control).toHaveAccessibleDescription(permission)
+    expect(control).toHaveValue('debug')
+    expect(screen.getByText('1 change could not be saved')).toBeVisible()
+    expect(screen.queryByText(/Saved at/)).toBeNull()
+    expect(save.mock.calls.map(([body]) => body)).toEqual([{ 'gateway.log_level': 'debug' }])
   })
 
   it('an unknown result is checked by reading the saved value back — draft equals the saved value, key not listed → saved and in use (FR-020, C-6)', async () => {
