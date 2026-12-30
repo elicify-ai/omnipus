@@ -86,9 +86,9 @@ func TestCWSlideR1_ProtectedControlForcesOlderMarkBeforeNewestText(t *testing.T)
 	require.Equal(t, archive, h.archive(t))
 }
 
-// MAJ-CW-012: k=0 is not mutable; k=1 becomes a mark. If that mark grows
-// the payload, halve the next declared source in the SAME staged pass before
-// spending a retry. This covers successful k=1 relief and mark-overhead growth.
+// MAJ-CW-012: an empty result or a one-character result stays as it is.
+// Shorten the next declared result in the same staged pass before spending a
+// retry.
 func TestCWSlideR1_ForcedNewestOrderContinuesPastMarkGrowth(t *testing.T) {
 	for _, first := range []string{"", "界"} {
 		t.Run(fmt.Sprintf("first_source_runes_%d", utf8.RuneCountInString(first)), func(t *testing.T) {
@@ -112,11 +112,7 @@ func TestCWSlideR1_ForcedNewestOrderContinuesPastMarkGrowth(t *testing.T) {
 			for i := 1; i < 3; i++ {
 				sent := cwR1Messages(t, requests[i])
 				cwR1AssertComplete(t, sent)
-				if first == "" {
-					require.Equal(t, "", cwR1Result(t, sent, "first-source").Content, "k=0 has no eligible source operation")
-				} else {
-					cwR1AssertMark(t, cwR1Result(t, sent, "first-source").Content, "emptied", "first-source", 2, 1)
-				}
+				require.Equal(t, first, cwR1Result(t, sent, "first-source").Content, "a replacement that isn't shorter is never used")
 				cwR1AssertProjection(t, cwR1Result(t, sent, "second-source").Content, full, "second-source", 3, 4_095>>i)
 				require.Less(t, cwR1RetainedBytes(t, sent), cwR1RetainedBytes(t, cwR1Messages(t, requests[i-1])), "mark growth cannot consume a send without serialized progress")
 			}
