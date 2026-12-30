@@ -484,7 +484,7 @@ func (al *AgentLoop) flushContinuationAccumulator(ts *turnState, continuationCha
 	defer restoreAccounting()
 	ts.appendIntermediateAssistantTranscript(pending)
 	if !ts.opts.NoHistory && ts.agent != nil && ts.agent.Sessions != nil {
-		if err := ts.agent.Sessions.AddMessage(ts.sessionKey, "assistant", pending); err != nil {
+		if err := ts.addOwnTurnModelMessage(providers.Message{Role: "assistant", Content: pending}); err != nil {
 			return err
 		}
 	}
