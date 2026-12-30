@@ -64,6 +64,8 @@ An agent can also ask you to do something in the browser that only a person can 
 
 The agent can also switch to a tab in another group, for example from its chat's tabs to those of the workspace. Its later actions use the chosen tab. Only a panel that already shows this group follows the switch.
 
+If a site sends the browser to another page while the first page is still loading, and the next page opens, the agent's browser tool reports the page the tab ended up showing. A closed tab or a refused address still gives an error.
+
 If two people have the same tabs open, both can use them. In the normal view, the page fits the panel and resizes with it. When two panels show the same tabs, the page follows the panel whose size was changed last. A [website test](#test-a-website) can still show the page at a chosen screen size.
 
 An operator can set `tools.browser.take_control_enabled` to `false`. People can then only watch: the panel shows "Watch only", and clicks, keys, the address bar and the tab buttons are refused.
