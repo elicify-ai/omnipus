@@ -110,6 +110,12 @@ func buildEffortRecapLoop(t *testing.T, cfg *config.Config, prov providers.LLMPr
 	require.NoError(t, err)
 	al.sharedSessionStore = store
 
+	id, ag := seedEffortRecapSession(t, cfg, prov, al, home, store)
+	return al, id, ag, store
+}
+
+func seedEffortRecapSession(t *testing.T, cfg *config.Config, prov providers.LLMProvider, al *AgentLoop, home string, store *session.UnifiedStore) (string, *AgentInstance) {
+	t.Helper()
 	agentCfg := &config.AgentConfig{ID: "effort-recap-agent", Name: "EffortRecap"}
 	ag := NewAgentInstance(agentCfg, &cfg.Agents.Defaults, cfg, prov)
 	require.NotNil(t, ag)
@@ -125,7 +131,7 @@ func buildEffortRecapLoop(t *testing.T, cfg *config.Config, prov providers.LLMPr
 	require.NoError(t, store.AppendTranscript(meta.ID, session.TranscriptEntry{
 		Role: "user", Content: "hello recap", Timestamp: time.Now().UTC(),
 	}))
-	return al, meta.ID, ag, store
+	return meta.ID, ag
 }
 
 // runRecapAndWait fires the idle recap and waits for the carry-forward write.
