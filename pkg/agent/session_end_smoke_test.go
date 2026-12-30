@@ -82,12 +82,19 @@ func TestCloseSession_Idempotent(t *testing.T) {
 	al := mustNewAgentLoop(t, cfg, msgBus, &mockProvider{})
 	t.Cleanup(func() { al.Close() })
 
-	const sessionID = "dup-session-abc"
+	if al.sharedSessionStore == nil {
+		t.Fatal("NewAgentLoop must initialize the shared session store")
+	}
+	dupMeta, err := al.sharedSessionStore.NewSession(session.SessionTypeChat, "webchat", "mia")
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	sessionID := dupMeta.ID
 
 	// First call — must claim. The goroutine CloseSession launches will fail
-	// inside runRecap (no shared session store wired in this unit test) and
-	// land in the recovered path, which is fine: we're only asserting the
-	// claim state, not the recap outcome.
+	// inside runRecap (the mock provider cannot summarize) and land in the
+	// recovered path, which is fine: we're only asserting the claim state,
+	// not the recap outcome.
 	al.CloseSession(sessionID, "t1")
 
 	v1, ok1 := al.claimedCloseSessions.Load(sessionID)
@@ -110,7 +117,11 @@ func TestCloseSession_Idempotent(t *testing.T) {
 
 	// Race three concurrent CloseSession calls for a fresh sessionID and
 	// assert exactly one entry ends up stored.
-	const raceSessionID = "race-session-xyz"
+	raceMeta, err := al.sharedSessionStore.NewSession(session.SessionTypeChat, "webchat", "mia")
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	raceSessionID := raceMeta.ID
 	done := make(chan struct{}, 3)
 	for i := 0; i < 3; i++ {
 		go func() {
@@ -122,7 +133,7 @@ func TestCloseSession_Idempotent(t *testing.T) {
 		<-done
 	}
 	if v, ok := al.claimedCloseSessions.Load(raceSessionID); !ok || v != true {
-		t.Error("concurrent CloseSession: expected exactly one claim for race-session-xyz")
+		t.Errorf("concurrent CloseSession: expected exactly one claim for %s", raceSessionID)
 	}
 
 	_ = v1 // keep the read so a future refactor to capture a non-bool sentinel would force this test to update
@@ -153,9 +164,21 @@ func TestCloseSession_HonorsSwappedConfig(t *testing.T) {
 	al := mustNewAgentLoop(t, cfg, msgBus, &mockProvider{})
 	t.Cleanup(func() { al.Close() })
 
+	if al.sharedSessionStore == nil {
+		t.Fatal("NewAgentLoop must initialize the shared session store")
+	}
+	newChat := func() string {
+		meta, err := al.sharedSessionStore.NewSession(session.SessionTypeChat, "webchat", "mia")
+		if err != nil {
+			t.Fatalf("NewSession: %v", err)
+		}
+		return meta.ID
+	}
+
 	// First close — must be a no-op (AutoRecapEnabled=false).
-	al.CloseSession("hot-swap-session-001", "test-pre-swap")
-	if _, ok := al.claimedCloseSessions.Load("hot-swap-session-001"); ok {
+	preSwap := newChat()
+	al.CloseSession(preSwap, "test-pre-swap")
+	if _, ok := al.claimedCloseSessions.Load(preSwap); ok {
 		t.Fatal("CloseSession must not claim when AutoRecapEnabled=false")
 	}
 
@@ -165,8 +188,9 @@ func TestCloseSession_HonorsSwappedConfig(t *testing.T) {
 	al.SwapConfig(newCfg)
 
 	// After the swap, CloseSession must observe the new value and claim the session.
-	al.CloseSession("hot-swap-session-002", "test-post-swap")
-	if _, ok := al.claimedCloseSessions.Load("hot-swap-session-002"); !ok {
+	postSwap := newChat()
+	al.CloseSession(postSwap, "test-post-swap")
+	if _, ok := al.claimedCloseSessions.Load(postSwap); !ok {
 		t.Fatal("CloseSession must claim session after SwapConfig sets AutoRecapEnabled=true")
 	}
 
@@ -175,8 +199,9 @@ func TestCloseSession_HonorsSwappedConfig(t *testing.T) {
 	offCfg.Agents.Defaults.AutoRecapEnabled = false
 	al.SwapConfig(offCfg)
 
-	al.CloseSession("hot-swap-session-003", "test-post-swap-off")
-	if _, ok := al.claimedCloseSessions.Load("hot-swap-session-003"); ok {
+	postSwapOff := newChat()
+	al.CloseSession(postSwapOff, "test-post-swap-off")
+	if _, ok := al.claimedCloseSessions.Load(postSwapOff); ok {
 		t.Fatal("CloseSession must not claim session after SwapConfig sets AutoRecapEnabled=false")
 	}
 }
