@@ -781,14 +781,27 @@ func (pe *PlanEngine) PlayPlan(ctx context.Context, planID string) (*PlayResult,
 	if p.State != plan.StateFailed {
 		return nil, fmt.Errorf("%w: plan %q is %s", plan.ErrNotFailed, planID, p.State)
 	}
-	// The restart transition validates failed_reason == stopped_by_user
-	// (plan.ValidateRestartTransition). This is the same gate the REST
-	// /restart endpoint uses.
+	// Validate before listing members so a refused restart still returns the
+	// restart refusal if the task store is unreadable. Store.Update rechecks it.
+	if err := plan.ValidateRestartTransition(p.State, p.FailedReason); err != nil {
+		return nil, fmt.Errorf("plan_engine: PlayPlan: restart transition: %w", err)
+	}
+	// A list failure must not leave an approved plan in the old generation.
+	tasks, err := pe.taskStore.List(task.Filter{PlanID: planID})
+	if err != nil {
+		return nil, fmt.Errorf("plan_engine: PlayPlan: list member tasks: %w", err)
+	}
 	approved := plan.StateApproved
 	// A person playing the plan takes over its authority: clear any agent
 	// initiator in the same write, so members dispatch as a person's start.
 	var personStart *task.Initiator
-	if _, updateErr := pe.planStore.Update(planID, plan.Patch{State: &approved, InitiatedBy: &personStart}); updateErr != nil {
+	patch := plan.Patch{State: &approved, InitiatedBy: &personStart}
+	if plan.IsJudgeUnavailablePausedReason(p.PausedReason) {
+		// Clear only the inherited Judge wait, not any owner-disabled pause.
+		cleared := ""
+		patch.PausedReason = &cleared
+	}
+	if _, updateErr := pe.planStore.Update(planID, patch); updateErr != nil {
 		return nil, fmt.Errorf("plan_engine: PlayPlan: restart transition: %w", updateErr)
 	}
 
@@ -796,10 +809,6 @@ func (pe *PlanEngine) PlayPlan(ctx context.Context, planID string) (*PlayResult,
 	// Resume from last git commit if available (D13); fresh attempt otherwise.
 	// Track still-failed members so the REST handler can surface partial
 	// resets (RestartReset is logged-and-continued, never fatal).
-	tasks, err := pe.taskStore.List(task.Filter{PlanID: planID})
-	if err != nil {
-		return nil, fmt.Errorf("plan_engine: PlayPlan: list member tasks: %w", err)
-	}
 	var stillFailed []string
 	for i := range tasks {
 		t := &tasks[i]

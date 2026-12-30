@@ -48,11 +48,17 @@ func (ts *turnState) persistResultTranscriptAddr(store session.ContextWindowStor
 
 func (ex *agentLoopRunTurnToolsExecute) recordAdmittedTranscript() error {
 	ts := ex.rx.rr.rq.ri.rf.rt.ts
+	record := ex.tcRecord
+	if ex.started != nil {
+		// Settlement replaces the receipt, so carry its display metadata forward.
+		record.StartedAt = ex.started.call.StartedAt
+		record.ActivityDescription = ex.started.call.ActivityDescription
+	}
 	write := func() error {
 		if ts.opts.NoHistory || ex.admitted.ArchiveLine < 0 {
-			return ts.appendToolCallTranscript(ex.tcRecord)
+			return ts.appendToolCallTranscript(record)
 		}
-		return ts.appendToolCallTranscript(ex.tcRecord, ex.admitted.ArchiveLine)
+		return ts.appendToolCallTranscript(record, ex.admitted.ArchiveLine)
 	}
 	if ex.started != nil {
 		return ex.started.complete(write)
