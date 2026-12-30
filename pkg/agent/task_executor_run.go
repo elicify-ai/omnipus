@@ -889,6 +889,14 @@ func (al *AgentLoop) processTaskDirectExternalCLI(
 		if liveErr := al.endTaskExternalLiveView(ctx, out.ts, err); liveErr != nil {
 			err = errors.Join(err, fmt.Errorf("processTaskDirect: external-cli done frame: %w", liveErr))
 		}
+		if out.ts != nil && err == nil {
+			if cutErr, _ := out.ts.confirmTurnSave(); cutErr != nil {
+				resp, err = "", cutErr
+			}
+		}
+		if session.IsChatSaveRefused(err) {
+			resp = ""
+		}
 	}()
 	resp, err = al.runTaskExternalCLIOnce(ctx, liveAgent, prompt, sessionKey, taskChatID, delegationDepth, false, &out)
 	for ctx.Err() == nil && !out.stopped && al.takeExternalSteerInterrupt(taskChatID) {
