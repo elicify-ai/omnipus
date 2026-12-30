@@ -388,6 +388,11 @@ func deliverySummary(msg generated.SessionMessage) string {
 			if !v.Fatal {
 				return fmt.Sprintf("A delegated session sent a notice: %s", v.Text)
 			}
+			// Task completion notices have no child-to-parent direction.
+			// A helper's error must keep its introduction even if its text imitates this notice.
+			if v.Direction == "" && !v.UntrustedOrigin && strings.HasPrefix(v.Text, scheduledFailureNoticePrefix) {
+				return v.Text
+			}
 			// #2181 A4: a worker's "Blocked: ..." claim travels as a fatal
 			// message but is not an error; it is introduced as a stop, with
 			// the worker's own reason. Every other error keeps its wording.
