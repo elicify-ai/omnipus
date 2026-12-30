@@ -126,6 +126,10 @@ func (al *AgentLoop) CloseSession(sessionID, trigger string) {
 	// leaves the dirty mark and cache entry exactly as
 	// u6FlushDirtySessionLocked left them, for the next retry.
 	if store := al.sharedSessionStore; store != nil {
+		if err := store.WaitSaved(context.Background(), sessionID); err != nil {
+			slog.Warn("session_end: chat could not be confirmed at close", "session_id", sessionID, "trigger", trigger, "error", err)
+			return
+		}
 		if err := store.FlushAndEvictSessionMeta(sessionID); err != nil {
 			slog.Warn("session_end: forced stats flush failed at close",
 				"session_id", sessionID,
