@@ -525,9 +525,12 @@ func TestTaskTool_CreateWithoutCriteria_Rejected(t *testing.T) {
 // TestJudge_AllMachineCriteria_UnsatisfiableBashPolicy_RejectedAtWrite is
 // review r1 major M5 / ADR-049 D2 rule 5 (FR-017/052): create_task must
 // reject a criteria set that is ALL kind=check when the assignee's effective
-// bash policy is deny or ask — a machine check that can never even run can
-// never be adjudicated MET, so the write is rejected at create time instead
-// of letting the goal loop retry forever against an unsatisfiable DoD.
+// bash policy is deny, or ask on a task that asks before steps that need
+// approval (ask_before_approval_steps on, #2305 spec line 255) — a machine
+// check that can never even run can never be adjudicated MET, so the write
+// is rejected at create time instead of letting the goal loop retry forever
+// against an unsatisfiable DoD. A task whose box is off runs its check with
+// bash on ask, as under Auto (spec line 255, S-49 at line 622).
 func TestJudge_AllMachineCriteria_UnsatisfiableBashPolicy_RejectedAtWrite(t *testing.T) {
 	t.Parallel()
 	checkCriterion := []any{
@@ -545,12 +548,14 @@ func TestJudge_AllMachineCriteria_UnsatisfiableBashPolicy_RejectedAtWrite(t *tes
 		name       string
 		policy     string
 		policyOK   bool
+		askBox     bool
 		wantReject bool
 	}{
-		{"deny_rejected", "deny", true, true},
-		{"ask_rejected", "ask", true, true},
-		{"allow_accepted", "allow", true, false},
-		{"unresolvable_assignee_rejected", "", false, true},
+		{"deny_rejected", "deny", true, false, true},
+		{"ask_rejected", "ask", true, true, true},
+		{"ask_box_off_accepted", "ask", true, false, false},
+		{"allow_accepted", "allow", true, false, false},
+		{"unresolvable_assignee_rejected", "", false, false, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -564,13 +569,17 @@ func TestJudge_AllMachineCriteria_UnsatisfiableBashPolicy_RejectedAtWrite(t *tes
 			ctx := WithAgentID(context.Background(), "caller")
 			ctx = WithWorkspaceID(ctx, "ws")
 
-			res := tool.Execute(ctx, map[string]any{
+			args := map[string]any{
 				"title":    "all-machine criteria",
 				"prompt":   "p",
 				"agent_id": "assignee",
 				"criteria": checkCriterion,
 				"dod":      validDoDArg(),
-			})
+			}
+			if tc.askBox {
+				args["ask_before_approval_steps"] = true
+			}
+			res := tool.Execute(ctx, args)
 			if tc.wantReject {
 				if !res.IsError {
 					t.Fatalf("expected rejection for bash policy %q (ok=%v), got success", tc.policy, tc.policyOK)
