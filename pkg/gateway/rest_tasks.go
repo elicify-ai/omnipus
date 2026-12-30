@@ -11,9 +11,11 @@ package gateway
 // PUT /tasks/{id}/todos, PUT /tasks/{id}/dependencies.
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -764,6 +766,9 @@ func copyTaskCreateOrderingFields(t *task.Task, req *gen.TaskCreateRequest) {
 	if req.RunIsolated != nil {
 		t.RunIsolated = *req.RunIsolated
 	}
+	if req.AskBeforeApprovalSteps != nil {
+		t.AskBeforeApprovalSteps = *req.AskBeforeApprovalSteps
+	}
 	if req.Surface != nil {
 		t.Surface = task.Surface(*req.Surface)
 	}
@@ -772,12 +777,32 @@ func copyTaskCreateOrderingFields(t *task.Task, req *gen.TaskCreateRequest) {
 	}
 }
 
+// decodeTaskBody is decodeTaskTodoBody for a task create or update body. It
+// first refuses ask_before_approval_steps: null, which the generated *bool
+// would otherwise read as "left out". Schema validation is off by default, so
+// it cannot be relied on for that.
+func decodeTaskBody(w http.ResponseWriter, r *http.Request, schemaName string, dst any, validateEnabled bool) bool {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil {
+		jsonErr(w, http.StatusBadRequest, "could not read request body")
+		return false
+	}
+	var body map[string]json.RawMessage
+	// A body that is not a JSON object is refused by the decoder below.
+	if json.Unmarshal(raw, &body) == nil && bytes.Equal(body["ask_before_approval_steps"], []byte("null")) {
+		jsonErr(w, http.StatusBadRequest, "ask_before_approval_steps must be true, false or left out")
+		return false
+	}
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+	return decodeTaskTodoBody(w, r, schemaName, dst, validateEnabled)
+}
+
 // handleTaskCreate handles POST /api/v1/tasks → 201 Created. The task always
 // lands in `inbox` (Detail #8); status is never a create-time field.
 func (a *restAPI) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
 	validateEnabled := a.agentLoop.GetConfig().Gateway.ValidateInbound
 	var req gen.TaskCreateRequest
-	if !decodeTaskTodoBody(w, r, "TaskCreateRequest", &req, validateEnabled) {
+	if !decodeTaskBody(w, r, "TaskCreateRequest", &req, validateEnabled) {
 		return
 	}
 	if refusedLoginApproval(w, r, req.ApprovedLoginReferences) {
@@ -1052,7 +1077,7 @@ func (tp *taskPatch) validate() bool {
 	}
 	validateEnabled := tp.a.agentLoop.GetConfig().Gateway.ValidateInbound
 
-	if !decodeTaskTodoBody(tp.w, tp.r, "TaskUpdateRequest", &tp.req, validateEnabled) {
+	if !decodeTaskBody(tp.w, tp.r, "TaskUpdateRequest", &tp.req, validateEnabled) {
 		return true
 	}
 	if refusedLoginApproval(tp.w, tp.r, tp.req.ApprovedLoginReferences) {
@@ -1206,9 +1231,8 @@ func (tp *taskPatch) buildPatch() bool {
 	if tp.req.Priority != nil {
 		tp.patch.Priority = tp.req.Priority
 	}
-	if tp.req.RunIsolated != nil {
-		tp.patch.RunIsolated = tp.req.RunIsolated
-	}
+	tp.patch.RunIsolated = tp.req.RunIsolated
+	tp.patch.AskBeforeApprovalSteps = tp.req.AskBeforeApprovalSteps
 	if tp.req.BlockedBy != nil {
 		tp.patch.BlockedBy = tp.req.BlockedBy
 	}
@@ -2097,8 +2121,8 @@ var errTaskAgentLoopUnavailable = errors.New("task: agent loop not initialized; 
 
 // reconcileStuckTasks resets any task left `in_progress` by a crashed/abandoned
 // previous gateway process to `failed` and closes its orphaned runs. The one
-// implementation is agent.ReconcileInterruptedTasks, which the gateway boot
-// calls BEFORE it starts the schedulers (gateway_boot.go startSchedulers), so
+// implementation is in pkg/agent/task_interrupted.go; the gateway boot calls it
+// (ReconcileInterruptedTasksAtBoot) BEFORE it starts the schedulers, so
 // it can never fail a run this process has already started — for example the
 // owed rerun of a crashed one-time trigger (6b review I2). Kept as a method
 // for the REST tests that drive it directly.

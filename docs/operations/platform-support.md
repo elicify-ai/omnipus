@@ -124,7 +124,7 @@ There is no plan to backport Landlock-equivalent enforcement to non-Linux platfo
 
 For platform-specific bugs, file an issue on [github.com/elicify-ai/omnipus/issues](https://github.com/elicify-ai/omnipus/issues) with the following information.
 
-**`omnipus doctor` output** — runs pre-flight configuration checks and exits non-zero if any warning is raised (`cmd/omnipus/internal/doctor/command.go:42-63`). Current checks cover DM-policy gaps, exec-egress configuration, and preview-port collisions.
+**`omnipus doctor` output** — runs pre-flight configuration checks and exits non-zero if any warning is raised (`pkg/app/internal/doctor/command.go::checkConfig`). It checks for chat channels that accept messages from anyone, a build without version information, whether live browser video can work, problems with the Chrome that came with the package, the PDF renderer and the memory limit for document previews, and whether a Chrome is available for pictures of Office pages.
 
 **`/api/v1/security/sandbox-status` response** — run `curl -s http://localhost:5000/api/v1/security/sandbox-status` (admin-authenticated) to confirm the active backend, kernel ABI, and which Landlock features the kernel reports as supported.
 
