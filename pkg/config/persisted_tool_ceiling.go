@@ -47,7 +47,12 @@ type PersistedSkillSettings struct {
 	// all.
 	Policies map[string]string
 	Trust    SkillTrustLevel
-	GodMode  bool
+	// GodMode is the saved switch.
+	GodMode bool
+	// GodModeInForce says that God Mode really applies to this process. Only
+	// the running agent loop knows that and sets it; a read from disk never
+	// does.
+	GodModeInForce bool
 }
 
 // ReadPersistedSkillSettings reads the skill settings from config.json under

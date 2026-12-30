@@ -931,7 +931,7 @@ export interface ToolApprovalRequiredFrame {
   agent_id: string;
   session_id: string;
   turn_id: string;
-  expires_in_ms: number;
+  expires_in_ms?: number;
   workspace_id?: string;
   segments?: Array<CommandSegmentInfo>;
   offered_actions: Array<"allow_once" | "allow_for" | "deny" | "cancel" | "approve_version" | "approve_version_allow_for">;
@@ -1012,7 +1012,7 @@ export interface SessionStatePendingApproval {
   session_id: string;
   tool_name: string;
   agent_id: string;
-  expires_in_ms: number;
+  expires_in_ms?: number;
   workspace_id?: string;
   offered_actions: Array<"allow_once" | "allow_for" | "deny" | "cancel" | "approve_version" | "approve_version_allow_for">;
   allow_durations: Array<"1h" | "3h" | "1d">;

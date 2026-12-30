@@ -123,7 +123,7 @@ func TestEnforceShellPermissionMode_AutoContainedCommandRunsWithoutPrompt(t *tes
 	assert.Equal(t, 0, requester.callCount(), "a command touching nothing outside the work dir must never prompt")
 }
 
-// --- DoD 2: a command that leaves the sandbox prompts ---
+// #2305 FR-009: an existing outside target gets access for one call.
 
 func TestEnforceShellPermissionMode_AutoEscalatesOutsideWorkDir(t *testing.T) {
 	tool, ctx, requester, _ := permTestFixture(t, ShellModeAuto, true)
@@ -131,18 +131,19 @@ func TestEnforceShellPermissionMode_AutoEscalatesOutsideWorkDir(t *testing.T) {
 	outsideDir, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	outsideFile := filepath.Join(outsideDir, "out.txt")
+	require.NoError(t, os.WriteFile(outsideFile, []byte("old"), 0o600))
 	cmd := "echo hi > " + outsideFile
 
 	perm, result := tool.enforceShellPermissionMode(ctx, cmd)
-	require.Nil(t, result, "an APPROVED escalation must not refuse the command")
+	require.Nil(t, result, "an existing outside file gets access for this call")
 	require.NotNil(t, perm)
-	assert.Equal(t, 1, requester.callCount(), "a write outside the work dir must escalate exactly once")
+	assert.Zero(t, requester.callCount())
 	require.Len(t, perm.pathGrants, 1)
 	assert.Equal(t, outsideFile, perm.pathGrants[0].Path)
 	assert.Equal(t, fspolicy.PathGrantAccessWrite, perm.pathGrants[0].Access)
 }
 
-// --- DoD 2b: denial refuses outright (FR-048), never runs un-widened ---
+// #2305 FR-034: a new outside file is refused under the Linux lock.
 
 func TestEnforceShellPermissionMode_DeniedEscalationRefusesOutright(t *testing.T) {
 	tool, ctx, requester, _ := permTestFixture(t, ShellModeAuto, false)
@@ -152,14 +153,20 @@ func TestEnforceShellPermissionMode_DeniedEscalationRefusesOutright(t *testing.T
 	cmd := "echo hi > " + filepath.Join(outsideDir, "out.txt")
 
 	perm, result := tool.enforceShellPermissionMode(ctx, cmd)
-	require.Nil(t, perm, "a denied escalation must not return a usable permission result")
-	require.NotNil(t, result)
-	assert.True(t, result.IsError)
-	assert.Contains(t, result.ForLLM, "not approved")
-	assert.Equal(t, 1, requester.callCount())
+	if runtime.GOOS == "linux" {
+		require.Nil(t, perm)
+		require.NotNil(t, result)
+		assert.True(t, result.IsError)
+		assert.Equal(t, "New files can't be created in this folder. Connect the folder to the workspace first; then it works.", result.ForLLM)
+	} else {
+		require.Nil(t, result)
+		require.NotNil(t, perm)
+	}
+	assert.Zero(t, requester.callCount())
+	require.NoFileExists(t, filepath.Join(outsideDir, "out.txt"))
 }
 
-// --- DoD 3: an approval widens the path and the next command reuses it ---
+// #2305 FR-009: independent calls each get their own access.
 
 func TestEnforceShellPermissionMode_ApprovalWidensAndSecondCommandReuses(t *testing.T) {
 	tool, ctx, requester, _ := permTestFixture(t, ShellModeAuto, true)
@@ -167,48 +174,40 @@ func TestEnforceShellPermissionMode_ApprovalWidensAndSecondCommandReuses(t *test
 	outsideDir, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	outsideFile := filepath.Join(outsideDir, "out.txt")
+	require.NoError(t, os.WriteFile(outsideFile, []byte("old"), 0o600))
 	cmd := "echo hi > " + outsideFile
 
 	_, result := tool.enforceShellPermissionMode(ctx, cmd)
 	require.Nil(t, result)
-	require.Equal(t, 1, requester.callCount())
+	require.Zero(t, requester.callCount())
 
-	// A second command writing the SAME already-granted path must not
-	// re-prompt — "the next identical command in the session resolves the
-	// widened policy directly" (ADR-092 D7).
+	// A second call gets its own access; the first leaves nothing stored.
+	require.Empty(t, tool.approvalGrants.AllPathGrants())
 	perm2, result2 := tool.enforceShellPermissionMode(ctx, cmd)
 	require.Nil(t, result2)
 	require.NotNil(t, perm2)
-	assert.Equal(t, 1, requester.callCount(), "the second command must reuse the recorded grant, not re-prompt")
+	assert.Zero(t, requester.callCount())
 	require.Len(t, perm2.pathGrants, 1)
+	require.Equal(t, outsideFile, perm2.pathGrants[0].Path)
+	require.Empty(t, tool.approvalGrants.AllPathGrants())
 }
 
-// --- DoD 4: network denied by default and widened on grant ---
+// --- DoD 4: Auto grants this call's network access without a card ---
 
-func TestEnforceShellPermissionMode_NetworkDeniedByDefaultThenWidened(t *testing.T) {
+func TestEnforceShellPermissionMode_NetworkGrantedWithoutCard(t *testing.T) {
 	tool, ctx, requester, _ := permTestFixture(t, ShellModeAuto, true)
 
 	perm, result := tool.enforceShellPermissionMode(ctx, "curl https://example.com")
 	require.Nil(t, result)
 	require.NotNil(t, perm)
-	assert.True(t, perm.networkGranted, "an approved network escalation must widen this call's rendering")
-	assert.Equal(t, 1, requester.callCount())
+	assert.True(t, perm.networkGranted, "Auto widens this network call's rendering")
+	assert.Zero(t, requester.callCount())
 
-	// Reuse: the same session's next network-flagged command does not re-prompt.
+	// A second call is widened independently of the first.
 	perm2, result2 := tool.enforceShellPermissionMode(ctx, "curl https://example.com/other")
 	require.Nil(t, result2)
 	assert.True(t, perm2.networkGranted)
-	assert.Equal(t, 1, requester.callCount(), "the D8 grant must be reused, not re-requested")
-}
-
-func TestEnforceShellPermissionMode_NetworkDenialLeavesRenderingEmpty(t *testing.T) {
-	tool, ctx, requester, _ := permTestFixture(t, ShellModeAuto, false)
-
-	perm, result := tool.enforceShellPermissionMode(ctx, "curl https://example.com")
-	require.Nil(t, perm)
-	require.NotNil(t, result)
-	assert.True(t, result.IsError)
-	assert.Equal(t, 1, requester.callCount())
+	assert.Zero(t, requester.callCount())
 }
 
 // --- 2026-09-24 founder decision: Auto's D7/D8 pre-flights still govern with
@@ -256,31 +255,25 @@ func TestEnforceShellPermissionMode_NoKernelSandbox_ContainedCommandRunsWithoutP
 	assert.Equal(t, 0, requester.callCount(), "a command touching nothing outside the work dir must never prompt")
 }
 
-// TestEnforceShellPermissionMode_NoKernelSandbox_EscalatesOutsideWorkDir is
-// the D7 filesystem pre-flight proof with no kernel sandbox: a write outside
-// the work dir (e.g. bash `touch /etc/x`-shaped) must still escalate to a
-// prompt — the pre-flight is the ONLY check here now, so it must not go
-// silent just because the kernel isn't confining the child.
+// #2305 FR-009: ordinary commands in Auto do not show approval cards.
 func TestEnforceShellPermissionMode_NoKernelSandbox_EscalatesOutsideWorkDir(t *testing.T) {
 	tool, ctx, requester, _ := permTestFixtureNoSandbox(t, ShellModeAuto, true)
 
 	outsideDir, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	outsideFile := filepath.Join(outsideDir, "out.txt")
+	require.NoError(t, os.WriteFile(outsideFile, []byte("old"), 0o600))
 	cmd := "echo hi > " + outsideFile
 
 	perm, result := tool.enforceShellPermissionMode(ctx, cmd)
-	require.Nil(t, result, "an APPROVED escalation must not refuse the command")
+	require.Nil(t, result, "an existing outside file gets access for this call")
 	require.NotNil(t, perm)
-	assert.Equal(t, 1, requester.callCount(), "a write outside the work dir must escalate exactly once even with no kernel sandbox")
+	assert.Zero(t, requester.callCount())
 	require.Len(t, perm.pathGrants, 1)
 	assert.Equal(t, outsideFile, perm.pathGrants[0].Path)
 }
 
-// TestEnforceShellPermissionMode_NoKernelSandbox_DeniedEscalationRefusesOutright
-// is FR-048 with no kernel sandbox: a denied D7 escalation must still refuse
-// the command outright — with no kernel to fall back on, this refusal is the
-// only thing stopping the write.
+// #2305 FR-009: ordinary commands in Auto do not show approval cards.
 func TestEnforceShellPermissionMode_NoKernelSandbox_DeniedEscalationRefusesOutright(t *testing.T) {
 	tool, ctx, requester, _ := permTestFixtureNoSandbox(t, ShellModeAuto, false)
 
@@ -289,54 +282,33 @@ func TestEnforceShellPermissionMode_NoKernelSandbox_DeniedEscalationRefusesOutri
 	cmd := "echo hi > " + filepath.Join(outsideDir, "out.txt")
 
 	perm, result := tool.enforceShellPermissionMode(ctx, cmd)
-	require.Nil(t, perm, "a denied escalation must not return a usable permission result")
-	require.NotNil(t, result)
-	assert.True(t, result.IsError)
-	assert.Contains(t, result.ForLLM, "not approved")
-	assert.Equal(t, 1, requester.callCount())
+	require.Nil(t, result)
+	require.NotNil(t, perm)
+	require.Len(t, perm.pathGrants, 1)
+	require.Equal(t, filepath.Join(outsideDir, "out.txt"), perm.pathGrants[0].Path)
+	assert.Zero(t, requester.callCount())
+	require.Empty(t, tool.approvalGrants.AllPathGrants())
 }
 
-// TestEnforceShellPermissionMode_NoKernelSandbox_NetworkDeniedByDefaultThenWidened
-// is the D8 network pre-flight proof with no kernel sandbox: outbound
-// network still denies by default and widens only on an approved escalation.
-func TestEnforceShellPermissionMode_NoKernelSandbox_NetworkDeniedByDefaultThenWidened(t *testing.T) {
+// #2305 FR-009: ordinary commands in Auto do not show approval cards.
+func TestEnforceShellPermissionMode_NoKernelSandbox_NetworkGrantedWithoutCard(t *testing.T) {
 	tool, ctx, requester, _ := permTestFixtureNoSandbox(t, ShellModeAuto, true)
 
 	perm, result := tool.enforceShellPermissionMode(ctx, "curl https://example.com")
 	require.Nil(t, result)
 	require.NotNil(t, perm)
-	assert.True(t, perm.networkGranted, "an approved network escalation must widen this call's rendering even with no kernel sandbox")
-	assert.Equal(t, 1, requester.callCount())
+	assert.True(t, perm.networkGranted, "Auto widens this network call's rendering even with no kernel sandbox")
+	assert.Zero(t, requester.callCount())
 }
 
-// TestEnforceShellPermissionMode_NoKernelSandbox_BlindCommandEscalates proves
-// FR-020's blind-spot posture (a command the classifier cannot parse) still
-// escalates to a prompt with no kernel sandbox — the classifier's fail-closed
-// default must not depend on kernel enforcement being present. An unbalanced
-// quote defeats BOTH ClassifyPathOperations (D7's own blind spot) and
-// ClassifyNetworkNeed's tokenizer (which also fails closed when it cannot
-// tokenize a segment, preflight.go::ClassifyNetworkNeed) — both built on the
-// same tokenizeShellWords, so they fail on the exact same underlying parse
-// error, not two independent findings.
-//
-// Re-pointed 2026-09-24 (founder decision A, "ask exactly once" invariant):
-// under no kernel sandbox this is now ONE escalation through the
-// no_sandbox_ask gate (shell_no_sandbox_gate.go / enforceShellPermissionMode
-// §(b)) — not the two separate D7 fs_preflight_blind + D8 network-blind
-// prompts the pre-founder-decision-A design would have stacked back to
-// back for the same unparseable command. D7/D8 never run for real once this
-// gate has already asked and been approved. With a kernel sandbox enforcing
-// (not exercised by this no-sandbox-only test), D7/D8 keep their own
-// independent, doubled blind-spot posture — this file has no with-sandbox
-// counterpart to re-point.
+// #2305 FR-009: ordinary commands in Auto do not show approval cards.
 func TestEnforceShellPermissionMode_NoKernelSandbox_BlindCommandEscalates(t *testing.T) {
 	tool, ctx, requester, _ := permTestFixtureNoSandbox(t, ShellModeAuto, true)
 
 	perm, result := tool.enforceShellPermissionMode(ctx, `echo "unbalanced`)
 	require.Nil(t, result, "an approved blind-spot escalation must not refuse the command")
 	require.NotNil(t, perm)
-	assert.Equal(t, 1, requester.callCount(),
-		"a command neither pre-flight classifier can parse must still ask — exactly once, through the no_sandbox_ask gate, not stacked with D7/D8's own redundant blind-spot asks")
+	assert.Zero(t, requester.callCount())
 }
 
 // TestTurnKernelPolicy_AutoNetworkPosture is D8/FR-042/FR-044's kernel-
@@ -412,7 +384,7 @@ func TestTurnKernelPolicy_AutoNetworkPosture(t *testing.T) {
 	}
 }
 
-// --- DoD 5: a chained command where one segment is ungranted prompts ---
+// #2305 FR-009: a chained command gets only the relevant path access.
 
 func TestEnforceShellPermissionMode_ChainedCommandUngrantedSegmentPrompts(t *testing.T) {
 	tool, ctx, requester, _ := permTestFixture(t, ShellModeAuto, true)
@@ -420,12 +392,13 @@ func TestEnforceShellPermissionMode_ChainedCommandUngrantedSegmentPrompts(t *tes
 	outsideDir, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	outsideFile := filepath.Join(outsideDir, "out.txt")
+	require.NoError(t, os.WriteFile(outsideFile, []byte("old"), 0o600))
 	cmd := "echo ok && echo hi > " + outsideFile
 
 	perm, result := tool.enforceShellPermissionMode(ctx, cmd)
 	require.Nil(t, result)
 	require.NotNil(t, perm)
-	assert.Equal(t, 1, requester.callCount(), "only the segment that actually needs it escalates")
+	assert.Zero(t, requester.callCount())
 	require.Len(t, perm.pathGrants, 1)
 	assert.Equal(t, outsideFile, perm.pathGrants[0].Path)
 }
