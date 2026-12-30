@@ -122,8 +122,12 @@ class ResizeObserverStub {
   disconnect() {}
 }
 
+let originalScrollTo: PropertyDescriptor | undefined
+
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', ResizeObserverStub)
+  originalScrollTo = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTo')
+  Object.defineProperty(Element.prototype, 'scrollTo', { configurable: true, value: vi.fn() })
   useSessionStore.setState({ activeSessionId: SESSION })
   useChatStore.getState().resetSession()
   useChatPreferencesStore.setState({ detailLevel: 'normal' })
@@ -135,6 +139,8 @@ afterEach(() => {
   try {
     cleanup()
   } finally {
+    if (originalScrollTo) Object.defineProperty(Element.prototype, 'scrollTo', originalScrollTo)
+    else Reflect.deleteProperty(Element.prototype, 'scrollTo')
     vi.unstubAllGlobals()
   }
   queryClient.removeQueries({ queryKey: ['current-todo-history', SESSION] })
