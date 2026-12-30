@@ -66,7 +66,7 @@ func BrowserBuiltinMetadata() []tools.Tool {
 		// carry a nil *BrowserManager and are never Execute()d.
 		&HandleDialogTool{},
 		// ADR-085 D7 (BROWSER-FR-046/FR-051) — browser_handover, the agent's
-		// own voluntary hand-over of the wheel to the human operator. Same
+		// request to the person. Same
 		// binding invariant as every entry above: Name/Description/Category
 		// are static strings, this instance carries a nil resolver and is
 		// never Execute()d.

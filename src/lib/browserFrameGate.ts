@@ -7,6 +7,8 @@ export type BrowserFrameGateState =
 export interface BrowserPresentedFrame { // not-wire-format: local browser video-frame callback metadata used only for presentation admission
   rtpTimestamp?: number
   expectedDisplayTime?: number
+  width?: number
+  height?: number
 }
 
 /**
@@ -23,6 +25,7 @@ export class BrowserFrameGate {
   private seenStreams = new WeakSet<object>()
   private freshViewer = false
   private latestFrame: BrowserPresentedFrame | null = null
+  private previousPresentedFrame: BrowserPresentedFrame | null = null
   private displayAt: number | null = null
 
   expectGeneration(generation: number): void {
@@ -52,6 +55,7 @@ export class BrowserFrameGate {
   suspend(): void {
     this.marker = null
     this.latestFrame = null
+    this.previousPresentedFrame = null
     this.displayAt = null
     this.freshViewer = false
   }
@@ -61,6 +65,7 @@ export class BrowserFrameGate {
     this.stream = stream
     if (stream) this.seenStreams.add(stream)
     this.latestFrame = null
+    this.previousPresentedFrame = null
     this.displayAt = null
     this.freshViewer = false
   }
@@ -75,10 +80,25 @@ export class BrowserFrameGate {
 
   observeFrame(stream: object, metadata: BrowserPresentedFrame, now: number): BrowserFrameGateState {
     if (stream === this.stream) {
+      if (validDisplayTime(this.latestFrame?.expectedDisplayTime) && this.latestFrame.expectedDisplayTime <= now) {
+        this.previousPresentedFrame = this.latestFrame
+      }
       this.latestFrame = { ...metadata }
       this.considerFrame()
     }
     return this.read(now)
+  }
+
+  /** A callback can report a frame before the compositor displays it. */
+  presentedFrame(stream: object, at: number): (BrowserPresentedFrame & { rtpTimestamp: number }) | null {
+    if (stream !== this.stream || !validDisplayTime(this.latestFrame?.expectedDisplayTime)) return null
+    const frame = this.latestFrame.expectedDisplayTime <= at ? this.latestFrame : this.previousPresentedFrame
+    if (!frame || !validDisplayTime(frame.expectedDisplayTime) || frame.expectedDisplayTime > at || !isRtpTimestamp(frame.rtpTimestamp)) return null
+    return { ...frame, rtpTimestamp: frame.rtpTimestamp }
+  }
+
+  matchesBoundary(rtpTimestamp: number, marker = this.marker): boolean {
+    return marker !== null && isRtpTimestamp(rtpTimestamp) && rtpAtOrAfter(rtpTimestamp, marker)
   }
 
   read(now: number): BrowserFrameGateState {
@@ -105,10 +125,14 @@ export class BrowserFrameGate {
     const frame = this.latestFrame
     if (this.displayAt !== null || this.marker === null || !frame || !validDisplayTime(frame.expectedDisplayTime)) return
     const matches = isRtpTimestamp(frame.rtpTimestamp)
-      ? ((frame.rtpTimestamp - this.marker) >>> 0) < 0x80000000
+      ? this.matchesBoundary(frame.rtpTimestamp)
       : this.freshViewer
     if (matches) this.displayAt = frame.expectedDisplayTime
   }
+}
+
+function rtpAtOrAfter(timestamp: number, marker: number): boolean {
+  return ((timestamp - marker) >>> 0) < 0x80000000
 }
 
 function isRtpTimestamp(value: number | undefined): value is number {
