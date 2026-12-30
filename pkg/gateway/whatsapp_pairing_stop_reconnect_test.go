@@ -292,7 +292,7 @@ func TestPairingReconnect_SubscribeReceivesKeptTerminalFrameStatusOnly(t *testin
 // seeds the correlation: everything asserted here was produced by the tool
 // and the Stop path.
 func TestPairingStop_ConnectChannelStampsTheChatCorrelation(t *testing.T) {
-	w := newWU6Fixture(t)
+	w := newWU6FixtureWithAutoOff(t, true)
 	// The binding is valid: sales exists with mia on its team (BDD-8.1).
 	seedWU5Membership(t, w.f1277.home)
 	// The channel the connect's pairing attempt runs on: an attempt-tracking

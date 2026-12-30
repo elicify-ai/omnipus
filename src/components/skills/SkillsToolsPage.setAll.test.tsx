@@ -1,7 +1,7 @@
-// SkillsToolsPage.setAll.test.tsx — order 23 (S-02, S-05, S-06; FR-003,
+// SkillsToolsPage.setAll.test.tsx — S-02, S-05, S-06 (FR-003,
 // FR-010; Dataset D4). The rewritten Skills & Tools page's Set all
 // behaviour, driven through the imported page with the network edge doubled
-// (CHECK round 1 finding 2 / H1: the earlier file held only a file-existence
+// (the earlier file held only a file-existence
 // guard that an empty placeholder passed):
 //   S-02: Set all → Ask on the Files group header sets all its rows to Ask,
 //         sends exactly one save request, and no confirm dialog appears;
@@ -10,15 +10,15 @@
 //         saved; Cancel leaves every row unchanged;
 //   S-06: Set all → Deny on a group containing Tool search denies the other
 //         rows; Tool search keeps its fixed sentence and no badges.
-//   S-84: Set all → Allow on a group of 12 that includes the always-ask tool
-//         skips it ("Set 11 of 12 to Allow"), saves the other 11 and says what
-//         it skipped (C-20, FR-076, Dataset D4 row 7).
-// CHECK round 4, candidate 9 (ported from the retired role-preset cases of
+//   S-84: Set all → Allow on a group of 12 that includes set_channel_outbound
+//         sets all 12 rows and saves them with one save, with no skipped note
+//         (§6, §7, Dataset D4 row 7).
+// Ported from the retired role-preset cases of
 // ToolPolicyEditor.test.tsx, spec Regression row "execute_plan confirm in the
 // editor — Yes, through Set all (S-05)"): the bulk-path safety those cases held
 // now lives here, under FR-010 and the "no Set all confirm except the plan
 // warning" rule — Confirm applies the change; Deny, or an Allow on a group
-// without execute_plan, never asks; an always-ask tool is never sent Allow.
+// without execute_plan, never asks.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -73,7 +73,7 @@ import { expectPermissionPatches, useSkillPermissionNetwork } from '../../../tes
 const permissions = useSkillPermissionNetwork(() => ({
   policies: Object.fromEntries([
     ...FILE_TOOLS.map(({ name }) => [name, 'deny'] as const),
-    ...CHANNEL_TOOLS.map(({ name }) => [name, name === ALWAYS_ASK_TOOL ? 'ask' : 'deny'] as const),
+    ...CHANNEL_TOOLS.map(({ name }) => [name, name === OUTBOUND_TOOL ? 'ask' : 'deny'] as const),
     ['execute_plan', 'ask'], ['fetch_url', 'ask'], ['ToolSearch', 'allow'],
   ]),
   skill_policies: {},
@@ -98,13 +98,12 @@ function makeTool(name: string, category: string, overrides: Partial<RegistryToo
 }
 
 const FILE_TOOLS = Array.from({ length: 12 }, (_, i) => makeTool(`file_tool_${i + 1}`, 'file'))
-// S-84 / Dataset D4 row 7: a group of 12 rows, one of them the always-ask tool
-// (`pkg/tools/always_ask.go::AlwaysAskTools`, today exactly set_channel_outbound).
-// The group's label comes from the existing category map
+// S-84 / Dataset D4 row 7: a group of 12 rows, one of them
+// set_channel_outbound. The group's label comes from the existing category map
 // (src/lib/toolCategories.ts: channels → "Channels").
-const ALWAYS_ASK_TOOL = 'set_channel_outbound'
+const OUTBOUND_TOOL = 'set_channel_outbound'
 const CHANNEL_TOOLS = [
-  makeTool(ALWAYS_ASK_TOOL, 'channels'),
+  makeTool(OUTBOUND_TOOL, 'channels'),
   ...Array.from({ length: 11 }, (_, i) => makeTool(`channel_tool_${i + 1}`, 'channels')),
 ]
 const PLANS_TOOLS = [makeTool('execute_plan', 'plans')]
@@ -209,33 +208,21 @@ describe('SkillsToolsPage — Set all (order 23)', () => {
     }
   })
 
-  it('S-84: Set all Allow skips the always-ask tool, reads "Set 11 of 12 to Allow" and says what it skipped', async () => {
-    const user = userEvent.setup()
+  it('S-84: Set all Allow sets all 12 rows and saves them with one save, with no skipped note', async () => {
     await mountPage()
     await openGroup(/^channels/i)
-    await user.click(screen.getByRole('button', { name: /^set all/i }))
-    // The item counts only the rows that will change (C-20): 11 of the 12.
-    await user.click(screen.getByRole('menuitem', { name: 'Set 11 of 12 to Allow' }))
+    await useSetAll(/^set all/i, 'Allow')
 
-    const changed = CHANNEL_TOOLS.filter(({ name }) => name !== ALWAYS_ASK_TOOL)
-    for (const tool of changed) {
+    for (const tool of CHANNEL_TOOLS) {
       const row = screen.getByTestId(`tool-row-${tool.name}`)
       expect(within(row).getByRole('button', { name: /^allow$/i })).toHaveAttribute('aria-pressed', 'true')
     }
-    // The always-ask row keeps its value and cannot take Allow (C-20 table).
-    const skipped = screen.getByTestId(`tool-row-${ALWAYS_ASK_TOOL}`)
-    expect(within(skipped).getByRole('button', { name: /^ask$/i })).toHaveAttribute('aria-pressed', 'true')
-    expect(within(skipped).getByRole('button', { name: /^allow$/i })).toBeDisabled()
 
-    // One save of exactly the 11 changed keys: the page never sends a value
-    // the server's always-ask guard would refuse (C-20, D4 row 7).
+    // One save of all 12 keys, including set_channel_outbound.
     await waitFor(() => expectPermissionPatches(permissions(), {
-      policies: Object.fromEntries(changed.map(({ name }) => [name, 'allow'])),
+      policies: Object.fromEntries(CHANNEL_TOOLS.map(({ name }) => [name, 'allow'])),
     }))
-    // The spec's note reads "1 skipped: Send to channel always asks."; where the
-    // row's display name comes from ("Send to channel") is not specified, so the
-    // name is the one free part of the match.
-    expect(await screen.findByText(/1 skipped: .+ always asks\./)).toBeInTheDocument()
+    expect(screen.queryByText(/skipped/i)).not.toBeInTheDocument()
   })
 })
 
