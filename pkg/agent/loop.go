@@ -53,7 +53,7 @@ type AgentLoop struct {
 	connLaneMap map[string]*connectorLane
 	// admitDispatchHook, when set, replaces admitAndDispatch (tests only).
 	admitDispatchHook func(context.Context, bus.InboundMessage)
-
+	toolCallsTestMode
 	// Core dependencies
 	bus      *bus.MessageBus
 	cfg      *config.Config

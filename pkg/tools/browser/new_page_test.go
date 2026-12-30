@@ -394,7 +394,7 @@ return true;
 }
 
 func TestNewPage_11_S050_41_NewTabKeepsItsOwnFields(t *testing.T) {
-	reg, _ := parityRegistry(t)
+	reg, mgr := parityRegistry(t)
 	ctx := testsBaseAgentCtx(t.Name())
 	base, events := newPageSite(t, map[string]http.HandlerFunc{
 		"/opener": newPageHTML("Opener", `<a id="open" href="/popup" target="_blank" rel="opener">Open</a>`),
@@ -403,7 +403,15 @@ func TestNewPage_11_S050_41_NewTabKeepsItsOwnFields(t *testing.T) {
 	newPageOpen(t, reg, ctx, base+"/opener")
 	got := newPageClickJSON(t, newPageClick(reg, ctx, "#open"))
 	require.Equal(t, true, got["opened_new_tab"], "the popup is reported as a new tab")
-	require.Equal(t, float64(1), got["new_tab_index"], "one tab was added after the starting tab")
+	tabs, active, err := mgr.ListTabs(testSessionID)
+	require.NoError(t, err)
+	require.Len(t, tabs, 2, "exactly one tab was added to the starting tab")
+	require.Equal(t, 1, active, "the popup is now active")
+	require.True(t, tabs[active].Active)
+	require.Equal(t, base+"/popup", tabs[active].URL)
+	require.NotEmpty(t, tabs[active].ID)
+	require.Equal(t, tabs[active].ID, got["new_tab_id"], "report the exact opened and active tab")
+	require.NotContains(t, got, "new_tab_index")
 	require.Equal(t, base+"/popup", got["new_tab_url"], "the popup URL belongs to the new tab")
 	wantNewPageText(t, reg, ctx, "#record", "new tab")
 	require.Equal(t, []string{"GET /opener", "GET /popup"}, events())
@@ -495,7 +503,7 @@ func TestNewPage_13_S050_43_PreexistingNavigationDoesNotBelongToClick(t *testing
 }
 
 func TestNewPage_14_S050_44_TakingWheelDoesNotNameReceipt(t *testing.T) {
-	w := newParityWheel(t)
+	w := newControlParityWheel(t)
 	posted, mayAnswer := make(chan struct{}), make(chan struct{})
 	arrived, release := sync.OnceFunc(func() { close(posted) }), sync.OnceFunc(func() { close(mayAnswer) })
 	base, events := newPageFormSite(t, `value="tea"`, func(w http.ResponseWriter, r *http.Request) {
@@ -510,7 +518,6 @@ func TestNewPage_14_S050_44_TakingWheelDoesNotNameReceipt(t *testing.T) {
 	open := w.exec(t, w.regPerson, parityTurnPerson, "browser_navigate", map[string]any{"url": base + "/form"})
 	require.False(t, open.IsError, "the shared form is open: %s", open.ForLLM)
 	w.personCaptureReady(t)
-	defer w.giveWheelBack(t)
 	ctx, cancel := context.WithTimeout(context.Background(), newPageFixtureWait)
 	defer cancel()
 	result := make(chan *tools.ToolResult, 1)
@@ -525,7 +532,7 @@ func TestNewPage_14_S050_44_TakingWheelDoesNotNameReceipt(t *testing.T) {
 		t.Fatal("Send did not reach the server")
 	}
 	require.Equal(t, 1, w.mgr.InFlight(), "takeover happens during the click, not after it")
-	w.takeWheel(t)
+	w.personActivityClick(t)
 	release()
 	var res *tools.ToolResult
 	select {
