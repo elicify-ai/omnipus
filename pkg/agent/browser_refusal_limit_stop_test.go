@@ -138,6 +138,13 @@ func runBrowserRefusalLimitStop(t *testing.T, stop bool) {
 	}
 	require.Zero(t, stubs[refusalLimitProbeTool].callCount(), "the fourth call must never enter the browser tool body")
 	assertBrowserRefusalLimitLive(t, al, live, sid, held.Meta.TurnID, stop)
+	// The saved-chat check below reopens the same directory through a second
+	// writable store. The live store must be finished first: with both open,
+	// the reopen's reconciliation could read the live store's page publication
+	// mid-write (job saving-build17-joined-github-…: "chat history
+	// unavailable" / index_inconsistent "invalid history index framing").
+	require.NoError(t, store.Close(), "close the live store before reopening the chat")
+	require.True(t, store.Closed(), "the live store must finish closing before the chat is reopened")
 	assertBrowserRefusalLimitSaved(t, store, sid, stop)
 }
 
@@ -205,7 +212,10 @@ func assertBrowserRefusalLimitSaved(t *testing.T, store *session.UnifiedStore, s
 
 	reopened, err := session.NewUnifiedStore(store.BaseDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	t.Cleanup(func() {
+		require.NoError(t, reopened.Close())
+		require.True(t, reopened.Closed(), "the reopened store must finish closing before the fixture removes its home")
+	})
 	page, err := reopened.ReadChatHistoryPage(t.Context(), sid, session.ChatHistoryPageOptions{
 		Limit: session.DefaultChatHistoryLimit,
 		Weigh: func(_ context.Context, page session.ChatHistoryPage) (session.ChatHistoryWeight, error) {

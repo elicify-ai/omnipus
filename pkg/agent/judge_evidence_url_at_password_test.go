@@ -92,6 +92,7 @@ func TestJudgeEvidenceURLAtPassword_WholePasswordMasked(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewUnifiedStore: %v", err)
 			}
+			closeLoopAndStoreAtCleanup(t, nil, shared)
 			al.sharedSessionStore = shared
 			const agentID = "mia"
 			meta, err := shared.NewSession(session.SessionTypeChat, "webchat", agentID)
@@ -172,6 +173,7 @@ func TestJudgeEvidenceURLAtPassword_PlainEmailStaysVisible(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	closeLoopAndStoreAtCleanup(t, al)
 	al.sharedSessionStore = shared
 	const agentID = "mia"
 	meta, err := shared.NewSession(session.SessionTypeChat, "webchat", agentID)
