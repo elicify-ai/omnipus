@@ -155,9 +155,8 @@ type ActivityOpening = { button: HTMLButtonElement; closing: boolean }
 export function ActivityBar({ messageInputRef, accessLost = false }: ActivityBarProps = {}) {
   const sessionId = useSessionStore((s) => s.activeSessionId)
   const workspaceId = useWorkspacesStore((s) => s.activeWorkspaceId)
-  const workspaceEntryBlocked = useSessionStore((s) => workspaceEntryBlocksSend(s, workspaceId))
   const refused = useAttachRefusalStore((s) => s.refusal !== null && s.refusal.sessionId === sessionId)
-  if (refused || accessLost || workspaceEntryBlocked) return null
+  if (refused || accessLost) return null
   // Opening state belongs to this chat, not to the composer that hosts it.
   return <ChatActivityBar
     key={JSON.stringify([workspaceId, sessionId])}

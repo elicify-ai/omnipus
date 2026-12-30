@@ -19,6 +19,7 @@ import { useChatStore } from '@/store/chat'
 import type { ChatMessage, SubagentSpan } from '@/store/chat'
 import { useJudgeActivityStore } from '@/store/judgeActivity'
 import { useSessionStore } from '@/store/session'
+import { useWorkspacesStore } from '@/store/workspacesStore'
 import { makeBucketMessages, syncChatForeground } from '@/store/chat'
 import { emptySessionState } from '@/store/chat/session'
 
@@ -473,6 +474,34 @@ describe('ActivityBar — #2313: idle entry to retained history', () => {
     rerender(view(true))
     expect(screen.queryByRole('dialog', { name: 'Activity' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Open Activity' })).not.toBeInTheDocument()
+  })
+
+  it.each(['resolving', 'failed-attempt'] as const)('keeps Activity open in the committed chat while workspace entry is %s', async (status) => {
+    selectChatWithHelper(finishedSpan({ agentId: 'ray', status: 'success', lifecycleState: 'completed' }))
+    const workspaceId = 'activity-entry-workspace'
+    const priorWorkspaceId = useWorkspacesStore.getState().activeWorkspaceId
+    const { workspaceEntry, resolvingSessionForWorkspace } = useSessionStore.getState()
+    onTestFinished(() => {
+      act(() => {
+        useWorkspacesStore.setState({ activeWorkspaceId: priorWorkspaceId })
+        useSessionStore.setState({ workspaceEntry, resolvingSessionForWorkspace })
+      })
+    })
+    act(() => useWorkspacesStore.setState({ activeWorkspaceId: workspaceId }))
+    renderBar()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Open Activity' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Activity' })
+    act(() => {
+      if (status === 'resolving') {
+        useSessionStore.setState({ resolvingSessionForWorkspace: { [workspaceId]: true } })
+      } else {
+        useSessionStore.setState({ workspaceEntry: {
+          status: 'failed-attempt', committed: { sessionId: 'activity-bar-idle-chat', agentId: 'ray' },
+          attempted: { sessionId: 'other-chat', sendEnabled: false }, acknowledged: false, retry: true, fellBack: false,
+        } })
+      }
+    })
+    expect(screen.getByRole('dialog', { name: 'Activity' })).toBe(dialog)
   })
 
   it('keeps the Agents pill as the entry point when a helper is running alongside retained history', () => {
