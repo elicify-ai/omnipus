@@ -102,11 +102,6 @@ export interface Config { // not-wire-format: SPA-internal configuration shape p
   data: {
     session_retention_days: number
   }
-  tools?: {
-    exec?: {
-      enable_proxy?: boolean
-    }
-  }
   agents?: {
     defaults?: {
       default_agent_id?: string
@@ -334,11 +329,6 @@ function frontendToRawConfig(data: Partial<Config>): Record<string, unknown> {
   // body that changes it (Settings redesign #1519, FR-044).
   if (data.agents?.defaults) {
     raw.agents = { defaults: { ...data.agents.defaults } }
-  }
-  // tools.exec.enable_proxy only (Sandbox & network's proxy switch). PUT
-  // /config merges maps, so the other exec settings stay as stored.
-  if (data.tools?.exec?.enable_proxy !== undefined) {
-    raw.tools = { exec: { enable_proxy: data.tools.exec.enable_proxy } }
   }
   return raw
 }

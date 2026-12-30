@@ -27,7 +27,7 @@ interface AgentSkillsGroupProps {
   skills: readonly AgentSkillEntry[]
   /** The agent's own overrides after local edits; a key not listed follows the global value. */
   overrides: Record<string, ToolPolicy>
-  /** God Mode lifts a global Ask (never a Deny) for the display and the locks. */
+  /** God Mode in force: only the agent's own Deny counts; its own Ask and the global value are lifted. */
   godMode: boolean
   disabled: boolean
   onChange: (key: string, policy: ToolPolicy) => void
@@ -52,8 +52,9 @@ export function AgentSkillsGroup({ agentId, skills, overrides, godMode, disabled
           </Callout>
         )}
         {skills.map((skill) => {
-          const global: ToolPolicy = godMode && skill.global_policy === 'ask' ? 'allow' : skill.global_policy
-          const own = overrides[skill.key] ?? skill.configured_policy ?? undefined
+          const global: ToolPolicy = godMode ? 'allow' : skill.global_policy
+          const stored = overrides[skill.key] ?? skill.configured_policy ?? undefined
+          const own = godMode && stored === 'ask' ? 'allow' : stored
           const shown = own && RANK[own] > RANK[global] ? own : global
           const lockId = `skill-lock-${skill.key}`
           return (
