@@ -682,7 +682,10 @@ func (ff *formFill) reason(f *formField, err error) string {
 		return ff.tool + ": " + err.Error() + f.done()
 	case dialog != nil && !f.sent:
 		return strings.TrimRight(dialogBlockedError(ff.tool, dialog).Error(), ".")
-	case isCDPTimeout(err) && f.sent:
+	case f.sent && (isCDPTimeout(err) ||
+		errors.Is(err, context.Canceled) && errors.Is(context.Cause(ff.dialog.ctx), context.DeadlineExceeded)):
+		// The dialog watch keeps the call's original cause even when the
+		// command reports canceled. With Stop, the call's cause is canceled too.
 		if total := utf8.RuneCountInString(f.text); f.what == "text" && f.typed > 0 && f.typed < total {
 			return fmt.Sprintf("%s: the time was up after %d of %d characters. "+
 				"They are in the field; type the rest in another call, without clear", ff.tool, f.typed, total)
