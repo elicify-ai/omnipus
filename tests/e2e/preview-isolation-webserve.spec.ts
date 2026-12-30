@@ -870,6 +870,8 @@ test.describe('order 32 — S-4.4 planted-cookie recovery in a real browser', ()
     // so it is set once here, then the app is reloaded with it.
     await page.goto('/')
     await page.evaluate((name) => localStorage.setItem('omnipus_auth_username', name), canonicalGateway.adminUsername)
+    // Wait for the signed-in workspace to appear so the reload does not cut off the first page's startup.
+    await expect(page.getByTestId('workspace-top-bar'), 'the first page loads the signed-in workspace').toBeVisible()
     await page.reload()
     await expect(page.getByRole('banner')).toBeVisible({ timeout: 15_000 })
     await waitForConnected(page, { timeout: 15_000 })
