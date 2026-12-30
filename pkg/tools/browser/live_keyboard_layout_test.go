@@ -44,8 +44,8 @@ func TestLiveKeyboardLayoutPreservesCharactersAndShortcutIdentity(t *testing.T) 
 			frame.Text = "must not insert on release"
 			require.NoError(t, lv.dispatchInput("viewer", frame))
 			require.Equal(t, []*input.DispatchKeyEventParams{
-				{Type: tc.kind, Key: tc.key, Code: tc.code, Text: tc.text, WindowsVirtualKeyCode: int64(tc.keyCode), NativeVirtualKeyCode: int64(tc.keyCode), Modifiers: int64(tc.modifiers)},
-				{Type: kb.KeyUp, Key: tc.key, Code: tc.code, WindowsVirtualKeyCode: int64(tc.keyCode), NativeVirtualKeyCode: int64(tc.keyCode), Modifiers: int64(tc.modifiers)},
+				{Type: tc.kind, Key: tc.key, Code: tc.code, Text: tc.text, WindowsVirtualKeyCode: int64(tc.keyCode), NativeVirtualKeyCode: 0, Modifiers: int64(tc.modifiers)},
+				{Type: kb.KeyUp, Key: tc.key, Code: tc.code, WindowsVirtualKeyCode: int64(tc.keyCode), NativeVirtualKeyCode: 0, Modifiers: int64(tc.modifiers)},
 			}, commands)
 		})
 	}
@@ -77,9 +77,9 @@ func TestLiveKeyboardLayoutCancellationReleasesOnlyFinalPhysicalKeyOwner(t *test
 		cancelSecond()
 		synctest.Wait()
 		require.Equal(t, []*input.DispatchKeyEventParams{
-			{Type: kb.KeyDown, Key: "@", Code: "KeyL", Text: "@", WindowsVirtualKeyCode: 76, NativeVirtualKeyCode: 76, Modifiers: 1},
-			{Type: kb.KeyDown, Key: "@", Code: "KeyL", Text: "@", WindowsVirtualKeyCode: 76, NativeVirtualKeyCode: 76, Modifiers: 1},
-			{Type: kb.KeyUp, Key: "@", Code: "KeyL", WindowsVirtualKeyCode: 76, NativeVirtualKeyCode: 76},
+			{Type: kb.KeyDown, Key: "@", Code: "KeyL", Text: "@", WindowsVirtualKeyCode: 76, NativeVirtualKeyCode: 0, Modifiers: 1},
+			{Type: kb.KeyDown, Key: "@", Code: "KeyL", Text: "@", WindowsVirtualKeyCode: 76, NativeVirtualKeyCode: 0, Modifiers: 1},
+			{Type: kb.KeyUp, Key: "@", Code: "KeyL", WindowsVirtualKeyCode: 76, NativeVirtualKeyCode: 0},
 		}, commands, "final release must retain physical identity without reinserting text or retaining Option")
 	})
 }

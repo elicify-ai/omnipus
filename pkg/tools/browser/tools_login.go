@@ -49,6 +49,16 @@ type LoginMasker interface {
 	MaskLogin(password string)
 }
 
+// LoginApprover asks a person to approve a login for the task of a run. The
+// resolver of the running program implements it.
+type LoginApprover interface {
+	// AskLoginApproval waits for the answer, without a time limit of its own. It
+	// ends with the turn. true means that the use of the login has to be checked
+	// again: it was approved, or replaced while the question was open. false
+	// means that it stays not approved, also because this run may not wait.
+	AskLoginApproval(ctx context.Context, ask tools.LoginApprovalAsk) bool
+}
+
 var errNoLoginAccess = errors.New("browser: the logins are not connected to this tool")
 
 func loginAccess(res ManagerResolver) (LoginAccess, error) {
@@ -130,9 +140,6 @@ func (t *LoginTool) Execute(ctx context.Context, args map[string]any) *tools.Too
 	}
 	c.turnScope = scope
 	defer c.mgr.EnterCall()()
-	if result := controlledResult(ctx, c.mgr, c.key, c.owner, loginToolName, &t.browserAudit); result != nil {
-		return result
-	}
 	access, err := loginAccess(t.res)
 	if err != nil {
 		return c.fail("%s", err)
@@ -160,17 +167,13 @@ func (t *LoginTool) Execute(ctx context.Context, args map[string]any) *tools.Too
 			return c.fail("%s", waitErr)
 		}
 		defer done()
-		// A person may have taken the wheel during the wait.
-		if result := controlledResult(ctx, c.mgr, c.key, c.owner, loginToolName, &t.browserAudit); result != nil {
-			return result
-		}
 	}
 	deferred, release := leaseWrite(ctx, c.mgr, c.key, c.owner, c.agentID, loginToolName)
 	if deferred != nil {
 		return deferred
 	}
 	defer release()
-	t.recordBrowserAction(ctx, c.key, c.owner, loginToolName, hostOfActiveTab(c.mgr, c.sid))
+	t.recordBrowserAction(ctx, c.key, c.owner, loginToolName, hostOfChatTab(ctx, c.mgr, c.sid))
 
 	tab, err := c.mgr.SessionContext(ctx, c.sid)
 	if err != nil {

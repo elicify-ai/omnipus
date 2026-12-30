@@ -14,8 +14,10 @@ import (
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/secretrequest"
 	"github.com/elicify-ai/omnipus/pkg/steer"
+	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -37,7 +39,6 @@ func TestSignInCard_WhoIsAsked(t *testing.T) {
 		ctx context.Context
 		end tools.SignInEnd
 	}{
-		"unattended":           {tools.WithAutoDenyAsk(turn("webchat"), true), tools.SignInNobodyInRun},
 		"channel message":      {tools.WithTurnOrigin(turn("webchat"), fromChannel), tools.SignInNobodyFromChannel},
 		"chat outside the app": {turn("telegram"), tools.SignInNobodyFromChannel},
 	} {
@@ -53,9 +54,9 @@ func TestSignInCard_WhoIsAsked(t *testing.T) {
 	card, err := cards.OpenSignInCard(turn("webchat"), ask)
 	require.NoError(t, err)
 	t.Cleanup(func() { card.Close(tools.SignInStopped) })
-	f.al.releaseBrowserWheelDuringTurn(bus.InboundMessage{SessionID: f.root, Channel: "helper"})
+	f.al.personWroteDuringTurn(bus.InboundMessage{SessionID: f.root, Channel: "helper"})
 	require.Empty(t, card.Answer(), "not a person's message")
-	f.al.releaseBrowserWheelDuringTurn(bus.InboundMessage{SessionID: f.root, Channel: "webchat", OperatorPrompt: true})
+	f.al.personWroteDuringTurn(bus.InboundMessage{SessionID: f.root, Channel: "webchat", OperatorPrompt: true})
 	answer := signInAnswerWithin(t, card, "person's message during a running turn")
 	require.Equal(t, tools.SignInPersonWrote, answer.End)
 	require.Equal(t, 90*time.Second, answer.TimeToAnswer)
@@ -94,6 +95,72 @@ func TestSignInCard_WhoIsAsked(t *testing.T) {
 		require.Equal(t, 90*time.Second, answer.TimeToAnswer)
 		require.Empty(t, reg.SignInWaits(f.root), "the person's message ends the card")
 	})
+}
+
+// signInProbeTool is a real tool call inside a scheduled task run: it opens
+// the sign-in card the way a browser tool does and reports how it ended.
+type signInProbeTool struct {
+	interruptibleTool
+	cards tools.SignInCards
+	done  chan signInProbeResult
+}
+
+type signInProbeResult struct {
+	err    error
+	answer tools.SignInEnd
+	closed tools.SignInEnd
+}
+
+func (p *signInProbeTool) Parameters() map[string]any {
+	return map[string]any{"type": "object", "additionalProperties": true}
+}
+
+func (p *signInProbeTool) Execute(ctx context.Context, _ map[string]any) *tools.ToolResult {
+	card, err := p.cards.OpenSignInCard(ctx, tools.SignInAsk{
+		Site: "https://shop.example", Words: "The website sent a code.", Field: true,
+	})
+	if err != nil {
+		p.done <- signInProbeResult{err: err}
+		return tools.ErrorResult(err.Error())
+	}
+	answer := <-card.Answer()
+	closed := card.Close(tools.SignInMovedOn)
+	p.done <- signInProbeResult{answer: answer.End, closed: closed}
+	return tools.ErrorResult(string(answer.End))
+}
+
+// A scheduled task run has nobody to ask, so a sign-in call opens no card and
+// ends at once with nobody in the run.
+func TestSignInCard_InAScheduledTaskRun(t *testing.T) {
+	w := newParityFireLoop(t, false)
+	cards, ok := w.al.browserResolver().(tools.SignInCards)
+	require.True(t, ok)
+	probe := &signInProbeTool{cards: cards, done: make(chan signInProbeResult, 1)}
+	probe.name = "signin_probe"
+	w.al.RegisterTool(probe)
+	offerToolLevels(w.al.GetConfig(), "signin_probe")
+	w.allow(t, "goal_claim", "signin_probe")
+	const taskID = "signin-card-task"
+	criteria := []task.AcceptanceCriterion{behaviorCriterion("the sign-in probe ran", "signin_probe")}
+	w.taskWithGoal(t, taskID, criteria, criteria)
+	sid := w.startTask(t, taskID)
+	w.provider.setScript(sid, []providers.LLMResponse{
+		{ToolCalls: []providers.ToolCall{autoToolCall("signin-probe", "signin_probe", `{}`)}},
+		{ToolCalls: []providers.ToolCall{autoToolCall("signin-probe-claim", "goal_claim",
+			`{"status":"blocked","evidence":"the sign-in card ended with nobody in the run"}`)}},
+		{Content: "done", FinishReason: "stop"},
+	})
+	var got signInProbeResult
+	select {
+	case got = <-probe.done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the sign-in probe call did not finish")
+	}
+	require.NoError(t, got.err)
+	require.Equal(t, tools.SignInNobodyInRun, got.answer)
+	require.Equal(t, tools.SignInNobodyInRun, got.closed)
+	require.Empty(t, w.al.SecretRequests().Snapshot("", sid))
+	_ = waitForUnattendedRunEnd(t, w.al, taskID)
 }
 
 func signInAnswerWithin(t *testing.T, card tools.SignInCard, kind string) tools.SignInAnswer {

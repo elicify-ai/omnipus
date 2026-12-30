@@ -147,16 +147,29 @@ func (t *TypeTool) Execute(ctx context.Context, args map[string]any) *tools.Tool
 	if failure != nil {
 		return failure
 	}
-	mgr, key, owner, sid := scope.mgr, scope.key, scope.owner, scope.sid
+	mgr := scope.mgr
 	// Keep the browser in use until this call returns so the pool cannot close it.
 	defer mgr.EnterCall()()
-	// Resolve ownership and human control before taking the write lease.
-	if result := controlledResult(ctx, mgr, key, owner, t.Name(), &t.browserAudit); result != nil {
-		return result
-	}
 	if err := checkFormPermissions(ctx, t.Name(), fields); err != nil {
 		return tools.ErrorResult(err.Error())
 	}
+	label, _ := args["login_label"].(string)
+	clearFirst, _ := args["clear"].(bool)
+	ff := &formFill{single: single, fields: fields, clear: clearFirst, slowly: slowly}
+	// Each round but the first needs a person's answer; without one it ends.
+	for {
+		result := t.fillWithLease(ctx, scope, label, ff)
+		if !t.loginApproved(ctx, scope, ff, args) {
+			return result
+		}
+		// The next round takes the write lock again and waits if a person is in the tab.
+		ff.tryAgain()
+	}
+}
+
+// fillWithLease fills the fields of ff while no other turn can act in the tab.
+func (t *TypeTool) fillWithLease(ctx context.Context, scope turnScope, label string, ff *formFill) *tools.ToolResult {
+	mgr, key, owner, sid := scope.mgr, scope.key, scope.owner, scope.sid
 	deferred, release := leaseWrite(ctx, mgr, key, owner, tools.ToolAgentID(ctx), t.Name())
 	if deferred != nil {
 		return deferred
@@ -164,15 +177,14 @@ func (t *TypeTool) Execute(ctx context.Context, args map[string]any) *tools.Tool
 	defer release()
 
 	// Log the attempt after admission but before page work, including failures.
-	t.recordBrowserAction(ctx, key, owner, t.Name(), hostOfActiveTab(mgr, sid))
-
+	if !ff.again {
+		t.recordBrowserAction(ctx, key, owner, t.Name(), hostOfChatTab(ctx, mgr, sid))
+	}
 	tabCtx, err := mgr.SessionContext(ctx, sid)
 	if err != nil {
 		return tools.ErrorResult(fmt.Sprintf("%s: %s", t.Name(), err))
 	}
-	label, _ := args["login_label"].(string)
-	clearFirst, _ := args["clear"].(bool)
-	return t.fillIn(ctx, scope, tabCtx, label, &formFill{single: single, fields: fields, clear: clearFirst, slowly: slowly})
+	return t.fillIn(ctx, scope, tabCtx, label, ff)
 }
 
 // fillIn fills the fields of ff in the tab. The caller holds the write lease.
@@ -187,7 +199,7 @@ func (t *TypeTool) fillIn(ctx context.Context, scope turnScope, tab context.Cont
 
 	ff.tool, ff.c, ff.sid, ff.dialog = t.Name(), c, sid, dialog
 	ff.login = newSavedLogin(ctx, c.tab, t.Name(), t.res, key, &t.browserAudit, label)
-	ff.stop = func() bool { return personTookWheel(ctx, mgr, key, owner) }
+	ff.stop = mgr.personActsAfter(sid)
 	ff.handOver = func(err error) *tools.ToolResult {
 		return handOverCheck(ctx, mgr, key, owner, sid, t.Name(), &t.browserAudit, err)
 	}
@@ -195,7 +207,7 @@ func (t *TypeTool) fillIn(ctx context.Context, scope turnScope, tab context.Cont
 		return tools.ErrorResult(err.Error())
 	}
 	if ff.fields[0].state == fieldFilled {
-		mgr.NoteActivation(sid, "typing")
+		mgr.noteActivationIn(sid, tab, "typing")
 	}
 	if ff.single {
 		return ff.singleResult()

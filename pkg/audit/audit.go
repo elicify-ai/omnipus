@@ -275,28 +275,17 @@ var validEventNames = map[EventName]struct{}{
 	EventBrowserInstanceCreated: {},
 	EventBrowserAction:          {},
 	// ADR-075 D2 — the two per-call browser events with their own shapes.
-	EventBrowserUploadFile:          {},
-	EventBrowserSnapshot:            {},
-	EventBrowserDownload:            {},
-	EventBrowserRecording:           {},
-	EventBrowserLoginSaved:          {},
-	EventBrowserLoginLoaded:         {},
-	EventBrowserLoginCleared:        {},
-	EventBrowserLoginDeleted:        {},
-	EventBrowserPasswordFilled:      {},
-	EventBrowserLiveControlTaken:    {},
-	EventBrowserLiveControlReleased: {},
-	// ADR-085 browser control handover vocabulary (events.go's
-	// "browser_control_*" family plus browser_handover). All four are
-	// emitted for real — pkg/tools/browser/audit.go's
-	// recordControlDeferral, pkg/tools/browser/tools_handover.go and
-	// pkg/gateway/browser_ws.go's sweeper releases — so they belong in
-	// this predicate; without them every ADR-085 deferral, handover and
-	// sweeper release trips the unknown-event warn-once path.
-	EventBrowserControlDeferred:        {},
-	EventBrowserHandover:               {},
-	EventBrowserControlIdleRelease:     {},
-	EventBrowserControlDisabledRelease: {},
+	EventBrowserUploadFile:     {},
+	EventBrowserSnapshot:       {},
+	EventBrowserDownload:       {},
+	EventBrowserRecording:      {},
+	EventBrowserLoginSaved:     {},
+	EventBrowserLoginLoaded:    {},
+	EventBrowserLoginCleared:   {},
+	EventBrowserLoginDeleted:   {},
+	EventBrowserPasswordFilled: {},
+	EventBrowserHandover:       {},
+	EventBrowserPersonInput:    {},
 	// WebRTC capture stream events (ADR-047, wave-plan W2-A).
 	EventBrowserWebRTCStreamStarted:      {},
 	EventBrowserWebRTCStreamStopped:      {},
@@ -1203,9 +1192,9 @@ func (l *Logger) recoverCorruption() {
 
 	// #nosec G706 -- path is l.auditPath() (deployment-controlled, see the
 	// nosec above openCurrentFile); lastLineStart is an int64 offset. Both are
-	// passed as discrete slog fields, escaped by both log sinks (see the
-	// justification on execproxy.go's SSRF-blocked log lines for the sink
-	// detail) — no injection surface either way.
+	// passed as discrete slog fields, escaped by both log sinks (see
+	// pkg/sandbox/egress_proxy.go::handleConnect for the sink detail) — no
+	// injection surface either way.
 	slog.Warn("Audit log: truncating malformed last line", "path", path, "truncate_at", lastLineStart)
 	if err := f.Truncate(lastLineStart); err != nil {
 		// Truncate failure is rare (read-only mount, EPERM). Log and move on

@@ -34,7 +34,7 @@ func NobodyForSignIn(ctx context.Context) SignInEnd {
 	switch {
 	case ToolTurnOrigin(ctx).ChannelTriggered():
 		return SignInNobodyFromChannel
-	case ToolAutoDenyAsk(ctx):
+	case ToolScheduledRun(ctx):
 		return SignInNobodyInRun
 	case ToolChannel(ctx) != "webchat" && ToolDelegateSessionID(ctx) == "":
 		return SignInNobodyFromChannel
@@ -59,9 +59,9 @@ type SignInCard interface {
 	// counts, and a second Close changes nothing. Two uses:
 	//   - after an answer with a code: SignInAnswered when the code is in the
 	//     page, otherwise why not (SignInPageChanged, SignInTabClosed,
-	//     SignInPersonDrives, SignInNotTyped);
+	//     SignInNotTyped);
 	//   - while the card is open, because of what happened in the browser:
-	//     SignInMovedOn, SignInPageChanged, SignInTabClosed, SignInPersonDrives.
+	//     SignInMovedOn, SignInPageChanged, SignInTabClosed.
 	// A tool calls it on every way out, also after an error.
 	Close(end SignInEnd) SignInEnd
 }
@@ -81,7 +81,6 @@ const (
 	SignInMovedOn           = secretrequest.SignInMovedOn
 	SignInPageChanged       = secretrequest.SignInPageChanged
 	SignInTabClosed         = secretrequest.SignInTabClosed
-	SignInPersonDrives      = secretrequest.SignInPersonDrives
 	SignInNotTyped          = secretrequest.SignInNotTyped
 	SignInNobodyInRun       = secretrequest.SignInNobodyInRun
 	SignInNobodyFromChannel = secretrequest.SignInNobodyFromChannel

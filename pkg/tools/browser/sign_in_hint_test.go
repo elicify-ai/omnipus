@@ -110,7 +110,7 @@ func TestSignInHint_NamesTheNextCall(t *testing.T) {
 func TestSignInHint_WithoutACard(t *testing.T) {
 	s := newSignInTest(t, loginForm)
 	site := s.pages.url
-	alone := tools.WithAutoDenyAsk(context.Background(), true)
+	alone := tools.WithScheduledRun(context.Background(), true)
 
 	require.Equal(t, fmt.Sprintf(lineLoginNoCard, site), s.read(t, context.Background()), "the agent may not ask for a login")
 	s.card.mayAsk = true
@@ -149,14 +149,6 @@ func TestSignInHint_NoLine(t *testing.T) {
 	}})
 	require.Equal(t, "1", s.eval(t, "String(document.querySelectorAll('#code').length)"))
 	require.Empty(t, s.read(t, context.Background()), "a page made up by a rule")
-}
-
-func TestSignInHint_APersonDrives(t *testing.T) {
-	s := newSignInTest(t, codeField)
-	s.mgr.Live().SetHandoverPending(testSessionID, "test")
-	res := s.chat(t, context.Background(), "browser_get_text", pageCalls["browser_get_text"])
-	require.NotNil(t, res.Deferred)
-	require.Empty(t, res.Hint)
 }
 
 // The words of a page can't change the line, and no line of a result begins with

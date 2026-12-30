@@ -406,10 +406,10 @@ func defaultToolPoliciesBrowser() map[string]string {
 		// browser_handover (ADR-085 BROWSER-FR-051, C-70): allow.
 		// This is a decision, not an inheritance — the browser
 		// family is NOT uniform (browser_upload_file above is
-		// "ask") — because handing the browser to the human is the
-		// conservative direction: the tool takes nothing and reaches
+		// "ask") — because asking a person to do a step is the
+		// conservative direction: the tool takes nothing and changes
 		// no page, and an "ask" on it would put an approval card
-		// between the agent and its own stand-down. Main/Worker defaults and
+		// before the request itself. Main/Worker defaults and
 		// every ordinary built-in role allow browser_handover (2026-10-22).
 		"browser_handover": "allow",
 		// browser_login — ask: it signs the agent in with a stored website
@@ -473,13 +473,12 @@ func defaultToolPoliciesSysagent() map[string]string {
 		"update_agent":      "allow",
 		"delete_agent":      "ask", // FR-020
 		// omnipus-system-agent FR-021 / §6.5: connections, permission changes
-		// and secret removal/selection ask and sit on the Auto ask-list;
+		// and secret removal/selection ship ask;
 		// asking for, listing and reading secrets, mailboxes and own
 		// conversations is allowed (each is also explicitly denied per agent
 		// wherever §6.5 says so).
 		"connect_channel": "ask",
-		// channels-spec-r8 FR-032: the outbound-list writer ships ask and is
-		// always-ask besides (FR-036: God Mode never lifts it).
+		// channels-spec-r8 FR-032: the outbound-list writer ships ask.
 		"set_channel_outbound":  "ask",
 		"connect_mailbox":       "ask",
 		"set_agent_permissions": "ask",
