@@ -39,9 +39,9 @@ const (
 	packageUndoSuffix = "/undo"
 )
 
-// packageUndoMu lets one person undo run at a time in this gateway process
-// (one install runs in one process, as for omnpkg.AcquirePackageOp). A
-// second Undo while one runs answers 409 import_in_progress (B8R-22).
+// packageUndoMu serializes imports and person-initiated undos in this gateway
+// process. An import holds it through automatic rollback. A competing apply
+// or undo answers 409 import_in_progress instead of waiting.
 var packageUndoMu sync.Mutex
 
 // recordUndoBaseline writes every agent's undo baseline (U2g for the agents)
@@ -762,8 +762,12 @@ func (u *packageUndoRun) rows() (removed []gen.PackageItemRow, kept []packageKep
 		}
 		seen[it.Ref] = true
 		_, src, _ := strings.Cut(it.Ref, ":")
+		name := it.Target
+		if label, ok := omnpkg.BuiltInMemoryItemName(it); ok {
+			name = label
+		}
 		if it.State == omnpkg.ItemStateKept {
-			kept = append(kept, packageKeptRow{ref: it.Ref, kind: it.Kind, name: it.Target, target: it.Target, reason: it.KeptReason,
+			kept = append(kept, packageKeptRow{ref: it.Ref, kind: it.Kind, name: name, target: it.Target, reason: it.KeptReason,
 				holds: u.heldBy(it.Ref)})
 			continue
 		}
@@ -771,7 +775,7 @@ func (u *packageUndoRun) rows() (removed []gen.PackageItemRow, kept []packageKep
 		if it.Action != omnpkg.ItemActionAdd {
 			action = gen.PackageItemRowActionRestore
 		}
-		removed = append(removed, gen.PackageItemRow{Ref: it.Ref, Kind: it.Kind, SourceId: src, Name: it.Target, Action: action})
+		removed = append(removed, gen.PackageItemRow{Ref: it.Ref, Kind: it.Kind, SourceId: src, Name: name, Action: action})
 	}
 	removed = append(removed, u.removed...)
 	for _, g := range u.agents {

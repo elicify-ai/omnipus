@@ -9,9 +9,13 @@ description: >
   left_out and selection. Format 3 (epic #1094 landing 1, base S1 and S2)
   adds ref, owner, requires and executable on each element and the kinds
   skill, connector, agent_memory, workspace, work_files and knowledge.
-  Readers check ref, owner and requires on format 3 only (manifest_mismatch
+  Readers check ref, owner and requires on formats 3 and 4 (manifest_mismatch
   with details.reason ref_mismatch, duplicate_ref, dangling_owner,
-  owner_not_allowed or dangling_requires).
+  owner_not_allowed or dangling_requires). Format 4 is format 3 with one
+  rule relaxed: a full backup carries the memory of built-in agents without
+  the agents, so the owner of an agent_memory element may be a built-in
+  agent that is not in the bundle. Every other missing owner is still
+  dangling_owner. A bundle without such a memory stays at format 3.
 type: object
 required:
   - format
@@ -35,7 +39,7 @@ properties:
   format_version:
     type: integer
     minimum: 1
-    description: Package format version, 1, 2 or 3. Format 3 (items of every kind) is written and read once the landing-1 writer and reader switch together; until then this build writes 2. Readers refuse a version higher than they know (package_too_new).
+    description: Package format version, 1, 2, 3 or 4. This build writes 3 (items of every kind) and reads 1 to 4. Format 4 is written only when the bundle carries the memory or an end-of-chat summary of a built-in agent without the agent. Readers refuse a version higher than they know (package_too_new).
     example: 3
   scope:
     type: string
@@ -105,7 +109,7 @@ properties:
           example: agent:5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c
         owner:
           type: string
-          description: Format 3. Ref of the owning element, for owned kinds; the owner's type must be one the kind allows.
+          description: Format 3. Ref of the owning element, for owned kinds; the owner's type must be one the kind allows. In format 4 the owner of an agent_memory element may be a built-in agent that is not in the bundle.
         requires:
           type: array
           description: Format 3. Refs of the elements of this bundle that this element uses.
@@ -221,8 +225,9 @@ properties:
     type: object
     description: >
       Format 2 and 3: what was selected for export, written as scope and
-      agent_ids (in element order); format 3 adds roots, exclude and types
-      (the request's values). Readers ignore it.
+      agent_ids (in element order); format 3 adds roots and types (the
+      request's values). What the request excluded is not written. Readers
+      ignore it.
     additionalProperties: true
     properties:
       scope:
@@ -241,7 +246,7 @@ properties:
           type: string
       exclude:
         type: array
-        description: Format 3. The items left out on purpose as refs.
+        description: Format 3. Written by earlier builds, the items left out on purpose as refs. No longer written.
         items:
           type: string
       types:

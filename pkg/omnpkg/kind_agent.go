@@ -225,6 +225,52 @@ func DropBundleJoinedAgentJoins(plan *ImportPlan) {
 	}
 }
 
+// WarnAgentSkillsDropped adds to the agent kind's plan, for every replaced or
+// merged agent, the skill_dropped warning that names its skills found neither
+// in the bundle nor on this install, as an added agent's mapping lists them.
+// It maps each record as Write will, so the caller runs it after every kind
+// has planned and h.Run().Renames holds the merged renames: before that, a
+// skill the bundle brings would look missing.
+func WarnAgentSkillsDropped(h Host, plan *ImportPlan, payload PayloadSource) error {
+	if plan == nil {
+		return nil
+	}
+	for i := range plan.Kinds {
+		kp := &plan.Kinds[i]
+		if kp.Type != ElementTypeAgent {
+			continue
+		}
+		for j := range kp.Plan.Items {
+			it := &kp.Plan.Items[j]
+			if it.Phase != PhaseAgentsPending {
+				continue
+			}
+			src, err := agentSourceID(it)
+			if err != nil {
+				return err
+			}
+			raw, err := readAgentBundleRecord(payload, src)
+			if err != nil {
+				return err
+			}
+			agents := h.Agents()
+			if agents == nil {
+				return fmt.Errorf("omnpkg: %s: no agent access", it.Ref)
+			}
+			mapped, err := agents.MapAgent(raw, src, h.Run().Renames)
+			if err != nil {
+				return err
+			}
+			for _, w := range mapped.Warnings {
+				if w.Code == WarnSkillDropped {
+					kp.Plan.Warnings = append(kp.Plan.Warnings, w)
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // agentReceiptsName names the ReceiptLog of one phase item of ref.
 func agentReceiptsName(ref string, phase int) string {
 	return workReceiptsName(ElementTypeAgent, ref+"@"+strconv.Itoa(phase))

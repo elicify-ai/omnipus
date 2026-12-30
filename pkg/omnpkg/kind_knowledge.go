@@ -125,14 +125,16 @@ func (knowledgeKind) Catalog(h Host) ([]CatalogItem, error) {
 func (knowledgeKind) Dependencies(Host, []ElementRef) ([]ElementRef, error) { return nil, nil }
 
 // Owned returns every knowledge base of the workspace when knowledge is
-// included.
+// included. Bases that cannot be listed are the one stand-in item the catalog
+// shows for them, so a request can leave them out by name; Collect refuses it.
 func (knowledgeKind) Owned(h Host, owner ElementRef, types []string) ([]ElementRef, error) {
 	if owner.Type != ElementTypeWorkspace || !hasType(types, IncludeKnowledge) {
 		return nil, nil
 	}
 	bases, err := listBases(h, owner.ID)
 	if err != nil {
-		return nil, err
+		//nolint:nilerr // not swallowed: the stand-in is refused by Collect or left out by name
+		return []ElementRef{{Type: ElementTypeKnowledge, ID: OwnedSourceID(owner.ID, "")}}, nil
 	}
 	out := make([]ElementRef, 0, len(bases))
 	for _, kb := range bases {
@@ -167,16 +169,21 @@ func (knowledgeKind) Collect(ctx context.Context, h Host, refs []ElementRef) (Ki
 		if err := ctx.Err(); err != nil {
 			return KindCapture{}, err
 		}
-		ws, folder, ok := splitOwned(ref.ID)
-		if ref.Type != ElementTypeKnowledge || !ok {
+		if ref.Type != ElementTypeKnowledge {
 			continue
 		}
+		ws, folder, ok := splitOwned(ref.ID)
 		if _, done := bases[ws]; !done {
 			list, err := listBases(h, ws)
 			if err != nil {
 				return KindCapture{}, err
 			}
 			bases[ws] = list
+		}
+		if !ok {
+			// The stand-in of bases that could not be listed (Owned), and now
+			// they can: refused, never dropped without a word.
+			return KindCapture{}, newErr(CodeWorkspaceNotExportable, "reason", WorkspaceReasonFileChanged, "workspace_id", ws)
 		}
 		n, markers := 0, []string(nil)
 		for i, kb := range bases[ws] {

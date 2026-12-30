@@ -147,6 +147,10 @@ func (a *restAPI) planKindsOf(ctx context.Context, kinds []omnpkg.ItemKind, acto
 	// CA ruling 161 QA: a replaced or merged agent a bundle workspace names
 	// joins through that workspace's team line, never also the destination.
 	omnpkg.DropBundleJoinedAgentJoins(plan)
+	if err := omnpkg.WarnAgentSkillsDropped(host, plan, src); err != nil {
+		k.close()
+		return nil, err
+	}
 	return k, nil
 }
 

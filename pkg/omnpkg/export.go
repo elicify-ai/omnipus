@@ -22,6 +22,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/skills"
 )
 
 // ExportSource is the store edge the gateway fills (ADR D1): the engine never
@@ -509,6 +510,9 @@ type bundleHeader struct {
 	scope     string
 	selection *ManifestSelection
 	leftOut   []LeftOutItem
+	// excluded holds the refs the selection excluded; their rows are written
+	// without what they name (manifestLeftOut).
+	excluded  map[string]bool
 	needs     []NeedsSecret
 	createdAt time.Time
 }
@@ -535,7 +539,110 @@ func agentBundleElements(agents []bundleAgent) []BundleElement {
 	return out
 }
 
-// bundleManifest builds the format 3 manifest of elements, in the given
+// memoryLeftOutInFile stands in the file for the left-out memory rows the
+// download screen spells out.
+const memoryLeftOutInFile = "Some memory is not in this file."
+
+// manifestLeftOut is rows as the file records them. A file is passed on, so
+// it says that something is missing, never what: a row about an item the
+// selection excluded (excluded holds its ref), and a memory row that names
+// an owner or files, keeps its type and reason only. Rows of one type and
+// reason become one row that carries their count. An agent's row of skill
+// names keeps the names that were not excluded; the excluded ones become
+// such a count, each skill counted once however many agents use it. Names,
+// refs and IDs of those are for the person who exports, on the download
+// screen. Every other row stays as it is.
+func manifestLeftOut(rows []LeftOutItem, excluded map[string]bool) []LeftOutItem {
+	if rows == nil {
+		return nil
+	}
+	type key struct{ typ, reason string }
+	at := map[key]int{}
+	count := map[key]int{}
+	out := make([]LeftOutItem, 0, len(rows))
+	add := func(r LeftOutItem, n int) {
+		k := key{r.Type, r.Reason}
+		count[k] += n
+		if _, seen := at[k]; !seen {
+			at[k] = len(out)
+			out = append(out, LeftOutItem{Type: r.Type, Reason: r.Reason})
+		}
+	}
+	excludedSkills := excludedSkillKeys(excluded)
+	counted := map[string]bool{}
+	for _, r := range rows {
+		if r.Type == LeftOutTypeSkill && r.Reason == LeftOutReasonTypeNotExport {
+			kept, gone := splitSkillNames(r.Items, excludedSkills)
+			if len(gone) > 0 {
+				if len(kept) > 0 {
+					r.Items = kept
+					out = append(out, r)
+				}
+				n := 0
+				for _, k := range gone {
+					if !counted[k] {
+						counted[k] = true
+						n++
+					}
+				}
+				add(r, n)
+				continue
+			}
+		}
+		isExcluded := r.Reason == LeftOutReasonExcludedByUser || (r.Ref != "" && excluded[r.Ref])
+		// A memory row that names nothing (the part was not chosen) stays.
+		namesMemory := r.Type == ElementTypeAgentMemory && (len(r.Items) > 0 || r.Ref != "" || r.SourceID != "")
+		if !isExcluded && !namesMemory {
+			out = append(out, r)
+			continue
+		}
+		add(r, 1)
+	}
+	for k, i := range at {
+		out[i].Message = leftOutInFile(k.typ, count[k])
+	}
+	return out
+}
+
+// excludedSkillKeys is the skill keys of the excluded skill refs: an agent's
+// list can spell a skill in another letter case than its folder.
+func excludedSkillKeys(excluded map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	for ref, on := range excluded {
+		if slug, ok := strings.CutPrefix(ref, ElementTypeSkill+":"); ok && on {
+			out[skills.SkillKey(slug)] = true
+		}
+	}
+	return out
+}
+
+// splitSkillNames parts an agent's skill names into those that were not
+// excluded and the skill keys of those that were.
+func splitSkillNames(names []string, excludedSkills map[string]bool) (kept, gone []string) {
+	for _, name := range names {
+		if k := skills.SkillKey(name); excludedSkills[k] {
+			gone = append(gone, k)
+		} else {
+			kept = append(kept, name)
+		}
+	}
+	return kept, gone
+}
+
+// leftOutInFile is the sentence of n left-out rows of one type and reason as
+// the file records them.
+func leftOutInFile(typ string, n int) string {
+	switch {
+	case typ == ElementTypeAgentMemory:
+		return memoryLeftOutInFile
+	case n == 1:
+		return "1 item is not in this file."
+	}
+	return strconv.Itoa(n) + " items are not in this file."
+}
+
+// bundleManifest builds the format 3 manifest of elements (format 4 when they
+// hold a built-in agent's memory, needsBuiltInMemoryFormat), in the given
 // order (base BASE-01, S2): every element carries its ref "<type>:<source_id>"
 // and a requires list (empty when it uses nothing); its files, byte total
 // and executable paths come from its BundleFiles, whose size and hash are
@@ -546,9 +653,13 @@ func bundleManifest(h bundleHeader, elements []BundleElement) (*Manifest, error)
 	if needs == nil {
 		needs = []NeedsSecret{}
 	}
+	version := FormatVersionItems
+	if needsBuiltInMemoryFormat(elements) {
+		version = FormatVersionBuiltInMemory
+	}
 	m := &Manifest{
 		Format:        FormatName,
-		FormatVersion: FormatVersionItems,
+		FormatVersion: version,
 		Scope:         h.scope,
 		Elements:      make([]ManifestElement, 0, len(elements)),
 		Counts:        map[string]int{},
@@ -556,7 +667,7 @@ func bundleManifest(h bundleHeader, elements []BundleElement) (*Manifest, error)
 		SourceBuild:   config.GetVersion(),
 		CreatedAt:     h.createdAt,
 		NeedsSecrets:  needs,
-		LeftOut:       h.leftOut,
+		LeftOut:       manifestLeftOut(h.leftOut, h.excluded),
 		Selection:     h.selection,
 	}
 	for _, be := range elements {
@@ -640,6 +751,9 @@ func writeBundleEntry(tw *tar.Writer, f BundleFile, modTime time.Time, checkHash
 	mode := int64(0o644)
 	if f.Mode&0o111 != 0 {
 		mode = 0o755
+	}
+	if !f.ModTime.IsZero() {
+		modTime = f.ModTime // whole seconds in the archive
 	}
 	hdr := &tar.Header{Name: f.Path, Typeflag: tar.TypeReg, Mode: mode, Size: f.Size, ModTime: modTime}
 	if err := tw.WriteHeader(hdr); err != nil {
