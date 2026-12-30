@@ -1,3 +1,4 @@
+import { firstBrowserTabs, tabId, tabOperand } from '../../../tests/browser-live-tab-operand'
 // Signaling callbacks and the independent dedicated input path.
 //
 // Mocks BOTH `@/lib/browserLiveWs` (same technique as
@@ -9,7 +10,8 @@
 // frames into the media machine, and routing gestures to the input peer.
 // BrowserLiveView.recovery.test.tsx composes the real media session as well.
 
-import { installBrowserFrameCallbacks, confirmBrowserFrame, emitBrowserFrame } from './browserFrameTestUtils'
+import { confirmBrowserFrame } from '../../../tests/browser-live-picture-fixture'
+import { installBrowserFrameCallbacks, emitBrowserFrame } from './browserFrameTestUtils'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { act } from 'react'
@@ -176,9 +178,11 @@ function fakeMediaStream(id = 'stream-1'): MediaStream {
 function connectAndFrame() {
   act(() => {
     wsCallbacksRef.current?.onConnected?.()
+    wsCallbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
   })
   const video = screen.queryByTestId('browser-live-video') as HTMLVideoElement | null
   if (video) confirmBrowserFrame(wsCallbacksRef.current, video)
+  else act(() => wsCallbacksRef.current?.onTabs(firstBrowserTabs()))
 }
 
 function stubFrameRect() {
@@ -215,7 +219,6 @@ afterEach(() => {
 function ackDriving(container: HTMLElement) {
   fireEvent.pointerDown(container, { clientX: 10, clientY: 10 })
   fireEvent.pointerUp(container, { clientX: 10, clientY: 10 })
-  act(() => wsCallbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' }))
   mockMachineSendInput.mockClear()
   mockSendInput.mockClear()
   mockSendControl.mockClear()
@@ -235,7 +238,7 @@ describe('BrowserLiveView — input routing: dedicated input during media connec
     fireEvent.compositionEnd(sink, { data: '日本é🙂' })
     fireEvent.input(sink, { target: { value: '日本é🙂' }, data: '日本é🙂', inputType: 'insertFromComposition' })
     await act(async () => { await Promise.resolve() })
-    expect(mockSendInput.mock.calls.map(([input]) => input)).toEqual([{ kind: 'text', text: '日本é🙂', modifiers: 0 }])
+    expect(mockSendInput.mock.calls.map(([input]) => input)).toEqual([{ kind: 'text', ...tabOperand(tabId.a), text: '日本é🙂', modifiers: 0 }])
     fireEvent.compositionStart(sink)
     fireEvent.compositionEnd(sink, { data: '日本é🙂' })
     await act(async () => { await Promise.resolve() })
@@ -256,9 +259,9 @@ describe('BrowserLiveView — input routing: dedicated input during media connec
     fireEvent.input(sink, { target: { value: '後🙂' }, data: '後🙂', inputType: 'insertText' })
     await act(async () => { await Promise.resolve() })
     expect(mockSendInput.mock.calls.map(([input]) => input)).toEqual([
-      { kind: 'text', text: '🙂e\u0301', modifiers: 0 },
-      { kind: 'text', text: '日本\nمرحبا🙂', modifiers: 0 },
-      { kind: 'text', text: '後🙂', modifiers: 0 },
+      { kind: 'text', ...tabOperand(tabId.a), text: '🙂e\u0301', modifiers: 0 },
+      { kind: 'text', ...tabOperand(tabId.a), text: '日本\nمرحبا🙂', modifiers: 0 },
+      { kind: 'text', ...tabOperand(tabId.a), text: '後🙂', modifiers: 0 },
     ])
   })
 
@@ -276,8 +279,8 @@ describe('BrowserLiveView — input routing: dedicated input during media connec
     fireEvent.keyUp(sink, { key: 'é', code: 'KeyE', keyCode: 69 })
     await act(async () => { await Promise.resolve() })
     expect(mockSendInput.mock.calls.map(([input]) => input)).toEqual([
-      { kind: 'text', text: '🙂', modifiers: 0 },
-      { kind: 'text', text: 'é', modifiers: 0 },
+      { kind: 'text', ...tabOperand(tabId.a), text: '🙂', modifiers: 0 },
+      { kind: 'text', ...tabOperand(tabId.a), text: 'é', modifiers: 0 },
     ])
   })
 
@@ -310,7 +313,7 @@ describe('BrowserLiveView — input routing: dedicated input during media connec
     fireEvent.input(sink, { target: { value: 'discard' }, inputType: 'insertFromComposition' })
     await act(async () => { await Promise.resolve() })
     expect(mockSendInput).not.toHaveBeenCalled()
-    expect(mockSocketSendInput).toHaveBeenCalledExactlyOnceWith({ kind: 'reload' })
+    expect(mockSocketSendInput).toHaveBeenCalledExactlyOnceWith({ kind: 'reload', ...tabOperand(tabId.a) })
   })
 
   it('oversized native paste refuses the complete action without partial insertion', async () => {
@@ -333,10 +336,10 @@ describe('BrowserLiveView — input routing: dedicated input during media connec
     fireEvent.compositionEnd(sink, { data: 'discard' })
     act(() => {
       if (change === 'disconnect') wsCallbacksRef.current?.onDisconnected?.()
-      else wsCallbacksRef.current?.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'transitioning', capture_id: 'capture-test', capture_generation: 2 })
+      else wsCallbacksRef.current?.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'transitioning', ...tabOperand(tabId.a), capture_id: 'capture-test', capture_generation: 2 })
     })
     await act(async () => { await Promise.resolve() })
-    expect(mockSendInput.mock.calls).toEqual(change === 'disconnect' ? [] : [[{ kind: 'text', text: 'discard', modifiers: 0 }]])
+    expect(mockSendInput.mock.calls).toEqual(change === 'disconnect' ? [] : [[{ kind: 'text', ...tabOperand(tabId.a), text: 'discard', modifiers: 0 }]])
   })
 
   it('composition cancellation on true blur cannot commit late text or release driving on IME Escape', async () => {
@@ -367,8 +370,8 @@ describe('BrowserLiveView — input routing: dedicated input during media connec
       fireEvent.keyDown(container, { key, code, keyCode, altKey })
       fireEvent.keyUp(container, { key, code, keyCode, altKey })
       expect(mockSendInput.mock.calls.map(([input]) => input)).toEqual([
-        { kind: 'key_down', key, code, key_code: keyCode, text: key, modifiers },
-        { kind: 'key_up', key, code, key_code: keyCode, modifiers },
+        { kind: 'key_down', ...tabOperand(tabId.a), key, code, key_code: keyCode, text: key, modifiers },
+        { kind: 'key_up', ...tabOperand(tabId.a), key, code, key_code: keyCode, modifiers },
       ])
       expect(mockMachineSendInput).not.toHaveBeenCalled()
       fireEvent.blur(window)
@@ -386,7 +389,7 @@ function registerTransportDuringMediaChangeTests() {
     render(<BrowserLiveView sessionId="s1" agentId="a1" />)
     connectAndFrame()
     fireEvent.click(screen.getByRole('button', { name: 'Go back' }))
-    expect(mockSocketSendInput.mock.calls).toEqual([[{ kind: 'navigate_back' }]])
+    expect(mockSocketSendInput.mock.calls).toEqual([[{ kind: 'navigate_back', ...tabOperand(tabId.a) }]])
   })
 
   it.each([
@@ -403,10 +406,10 @@ function registerTransportDuringMediaChangeTests() {
     fireEvent.keyUp(container, { key, code, keyCode })
     fireEvent.keyUp(container, { key: 'a', code: 'KeyA', keyCode: 65 })
     expect(mockSendInput.mock.calls.map(([input]) => input)).toEqual([
-      { kind: 'key_down', key, code, key_code: keyCode, modifiers },
-      { kind: 'key_down', key: 'a', code: 'KeyA', key_code: 65, modifiers },
-      { kind: 'key_up', key, code, key_code: keyCode, modifiers: 0 },
-      { kind: 'key_up', key: 'a', code: 'KeyA', key_code: 65, modifiers: 0 },
+      { kind: 'key_down', ...tabOperand(tabId.a), key, code, key_code: keyCode, modifiers },
+      { kind: 'key_down', ...tabOperand(tabId.a), key: 'a', code: 'KeyA', key_code: 65, modifiers },
+      { kind: 'key_up', ...tabOperand(tabId.a), key, code, key_code: keyCode, modifiers: 0 },
+      { kind: 'key_up', ...tabOperand(tabId.a), key: 'a', code: 'KeyA', key_code: 65, modifiers: 0 },
     ])
     fireEvent.blur(window)
     expect(mockSendInput).toHaveBeenCalledTimes(4)
@@ -425,8 +428,8 @@ function registerTransportDuringMediaChangeTests() {
     fireEvent.keyUp(container, { key: 'Shift', code: 'ShiftLeft', keyCode: 16 })
     fireEvent.pointerUp(container, { clientX: 10, clientY: 10 })
     const releases = [
-      [{ kind: 'key_up', key: 'Shift', code: 'ShiftLeft', key_code: 16, modifiers: 0 }],
-      [{ kind: 'mouse_up', x: 10, y: 10, button: 'left', modifiers: 0, capture_width: 1280, capture_height: 720 }],
+      [{ kind: 'key_up', ...tabOperand(tabId.a), key: 'Shift', code: 'ShiftLeft', key_code: 16, modifiers: 0 }],
+      [{ kind: 'mouse_up', ...tabOperand(tabId.a), x: 10, y: 10, button: 'left', modifiers: 0, capture_width: 1280, capture_height: 720 }],
     ]
     expect(mockSendInput.mock.calls).toEqual(releases)
     fireEvent.blur(window)
@@ -527,7 +530,7 @@ function registerTransportDuringMediaChangeTests() {
     expect(mockSendInput).toHaveBeenCalledWith(expect.objectContaining({ kind: 'mouse_up' }))
 
     // A presentation status update does not change the gesture route.
-    act(() => wsCallbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' }))
+    act(() => wsCallbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' }))
     mockMachineSendInput.mockClear()
     mockSendInput.mockClear()
     fireEvent.pointerDown(container, { clientX: 20, clientY: 20 })
@@ -603,7 +606,7 @@ describe('BrowserLiveView — confirmed CSS coordinates on input', () => {
     // capture_width/height name the CSS space x/y were mapped into — without
     // them the gateway dispatches raw capture coordinates (2026-09-07 regression).
     expect(payload).toEqual(
-      { kind: 'mouse_down', x: 10, y: 10, button: 'left', modifiers: 0, capture_width: 1280, capture_height: 720 },
+      { kind: 'mouse_down', ...tabOperand(tabId.a), x: 10, y: 10, button: 'left', modifiers: 0, capture_width: 1280, capture_height: 720 },
     )
   })
 
@@ -639,7 +642,7 @@ describe('BrowserLiveView — confirmed CSS coordinates on input', () => {
         .filter((p) => p.kind === 'wheel')
       expect(wheels).toHaveLength(1)
       expect(wheels[0]).toEqual(
-        { kind: 'wheel', x: 10, y: 10, delta_x: 0, delta_y: 120, modifiers: 0, capture_width: 1280, capture_height: 720 },
+        { kind: 'wheel', ...tabOperand(tabId.a), x: 10, y: 10, delta_x: 0, delta_y: 120, modifiers: 0, capture_width: 1280, capture_height: 720 },
       )
     } finally {
       vi.useRealTimers()
@@ -696,8 +699,8 @@ describe('BrowserLiveView — confirmed CSS coordinates on input', () => {
       await vi.advanceTimersByTimeAsync(60)
       const wheels = mockSendInput.mock.calls.map(c => c[0]).filter(p => p.kind === 'wheel')
       expect(wheels).toEqual([
-        { kind: 'wheel', x: 10, y: 10, modifiers: 0, delta_x: 0, delta_y: 100, capture_width: 1280, capture_height: 720 },
-        { kind: 'wheel', ...secondPoint, delta_x: 0, delta_y: 1, capture_width: 1280, capture_height: 720 },
+        { kind: 'wheel', ...tabOperand(tabId.a), x: 10, y: 10, modifiers: 0, delta_x: 0, delta_y: 100, capture_width: 1280, capture_height: 720 },
+        { kind: 'wheel', ...tabOperand(tabId.a), ...secondPoint, delta_x: 0, delta_y: 1, capture_width: 1280, capture_height: 720 },
       ])
     } finally {
       vi.useRealTimers()
@@ -757,7 +760,7 @@ describe('BrowserLiveView — confirmed CSS coordinates on input', () => {
       // Dims still describe the event-time css space (1280x720), not the
       // rebuilt stream's 320x160 — carried, never re-derived at flush.
       expect(payload).toEqual(
-        { kind: 'mouse_move', x: 10, y: 10, modifiers: 0, capture_width: 1280, capture_height: 720 },
+        { kind: 'mouse_move', ...tabOperand(tabId.a), x: 10, y: 10, modifiers: 0, capture_width: 1280, capture_height: 720 },
       )
     } finally {
       vi.useRealTimers()
@@ -772,10 +775,10 @@ describe('BrowserLiveView — WebRTC signaling wiring (WebRTC build W2-B)', () =
     connectAndFrame()
 
     act(() => {
-      wsCallbacksRef.current?.onWebRTCState?.({ type: 'browser_webrtc_state', available: true, has_audio: true })
+      wsCallbacksRef.current?.onWebRTCState?.({ type: 'browser_webrtc_state', available: true })
     })
 
-    expect(mockMachineApplyState).toHaveBeenCalledWith({ type: 'browser_webrtc_state', available: true, has_audio: true })
+    expect(mockMachineApplyState).toHaveBeenCalledWith({ type: 'browser_webrtc_state', available: true })
     expect(mockMachineStart).toHaveBeenCalledTimes(1)
     const sendOfferFn = mockMachineStart.mock.calls[0][0] as (sdp: string) => void
     sendOfferFn('fake-sdp')
@@ -787,7 +790,7 @@ describe('BrowserLiveView — WebRTC signaling wiring (WebRTC build W2-B)', () =
     connectAndFrame()
 
     act(() => {
-      wsCallbacksRef.current?.onWebRTCState?.({ type: 'browser_webrtc_state', available: true, has_audio: true })
+      wsCallbacksRef.current?.onWebRTCState?.({ type: 'browser_webrtc_state', available: true })
     })
 
     const sendOfferFn = mockMachineStart.mock.calls[0][0] as (sdp: string) => boolean
@@ -880,8 +883,8 @@ describe('BrowserLiveView — WebRTC signaling wiring (WebRTC build W2-B)', () =
       fireEvent.pointerDown(container, { clientX: 40, clientY: 50 })
       fireEvent.pointerUp(container, { clientX: 40, clientY: 50 })
       expect(mockSendInput.mock.calls).toEqual([
-        [{ kind: 'mouse_down', button: 'left', x: 40, y: 50, modifiers: 0, capture_width: 1280, capture_height: 720 }],
-        [{ kind: 'mouse_up', button: 'left', x: 40, y: 50, modifiers: 0, capture_width: 1280, capture_height: 720 }],
+        [{ kind: 'mouse_down', ...tabOperand(tabId.a), button: 'left', x: 40, y: 50, modifiers: 0, capture_width: 1280, capture_height: 720 }],
+        [{ kind: 'mouse_up', ...tabOperand(tabId.a), button: 'left', x: 40, y: 50, modifiers: 0, capture_width: 1280, capture_height: 720 }],
       ])
       expect(mockMachineSendInput).not.toHaveBeenCalled()
       noticeTick(1_999)
@@ -1057,7 +1060,7 @@ describe('BrowserLiveView — media failure reasons and the unified notice', () 
 
 describe('BrowserLiveView fresh viewer fallback for missing received timestamps', () => {
   function boundary(generation: number, rtpTimestamp: number) {
-    act(() => wsCallbacksRef.current!.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'recovered', capture_id: 'capture-test', capture_generation: generation, rtp_timestamp: rtpTimestamp }))
+    act(() => wsCallbacksRef.current!.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'recovered', ...tabOperand(tabId.a), capture_id: 'capture-test', capture_generation: generation, rtp_timestamp: rtpTimestamp }))
   }
   function incoming(offerId: number, generation = 1) {
     const stream = fakeMediaStream(`peer-${offerId}`)
@@ -1068,7 +1071,7 @@ describe('BrowserLiveView fresh viewer fallback for missing received timestamps'
     act(() => emitBrowserFrame(video, { expectedDisplayTime: performance.now() - 1 }))
   }
   function typeA() { fireEvent.keyDown(screen.getByTestId('browser-live-frame'), { key: 'a' }) }
-  const a = [{ kind: 'key_down', key: 'a', code: '', key_code: 0, text: 'a', modifiers: 0 }]
+  const a = [{ kind: 'key_down', ...tabOperand(tabId.a), key: 'a', code: '', key_code: 0, text: 'a', modifiers: 0 }]
   function freshKeys() {
     const prior = [...mockSendInput.mock.calls]
     typeA()
@@ -1080,7 +1083,7 @@ describe('BrowserLiveView fresh viewer fallback for missing received timestamps'
     connectAndFrame()
     boundary(1, 100)
     mockMachineStart.mockClear()
-    act(() => wsCallbacksRef.current!.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'recovered', capture_id: 'capture-replacement', capture_generation: 1, rtp_timestamp: 200 }))
+    act(() => wsCallbacksRef.current!.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'recovered', ...tabOperand(tabId.a), capture_id: 'capture-replacement', capture_generation: 1, rtp_timestamp: 200 }))
     expect(mockMachineStart.mock.calls).toEqual([[expect.any(Function)]]) // Q10: no capture pin
     expect(mockMachineStop).toHaveBeenCalledTimes(1)
   })
@@ -1102,7 +1105,7 @@ describe('BrowserLiveView fresh viewer fallback for missing received timestamps'
   it('adopts the current answer before a committed boundary without a second offer', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" />)
     connectAndFrame(); mediaAvailable(true)
-    act(() => wsCallbacksRef.current!.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'transitioning', capture_id: 'capture-test', capture_generation: 1 }))
+    act(() => wsCallbacksRef.current!.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'transitioning', ...tabOperand(tabId.a), capture_id: 'capture-test', capture_generation: 1 }))
     const answer = { type: 'browser_webrtc_answer', sdp: 'current-answer', offer_id: 1, capture_id: 'capture-never-observed', capture_generation: 1 } as const
     mockMachineApplyAnswer.mockReturnValueOnce(true)
     act(() => wsCallbacksRef.current!.onWebRTCAnswer!(answer))
@@ -1111,7 +1114,7 @@ describe('BrowserLiveView fresh viewer fallback for missing received timestamps'
     act(() => machineCallbacksRef.current.onStream!(stream, { captureId: answer.capture_id, generation: 1, offerId: 1 }))
     expect((screen.getByTestId('browser-live-video') as HTMLVideoElement).srcObject).toBe(stream)
     expect(screen.getByTestId('browser-live-waiting-overlay')).toBeInTheDocument()
-    act(() => wsCallbacksRef.current!.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'recovered', capture_id: answer.capture_id, capture_generation: 1, rtp_timestamp: 101 }))
+    act(() => wsCallbacksRef.current!.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'recovered', ...tabOperand(tabId.a), capture_id: answer.capture_id, capture_generation: 1, rtp_timestamp: 101 }))
     expect(mockMachineStart.mock.calls).toEqual([[expect.any(Function)]])
   })
 
@@ -1180,7 +1183,7 @@ describe('BrowserLiveView fresh viewer fallback for missing received timestamps'
     const fresh = incoming(2)
     presentWithoutRtp(fresh)
     typeA()
-    expect(mockSendInput.mock.calls).toEqual([[{ kind: 'key_down', key: 'a', code: '', key_code: 0, text: 'a', modifiers: 0 }]])
+    expect(mockSendInput.mock.calls).toEqual([[{ kind: 'key_down', ...tabOperand(tabId.a), key: 'a', code: '', key_code: 0, text: 'a', modifiers: 0 }]])
     mockSendInput.mockClear()
     // The fresh viewer now carries real RTP timestamps: a newer boundary on
     // the same generation is provable in place, without another peer.
@@ -1188,7 +1191,7 @@ describe('BrowserLiveView fresh viewer fallback for missing received timestamps'
     boundary(1, 200)
     act(() => emitBrowserFrame(fresh, { rtpTimestamp: 200, expectedDisplayTime: performance.now() - 1 }))
     typeA()
-    expect(mockSendInput.mock.calls).toEqual([[{ kind: 'key_down', key: 'a', code: '', key_code: 0, text: 'a', modifiers: 0 }]])
+    expect(mockSendInput.mock.calls).toEqual([[{ kind: 'key_down', ...tabOperand(tabId.a), key: 'a', code: '', key_code: 0, text: 'a', modifiers: 0 }]])
     expect(mockMachineStop).toHaveBeenCalledTimes(1)
     expect(mockMachineStart).toHaveBeenCalledTimes(1)
   })
@@ -1200,7 +1203,7 @@ describe('BrowserLiveView fresh viewer fallback for missing received timestamps'
       const original = incoming(1)
       boundary(1, 100)
       presentWithoutRtp(original)
-      act(() => wsCallbacksRef.current!.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'transitioning', capture_id: 'capture-test', capture_generation: 2 }))
+      act(() => wsCallbacksRef.current!.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'transitioning', ...tabOperand(tabId.a), capture_id: 'capture-test', capture_generation: 2 }))
       const old = incoming(2, 1)
       mockMachineStart.mockClear()
       boundary(2, 200)
