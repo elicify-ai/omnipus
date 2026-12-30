@@ -12,6 +12,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -26,53 +27,68 @@ type DiscardedInput struct {
 	MessageID string
 }
 
-// discardUndeliveredHumanInput removes sessionID's queued human input (items
-// without a delegate steer receipt that are not upward wakes) and labels each
-// archived original discarded. Input already committed into a running turn is
-// not in the queue and is untouched. A failure to label one message is returned
-// (joined) - the message is still discarded, its reply authority still revoked
-// and it is still reported, never left to be consumed.
-func (al *AgentLoop) discardUndeliveredHumanInput(sessionID string) ([]DiscardedInput, error) {
+// discardUndeliveredHumanInput takes only messages that have not reached the
+// model. A Stop's callback can notify the client and interrupt compute before
+// the queued messages' labels are saved. With no callback the caller owns the
+// strict save and gets its error directly.
+func (al *AgentLoop) discardUndeliveredHumanInput(sessionID string, stop ...func([]DiscardedInput)) ([]DiscardedInput, error) {
+	out := al.takeUndeliveredHumanInput(sessionID)
+	if len(stop) == 0 {
+		return out, al.saveDiscardedHumanInput(sessionID, out)
+	}
+	stop[0](out)
+	if len(out) != 0 {
+		go func(items []DiscardedInput) {
+			if err := al.saveDiscardedHumanInput(sessionID, items); err != nil {
+				al.reportDiscardedInputSaveFailure(sessionID, err)
+			}
+		}(slices.Clone(out))
+	}
+	return out, nil
+}
+
+func (al *AgentLoop) takeUndeliveredHumanInput(sessionID string) []DiscardedInput {
 	if al == nil || al.steering == nil {
-		return nil, nil
+		return nil
 	}
 	scopes := []string{sessionID}
-	// An ordinary chat's turn is registered (and its queue scoped) under the
-	// agent-scoped key agent:<agent>:session:<id>, not the bare session id;
-	// liveTurnForSession resolves both that and a helper's bare-id turn.
 	if ts := al.liveTurnForSession(sessionID); ts != nil && ts.sessionKey != "" && ts.sessionKey != sessionID {
 		scopes = append(scopes, ts.sessionKey)
 	}
 	var out []DiscardedInput
-	var errs []error
 	for _, scope := range scopes {
 		for _, item := range al.steering.takeHumanItemsScope(scope) {
-			if item.transcriptEntryID == "" {
-				continue // never archived (no entry to label)
+			if item.transcriptEntryID != "" {
+				al.settleRequest(item.transcriptEntryID)
+				out = append(out, DiscardedInput{SessionID: sessionID, MessageID: item.transcriptEntryID})
 			}
-			// The message has left the queue whether or not its label can be
-			// written, so a label failure is reported but must never stop the
-			// reply authority from being revoked or the caller from learning
-			// the message was discarded.
-			if store := al.ResolveSessionStore(sessionID); store == nil {
-				errs = append(errs, fmt.Errorf("label discarded input %q: no session store owns %q", item.transcriptEntryID, sessionID))
-			} else if err := store.RecordInputDiscarded(sessionID, item.transcriptEntryID, ""); err != nil {
-				errs = append(errs, fmt.Errorf("label discarded input %q: %w", item.transcriptEntryID, err))
-			}
-			// F4: when the discarded input is an admitted U8 request, its reply
-			// authority ends with it. A message with no capture is a no-op.
-			if dErr := al.DiscardRequest(sessionID, item.transcriptEntryID); dErr != nil {
-				errs = append(errs, fmt.Errorf("revoke reply authority of discarded input %q: %w", item.transcriptEntryID, dErr))
-			}
-			out = append(out, DiscardedInput{SessionID: sessionID, MessageID: item.transcriptEntryID})
 		}
 	}
-	err := errors.Join(errs...)
-	if err != nil {
-		logger.ErrorCF("agent", "stop: discarded input could not be labelled",
-			map[string]any{"session_id": sessionID, "error": err.Error()})
+	return out
+}
+
+func (al *AgentLoop) saveDiscardedHumanInput(sessionID string, discarded []DiscardedInput) error {
+	var errs []error
+	for _, input := range discarded {
+		if err := al.DiscardRequest(sessionID, input.MessageID); err != nil {
+			errs = append(errs, fmt.Errorf("revoke reply authority of discarded input %q: %w", input.MessageID, err))
+		}
+		if store := al.ResolveSessionStore(sessionID); store == nil {
+			errs = append(errs, fmt.Errorf("label discarded input %q: no session store owns %q", input.MessageID, sessionID))
+		} else if err := store.RecordInputDiscarded(sessionID, input.MessageID, ""); err != nil {
+			errs = append(errs, fmt.Errorf("label discarded input %q: %w", input.MessageID, err))
+		}
 	}
-	return out, err
+	return errors.Join(errs...)
+}
+
+func (al *AgentLoop) reportDiscardedInputSaveFailure(sessionID string, err error) {
+	logger.ErrorCF("agent", "stop: discarded input could not be recorded",
+		map[string]any{"session_id": sessionID, "error": err.Error()})
+	llm := TranslateTurnError(&messageNotSavedError{role: "user", cause: err})
+	al.emitEvent(EventKindError, EventMeta{SessionKey: sessionID, TracePath: "stop.discard"}, ErrorPayload{
+		Stage: "session_save", Code: string(llm.Code), Message: llm.Message, SessionID: sessionID,
+	})
 }
 
 // #1512 (spec section 11 test 15; Chief Architect ruling option A, 16 Dec
