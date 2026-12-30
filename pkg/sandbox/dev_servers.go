@@ -42,6 +42,8 @@ import (
 type DevServerRegistration struct {
 	// AgentID is the owning agent (Default uniqueness: one per agent).
 	AgentID string
+	// workspaceID records the workspace of the turn that reserved the preview.
+	workspaceID string
 	// Token is the URL path component used to authenticate dev-proxy
 	// requests in addition to cookie/bearer auth. 32 bytes of randomness
 	// base64-RawURL encoded (43 chars).
@@ -91,6 +93,9 @@ var ErrPerAgentCap = errors.New("dev_servers: agent already has an active dev se
 // ErrRegistryClosed is returned by Register and ReservePort after Close: a
 // closed registry tracks no new dev server.
 var ErrRegistryClosed = errors.New("dev_servers: the registry is closed")
+
+// ErrDevServerWorkspaceGone means the workspace was deleted before reservation.
+var ErrDevServerWorkspaceGone = errors.New("dev_servers: the workspace no longer exists")
 
 // ErrDevServerStillRunning is the outcome of a stop after which something of
 // the dev server still runs: the forced stop was refused, or the processes
@@ -165,7 +170,8 @@ type DevServerRegistry struct {
 	recentNext int
 	// starting holds the reservations of ReserveStart whose start is still
 	// under way. Close waits until it is empty.
-	starting map[string]struct{}
+	starting        map[string]*devServerStop
+	workspaceExists func(string) bool
 
 	// onEvict is called (outside mu) after each token is removed from the
 	// registry (idle/TTL expiry, manual Unregister, Close). Wired at boot
@@ -182,10 +188,11 @@ type DevServerRegistry struct {
 // is over, and err, the stop's outcome for everybody who waits for it. err is
 // set before done is closed and read only afterwards.
 type devServerStop struct {
-	token   string
-	agentID string
-	done    chan struct{}
-	err     error
+	token       string
+	agentID     string
+	workspaceID string
+	done        chan struct{}
+	err         error
 }
 
 // devServerStopHooks are the observation points of the stop path.
@@ -310,7 +317,7 @@ func (r *DevServerRegistry) ReservePort(
 	wantPort, lo, hi int32,
 	maxConcurrent int,
 ) (string, int32, error) {
-	return r.reserve(agentID, wantPort, lo, hi, maxConcurrent, false)
+	return r.reserve(agentID, "", wantPort, lo, hi, maxConcurrent, false)
 }
 
 // ReserveStart is ReservePort for a start that is under way. Until that start
@@ -322,12 +329,25 @@ func (r *DevServerRegistry) ReserveStart(
 	wantPort, lo, hi int32,
 	maxConcurrent int,
 ) (string, int32, error) {
-	return r.reserve(agentID, wantPort, lo, hi, maxConcurrent, true)
+	return r.ReserveWorkspaceStart(agentID, "", wantPort, lo, hi, maxConcurrent)
+}
+
+// SetWorkspaceLookup installs the gateway's workspace record check. The
+// callback runs under the registry lock and must not call into the registry.
+func (r *DevServerRegistry) SetWorkspaceLookup(exists func(string) bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.workspaceExists = exists
+}
+
+// ReserveWorkspaceStart records the workspace before spawning the child.
+func (r *DevServerRegistry) ReserveWorkspaceStart(agentID, workspaceID string, wantPort, lo, hi int32, maxConcurrent int) (string, int32, error) {
+	return r.reserve(agentID, workspaceID, wantPort, lo, hi, maxConcurrent, true)
 }
 
 // reserve is ReservePort; start also notes the reservation as a start under way.
 func (r *DevServerRegistry) reserve(
-	agentID string,
+	agentID, workspaceID string,
 	wantPort, lo, hi int32,
 	maxConcurrent int,
 	start bool,
@@ -341,6 +361,11 @@ func (r *DevServerRegistry) reserve(
 
 	if r.closed {
 		return "", 0, ErrRegistryClosed
+	}
+	// Workspace teardown removes the record before taking this lock. It
+	// either sees this reservation or this check rejects the late start.
+	if workspaceID != "" && r.workspaceExists != nil && !r.workspaceExists(workspaceID) {
+		return "", 0, ErrDevServerWorkspaceGone
 	}
 	// Per-agent cap: 1 active.
 	for _, e := range r.entries {
@@ -394,14 +419,15 @@ func (r *DevServerRegistry) reserve(
 		Token:        token,
 		Port:         port,
 		PID:          0, // populated by ConfirmReservation once the child spawns
+		workspaceID:  workspaceID,
 		CreatedAt:    now,
 		LastActivity: now,
 	}
 	if start {
 		if r.starting == nil {
-			r.starting = make(map[string]struct{})
+			r.starting = make(map[string]*devServerStop)
 		}
-		r.starting[token] = struct{}{}
+		r.starting[token] = &devServerStop{token: token, agentID: agentID, workspaceID: workspaceID, done: make(chan struct{})}
 	}
 	slog.Info("dev_servers: reserved", "agent_id", agentID, "port", port)
 	return token, port, nil
@@ -444,7 +470,7 @@ func (r *DevServerRegistry) confirm(token string, pid int, child *DevServerChild
 	e.PID = pid
 	e.child = child
 	e.Command = command
-	delete(r.starting, token) // the start is over: the server is registered
+	r.finishReservationLocked(token) // the start is over: the server is registered
 	return true
 }
 
@@ -506,11 +532,21 @@ func (r *DevServerRegistry) StopUntrackedChild(token string, child *DevServerChi
 
 func (r *DevServerRegistry) stopUntracked(token string, reg *DevServerRegistration) error {
 	r.mu.Lock()
+	start := r.starting[token]
 	delete(r.starting, token)
-	// Under the same lock, so Close sees the start or the stop.
+	if start != nil {
+		reg.AgentID, reg.workspaceID = start.agentID, start.workspaceID
+	}
+	// Under the same lock, so Close and workspace deletion see either the
+	// reservation or the real stop of its child (never a gap between them).
 	stop := r.beginStopLocked(token, reg)
 	r.mu.Unlock()
-	return r.runStop(stop, reg)
+	err := r.runStop(stop, reg)
+	if start != nil {
+		start.err = err
+		close(start.done)
+	}
+	return err
 }
 
 // ReleaseReservation gives a reservation back when its start failed before a
@@ -518,8 +554,15 @@ func (r *DevServerRegistry) stopUntracked(token string, reg *DevServerRegistrati
 func (r *DevServerRegistry) ReleaseReservation(token string) {
 	r.Unregister(token)
 	r.mu.Lock()
-	delete(r.starting, token)
+	r.finishReservationLocked(token)
 	r.mu.Unlock()
+}
+
+func (r *DevServerRegistry) finishReservationLocked(token string) {
+	if start := r.starting[token]; start != nil {
+		delete(r.starting, token)
+		close(start.done)
+	}
 }
 
 // portAvailable reports whether a loopback TCP port can currently be bound. The
@@ -715,6 +758,39 @@ func (r *DevServerRegistry) UnregisterByAgent(agentID string) bool {
 	return false
 }
 
+// StopWorkspace revokes only previews in the removed workspace and waits for
+// their existing stop path. A reservation without a registered child is also
+// revoked; its caller releases it or stops the child when the spawn returns.
+func (r *DevServerRegistry) StopWorkspace(workspaceID string) error {
+	if workspaceID == "" {
+		return nil
+	}
+	limit := time.Now().Add(devServerCloseWait)
+	r.mu.Lock()
+	taken := r.takeLocked(func(reg *DevServerRegistration) bool { return reg.workspaceID == workspaceID })
+	cb := r.onEvict
+	var pending []*devServerStop
+	for _, stop := range r.stops {
+		if stop.workspaceID == workspaceID {
+			pending = append(pending, stop)
+		}
+	}
+	for _, start := range r.starting {
+		if start.workspaceID == workspaceID {
+			pending = append(pending, start)
+		}
+	}
+	r.mu.Unlock()
+	for _, item := range taken {
+		go r.runTaken(item, cb)
+	}
+	var outcome error
+	for _, stop := range pending {
+		outcome = errors.Join(outcome, r.awaitStop(stop, max(time.Until(limit), 0)))
+	}
+	return outcome
+}
+
 // Count returns the number of active registrations.
 func (r *DevServerRegistry) Count() int {
 	r.mu.Lock()
@@ -885,7 +961,7 @@ func (r *DevServerRegistry) earliestExpiryLocked() time.Time {
 // for callers that come while it runs. Caller MUST hold r.mu; runStop ends it.
 func (r *DevServerRegistry) beginStopLocked(token string, reg *DevServerRegistration) *devServerStop {
 	r.stopping++
-	stop := &devServerStop{token: token, agentID: reg.AgentID, done: make(chan struct{})}
+	stop := &devServerStop{token: token, agentID: reg.AgentID, workspaceID: reg.workspaceID, done: make(chan struct{})}
 	r.stops[token] = stop
 	if reg.child != nil {
 		reg.child.stop.Store(stop)

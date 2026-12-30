@@ -699,8 +699,8 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 	// concurrent dev servers can never collide on one port (#255 — the old code
 	// always auto-picked PortRange[0]). The reservation is confirmed with the
 	// child PID on success, or released via Unregister on any failure below.
-	token, exposePort, reserveErr := t.devReg.ReserveStart(
-		agentID, wantPort, t.devCfg.PortRange[0], t.devCfg.PortRange[1], int(t.devCfg.MaxConcurrent),
+	token, exposePort, reserveErr := t.devReg.ReserveWorkspaceStart(
+		agentID, ToolWorkspaceID(ctx), wantPort, t.devCfg.PortRange[0], t.devCfg.PortRange[1], int(t.devCfg.MaxConcurrent),
 	)
 	if reserveErr != nil {
 		var capErr sandbox.GatewayCapError
@@ -715,6 +715,9 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 		}
 		if errors.Is(reserveErr, sandbox.ErrRegistryClosed) {
 			return devErrorResult(devStartClosingText, "The app is closing, so I couldn’t start the preview.", "")
+		}
+		if errors.Is(reserveErr, sandbox.ErrDevServerWorkspaceGone) {
+			return devErrorResult(reserveErr.Error(), "I couldn’t start the preview because the workspace was deleted.", "")
 		}
 		if wantPort != 0 {
 			return devErrorResult(fmt.Sprintf("web_serve: %v", reserveErr),

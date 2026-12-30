@@ -333,6 +333,9 @@ func (u *packageUndoRun) decide() error {
 	plan := &omnpkg.ImportPlan{}
 	run := &omnpkg.RunContext{Op: omnpkg.RunOpUndo, Mode: u.j.Mode, Targets: plan, UndoPolicy: omnpkg.UndoPerson}
 	u.host = u.a.newPackageHost(u.actor, run)
+	u.host.onWorkspaceDeleteWarning = func(message string) {
+		u.warnings = append(u.warnings, packageWarning{Code: packageCodePreviewStopUnconfirmed, Message: message})
+	}
 	if len(u.j.Items) > 0 {
 		priv, err := omnpkg.OpenDirStore(filepath.Join(u.dir, omnpkg.StagingPrivateDir))
 		if err != nil {
@@ -888,7 +891,16 @@ func (u *packageUndoRun) answerIncomplete(w http.ResponseWriter, removed []gen.P
 	}
 	out := packageUndoneDetails(details)
 	out["removed_items"] = removed
-	writePackageError(w, packageErr(omnpkg.CodeImportRollbackIncomplete), out)
+	pe := packageErr(omnpkg.CodeImportRollbackIncomplete)
+	for _, warning := range u.warnings {
+		if warning.Code == packageCodePreviewStopUnconfirmed {
+			// The incomplete envelope already carries a reason, not the
+			// success envelope's warning list. Keep the preview warning visible.
+			pe = packageErr(omnpkg.CodeImportRollbackIncomplete, "reason", warning.Message)
+			break
+		}
+	}
+	writePackageError(w, pe, out)
 }
 
 // answerNotStarted answers a rolling_back write that failed twice: nothing
@@ -975,6 +987,8 @@ const (
 	// reload after removing agents failed or was not confirmed (CA ruling
 	// 225); its message is the normal delete's activation message.
 	packageCodeReloadFailed = "reload_failed"
+
+	packageCodePreviewStopUnconfirmed = "workspace_preview_stop_unconfirmed"
 	// packageUndoReloadFailedMessage is the reload_failed message when the
 	// undo removed no agent but wrote agent records (CA ruling 229).
 	packageUndoReloadFailedMessage = "The undo finished, but Omnipus could not refresh its agent list. Restart Omnipus to see the final state."
