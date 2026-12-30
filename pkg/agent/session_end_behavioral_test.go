@@ -96,6 +96,7 @@ func TestRunRecap_HappyPath_PersistsLastSessionAndRetro(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	closeLoopAndStoreAtCleanup(t, al)
 	al.sharedSessionStore = store
 
 	// Register a minimal agent owning the session.
@@ -263,6 +264,7 @@ func TestRunRecap_JSONParseError_WritesFallback(t *testing.T) {
 
 	store, _ := session.NewUnifiedStore(filepath.Join(home, "sessions"))
 	al.sharedSessionStore = store
+	closeLoopAndStoreAtCleanup(t, al)
 
 	agentCfg := &config.AgentConfig{ID: "parse-agent", Name: "Parse"}
 	ag := NewAgentInstance(agentCfg, &cfg.Agents.Defaults, cfg, script)
@@ -443,6 +445,7 @@ func TestRunRecap_ReasoningFallback_ExtractsJSONFromReasoning(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	closeLoopAndStoreAtCleanup(t, al)
 	al.sharedSessionStore = store
 
 	agentCfg := &config.AgentConfig{ID: "reasoning-agent", Name: "Reasoning"}
@@ -536,6 +539,7 @@ func TestRunRecap_FencedContent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	closeLoopAndStoreAtCleanup(t, al)
 	al.sharedSessionStore = store
 
 	agentCfg := &config.AgentConfig{ID: "fenced-agent", Name: "Fenced"}
@@ -641,7 +645,15 @@ func TestBootstrapRecapPass_SkippedByDefault(t *testing.T) {
 	al := mustNewAgentLoop(t, cfg, msgBus, script)
 	t.Cleanup(func() { al.Close() })
 
-	store, _ := session.NewUnifiedStore(filepath.Join(home, "sessions"))
+	store, err := session.NewUnifiedStore(filepath.Join(home, "sessions"))
+	if err != nil {
+		t.Fatalf("NewUnifiedStore: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("store.Close: %v", err)
+		}
+	})
 	al.sharedSessionStore = store
 
 	// Seed two orphaned sessions (owner won't resolve).
@@ -692,6 +704,7 @@ func TestBootstrapRecapPass_OneIterationPerSession(t *testing.T) {
 
 	store, _ := session.NewUnifiedStore(filepath.Join(home, "sessions"))
 	al.sharedSessionStore = store
+	closeLoopAndStoreAtCleanup(t, al)
 
 	// Register three agents so the old bug would iterate the sessions dir
 	// three times. The target session's owner is the first agent.
@@ -862,6 +875,7 @@ func TestRunRecap_FallbackChain_PrimaryFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	closeLoopAndStoreAtCleanup(t, al)
 	al.sharedSessionStore = store
 
 	agentCfg := &config.AgentConfig{ID: "fallback-agent", Name: "Fallback"}
@@ -940,6 +954,7 @@ func TestRunRecap_ModelResolution_UsesRecapModelField(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	closeLoopAndStoreAtCleanup(t, al)
 	al.sharedSessionStore = store
 
 	agentCfg := &config.AgentConfig{ID: "model-res-agent", Name: "ModelRes"}
