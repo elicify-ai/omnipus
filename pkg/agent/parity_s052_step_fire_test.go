@@ -1106,32 +1106,24 @@ func TestParity_S052_9_Stop_StopsCardAndTurn_NoTurnStarts(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// S-052.22 — alternate: the card is open for a normal tab. "a person takes the
-// wheel": the card closes; M-67; the field is empty.
-//
-// ---------------------------------------------------------------------------
-
-func TestParity_S052_22_PersonTakesWheel_CardCloses_M67(t *testing.T) {
+// S-052.22: activity in a normal tab does not cancel its open code card.
+func TestParity_S052_22_BrowserActivityDoesNotCloseCard(t *testing.T) {
 	e := step52Start(t)
 	sid := e.w.chatSession(t)
 	e.w.provider.setScript(sid, []providers.LLMResponse{
 		{ToolCalls: []providers.ToolCall{autoToolCall("s052-22-open", "browser_navigate",
 			fmt.Sprintf(`{"url":%q}`, e.pages.MainURL("/code")))}},
 		{ToolCalls: []providers.ToolCall{step52AskCode("s052-22-ask", "enter the code the website sent")}},
-		{Content: "A person drives; I stopped.", FinishReason: "stop"},
+		{Content: "The code card was cancelled.", FinishReason: "stop"},
 	})
 	parityFireDispatchChatTurn(t, e.w.al, sid, "finish the sign-in")
 	card := step52WaitCard(t, e, sid)
 
-	// The person takes the wheel over the tab the card belongs to.
-	e.w.personTakesWheel(t, sid)
-
-	require.Eventually(t, func() bool {
-		return step52State(t, e, sid, card.RequestId) == "cancelled"
-	}, 10*time.Second, 25*time.Millisecond, "the card closes when the person takes the wheel (S-052.22)")
-	require.Eventually(t, func() bool {
-		return strings.Contains(e.w.provider.resultForCall(sid, "s052-22-ask"), "a person is driving the browser")
-	}, 10*time.Second, 25*time.Millisecond, "M-67 is on the ask's result (S-052.22)")
+	// Browser activity alone is not an answer to the card.
+	e.w.personActsInTab(t, sid)
+	require.Equal(t, "pending", step52State(t, e, sid, card.RequestId), "browser activity closed the open code card")
+	_, err := step52Cancel(e, card, step52Owner(t, e, sid))
+	require.NoError(t, err, "the same card still accepts explicit cancellation")
 	parityFireWaitTurnSettledAfter(t, e.w.al, sid, 0)
 	refs, err := e.w.store.List()
 	require.NoError(t, err)
@@ -1147,7 +1139,12 @@ func step52ClosePersonTab(t *testing.T, e *step52World, sessionID string) {
 		return len(e.w.al.BrowserManagers()) > 0 && e.w.keyText() != ""
 	}, 30*time.Second, 25*time.Millisecond, "the browser manager is resolved")
 	tabSet := e.w.keyText() + "/session:" + sessionID
-	_, _, err := e.w.al.BrowserManagers()[0].CloseTab(tabSet, 0)
+	mgr := e.w.al.BrowserManagers()[0]
+	tabs, _, err := mgr.ListTabs(tabSet)
+	require.NoError(t, err)
+	require.NotEmpty(t, tabs)
+	require.NotEmpty(t, tabs[0].ID, "the person's original tab has a stable ID")
+	_, _, err = mgr.CloseTabContext(context.Background(), tabSet, tabs[0].ID)
 	require.NoError(t, err, "the person closes the tab")
 }
 
