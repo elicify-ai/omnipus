@@ -11,10 +11,9 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 )
 
-// list/read follow the read tools' class; save uses the SAME conditional
-// class as every other workspace write (write_file/edit_file/append_file) —
-// a different class here would be the forbidden attachment-specific
-// mechanism.
+// list/read follow the read tools' class; save uses the SAME class as every
+// other workspace write (write_file/edit_file/append_file) — a different
+// class here would be the forbidden attachment-specific mechanism.
 func TestAttachmentToolAutoClassification(t *testing.T) {
 	if got := autoApproveClasses["list_email_attachments"]; got != autoApproveClasses["read_inbox"] {
 		t.Fatalf("list_email_attachments class = %v, want the read tools' class %v (US-3.AC-6: list/read follow the read tools)", got, autoApproveClasses["read_inbox"])
@@ -22,8 +21,8 @@ func TestAttachmentToolAutoClassification(t *testing.T) {
 	if got := autoApproveClasses["read_email_attachment"]; got != autoApproveClasses["read_message"] {
 		t.Fatalf("read_email_attachment class = %v, want the read tools' class %v (US-3.AC-6)", got, autoApproveClasses["read_message"])
 	}
-	if got := autoApproveClasses["download_email_attachment"]; got != AutoRunsIfArgs {
-		t.Fatalf("download_email_attachment class = %v, want the workspace-path conditional class (US-3.AC-6: the existing conditional class, founder Q4=A)", got)
+	if got := autoApproveClasses["download_email_attachment"]; got != AutoRuns {
+		t.Fatalf("download_email_attachment class = %v, want runs like other writes (#2305 §1)", got)
 	}
 	for _, peer := range []string{"write_file", "edit_file", "append_file"} {
 		if autoApproveClasses["download_email_attachment"] != autoApproveClasses[peer] {
@@ -33,15 +32,16 @@ func TestAttachmentToolAutoClassification(t *testing.T) {
 	}
 }
 
-// An unconfigured save tool asks — it never runs, never refuses silently.
-func TestDownloadAttachmentToolUnconfiguredAsks(t *testing.T) {
+// An unconfigured save tool classifies as runs and refuses explicitly at
+// execution; it never succeeds silently.
+func TestDownloadAttachmentToolUnconfiguredReportsFailureWithoutCard(t *testing.T) {
 	tool := NewDownloadEmailAttachmentTool(nil)
-	v := tool.AutoApproveVerdict(context.Background(), nil)
-	if v.Run {
-		t.Fatalf("unconfigured save tool auto-ran (%v) — it must ask (the tool's own doc: an unwired tool refuses with an explicit error, never a silent no-op)", v)
-	}
-	if v.Class != AutoVerdictClassAsks {
-		t.Fatalf("unconfigured save verdict class = %v, want asks", v.Class)
+	args := map[string]any{"folder": "inbox", "message_ref": "test-ref", "part_index": float64(0)}
+	v := ClassifyAutoApprove(context.Background(), "download_email_attachment", tool, args)
+	requireRuns(t, v)
+	result := tool.Execute(context.Background(), args)
+	if !result.IsError || result.ForLLM != "download_email_attachment: the shared transfer service is not wired for this agent; saving is unavailable" {
+		t.Fatalf("an unwired save must refuse explicitly, got %+v", result)
 	}
 }
 
