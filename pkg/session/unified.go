@@ -238,16 +238,13 @@ func (m *UnifiedMeta) Clone() *UnifiedMeta {
 //     call (FR-049) — every cacheMu critical section is a tight map
 //     read/write with no I/O inside it.
 //
-// Lock order (FR-050): sessionLock(id) -> cacheMu, one-directional. Two
-// session shards are never held simultaneously except by ClearAll/
-// RetentionSweep (which take all 64 in ascending index order via
-// lockAllSessionShards) and by U2's CreateSessionWithID parent-Owner copy
-// (FR-082: read under lockSession(parent), Unlock, THEN lockSession(child)).
-// See unified_lock.go's doc comment for the full design and the FR-101
-// lock-order observation seam.
+// Lock order (FR-050): sessionLock(id) -> cacheMu, one-directional. A
+// production operation holds at most one session shard at a time.
+// CreateSessionWithID releases the parent's shard before taking the child's
+// (FR-082). See unified_lock.go for the FR-101 lock-order observation seam.
 type UnifiedStore struct {
-	// sessionLocks is the FR-048(a) 64-shard per-session mutex pool. See
-	// unified_lock.go's lockSession/lockAllSessionShards.
+	// sessionLocks is the FR-048(a) 64-shard per-session mutex pool.
+	// lockAllSessionShards is test instrumentation only.
 	sessionLocks u4SessionStripedLock
 	baseDir      string // {workspace}/sessions/
 	homePath     string // ~/.omnipus/ — uploads cascade-delete root (home-rooted per rest.go:4352)
@@ -260,7 +257,11 @@ type UnifiedStore struct {
 	// the UTC day an append is written under.
 	archiveMu  sync.Mutex
 	archives   map[string]*ArchiveDayStore
+	saver      *chatSaver
 	archiveNow func() time.Time
+	closeOnce  sync.Once
+	closeDone  chan struct{}
+	closeErr   error // published by closeDone
 
 	// historyMu protects only owner lookup; no filesystem I/O is done under it.
 	historyMu           sync.Mutex
@@ -494,13 +495,15 @@ func newUnifiedStore(baseDir, homePath string) (*UnifiedStore, error) {
 		homePath:      homePath,
 		backend:       backend,
 		archives:      make(map[string]*ArchiveDayStore),
+		closeDone:     make(chan struct{}),
 		metaCache:     make(map[string]*UnifiedMeta),
 		parentIndex:   make(map[string]map[string]struct{}),
 		childToParent: make(map[string]string),
 		dirtyStats:    make(map[string]struct{}),
 	}
 
-	backend.provider = us.archiveStore
+	us.saver = newChatSaver(us)
+	backend.provider = us.openArchiveForUse
 	us.loadMetaCacheLocked()
 	// Readiness errors are retained independently of session/control identity.
 	// Only existing indexes are reconciled; this never builds an old baseline.
@@ -1033,19 +1036,48 @@ func (us *UnifiedStore) readMetaLocked(sessionID string) (*UnifiedMeta, error) {
 	return meta.Clone(), nil
 }
 
-// Close implements SessionStore.
-//
-// ADR-057 U6 W24 (FR-064): UnifiedStore.Close had no flush hook at all
-// before this throttle existed — moot while every stats write was
-// synchronous, but a real gap now that AppendTranscript defers its counter
-// bump. Close is the third of FR-064's four forced-flush points: it stops
-// the periodic flusher goroutine FIRST (so no tick can race the final flush
-// below or fire after Close returns) and then flushes every still-dirty
-// session's stats.json synchronously, before closing the context backend.
+// Close seals admission and waits at most five seconds. A timeout is not a
+// refusal: the existing worker continues to own its handles and their store.
 func (us *UnifiedStore) Close() error {
+	us.closeOnce.Do(func() {
+		us.saver.seal()
+		go us.finishClose()
+	})
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-us.closeDone:
+		return us.closeErr
+	case <-timer.C:
+		select {
+		case <-us.closeDone:
+			return us.closeErr
+		case <-us.saver.done:
+			slog.Warn("chat storage cleanup did not finish within the shutdown allowance")
+		default:
+			slog.Warn("chat saves not confirmed within the shutdown allowance")
+		}
+		return nil
+	}
+}
+
+func (us *UnifiedStore) finishClose() {
+	defer close(us.closeDone)
 	us.stopStatsFlusher()
+	<-us.saver.done
 	us.flushAllDirtyStats()
-	return us.backend.Close()
+	us.closeErr = us.backend.Close()
+}
+
+// Closed reports whether all owners of the store's open files have finished.
+// A shared-store registry must not replace this store before this is true.
+func (us *UnifiedStore) Closed() bool {
+	select {
+	case <-us.closeDone:
+		return true
+	default:
+		return false
+	}
 }
 
 // readUnifiedMeta reads sessionDir's meta and composes the ADR-057 W23
@@ -1107,21 +1139,37 @@ func readUnifiedMeta(sessionDir string) (*UnifiedMeta, error) {
 }
 
 // archiveStore returns the session's one ArchiveDayStore, creating it on first
-// use. Every append to the session directory's archive goes through it.
+// use. A caller inspecting the store can still obtain its handle after a
+// failed repair; operational readers and writers use openArchiveForUse.
 func (us *UnifiedStore) archiveStore(sessionID string) (*ArchiveDayStore, error) {
 	us.archiveMu.Lock()
-	defer us.archiveMu.Unlock()
 	if s, ok := us.archives[sessionID]; ok {
+		us.archiveMu.Unlock()
+		<-s.opened
 		return s, nil
 	}
 	s, err := NewArchiveDayStore(us.baseDir, sessionID)
 	if err != nil {
+		us.archiveMu.Unlock()
 		return nil, err
 	}
 	if us.archiveNow != nil {
 		s.now = us.archiveNow
 	}
-	s.historyAccepted = func(addr ArchiveAddress, rec ArchiveRecord) { us.historyAccepted(sessionID, addr, rec) }
+	s.opened = make(chan struct{})
 	us.archives[sessionID] = s
+	us.archiveMu.Unlock()
+	s.openErr = s.repairChatOnOpen()
+	close(s.opened)
 	return s, nil
+}
+
+// Repair failure is sticky for all operational paths for this process. Never
+// proceed with the opened handle if first-open repair could not prove a cut.
+func (us *UnifiedStore) openArchiveForUse(id string) (*ArchiveDayStore, error) {
+	store, err := us.archiveStore(id)
+	if err != nil {
+		return nil, err
+	}
+	return store, store.openErr
 }
