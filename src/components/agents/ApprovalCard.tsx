@@ -224,8 +224,14 @@ export const PERSON_SESSION_REQUIRED = 'Only a signed-in person can answer this.
  * any other status, or a 409 without a reason, so the caller keeps its
  * general wording.
  */
-export function refusedAnswerMessage(status: number, body: string | undefined): string | undefined {
-  if (status === 400) return CHOICE_NOT_OFFERED
+export function refusedAnswerMessage(status: number, body: string | undefined, taskLogin: boolean): string | undefined {
+  if (status === 400) {
+    if (!taskLogin) return CHOICE_NOT_OFFERED
+    const reason = parseServerErrorField(body)
+    return reason && reason !== CHOICE_NOT_OFFERED
+      ? reason
+      : 'This choice is no longer offered. Choose Approve or Deny.'
+  }
   if (status === 409) return parseServerErrorField(body)
   if (status === 500) return APPROVAL_NOT_SAVED
   return undefined
