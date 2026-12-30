@@ -35,10 +35,10 @@ func TestLiveViewRetireAllForDisabledBrowsing(t *testing.T) {
 
 	// Two viewers on two tab sets — the retire must reach every one of them.
 	statuses := make(chan string, 4)
-	_, err := reg.Attach(testSessionID, "viewer-off-1", func(msg string) { statuses <- msg }, nil, nil)
+	err := reg.Attach(testSessionID, "viewer-off-1", func(msg string) { statuses <- msg }, nil)
 	require.NoError(t, err, "instrument: the fake-tab manager must attach without Chrome")
 	second := testSessionID + "-second"
-	_, err = reg.Attach(second, "viewer-off-2", func(msg string) { statuses <- msg }, nil, nil)
+	err = reg.Attach(second, "viewer-off-2", func(msg string) { statuses <- msg }, nil)
 	require.NoError(t, err, "instrument: the second tab set must attach too")
 
 	sentence := ErrBrowsingDisabled.Error()

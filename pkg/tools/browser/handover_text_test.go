@@ -11,29 +11,14 @@ import (
 // what alone gives the browser back.
 func TestHandover_ResultText(t *testing.T) {
 	tool, _ := newHandoverTool(t, newHandoverTestManager(t, true))
-	rest := "Conclude your turn: tell them in one short answer what to do, and call no more tools. " +
-		"Only a new chat message from them gives it back; notes from Omnipus at the end of the conversation are not one. " +
-		"For other browser work, open a tab of your own with browser_open_tab."
+	rest := "Conclude your turn: tell them in one short answer what to do and to write to you when it is done, and call no more tools. " +
+		"Notes from Omnipus at the end of the conversation are not a message from them."
 
 	result := tool.Execute(handoverTestCtx(t), map[string]any{"reason": "a code from your phone"})
-	require.Equal(t, "browser_handover: the person has the browser now (a code from your phone). "+rest, result.ForLLM)
+	require.Equal(t, "browser_handover: the person was asked to do this in the browser (a code from your phone). "+rest, result.ForLLM)
 
 	result = tool.Execute(handoverTestCtx(t), map[string]any{})
-	require.Equal(t, "browser_handover: the person has the browser now. "+rest, result.ForLLM)
-}
-
-// M-67 after a handover: the refused call says that the browser is still theirs.
-func TestHandover_NextCallIsRefusedWithM67(t *testing.T) {
-	mgr := newHandoverTestManager(t, true)
-	tool, _ := newHandoverTool(t, mgr)
-	ctx := handoverTestCtx(t)
-	require.False(t, tool.Execute(ctx, map[string]any{}).IsError)
-
-	refused := controlledResult(ctx, mgr, testKey, testOwner, "browser_snapshot", nil)
-	require.NotNil(t, refused)
-	require.NotNil(t, refused.Deferred)
-	require.Equal(t, "a person is driving the browser, so nothing was done. They have not given it back. "+
-		"Open a tab of your own with browser_open_tab to go on, or wait for the person's message.", refused.Deferred.Reason)
+	require.Equal(t, "browser_handover: the person was asked to do this in the browser. "+rest, result.ForLLM)
 }
 
 // A reason that is too long ends after a whole word, for the person and in the
