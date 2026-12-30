@@ -1021,6 +1021,98 @@ func TestB5QuietParserContract(t *testing.T) {
 	}
 }
 
+// #1094 FR-16/FR-22 and the capture contract (spec-large-files-jobs.md
+// DLJ-3): a wrong-format note is rejected before it is captured, so it uses
+// neither the 8 MiB in-memory capture budget nor the run's private store.
+func TestB5CollectWrongFormatNoteUsesNoCaptureBudgetOrPrivateStore(t *testing.T) {
+	k := memoryKind{}
+	h := newB5Host(t)
+	h.b5Agent(t, "w1", "Writer")
+	room := b5AgentRoom(t, h.homeDirs["w1"])
+
+	const capBytes = int(CapMemoryFileBytes)
+	var wantUsed int64
+	for i := 1; i <= 7; i++ {
+		id := "fill-" + strconv.Itoa(i)
+		base := b5Note(id, "Fill "+strconv.Itoa(i), "w1", "s"+strconv.Itoa(i), "")
+		pad := capBytes - len(base)
+		require.GreaterOrEqual(t, pad, 0, "fixture: the note header fits under the cap")
+		raw := base + strings.Repeat("x\n", pad/2) + strings.Repeat("x", pad%2)
+		require.Len(t, raw, capBytes, "fixture: one at-cap valid note")
+		b5WriteFile(t, room, "memories/"+id+".md", raw)
+		wantUsed += int64(len(raw))
+	}
+	b5WriteFile(t, room, "memories/malformed.md", "no front matter at all\n")
+	const nextID = "z-next"
+	nextBase := b5Note(nextID, "Next", "w1", "s8", "")
+	nextPad := capBytes - len(nextBase)
+	require.GreaterOrEqual(t, nextPad, 0, "fixture: the note header fits under the cap")
+	nextRaw := nextBase + strings.Repeat("x\n", nextPad/2) + strings.Repeat("x", nextPad%2)
+	require.Len(t, nextRaw, capBytes, "fixture: the note after the malformed one is at the cap")
+	b5WriteFile(t, room, "memories/"+nextID+".md", nextRaw)
+	wantUsed += int64(len(nextRaw))
+
+	kc, err := k.Collect(context.Background(), h, []ElementRef{memoryRef(ElementRef{Type: ElementTypeAgent, ID: "w1"})})
+	require.NoError(t, err, "B5-04: a wrong-format note never blocks the export")
+	bad := b5LeftOutOf(t, kc, "wrong_format")
+	require.Equal(t, []string{"memories/malformed.md"}, bad.Items, "the malformed note is listed by room-relative path")
+	require.Len(t, kc.Elements, 1)
+	require.Len(t, kc.Elements[0].Files, 8, "the seven fill notes and the note after the malformed one travel")
+	run, err := captureRunFor(h.run)
+	require.NoError(t, err)
+	require.Equal(t, wantUsed, run.memUsed(), "the malformed note must not consume the capture memory budget")
+	names, err := h.run.Private.List("")
+	require.NoError(t, err)
+	require.Empty(t, names, "the malformed note must not create a private-store capture")
+}
+
+// #1094 FR-22 row 28: unreadable built-in memory is left out by name with the
+// real reason and does not stop the backup; healthy memory in the same
+// collection still travels.
+func TestB5CollectUnreadableBuiltInMemoryIsLeftOutAndHealthyMemoryTravels(t *testing.T) {
+	k := memoryKind{}
+	h := newB5Host(t)
+	h.b5Agent(t, "mia", "Mia")
+	h.b5Agent(t, "w1", "Writer")
+	miaRoom := filepath.Join(h.homeDirs["mia"], ".omnipus")
+	require.NoError(t, os.MkdirAll(miaRoom, 0o755))
+	const obstructing = "Synthetic file obstructing the built-in memory folder.\n"
+	b5WriteFile(t, miaRoom, "memories", obstructing)
+	_, err := os.ReadDir(filepath.Join(miaRoom, "memories"))
+	require.Error(t, err, "fixture: the built-in memory folder cannot be listed even as root")
+
+	writerRoom := b5AgentRoom(t, h.homeDirs["w1"])
+	healthy := b5Note("keep", "Keep", "w1", "s1", "Healthy note body.\n")
+	b5WriteFile(t, writerRoom, "memories/keep.md", healthy)
+
+	kc, err := k.Collect(context.Background(), h, []ElementRef{
+		memoryRef(ElementRef{Type: ElementTypeAgent, ID: "mia"}),
+		memoryRef(ElementRef{Type: ElementTypeAgent, ID: "w1"}),
+	})
+	require.NoError(t, err, "FR-22: unreadable built-in memory must not stop the backup")
+	var unreadable *LeftOutItem
+	for i := range kc.LeftOut {
+		if kc.LeftOut[i].Ref == "agent_memory:agent:mia" {
+			unreadable = &kc.LeftOut[i]
+		}
+	}
+	require.NotNil(t, unreadable, "the unreadable built-in memory must be left out explicitly")
+	require.Equal(t, ElementTypeAgentMemory, unreadable.Type)
+	require.Equal(t, "agent:mia", unreadable.SourceID)
+	require.Equal(t, CheckUnreadable, unreadable.Reason)
+	require.Equal(t, []string{"Memory of Mia"}, unreadable.Items)
+	require.Regexp(t, `(?i)\b(read\w*|list\w*|access\w*)\b`, unreadable.Message)
+	require.NotContains(t, unreadable.Message, obstructing)
+
+	require.Len(t, kc.Elements, 1, "healthy writer memory still travels")
+	el := kc.Elements[0]
+	require.Equal(t, "agent_memory:agent:w1", el.Element.Ref)
+	require.Equal(t, "agent:w1", el.Element.Owner)
+	require.Len(t, el.Files, 1)
+	require.Contains(t, el.Files[0].Path, "memories/keep.md")
+	require.Equal(t, healthy, b5CaptureBytes(t, el))
+}
+
 // B5-19 / DB5-3: this internal companion checks actual capture metadata and
 // quiet Check. TestB5HMemorySideChannels owns the whole-engine Linux open
 // watchers; gateway TestB5GatewayMemorySideChannels owns real HTTP/audit/undo.

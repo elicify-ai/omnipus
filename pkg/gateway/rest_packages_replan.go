@@ -230,19 +230,11 @@ func (p *packageApplyRun) checkPlanDigest(sent *string) error {
 func (p *packageApplyRun) replanPreview(unfinished []omnpkg.UnfinishedImport) (*gen.PackageImportPreview, error) {
 	els := make([]omnpkg.ManifestElement, 0, len(p.agents))
 	plans := make([]*packageAgentPlan, 0, len(p.agents))
-	needsWorkspace := false
 	for _, g := range p.agents {
 		els, plans = append(els, g.el), append(plans, g.plan)
-		if g.workspaceID == "" {
-			needsWorkspace = true // no bundled workspace takes it in
-		}
 	}
-	if p.kinds.joinsDestination() && p.kinds.host.Run().DestinationWorkspaceID == "" {
-		// A replaced or merged agent no bundle workspace names joins the
-		// destination workspace (CA rulings 159 Q2, 161 QA), which a replan
-		// does not have yet.
-		needsWorkspace = true
-	}
+	// A replan has no destination workspace yet.
+	needsWorkspace := p.needsTargetWorkspace()
 	prev, err := buildPackagePreview(p.manifest, p.stagingID, els, plans, p.kinds.planWarnings(), unfinished)
 	if err != nil {
 		return nil, err

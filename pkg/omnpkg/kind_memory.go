@@ -159,6 +159,72 @@ func memoryRef(owner ElementRef) ElementRef {
 	return ElementRef{Type: ElementTypeAgentMemory, ID: refText(owner)}
 }
 
-func (memoryKind) Catalog(Host) ([]CatalogItem, error) { return nil, nil }
+// The names and the plain "could not be read" reasons of a memory row.
+const (
+	memoryAgentName         = "Agent memory"
+	memoryWorkspaceName     = "Shared memory"
+	memoryAgentUnlisted     = "The memory of this agent could not be read, so it can't be exported now."
+	memoryWorkspaceUnlisted = "The shared memory of this workspace could not be read, so it can't be exported now."
+)
+
+// Catalog lists one row per exportable agent and per workspace that has
+// memory, owned by it; an owner without memory has no row. A workspace whose
+// only memory is end-of-chat summaries of built-in agents has a row marked
+// EverythingOnly: the same rule as the file's (fullBackupSummaryAgents), so
+// the overview of a full backup shows what the file will hold. A built-in agent's
+// memory is listed by the agent's name, because its owner is not in the
+// catalog: only a full backup takes it along. Memory that
+// cannot be read, or that is only reached through a link, marks its own row
+// with a plain reason and never fails the kind. It looks at
+// names and sizes only and opens no memory file (surveyMemory).
+func (memoryKind) Catalog(h Host) ([]CatalogItem, error) {
+	workspaces, err := listWorkspacesForExport(h)
+	if err != nil {
+		return nil, err
+	}
+	agents := customAgents(h)
+	exportable := make(map[string]bool, len(agents))
+	for _, a := range agents {
+		exportable[a.ID] = true
+	}
+	// inFullBackup adds the built-in agents whose summaries a full backup
+	// takes along to the agents that travel.
+	inFullBackup := fullBackupSummaryAgents(h, nil)
+	for id := range exportable {
+		inFullBackup[id] = true
+	}
+	var out []CatalogItem
+	add := func(owner ElementRef, name, unlisted string) {
+		found, size, err := surveyMemory(h, owner, exportable)
+		everythingOnly := false
+		if err == nil && !found && owner.Type == ElementTypeWorkspace {
+			found, size, err = surveyMemory(h, owner, inFullBackup)
+			everythingOnly = err == nil && found
+		}
+		if err == nil && !found {
+			return
+		}
+		ref := memoryRef(owner)
+		item := CatalogItem{
+			Ref: refText(ref), Kind: ref.Type, ID: ref.ID, Name: name,
+			Exportable: err == nil, Owner: refText(owner), Bytes: size, EverythingOnly: everythingOnly,
+		}
+		if err != nil {
+			item.Reason = unlisted
+		}
+		out = append(out, item)
+	}
+	for _, a := range agents {
+		add(ElementRef{Type: ElementTypeAgent, ID: a.ID}, memoryAgentName, memoryAgentUnlisted)
+	}
+	for _, owner := range exportableBuiltIns(h) {
+		name, _ := builtInMemoryName(owner)
+		add(owner, builtInMemoryLabel(name), memoryAgentUnlisted)
+	}
+	for _, w := range workspaces {
+		add(ElementRef{Type: ElementTypeWorkspace, ID: w.ID}, memoryWorkspaceName, memoryWorkspaceUnlisted)
+	}
+	return out, nil
+}
 
 func (memoryKind) Dependencies(Host, []ElementRef) ([]ElementRef, error) { return nil, nil }

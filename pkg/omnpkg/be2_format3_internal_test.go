@@ -82,7 +82,7 @@ func be2WantMismatch(t *testing.T, err error, reason, element, ref string) {
 
 // TestBE2RefRules: base BASE-02 / S-04. Every ref defect on format 3 is
 // manifest_mismatch naming the element; formats 1 and 2 are not checked;
-// format 4 is package_too_new (BASE-01).
+// format 5 is package_too_new because the reader supports formats 1 to 4.
 func TestBE2RefRules(t *testing.T) {
 	be2RegisterKinds(t)
 	a, b := be2El("agent", "a1", nil), be2El("agent", "b1", nil)
@@ -140,11 +140,11 @@ func TestBE2RefRules(t *testing.T) {
 			be2WantMismatch(t, err, r.reason, r.element, r.ref)
 		})
 	}
-	t.Run("format 4 is package_too_new", func(t *testing.T) {
-		_, err := parseManifest(be2Manifest(t, 4, a))
+	t.Run("format 5 is package_too_new", func(t *testing.T) {
+		_, err := parseManifest(be2Manifest(t, 5, a))
 		var pe *PackageError
-		if !errors.As(err, &pe) || pe.Code != CodePackageTooNew || pe.Detail["format_version"] != "4" {
-			t.Fatalf("got %v, want package_too_new format_version 4", err)
+		if !errors.As(err, &pe) || pe.Code != CodePackageTooNew || pe.Detail["format_version"] != "5" {
+			t.Fatalf("got %v, want package_too_new format_version 5", err)
 		}
 	})
 }

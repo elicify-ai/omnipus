@@ -330,7 +330,7 @@ describe('Export (B7U-06, CA ruling 30)', () => {
     await loaded()
     fireEvent.click(exportButton())
     await waitFor(() => expect(mockPlanCreate).toHaveBeenCalledTimes(1))
-    expect(mockPlanCreate.mock.calls[0][0]).toEqual({ scope: 'everything', agent_ids: [], exclude: [] })
+    expect(mockPlanCreate.mock.calls[0][0]).toEqual({ scope: 'everything', agent_ids: [], exclude: [{ type: 'agent', id: 'unavailable' }] })
   })
 
   it('a refusal shows on the screen, keeps the ticks and is not resent', async () => {

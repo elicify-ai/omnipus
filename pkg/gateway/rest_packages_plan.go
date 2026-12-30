@@ -139,7 +139,7 @@ func (a *restAPI) handlePackageExportPlanCreate(w http.ResponseWriter, r *http.R
 	src := &packageExportSource{a: a}
 	plan, err := packageBuildExportPlan(a.newPackageHost("", nil), src, sel, packageNow())
 	if err != nil {
-		writePackageErr(w, "export plan", err)
+		a.writeExportErr(w, "export plan", err)
 		return
 	}
 	wire, err := packagePlanToWire(plan)
@@ -152,10 +152,16 @@ func (a *restAPI) handlePackageExportPlanCreate(w http.ResponseWriter, r *http.R
 	estimate := plan.SizeEstimateBytes()
 	wire.SizeEstimateBytes = &estimate
 	actor := a.packageActor(r)
+	// The second capture admits the size through the disk ledger. The digest
+	// held is the one of the capture the rows above came from: anything that
+	// changed after it makes the download ask for a fresh review.
 	digest, err := a.packageReviewDigest(r.Context(), actor, sel, packageSizeEstimate(wire))
 	if err != nil {
-		writePackageErr(w, "export plan", err)
+		a.writeExportErr(w, "export plan", err)
 		return
+	}
+	if plan.CaptureDigest != "" {
+		digest = plan.CaptureDigest
 	}
 	a.storePackagePlan(packageHeldPlan{wire: wire, sel: sel, digest: digest, actor: actor})
 	writeJSON(w, http.StatusCreated, wire)

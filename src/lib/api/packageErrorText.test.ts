@@ -13,7 +13,7 @@ const TEXTS: Array<[string, string]> = [
   ['not_a_package', 'This file is not an Omnipus bundle.'],
   ['package_too_new', 'This bundle was made by a newer Omnipus. Update this install to import it.'],
   ['element_schema_too_new', 'Part of this bundle was made by a newer Omnipus. Update this install to import it.'],
-  ['package_too_large', 'This bundle is too large for this version (most is 64 MB, 256 MB unpacked).'],
+  ['package_too_large', 'This bundle is too large for this version (most is 8 GB, 32 GB unpacked).'],
   ['checksum_mismatch', 'This bundle is damaged: a file does not match its record. Export it again.'],
   ['manifest_mismatch', 'This bundle is damaged: a file does not match its record. Export it again.'],
   ['unsafe_path', 'This bundle contains something unsafe and was refused.'],
@@ -44,7 +44,7 @@ const TEXTS: Array<[string, string]> = [
   // bundle is refused at the cap and no size travels), so the text never
   // names a measured size — the user doc's sentence
   // (docs/export-import.md, troubleshooting table).
-  ['export_too_large', 'This bundle would be more than the 64 MB an import accepts. Choose fewer agents, or remove large files from their instructions.'],
+  ['export_too_large', 'This bundle would be more than the 8 GB an import accepts. Choose fewer agents, or remove large files from their instructions.'],
   ['plan_not_found', 'The review expired. Check your choice and review again.'],
   ['audit_failed', 'The export was stopped because the audit log could not be written. Nothing was downloaded.'],
 ]
