@@ -35,6 +35,7 @@ func TestPart1_ScheduleFailureChannelAlertUnchanged(t *testing.T) {
 	store := notifications.NewStore(t.TempDir())
 	sessions, err := session.NewUnifiedStore(t.TempDir())
 	require.NoError(t, err)
+	closeStoreAtCleanup(t, sessions)
 	meta, err := sessions.NewSession(session.SessionTypeChat, "webchat", "mia")
 	require.NoError(t, err)
 	owner := "bob"
@@ -75,6 +76,7 @@ func TestPart1_RouterSendsNoChannelMessages(t *testing.T) {
 	store := notifications.NewStore(t.TempDir())
 	sessions, err := session.NewUnifiedStore(t.TempDir())
 	require.NoError(t, err)
+	closeStoreAtCleanup(t, sessions)
 	meta, err := sessions.NewSession(session.SessionTypeChat, "webchat", "mia")
 	require.NoError(t, err)
 	owner := "bob"

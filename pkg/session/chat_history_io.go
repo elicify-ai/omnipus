@@ -60,8 +60,8 @@ func historyIndexBytes(ctx context.Context, n int64) {
 	}
 }
 func historyReadEvent(ctx context.Context, e chatHistoryReadEvent) error {
-	if chatHistoryReadHook != nil {
-		if err := chatHistoryReadHook(ctx, e); err != nil {
+	if hook := historyPageReadHook(ctx); hook != nil {
+		if err := hook(ctx, e); err != nil {
 			return err
 		}
 	}
@@ -101,7 +101,11 @@ func historyReadBytes(ctx context.Context, path string, off, length int64, e cha
 	if off < 0 || length < 0 || length > historyFrameBound {
 		return nil, errors.New("invalid history read bounds")
 	}
-	f, err := os.Open(path)
+	var day string
+	if e.Address != nil && e.Stream == "archive" {
+		day = e.Address.PartitionKey
+	}
+	f, err := historyOpenReadSource(ctx, path, day)
 	if err != nil {
 		return nil, err
 	}
@@ -113,8 +117,8 @@ func historyReadBytes(ctx context.Context, path string, off, length int64, e cha
 		e.Phase = "record_closed"
 		e.Bytes = 0
 		// A cancellation does not prevent the closed-handle observation.
-		if chatHistoryReadHook != nil {
-			err = errors.Join(err, chatHistoryReadHook(ctx, e))
+		if hook := historyPageReadHook(ctx); hook != nil {
+			err = errors.Join(err, hook(ctx, e))
 		}
 	}()
 	if err = historyReadEvent(ctx, e); err != nil {

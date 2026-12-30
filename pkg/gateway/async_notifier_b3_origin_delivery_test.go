@@ -198,6 +198,7 @@ outboundDrained:
 	}
 	fresh, err := session.NewUnifiedStore(al.GetSessionStore().BaseDir())
 	require.NoError(t, err)
+	closeStoreAtCleanup(t, fresh)
 	view, err := fresh.ReadTranscriptView(sid)
 	require.NoError(t, err)
 	var replay []generated.ReplayMessageFrame
@@ -221,6 +222,7 @@ func b3GatewayRows(t *testing.T, al *agent.AgentLoop, sid string) []session.Tran
 	t.Helper()
 	store, err := session.NewUnifiedStore(al.GetSessionStore().BaseDir())
 	require.NoError(t, err)
+	closeStoreAtCleanup(t, store)
 	view, err := store.ReadTranscriptView(sid)
 	require.NoError(t, err)
 	var rows []session.TranscriptEntry
