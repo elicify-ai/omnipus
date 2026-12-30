@@ -63,6 +63,10 @@ func (ex *agentLoopRunTurnToolsExecute) reserveStartedTool(tc providers.ToolCall
 		},
 		cancelDone: make(chan struct{}),
 	}
+	if !at.IsZero() {
+		startedAt := at.UTC()
+		o.call.StartedAt = &startedAt
+	}
 	ts.startedTool = o
 	ex.started = o
 	return o
