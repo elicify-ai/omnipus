@@ -163,15 +163,12 @@ func (t *SelectOptionTool) Execute(ctx context.Context, args map[string]any) *to
 	}
 	// Keep the browser in use until this call returns so the pool cannot close it.
 	defer mgr.EnterCall()()
-	if result := controlledResult(ctx, mgr, key, owner, t.Name(), &t.browserAudit); result != nil {
-		return result
-	}
 	deferred, release := leaseWrite(ctx, mgr, key, owner, tools.ToolAgentID(ctx), t.Name())
 	if deferred != nil {
 		return deferred
 	}
 	defer release()
-	t.recordBrowserAction(ctx, key, owner, t.Name(), hostOfActiveTab(mgr, sid))
+	t.recordBrowserAction(ctx, key, owner, t.Name(), hostOfChatTab(ctx, mgr, sid))
 
 	loc, err := parseLocatorArgs(t.Name(), args, true)
 	if err != nil {
