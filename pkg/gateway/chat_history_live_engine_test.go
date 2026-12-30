@@ -62,6 +62,7 @@ func pagingLiveOnlyEngineStop(t *testing.T) {
 	meta, err := s.NewSession(session.SessionTypeChat, "webchat", "mia")
 	require.NoError(t, err)
 	pagingSeed(t, s, meta.ID, "saved-before", 1)
+	settleChatPages(t, s, meta.ID)
 	require.NoError(t, session.VerifyChatHistoryIndex(context.Background(), filepath.Join(s.BaseDir(), meta.ID)), "positive control: valid index before deliberately removing it")
 	require.NoError(t, os.RemoveAll(filepath.Join(s.BaseDir(), meta.ID, session.ChatHistoryIndexDirectory)))
 	ctx, cancel := context.WithCancel(context.Background())
