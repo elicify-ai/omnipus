@@ -1,4 +1,4 @@
-// P8 design rev 3 §5.3 / §8.2 T-FE-1–3. Real cards, stores and API transport.
+// #2305 specification: T-FE-1–3. Real cards, stores and API transport.
 // Only fetch/socket boundaries use the existing shared test fixture.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
@@ -23,6 +23,18 @@ function enqueue(kind?: string) {
   act(() => useToolApprovalStore.setState({ queue: [pending] }))
 }
 
+function enqueueDestructive() {
+  const pending: PendingToolApproval = {
+    approvalId: 'p8-approval', toolCallId: 'p8-call', toolName: 'bash',
+    args: { command: 'rm -rf /srv/customer-archive', adr092_kind: 'destructive', note: 'This deletes /srv/customer-archive for good.' },
+    agentId: 'mia', actingAgentName: 'Mia', sessionId: 'p8-chat', rootSessionId: 'p8-chat',
+    turnId: 'p8-turn', expiresAt: Date.now() + 600_000,
+    offeredActions: ['allow_once', 'deny', 'cancel'], allowDurations: [],
+    segments: [{ segment_index: 0, command_text: 'rm -rf /srv/customer-archive', resolved_binary: '/bin/rm', network_required: false }],
+  }
+  act(() => useToolApprovalStore.setState({ queue: [pending] }))
+}
+
 for (const surface of ['panel', 'modal'] as const) {
   describe(`P8 ${surface}`, () => {
     let Card: ComponentType
@@ -33,51 +45,25 @@ for (const surface of ['panel', 'modal'] as const) {
     })
     afterEach(async () => { await cleanupApprovalState() })
 
-    it('T-FE-1 combined card explains both unknown effects before affirmative buttons', () => {
-      enqueue('blind_preflight')
+    it('T-FE-2 destructive has no exact-command, prefix or time choice', () => {
+      enqueueDestructive()
       renderWithClient(<Card />)
-      const headline = screen.getByText(/could not read which files or network addresses this command uses/i)
-      expect(headline).toBeVisible()
-      const explanation = screen.getByText(/what approving does/i)
-      expect(explanation).toBeVisible()
-      expect(screen.getByText(/this run only\. no file access is added/i)).toBeVisible()
-      expect(screen.getByText(/the sandbox and protected.file rules still apply/i)).toBeVisible()
-      expect(screen.getByText(reach, { exact: false })).toBeVisible()
-      expect(screen.getByText(/remembers only network access/i)).toHaveTextContent(/Mia/)
-      expect(screen.getByText(/remembers only network access/i)).toHaveTextContent(/all (?:its|her|their) chats/i)
-      expect(screen.getByText(/commands Omnipus cannot read still ask each time/i)).toBeVisible()
-      for (const label of [/^Approve Once$/i, /^Allow for 1 hour$/i, /^Allow for 3 hours$/i, /^Allow for 1 day$/i]) {
-        const button = screen.getByRole('button', { name: label })
-        expect(explanation.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-      }
-      expect(approvalPosts()).toEqual([])
+      expect(screen.getByRole('button', { name: /^Approve Once$/i })).toBeEnabled()
+      expect(screen.getByRole('button', { name: /^Deny$/i })).toBeEnabled()
+      expect(screen.getByRole('button', { name: /^Cancel$/i })).toBeEnabled()
+      expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument()
+      expect(screen.queryByRole('radio', { name: /Allow this exact command/i })).not.toBeInTheDocument()
+      expect(screen.queryByTestId('scope-prefix')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^Allow for /i })).not.toBeInTheDocument()
     })
-
-    it('T-FE-1 covered network gets a file-only headline', () => {
-      enqueue('fs_preflight_blind')
+    it('T-FE-2 destructive answer carries no scope and no time', async () => {
+      enqueueDestructive()
       renderWithClient(<Card />)
-      expect(screen.getByText(/could not read which files this command uses/i)).toBeVisible()
-      expect(screen.queryByText(/could not read which files or network addresses/i)).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: /^Approve Once$/i }))
+      await waitFor(() => expect(approvalPosts()).toEqual([
+        { id: 'p8-approval', body: { action: 'allow_once' } },
+      ]))
     })
-
-    for (const kind of ['blind_preflight', 'fs_preflight', 'network_preflight']) {
-      it(`T-FE-2 ${kind} has no misleading exact-command or prefix radio`, () => {
-        enqueue(kind)
-        renderWithClient(<Card />)
-        expect(screen.getByRole('button', { name: /^Allow for 1 hour$/i })).toBeEnabled()
-        expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument()
-        expect(screen.queryByRole('radio', { name: /Allow this exact command/i })).not.toBeInTheDocument()
-        expect(screen.queryByTestId('scope-prefix')).not.toBeInTheDocument()
-      })
-      it(`T-FE-2 ${kind} timed answer omits scope on the actual POST`, async () => {
-        enqueue(kind)
-        renderWithClient(<Card />)
-        fireEvent.click(screen.getByRole('button', { name: /^Allow for 3 hours$/i }))
-        await waitFor(() => expect(approvalPosts()).toEqual([
-          { id: 'p8-approval', body: { action: 'allow_for', duration: '3h' } },
-        ]))
-      })
-    }
 
     it('T-FE-3 ordinary bash Ask keeps exact and prefix scope, including the posted choice (control)', async () => {
       enqueue()

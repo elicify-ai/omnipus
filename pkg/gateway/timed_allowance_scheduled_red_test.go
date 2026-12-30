@@ -338,7 +338,7 @@ func (h *scheduledAllowanceHarness) assertModelResult(t *testing.T, loads bool) 
 // plain text and never claims the goal, so with one goal try (cfg.Planning.GoalMaxRounds = 1,
 // set by newScheduledAllowanceHarness) and one task attempt the run spends its only try and
 // the task ends Failed. Whether it ends Done or Failed is not what these tests observe.
-func (h *scheduledAllowanceHarness) runRealTask(t *testing.T, owner, prompt string) string {
+func (h *scheduledAllowanceHarness) runRealTask(t *testing.T, owner, prompt string, ask ...bool) string {
 	t.Helper()
 	store, executor := agent.GetTaskStore(h.al), agent.GetTaskExecutor(h.al)
 	require.NotNil(t, store, "fixture: the loop owns the real task store")
@@ -366,6 +366,9 @@ func (h *scheduledAllowanceHarness) runRealTask(t *testing.T, owner, prompt stri
 			Author: task.CriterionAuthor{Kind: task.AuthorKindUser, ID: "ta-fixture"},
 		}},
 	}
+	if len(ask) != 0 && ask[0] {
+		require.NoError(t, json.Unmarshal([]byte(`{"ask_before_approval_steps":true}`), runner))
+	}
 	require.NoError(t, store.Create(runner))
 	// Pair the task with its goal record the way production task creation pairs it
 	// (tools.SyncTaskGoalRecord, both lists given together, GOAL-FR-003/FR-048). The first draft
@@ -374,6 +377,9 @@ func (h *scheduledAllowanceHarness) runRealTask(t *testing.T, owner, prompt stri
 	// out waiting (proof log fix4-go-fix4d-sched-after.log). That was a defect of the fixture.
 	stored, err := store.Get(runner.ID)
 	require.NoError(t, err)
+	if len(ask) != 0 && ask[0] {
+		checkStoredTaskBox2305(t, stored)
+	}
 	dod := []task.AcceptanceCriterion{{
 		Kind:   task.KindProse,
 		Text:   "The one scripted model turn of this task has run.",
@@ -395,6 +401,10 @@ func (h *scheduledAllowanceHarness) runRealTask(t *testing.T, owner, prompt stri
 		require.True(t, time.Now().Before(dispatchDeadline),
 			"fixture: the previous run never released its dispatch slot: %v", dispatchErr)
 		time.Sleep(20 * time.Millisecond)
+	}
+
+	if len(ask) == 2 && ask[1] {
+		h.answerScheduledSkill2305(t, runner.ID, owner)
 	}
 
 	// Wait for the task to be terminal. This helper must not drain the executor afterwards:
@@ -449,7 +459,8 @@ func (h *scheduledAllowanceHarness) runRealTask(t *testing.T, owner, prompt stri
 func (h *scheduledAllowanceHarness) scheduledTexts(t *testing.T, owner string, loads bool) []string {
 	t.Helper()
 	h.script.arm()
-	sessionID := h.runRealTask(t, owner, "Load "+h.skillKey()+".")
+	// A matching grant must suppress a card even while the task is checked.
+	sessionID := h.runRealTask(t, owner, "Load "+h.skillKey()+".", loads)
 	assert.Empty(t, h.reg.pendingApprovals(), "unattended turns never raise a card")
 	h.assertModelResult(t, loads)
 	entries, err := h.al.GetSessionStore().ReadTranscript(sessionID)
@@ -473,12 +484,14 @@ func (h *scheduledAllowanceHarness) scheduledTexts(t *testing.T, owner string, l
 
 func (h *scheduledAllowanceHarness) scheduled(t *testing.T, owner string, loads bool) {
 	t.Helper()
-	texts := h.scheduledTexts(t, owner, loads)
-	if loads {
-		assert.NotContains(t, strings.Join(texts, "\n"), scheduledWeatherRefusal)
-	} else {
-		assert.Contains(t, texts, scheduledWeatherRefusal, "the exact S-109 refusal is actually persisted")
+	if !loads {
+		h.script.arm()
+		h.runRealTask(t, owner, "Load "+h.skillKey()+".", true, true)
+		h.assertModelResult(t, true)
+		return
 	}
+	texts := h.scheduledTexts(t, owner, loads)
+	assert.NotContains(t, strings.Join(texts, "\n"), scheduledWeatherRefusal)
 }
 
 func (h *scheduledAllowanceHarness) pendingFromRealChat(t *testing.T) (*approvalEntry, <-chan error) {
@@ -531,7 +544,7 @@ func (h *scheduledAllowanceHarness) pendingFromRealChat(t *testing.T) (*approval
 
 func TestTimedAllowance_ReachesScheduledRun(t *testing.T) {
 	for _, owner := range []string{"mia", "ray"} {
-		t.Run("S-109 before answer "+owner+" really refuses", func(t *testing.T) {
+		t.Run("S-109 checked task "+owner+" waits then loads", func(t *testing.T) {
 			h := newScheduledAllowanceHarness(t, "ask", "")
 			h.scheduled(t, owner, false)
 		})
@@ -698,4 +711,35 @@ func (h *scheduledAllowanceHarness) assertAllowanceAudit(t *testing.T, approvalI
 	got, err := time.Parse(time.RFC3339Nano, rawEnd)
 	require.NoError(t, err)
 	assert.Equal(t, end.UTC(), got.UTC(), "the entry states the answer's end time")
+}
+
+func (h *scheduledAllowanceHarness) answerScheduledSkill2305(t *testing.T, id, owner string) {
+	t.Helper()
+	var card *approvalEntry
+	require.Eventually(t, func() bool {
+		p := h.reg.pendingApprovals()
+		if len(p) == 0 {
+			return false
+		}
+		card = p[0]
+		return true
+	}, 15*time.Second, 20*time.Millisecond, "no matching allowance: the checked task must wait for a card")
+	require.Len(t, h.reg.pendingApprovals(), 1)
+	current, err := agent.GetTaskStore(h.al).Get(id)
+	require.NoError(t, err)
+	require.Equal(t, task.StatusInProgress, current.Status)
+	require.Equal(t, current.SessionID, card.SessionID)
+	require.Equal(t, owner, card.AgentID)
+	require.Equal(t, "Skill", card.ToolName)
+	require.Equal(t, map[string]any{"name": h.skillKey()}, card.Args)
+	for _, req := range h.script.captured() {
+		for _, msg := range req {
+			require.NotContains(t, msg.Content, h.instructions(), "instructions are withheld pending Yes")
+		}
+	}
+	w := postToolApprovalRaw(t, h.api, card.ApprovalID, `{"action":"allow_once"}`)
+	require.Equal(t, http.StatusOK, w.Code, "%s", w.Body.String())
+	h.reg.mu.Lock()
+	defer h.reg.mu.Unlock()
+	require.Equal(t, ApprovalStateApproved, card.state, "the person's one-time Yes settled the card")
 }

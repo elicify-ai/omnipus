@@ -43,7 +43,6 @@ func TestPermissionsPatchSavedButNotActiveThenRetryRefreshesGuidance(t *testing.
 	cfg := config.DefaultConfig()
 	cfg.Agents.Defaults.Home = filepath.Join(home, "agents")
 	cfg.Agents.Defaults.DefaultModel = config.DefaultModel{Model: "scripted-model"}
-	cfg.Tools.Exec.EnableProxy = false
 	cfg.Sandbox.ToolPolicies["set_todos"] = "allow"
 	cfg.Agents.List = []config.AgentConfig{{ID: "activation-agent", Name: "Activation Agent", Type: config.AgentTypeCustom}}
 	provider := testutil.NewScenario().WithText("Before save").WithText("After failed activation").WithText("After retry")
