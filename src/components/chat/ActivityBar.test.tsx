@@ -410,7 +410,7 @@ describe('ActivityBar — Fix 1: a retained failure keeps the pill mounted at id
 })
 
 describe('ActivityBar — #2313: idle entry to retained history', () => {
-  function selectChatWithHelper(span: SubagentSpan) {
+  function selectChatWithHelper(...spans: SubagentSpan[]) {
     const sessionId = 'activity-bar-idle-chat'
     const priorSessionId = useSessionStore.getState().activeSessionId
     const priorBuckets = useChatStore.getState().sessionsById
@@ -421,7 +421,7 @@ describe('ActivityBar — #2313: idle entry to retained history', () => {
           ...priorBuckets,
           [sessionId]: {
             ...emptySessionState(),
-            ...makeBucketMessages([makeAssistantMessage([span])]),
+            ...makeBucketMessages([makeAssistantMessage(spans)]),
           },
         },
       })
@@ -505,14 +505,10 @@ describe('ActivityBar — #2313: idle entry to retained history', () => {
   })
 
   it('keeps the Agents pill as the entry point when a helper is running alongside retained history', () => {
-    act(() => {
-      useChatStore.setState({
-        messages: [makeAssistantMessage([
-          finishedSpan({ spanId: 'finished', parentCallId: 'finished-call', agentId: 'ray', status: 'success', lifecycleState: 'completed' }),
-          runningSpan({ agentId: 'ray' }),
-        ])],
-      })
-    })
+    selectChatWithHelper(
+      finishedSpan({ spanId: 'finished', parentCallId: 'finished-call', agentId: 'ray', status: 'success', lifecycleState: 'completed' }),
+      runningSpan({ agentId: 'ray' }),
+    )
     renderBar()
     expect(screen.getByTestId('activity-bar')).toHaveTextContent('1 running')
     expect(screen.queryByRole('button', { name: 'Open Activity' })).not.toBeInTheDocument()
