@@ -29,7 +29,7 @@ func TestPreviewStartup_RechecksAfterReadinessBeforePublishing(t *testing.T) {
 			reg := sandbox.NewDevServerRegistry()
 			t.Cleanup(reg.Close)
 			p := prepareRepairPreview(t, reg, work, home, "self", "before-publish", "serve", "", previewStartupBody)
-			hook, ok := any(p.tool).(interface{ SetPreviewBeforePublishHookForTest(func()) })
+			hook, ok := any(p.tool).(interface{ SetPreviewBeforePublishHookForTest(fn func()) })
 			if !ok {
 				t.Fatal("BLOCKED: preview readiness-to-publication gate not implemented — required by repair order row 4b")
 			}

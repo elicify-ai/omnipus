@@ -40,8 +40,8 @@ func TestPreviewRegistry_PIDOneNeverSignals(t *testing.T) {
 		if mode == "control" {
 			// Prove the interlock detects an attempted syscall using our own PID.
 			// Signal zero would have no effect even if the interlock were broken.
-			err := unix.Kill(pid, 0)
-			t.Fatalf("the interlock allowed its own control syscall to return: %v", err)
+			killErr := unix.Kill(pid, 0)
+			t.Fatalf("the interlock allowed its own control syscall to return: %v", killErr)
 		}
 		require.Equal(t, "registry", mode)
 		r := NewDevServerRegistry()
@@ -66,7 +66,7 @@ func TestPreviewRegistry_PIDOneNeverSignals(t *testing.T) {
 	require.Contains(t, string(out), ready, "control interlock did not initialize: %v", err)
 	var killed *exec.ExitError
 	require.ErrorAs(t, err, &killed)
-	status, ok := killed.ProcessState.Sys().(syscall.WaitStatus)
+	status, ok := killed.Sys().(syscall.WaitStatus)
 	require.True(t, ok, "the interlock control must report a process wait status")
 	require.Equal(t, syscall.SIGSYS, status.Signal(), "the attempted syscall must be trapped before delivery")
 

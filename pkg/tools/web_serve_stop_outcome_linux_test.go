@@ -20,7 +20,7 @@ func TestPreviewStopOutcome_CancelDoesNotSayStoppedWhenHardStopFails(t *testing.
 	_, work, home := cacheToolFixture(t)
 	reg := sandbox.NewDevServerRegistry()
 	t.Cleanup(reg.Close)
-	gate, ok := any(reg).(interface{ SetPreviewHardStopHookForTest(func() error) })
+	gate, ok := any(reg).(interface{ SetPreviewHardStopHookForTest(fn func() error) })
 	if !ok {
 		t.Fatal("BLOCKED: preview hard-stop refusal gate not implemented — required by repair order row 3")
 	}
@@ -43,8 +43,8 @@ func TestPreviewStopOutcome_JoinedCallersSeeSameFailureAndLinkDies(t *testing.T)
 	t.Cleanup(reg.Close)
 	stop, ok := any(reg).(interface {
 		StopPreview(token string) error
-		SetPreviewHardStopHookForTest(func() error)
-		SetPreviewStopJoinObserverForTest(func())
+		SetPreviewHardStopHookForTest(fn func() error)
+		SetPreviewStopJoinObserverForTest(fn func())
 	})
 	if !ok {
 		t.Fatal("BLOCKED: shared preview stop outcome and refusal/join observation not implemented — required by repair order row 3")
