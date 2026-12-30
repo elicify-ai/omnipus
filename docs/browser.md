@@ -64,6 +64,8 @@ An agent can also ask you to do something in the browser that only a person can 
 
 The agent can also switch to a tab in another group, for example from its chat's tabs to those of the workspace. Its later actions use the chosen tab. Only a panel that already shows this group follows the switch.
 
+If a site sends the browser to another page while the first page is still loading, and the next page opens, the agent's browser tool reports the page the tab ended up showing. A closed tab or a refused address still gives an error.
+
 If two people have the same tabs open, both can use them. In the normal view, the page fits the panel and resizes with it. When two panels show the same tabs, the page follows the panel whose size was changed last. A [website test](#test-a-website) can still show the page at a chosen screen size.
 
 An operator can set `tools.browser.take_control_enabled` to `false`. People can then only watch: the panel shows "Watch only", and clicks, keys, the address bar and the tab buttons are refused.
@@ -236,7 +238,7 @@ Each recording has its own folder, named by date and time, in `recordings` in th
 - **Browser restarted or switched off:** if that happens while an agent works, for example because the settings were changed, the recording ends there and is kept, and a running download is cancelled. The agent is told with a later browser result.
 - **Missing parts:** if the browser or the disk hangs just as the answer ends, the last seconds of a video can be missing. If part of a recording could not be saved, the agent is told with a later browser result.
 - **A tab behind another:** a video recording shows the tab in front. If the agent works in a tab behind it, the step pictures show the agent's tab and the video shows the one in front.
-- **Other tabs:** a video shows the tabs in which the recording was started. If the agent goes on in other tabs, the video ends there, the list says so, and steps and pictures go on.
+- **Switching tabs:** the step picture shows the tab the agent switches to. Video continues when the agent switches within the same group of tabs. If the agent switches to another group, the video ends there, the list says so, and steps and pictures go on.
 - **Video needs the live view**, so it does not work on Windows. If video is refused, start a new recording without it for steps and pictures.
 
 ## Limits and things to watch
