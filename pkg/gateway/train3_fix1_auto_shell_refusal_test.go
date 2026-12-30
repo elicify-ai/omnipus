@@ -1,55 +1,92 @@
 package gateway
 
 import (
-	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 
-	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/session"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// Gate round 1, silent-failure SF-03: with Auto on, a task run's bash call
-// whose own escalation (network / filesystem pre-flight, or the no-kernel-
-// sandbox gate) needs approval is refused inside the shell tool. That refusal
-// must be the same task/plan refusal as every other one (amendment R4): the
-// fixed permanent model message, the fixed transcript row and the task-run
-// audit reason — not the cron-flavoured "headless/scheduled run" text.
-func TestTrain3Fix1_AutoShellEscalationInATaskIsTheTaskPlanRefusal(t *testing.T) {
-	call := l11263Call("approval-shell", "bash", map[string]any{"command": "curl -s https://example.com/train3-fix1"})
-	worker := l11263Script(call, l11263Claim())
+// #2305 §10 L882: the scheduled run's non-destructive shell call runs once
+// without a question. The loopback server is only a network peer, not the tool.
+func TestTrain3Fix1_AutoShellNetworkRunsWithoutCardInScheduledTask(t *testing.T) {
+	shellTaskNoCard2305(t, false, true)
+}
+
+func shellTaskNoCard2305(t *testing.T, person, network bool) {
+	t.Helper()
+	pinNoKernelSandboxFor2181(t)
+	const marker = "shell-task-output-2305"
+	const probePath = "/task-shell-2305"
+	callID := "nosandbox-shell"
+	command := "touch notes/x"
+	var requests atomic.Int32
+	if network {
+		t.Setenv("NO_PROXY", "127.0.0.1,localhost")
+		t.Setenv("no_proxy", "127.0.0.1,localhost")
+		peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.URL.Path != probePath {
+				http.NotFound(w, r)
+				return
+			}
+			requests.Add(1)
+			_, _ = w.Write([]byte(marker))
+		}))
+		t.Cleanup(peer.Close)
+		callID = "approval-shell"
+		command = "curl -s --max-time 3 " + peer.URL + probePath
+	}
+	worker := l11263Script(l11263Call(callID, "bash", map[string]any{"command": command}), l11263Claim())
 	h := newL11263Harness(t, true, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
+	file := filepath.Join(h.workDir, "notes", "x")
+	if !network {
+		require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o700))
+		require.NoFileExists(t, file)
+	}
+	if person {
+		// Use the real main resolver to keep the live parent chain present.
+		h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
+	}
 	created := h.createTask(t, "")
-	h.startScheduled(t, created) // CA-ordered start change (CA 06:55Z), assertions unchanged
+	var ownChat string
+	if person {
+		h.startBoard(t, created)
+		ownChat = h.awaitTaskRunSession(t, created.Id)
+	} else {
+		h.startScheduled(t, created)
+	}
 	final := h.awaitTask(t, created.Id)
 	h.requireTaskOrigin(t, final.SessionID)
-
-	result, ok := worker.result("approval-shell")
+	if person {
+		require.Equal(t, ownChat, final.SessionID)
+	}
+	result, ok := worker.result(callID)
 	require.True(t, ok, "the worker receives an immediate result")
-	var denial map[string]any
-	require.NoError(t, json.Unmarshal([]byte(result), &denial), "a structured refusal, not free text: %s", result)
-	assert.Equal(t, map[string]any{
-		"error": "permission_denied", "tool": "bash", "reason": l11263Reason,
-		"permanent": true, "message": `Nobody can be asked for approval in this run. This call needed approval and was refused. Do not retry; finish what you can and report what was blocked. Refused call: tool "bash", command "curl -s https://example.com/train3-fix1". Rule: the tool's policy is ask, and nobody can answer an approval in this run; to let it run unattended, allow this command for the tool.`, // CA-ordered expected-text change (CA 07:12Z)
-	}, denial)
-
+	if network {
+		require.Equal(t, marker, strings.TrimSpace(result), "curl must return the actual response")
+		require.EqualValues(t, 1, requests.Load(), "the peer must receive exactly one curl request")
+	} else {
+		require.FileExists(t, file, "touch must create the file")
+	}
 	entries, err := h.api.agentLoop.GetSessionStore().ReadTranscript(final.SessionID)
 	require.NoError(t, err)
 	var calls []session.ToolCall
 	for _, entry := range entries {
 		for _, c := range entry.ToolCalls {
-			if string(c.ID) == "approval-shell" {
+			if string(c.ID) == callID {
 				calls = append(calls, c)
 			}
 		}
 	}
 	require.Len(t, calls, 1, "one settled visible row")
-	assert.Equal(t, "denied", calls[0].Status)
-	assert.Equal(t, map[string]any{"error": true, "text": l11263Transcript, "reason": l11263Reason, "permanent": true}, calls[0].Result)
-	_, known := agent.ClassifyDenial(l11263Reason)
-	require.True(t, known)
-	require.Equal(t, []string{final.SessionID}, l1AskDeniedSessionIDs(t, h, "bash"),
-		"the canonical task-run ask.denied audit row is written for the acting session")
+	require.Equal(t, "success", calls[0].Status)
+	require.Empty(t, l1AskDeniedSessionIDs(t, h, "bash"), "an executed call must not generate a denial audit")
+	h.requireNoApprovals(t)
 }
