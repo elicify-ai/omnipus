@@ -243,6 +243,7 @@ In some cases the text still moves:
 - **Dragging the scroll bar while older messages load.** The text can jump by more than a screen.
 - **Long answers.** The text can shift for about a tenth of a second while older messages load.
 - **Messages of very different heights.** The text can move back a little while you drag the scroll bar.
+- **A small move back up after reaching the end.** In a very long chat, if you drag to the end and then move the scroll bar about 3 pixels back up before letting go, the chat can still go to the newest message. A fresh drag up keeps your reading position.
 - **The Home key.** It can stop a few messages below the top of what is loaded. Press it again.
 - **Turning the phone.** The text can move by up to about a screen.
 - **A short chat on a narrow screen.** Opening the Browser panel can lose the line you were reading. Scroll back up to find it.

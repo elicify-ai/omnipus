@@ -136,9 +136,18 @@ function logViewportReadRejection(action: FillDirection | 'latest', error: unkno
 }
 
 /** The reader's hold on the scroll bar, from the press to the release. */
-type BarHold = { pointerId: number; pressedY: number; scrolled: boolean } // not-wire-format
-/** How far above the press a release still counts as back at the end: 1 px of mouse can be 20 px of text. */
+type BarHold = { // not-wire-format
+  pointerId: number; pressedY: number; scrolled: boolean
+  touchedEnd: boolean; endTop: number | null
+}
+/** How far the pointer can move up without changing intent: 1 px of mouse can be 20 px of text. */
 const RELEASE_SLACK = 2
+
+/** Native scrollbar moves are not delivered to the DOM. Compare the scroll position
+ * with the contacted end, in content pixels, allowing for whole-pixel pointer rounding. */
+function leftHeldEnd(scroller: HTMLElement, endTop: number): boolean {
+  return scroller.clientHeight <= 0 || endTop - scroller.scrollTop > (RELEASE_SLACK + 1) * scroller.scrollHeight / scroller.clientHeight
+}
 
 /**
  * Whether the input belongs to a box inside the list that scrolls on its own (a
@@ -168,7 +177,7 @@ function insideOwnScroller(target: EventTarget | null, scroller: HTMLElement, de
  * in placing the list, and it can touch the end although the reader drags up.
  * So nothing is decided before the release, and then by the mouse (#1772).
  */
-function bindReaderIntent(scroller: HTMLElement, enterReading: () => void, upAtTop: () => void, followAtEnd: () => void, hold: { current: BarHold | null }, downward: { current: boolean }): () => void {
+function bindReaderIntent(scroller: HTMLElement, enterReading: () => void, upAtTop: () => void, followAtEnd: (heldContact?: boolean) => void, hold: { current: BarHold | null }, downward: { current: boolean }): () => void {
   // Intent to read earlier content means something only when there is earlier
   // content to scroll to: a conversation that fits never leaves the live end,
   // so it must not show Return to latest (final-gate architect item A).
@@ -178,6 +187,7 @@ function bindReaderIntent(scroller: HTMLElement, enterReading: () => void, upAtT
   let touchY: number | null = null
   const wheel = (event: WheelEvent) => {
     if (event.ctrlKey) return
+    if (hold.current) hold.current.endTop = null
     if (event.deltaY < 0) up()
     else if (event.deltaY > 0) down(event.deltaY > Math.abs(event.deltaX) && !insideOwnScroller(event.target, scroller, event.deltaX))
   }
@@ -200,7 +210,7 @@ function bindReaderIntent(scroller: HTMLElement, enterReading: () => void, upAtT
   }
   const press = (event: PointerEvent) => {
     if (event.target !== scroller || event.button !== 0) return
-    hold.current = { pointerId: event.pointerId, pressedY: event.clientY, scrolled: false }
+    hold.current = { pointerId: event.pointerId, pressedY: event.clientY, scrolled: false, touchedEnd: false, endTop: null }
     // Earlier input down does not count for this drag.
     downward.current = false
   }
@@ -208,6 +218,12 @@ function bindReaderIntent(scroller: HTMLElement, enterReading: () => void, upAtT
     const held = hold.current
     if (!held || ('pointerId' in event && event.pointerId !== held.pointerId)) return
     hold.current = null
+    if (held.touchedEnd) {
+      // Do not fall back to the original press after a departure from the bottom.
+      downward.current = false
+      if (held.endTop !== null && event.clientY >= held.pressedY - RELEASE_SLACK && !leftHeldEnd(scroller, held.endTop)) followAtEnd(true)
+      return
+    }
     // A scroll event still to come finds `downward` armed.
     if (event.clientY > held.pressedY + RELEASE_SLACK || (held.scrolled && event.clientY >= held.pressedY - RELEASE_SLACK)) down()
     else downward.current = false
@@ -774,15 +790,15 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
     const size = historyPageSizing(scroller.clientHeight, samples.current.average, HISTORY_OPENING_SCREENS)
     void current.current.source?.returnToLatest(size).catch(error => logViewportReadRejection('latest', error))
   }, [])
-  /** Downward input at the very end, where no scroll event can follow. */
-  const followAtEnd = useCallback(() => {
+  /** Downward input at the end, including a released thumb whose contacted end has moved. */
+  const followAtEnd = useCallback((heldContact = false) => {
     const scroller = scrollRef.current
     // As it is now, not as last drawn: one wheel turn sends many events. A
     // running or failed read is not asked for again; that is Retry's part.
     const history = current.current.source?.read()?.history
     if (!scroller || hold.current || !leftFollowLatest.current || history?.viewMode !== 'historical' || history.requests.latest.status !== 'idle') return
     const { scrollHeight, scrollTop, clientHeight } = scroller
-    if (scrollHeight > clientHeight && scrollHeight - scrollTop - clientHeight <= 1) returnToLatest(scroller)
+    if (scrollHeight > clientHeight && (heldContact || scrollHeight - scrollTop - clientHeight <= 1)) returnToLatest(scroller)
   }, [returnToLatest, scrollRef])
   const onScroll = useCallback(() => {
     const scroller = scrollRef.current
@@ -804,7 +820,14 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
     // measurement may already have moved the content again: keep holding the
     // same anchor then. Any other position is genuine reader movement.
     const own = settledTop.current !== null && Math.abs(scroller.scrollTop - settledTop.current) < 0.5
-    if (hold.current && !own && !owned) hold.current.scrolled = true
+    const held = hold.current
+    if (held && !own && !owned) {
+      held.scrolled = true
+      if (overflowing && !awayFromEnd && scroller.scrollTop > lastTop.current) {
+        held.touchedEnd = true
+        held.endTop = scroller.scrollTop
+      } else if (awayFromEnd && held.endTop !== null && leftHeldEnd(scroller, held.endTop)) held.endTop = null
+    }
     if (state.history.viewMode === 'latest' && !owned && awayFromEnd && (scroller.scrollTop < lastTop.current - 1 || hold.current)) {
       state.source?.enterReading()
     } else if (state.history.viewMode === 'historical' && leftFollowLatest.current && overflowing && !awayFromEnd && !own && !owned
