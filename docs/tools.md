@@ -43,6 +43,15 @@ Chat cleanup leaves freshly loaded skill instructions intact for the next model 
 - You connected a new server and need to decide who may use its tools.
 - You scheduled recurring work and nobody will be present to answer approval prompts.
 
+## When tool calls run together
+
+In a native chat or helper, independent calls can overlap when the model sends them in the **same response**. For example, two different web searches or reads of two different notes can run together. Calls sent in separate responses do not form a group. Workers that use an external command-line tool follow that tool's own rules.
+
+- **Related work stays in order.** Two edits to the same file run in the order the model sent them. If the model sends a file write followed by a folder listing, the listing waits for the write. Shell calls (`bash`) run one at a time within a response. An agent can start a permitted long command with `run_in_background` so the shell job can continue while the agent does other work.
+- **The chat can show several calls running under one reply.** Results are saved and shown in the order the calls were sent, and go back to the model in that order. A later call can finish first and still wait for an earlier call before its result appears.
+- **Permissions and limits are unchanged.** If a call needs your approval, the request appears after earlier calls have settled. No later call starts while the approval is waiting. For a tool from a connected server, the server must explicitly mark it read-only for the call to be eligible to overlap. That hint does not grant permission. The [tool-call limit](agents.md#how-to-lower-one-agents-tool-call-limit) still counts rounds, not the number of calls within a round.
+- **A new message and Stop do different things.** A new instruction can redirect the current turn after calls that have begun are handled. Stop prevents new calls in the current turn and does not undo work already done. See [Stop and redirect commands](using-omnipus-ui.md#stop-and-redirect-commands) for what happens to helpers and background jobs.
+
 ## How to change an agent's tool access
 
 1. Open the workspace's **Team** panel, find the agent's card and choose **Edit** from its **⋯** menu (for Judge, Plan Supervisor and Omnipus: **Settings → System agents → Edit**). The agent's editor opens.

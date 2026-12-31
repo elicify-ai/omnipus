@@ -260,6 +260,22 @@ func BeforeToolStart(toolCallID string) {
 	}
 }
 
+var toolStartSavedBarrier atomic.Pointer[toolStartHook]
+
+// SetAfterToolStart registers fn after the start write attempt and before
+// body entry. The callback runs on the turn goroutine without a lock held.
+func SetAfterToolStart(fn func(toolCallID string)) (restore func()) {
+	prev := toolStartSavedBarrier.Swap(&toolStartHook{fn: fn})
+	return func() { toolStartSavedBarrier.Store(prev) }
+}
+
+// AfterToolStart calls the registered post-write barrier, if any.
+func AfterToolStart(toolCallID string) {
+	if h := toolStartSavedBarrier.Load(); h != nil && h.fn != nil {
+		h.fn(toolCallID)
+	}
+}
+
 // ---- #2310: picture count write barrier -------------------------------------
 
 type imageCallWriteHook struct {
