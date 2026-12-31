@@ -574,7 +574,7 @@ func (p *wsStopExpiryProvider) ChatStream(ctx context.Context, messages []provid
 	return response, err
 }
 
-func newWSStopExpiryHandler(t *testing.T, provider *wsStopExpiryProvider) (*WSHandler, func(), string) {
+func newWSStopExpiryHandler(t *testing.T, provider providers.LLMProvider) (*WSHandler, func(), string) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("OMNIPUS_BEARER_TOKEN", "")
