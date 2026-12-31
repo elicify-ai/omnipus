@@ -1053,7 +1053,7 @@ func (t *EditTool) execAppendSection(ctx context.Context, target mutationTarget,
 	}
 
 	res, err := EditNote(OSLinkFS(), target.collection, EditNoteRequest{
-		RelPath: rel, Edits: []NoteEdit{edit}, ExpectVersion: expect,
+		Context: ctx, RelPath: rel, Edits: []NoteEdit{edit}, ExpectVersion: expect,
 		Now: t.deps.now(), Audit: t.deps.Audit, Actor: target.actor(), Lock: target.lock,
 	})
 	if err != nil {
@@ -1185,7 +1185,7 @@ func (t *EditTool) execReplaceBody(ctx context.Context, target mutationTarget, a
 	var report ReplaceBodyReport
 	edit := ReplaceBodyReporting(rel, anchor, lr, body, &report)
 	res, err := EditNote(OSLinkFS(), target.collection, EditNoteRequest{
-		RelPath: rel, Edits: []NoteEdit{edit}, ExpectVersion: expect,
+		Context: ctx, RelPath: rel, Edits: []NoteEdit{edit}, ExpectVersion: expect,
 		Now: t.deps.now(), Audit: t.deps.Audit, Actor: target.actor(), Lock: target.lock,
 	})
 	if err != nil {
