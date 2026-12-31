@@ -261,27 +261,35 @@ func (ex *agentLoopRunTurnToolsExecute) callContext() context.Context {
 // startCall records that the tool starts, and reports false if the turn was
 // stopped before. The record of a step is that of the whole call.
 func (ex *agentLoopRunTurnToolsExecute) startCall(tc providers.ToolCall, at time.Time) (started, stopped bool) {
-	ts := ex.rx.rr.rq.ri.rf.rt.ts
+	rt := ex.rx.rr.rq.ri.rf.rt
+	ts := rt.ts
 	if ex.step != nil {
 		return !ts.hardAbortRequested() && !ts.abandoned.Load(), false
 	}
-	// A call becomes the started call only while Stop is not accepted
-	// (#2310 FR-36). The reservation is made in memory under the Stop
-	// decision; it is shown and saved after that decision is released.
+	// The first reply call is fenced by Stop, not by new input. A zero
+	// index alone is not enough: a standalone frame also defaults to zero.
+	calls := ex.rx.rr.normalizedToolCalls
+	firstReplyCall := ex.replyIndex == 0 && len(calls) > 0 && calls[0].ID == tc.ID
 	testseam.BeforeToolStart(tc.ID)
 	var o *startedToolOutcome
-	if !ts.admitUnlessStopped(func() { o = ex.reserveStartedTool(tc, at) }) {
+	var allowedByStop bool
+	if !rt.al.admitBeforeToolSteering(ts.sessionKey, firstReplyCall, func() {
+		allowedByStop = ts.admitUnlessStopped(func() { o = ex.reserveStartedTool(tc, at, firstReplyCall) })
+	}) {
+		ex.startDeferredForSteering = true
+		return false, false
+	}
+	if !allowedByStop {
 		return false, true
 	}
 	if o == nil {
 		return false, false
 	}
-	// The call is shown as started only now that its start is admitted. No lock
-	// is held, so a publication that hangs can't hold up a hard cut. A cancel
-	// that is ready before the start is out has its end shown by markStartShown.
+	// Show the start and attempt its write outside the admission lock.
+	// The cut joins this attempt before saving or publishing an end.
 	ex.announceStart(tc)
-	o.markStartShown()
 	o.writeStartedReceipt()
+	testseam.AfterToolStart(tc.ID)
 	// A hard cut can win while the start is shown or saved. The call then ends
 	// as cancelled, so its tool must not run.
 	if ts.hardAbortRequested() || ts.abandoned.Load() {

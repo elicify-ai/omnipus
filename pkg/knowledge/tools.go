@@ -1684,48 +1684,9 @@ func (t *ReadTool) gather(
 	}
 	fsys := OSLinkFS()
 
-	// FR-043/FR-044 applied at the read boundary, through the SAME primitive
-	// SearchTool's own retrieval boundary uses (tools.go's retrievalPath,
-	// proven by TestSearchTool_SymlinkedHitIsRefusedNotFollowed): a symlink
-	// ANYWHERE on the way to `path` — including the leaf itself — is refused
-	// rather than followed. ResolveContained alone is not enough here: it
-	// resolves through a symlink to the real file it points at, so an
-	// IsRegular check on the RESOLVED path can never observe that a symlink
-	// was involved at all — the resolved path is always a regular file when
-	// one exists at the far end. retrievalPath is the one place that also
-	// compares against the un-resolved lexical join, which is what actually
-	// detects the link.
-	abs, err := retrievalPath(fsys, root, notePath)
+	abs, notePath, err := existingReadTarget(fsys, root, notePath)
 	if err != nil {
 		return nil, err
-	}
-	fi, statErr := fsys.Lstat(abs)
-	// UAT 2026-09-13 D-17: the extensionless path an agent or a human
-	// naturally writes ("Projects/Fleet Telemetry Rollout") resolves to the
-	// note when nothing sits at the bare path — the same default extension
-	// knowledge_edit's own path cleaning supplies.
-	if statErr != nil && !IsMarkdownPath(notePath) {
-		if withExt, aerr := retrievalPath(fsys, root, notePath+".md"); aerr == nil {
-			if afi, aserr := fsys.Lstat(withExt); aserr == nil {
-				abs, fi, statErr, notePath = withExt, afi, nil, notePath+".md"
-			}
-		}
-	}
-	switch {
-	case statErr != nil:
-		hint := ""
-		if !IsMarkdownPath(notePath) {
-			hint = " (nor at " + notePath + ".md)"
-		}
-		return nil, fmt.Errorf("no note at %s%s", notePath, hint)
-	case fi.IsDir():
-		return nil, fmt.Errorf("%s is a directory, not a note", notePath)
-	case !fi.Mode().IsRegular():
-		// Defensive rather than reachable: retrievalPath already refuses
-		// every symlink in the chain, so what remains here is the exotic
-		// non-regular case (socket, device, named pipe) — still named rather
-		// than left to fail unexplained inside ReadNoteContent.
-		return nil, fmt.Errorf("%s is not a regular file", notePath)
 	}
 
 	content, err := ReadNoteContent(fsys, abs)
