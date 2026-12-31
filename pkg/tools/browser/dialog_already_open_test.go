@@ -266,7 +266,7 @@ func TestDialogOpenBefore_RunWithoutAPerson_AcceptsOnlyItsOwnLeaving(t *testing.
 		registry, mgr := parityRegistry(t)
 		return run{registry, mgr, func(tool string, args map[string]any) *tools.ToolResult {
 			t.Helper()
-			return parityExecCtx(t, registry, tool, tools.WithAutoDenyAsk(context.Background(), true), args)
+			return parityExecCtx(t, registry, tool, tools.WithScheduledRun(context.Background(), true), args)
 		}}
 	}
 	requireAcceptRefused := func(t *testing.T, r run, kind string) {
@@ -376,7 +376,7 @@ func TestDialogOpenBefore_RunWithoutAPerson_KeepsAPersonsLeaving(t *testing.T) {
 	registry, mgr := parityRegistry(t)
 	pages := a16PageServer(t)
 	alone := func(tool string, args map[string]any) *tools.ToolResult {
-		return parityExecCtx(t, registry, tool, tools.WithAutoDenyAsk(context.Background(), true), args)
+		return parityExecCtx(t, registry, tool, tools.WithScheduledRun(context.Background(), true), args)
 	}
 	parityNavigate(t, registry, pages.serveAt(t, "/persons-text",
 		`<!doctype html><html><body><input id="name"><a id="next" href="/gone">next</a>`+dialogOpenAsksToLeave+`</body></html>`))

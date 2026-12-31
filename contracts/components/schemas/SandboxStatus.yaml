@@ -121,11 +121,9 @@ properties:
       applies to every tool, bash included, whether or not this value is
       true. It is now purely informational — the input the UI uses to show
       the "Auto — no sandbox" warning badge/tooltip: without a kernel
-      sandbox, shell commands under Auto now ask first (the D7/D8
-      pre-flights plus the founder-decision-A no-sandbox gate,
-      pkg/tools/shell_no_sandbox_gate.go) unless the command is read-only or
-      fully covered by an operator allow rule. Always present from this
-      gateway.
+      sandbox, a shell command under Auto runs too; it asks only if one of
+      its parts visibly destroys something or an operator's ask rule names
+      it. Always present from this gateway.
     example: true
   auto_approve_effective:
     type: boolean
@@ -138,7 +136,9 @@ properties:
       resolves to "ask", the resolved Auto-approve for that chat is on (this
       default, overridden either way by the chat's own modifier —
       SessionModeUpdatedFrame / SessionStateFrame.auto_approve_modifier), and
-      god_mode_active is false. [2026-09-24, founder decision] Auto no longer
+      god_mode_active is false. A chat that belongs to a task run, itself or
+      through the helpers above it, does not follow this default: without a
+      choice of its own, Auto is on there. [2026-09-24, founder decision] Auto no longer
       also requires kernel_sandbox_active — it now means exactly what the
       agent loop's autoApproveActive predicate computes (God Mode off, Auto
       resolved on), independent of kernel enforcement. Badge reading, before
@@ -146,9 +146,9 @@ properties:
       shows "God Mode" whatever the other two fields say; else
       auto_approve_effective=false shows "Ask"; else kernel_sandbox_active=
       true shows "Auto"; else kernel_sandbox_active=false shows "Auto — no
-      sandbox" with a warning tooltip (Auto is on and DOES clear "ask" calls
-      for every tool except the shell; a shell command now asks first unless
-      it is read-only or fully covered by an operator allow rule — there is
+      sandbox" with a warning tooltip (Auto is on and clears "ask" calls for
+      the shell too; a shell command asks only if one of its parts visibly
+      destroys something or an operator's ask rule names it — there is
       no kernel confining what a disguised command can reach either way).
       There is no more "Auto → Ask" degraded state: Auto never silently
       becomes Ask for lack of a kernel sandbox. Always present from this
