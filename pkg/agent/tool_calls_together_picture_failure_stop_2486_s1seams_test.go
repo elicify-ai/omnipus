@@ -220,7 +220,7 @@ func (p *picture2486Settlement) assertFilesAndHandover(t *testing.T, sid string,
 	p.assertDisk(t, picture2486BFile, target)
 	entries, err := os.ReadDir(filepath.Join(p.workDir, "images"))
 	require.NoError(t, err)
-	var names []string
+	names := make([]string, 0, len(entries))
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
@@ -230,8 +230,9 @@ func (p *picture2486Settlement) assertFilesAndHandover(t *testing.T, sid string,
 
 func (p *picture2486Settlement) assertAccounting(t *testing.T, sid string) {
 	t.Helper()
-	var tokens [][3]int
-	for _, row := range p.imageRecords(t, sid) {
+	records := p.imageRecords(t, sid)
+	tokens := make([][3]int, 0, len(records))
+	for _, row := range records {
 		require.Equal(t, loopImageAgent, row.AgentID)
 		require.Equal(t, imagefixture.Provider, row.ProviderID)
 		require.Equal(t, imagefixture.Model, row.ModelID)
@@ -242,8 +243,9 @@ func (p *picture2486Settlement) assertAccounting(t *testing.T, sid string) {
 	require.NoError(t, err)
 	require.Equal(t, 2, meta.Stats.ByModel[imagefixture.Model].Pictures, "a paid answer is counted even when it cannot be saved or shown")
 
-	var prompts []string
-	for _, req := range p.server.Requests() {
+	requests := p.server.Requests()
+	prompts := make([]string, 0, len(requests))
+	for _, req := range requests {
 		require.Equal(t, http.MethodPost, req.Method)
 		require.Equal(t, "/api/v1/images", req.Path)
 		require.Equal(t, imagefixture.Model, req.Fields["model"])

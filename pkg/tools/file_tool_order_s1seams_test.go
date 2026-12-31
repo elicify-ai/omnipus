@@ -104,7 +104,9 @@ func TestFileToolOrder_OverwriteOffSingleWinner(t *testing.T) {
 	}()
 	fileOrderWaitStep(t, "overwrite-off", "the first writer inside the lock hook", entered)
 	require.True(t, blocked.Load(), "the hook must have staged the first writer")
-	assert.Equal(t, realTarget, hookPath.Load().(string), "the hook receives the authorized real path")
+	loadedPath, ok := hookPath.Load().(string)
+	require.True(t, ok, "the hook stored the authorized real path as a string")
+	assert.Equal(t, realTarget, loadedPath, "the hook receives the authorized real path")
 
 	stripe := fileOrderStripe(realTarget)
 	if stripe.TryLock() {
@@ -394,7 +396,9 @@ func TestFileToolOrder_CollisionBindsProductionLock(t *testing.T) {
 		resFirst = w.append.Execute(w.ctx, map[string]any{"path": firstPath, "content": "first-own-2486\n"})
 	}()
 	fileOrderWaitStep(t, "stripe collision", "the first colliding writer inside the lock hook", entered)
-	assert.Equal(t, firstReal, hookFirst.Load().(string),
+	loadedFirst, ok := hookFirst.Load().(string)
+	require.True(t, ok, "the hook stored the first colliding path as a string")
+	assert.Equal(t, firstReal, loadedFirst,
 		"the hook receives the first colliding path's authorized real path")
 	if stripe := fileOrderStripe(firstReal); stripe.TryLock() {
 		stripe.Unlock()

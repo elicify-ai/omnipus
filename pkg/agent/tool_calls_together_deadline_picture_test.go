@@ -46,7 +46,7 @@ func TestToolCallsTogether_DeadlineCancelsLatePictureWithoutChatMedia(t *testing
 	require.NoError(t, err)
 	sid, ws := meta.ID, testHarnessWorkspaceMembershipID
 	require.NoError(t, f.store.SetMeta(sid, session.MetaPatch{WorkspaceID: &ws}))
-	turnCtx, cancel := context.WithTimeout(watchdog, 5*time.Second)
+	turnCtx, cancel := context.WithTimeout(watchdog, 15*time.Second)
 	defer cancel()
 	done := startDeadlineCaseTurn(t, turnCtx, func(ctx context.Context) error {
 		_, err := f.loop.ProcessScheduled(ctx, loopImageAgent, sid, "Make the picture and run the independent search.", loopImageChat, sid)

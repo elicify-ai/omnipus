@@ -248,15 +248,15 @@ func togetherPairCommonLibraryList(t *testing.T) {
 	for _, side := range []string{"alpha", "beta"} {
 		folder := filepath.Join(dir, ".library", "libdir-"+side+"-2486")
 		require.NoError(t, os.MkdirAll(folder, 0o700), "SETUP: create the %s library folder", side)
-		require.NoError(t, os.WriteFile(filepath.Join(folder, "alpha-lib-child-2486.txt"),
+		require.NoError(t, os.WriteFile(filepath.Join(folder, side+"-lib-child-2486.txt"),
 			[]byte("x\n"), 0o600), "SETUP: write the %s library file", side)
 	}
 
 	gotA, gotB := togetherRunCommonGate(t, al, provider, gate, "common-liblist-a", "common-liblist-b", "library_list")
 	assert.Contains(t, gotA, "FILE: alpha-lib-child-2486.txt")
 	assert.NotContains(t, gotA, "beta-lib-child-2486.txt")
-	assert.Contains(t, gotB, "FILE: alpha-lib-child-2486.txt")
-	assert.NotContains(t, gotB, "beta-lib-child-2486.txt")
+	assert.Contains(t, gotB, "FILE: beta-lib-child-2486.txt")
+	assert.NotContains(t, gotB, "alpha-lib-child-2486.txt")
 }
 
 func togetherPairCommonLibraryRead(t *testing.T) {

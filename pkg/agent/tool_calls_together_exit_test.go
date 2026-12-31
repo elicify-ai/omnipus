@@ -33,9 +33,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
-// togetherPollStep is how often a test checks whether a captured event arrived.
-const togetherPollStep = 5 * time.Millisecond
-
 // ---------------------------------------------------------------------------
 // Event capture for exits (start, end, error and turn end in one ordered list)
 // ---------------------------------------------------------------------------
@@ -877,15 +874,6 @@ func togetherSiblingBodyError(t *testing.T) {
 	assert.True(t, hasB, "the model sees the failed sibling's own error")
 }
 
-func togetherEndEventExit(events []togetherExitEvent, id string) (togetherExitEvent, bool) {
-	for _, e := range events {
-		if e.kind == EventKindToolExecEnd && e.id == id {
-			return e, true
-		}
-	}
-	return togetherExitEvent{}, false
-}
-
 func togetherSiblingBodyPanic(t *testing.T) {
 	const (
 		callA  = "exit-b8-panic-a"
@@ -943,7 +931,7 @@ func togetherSiblingBodyPanic(t *testing.T) {
 			callB, pathA, togetherOverlapWait)
 		return
 	}
-	_, _, active, _ := gate.snapshot()
+	active := gate.activeCount()
 	require.Equal(t, 1, active, "the fetch body is still held at the server while the panicking body runs")
 	require.Equal(t, 1, gate.countEntered(pathA), "SETUP: the fetch body entered once")
 
@@ -1050,7 +1038,7 @@ func togetherSiblingBeforeHookAbort(t *testing.T) {
 			pathA, pathB, entered)
 		return
 	}
-	_, _, active, _ := gate.snapshot()
+	active := gate.activeCount()
 	require.Equal(t, 2, active, "both actual fetch requests are still held before mounting the hook")
 	togetherRequireStartedPair(t, evCap, callA, callB)
 
@@ -1155,7 +1143,7 @@ func togetherAfterHookAbortCase(t *testing.T, installedAtEntry bool) {
 	entered, ok := waitTogetherPaths(gate, wanted, togetherOverlapWait)
 	require.True(t, ok, "B8: required HTTP bodies must be held before the abort; wanted %v, got %v", wanted, entered)
 	if !installedAtEntry {
-		_, _, active, _ := gate.snapshot()
+		active := gate.activeCount()
 		require.Equal(t, 2, active, "both actual fetch requests are still held before mounting the hook")
 		togetherRequireStartedPair(t, evCap, trigger, sibling)
 		// B8 (#2486): mount at settlement, after both real fetches have entered.
@@ -1241,7 +1229,7 @@ func togetherCheckpointExitCase(t *testing.T, inject bool) {
 	})
 	entered, ok := waitTogetherPaths(gate, []string{first, second}, togetherOverlapWait)
 	require.True(t, ok, "B8: both checkpoint-case HTTP requests must enter before the trigger is released; entered %v", entered)
-	_, _, active, _ := gate.snapshot()
+	active := gate.activeCount()
 	require.Equal(t, 2, active, "both actual fetch requests are still held before releasing the trigger")
 	togetherRequireStartedPair(t, evCap, trigger, sibling)
 	assert.Zero(t, fault.appends.Load(), "the trigger's actual model append has not happened while its body is held")

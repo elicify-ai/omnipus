@@ -760,7 +760,7 @@ watchSecond:
 		select {
 		case p := <-gate.enteredC:
 			if p == "/b" {
-				_, _, _, maxActive := gate.snapshot()
+				maxActive := togetherGateMaxActive(gate)
 				gate.releaseAll()
 				turn.wait(togetherSettleWait)
 				t.Fatalf("verifier budget present: /b entered while /a was still open (maxActive=%d); spec B10 says verifier caps remain serial", maxActive)

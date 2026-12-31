@@ -312,5 +312,4 @@ func TestFileToolOrder_ConcurrentHelpersAndPathIdentity(t *testing.T) {
 	// The production-lock collision proof (same stripe via FilePathKey, observed
 	// waiter, both files) lives in TestFileToolOrder_CollisionBindsProductionLock
 	// in the s1seams test file.
-
 }

@@ -671,14 +671,6 @@ func togetherPairOverlapGetConfig(t *testing.T) {
 func togetherPairOverlapGetUsage(t *testing.T) {
 	slots, gate := newTogetherSlots(t, "get-usage", 2)
 	now := time.Now().UTC()
-	metas := []*session.UnifiedMeta{{
-		SessionMeta: session.SessionMeta{
-			ID: "sess-usage-2486", AgentID: "usage-agent-2486", Status: session.StatusActive,
-			Channel: "webchat", CreatedAt: now, UpdatedAt: now,
-			Stats: session.SessionStats{TokensIn: 111, TokensTotal: 111},
-		},
-		Type: session.SessionTypeChat,
-	}}
 	provider := testutil.NewScenario().WithToolCalls([]providers.ToolCall{
 		autoToolCall("usage-a", "get_usage", `{"period":"all","by":"agent"}`),
 		autoToolCall("usage-b", "get_usage", `{"period":"week","by":"agent"}`),
@@ -687,7 +679,14 @@ func togetherPairOverlapGetUsage(t *testing.T) {
 	al.RegisterTool(systools.NewUsageQueryTool(&systools.Deps{
 		ListSessions: func() ([]*session.UnifiedMeta, []error) {
 			slots.hold(context.Background())
-			return metas, nil
+			return []*session.UnifiedMeta{{
+				SessionMeta: session.SessionMeta{
+					ID: "sess-usage-2486", AgentID: "usage-agent-2486", Status: session.StatusActive,
+					Channel: "webchat", CreatedAt: now, UpdatedAt: now,
+					Stats: session.SessionStats{TokensIn: 111, TokensTotal: 111},
+				},
+				Type: session.SessionTypeChat,
+			}}, nil
 		},
 	}))
 	allowToolsForAllAgents(t, al, "get_usage")

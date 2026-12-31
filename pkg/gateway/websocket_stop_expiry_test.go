@@ -445,7 +445,7 @@ func armWSStopExpiryHold(t *testing.T, store *session.UnifiedStore, sid string, 
 	}
 	h.release = sync.OnceFunc(func() { close(h.unblock) })
 	session.SetToolCallSettleHoldForTest(func(s *session.UnifiedStore, chat string, addr session.ArchiveAddress, id session.ToolCallID, status string) {
-		if id != wsStopExpiryA && !(s == store && chat == sid && addr == target) {
+		if id != wsStopExpiryA && (s != store || chat != sid || addr != target) {
 			return // B's own target and unrelated calls are not A's witness.
 		}
 		if s != store && chat != sid {
@@ -764,7 +764,7 @@ func (r *wsStopExpiryRead) mustWait(by time.Time, why string, match func(wsStopE
 	r.t.Helper()
 	f, ok := r.wait(by, match)
 	if !ok {
-		var kinds []string
+		kinds := make([]string, 0, len(r.frames))
 		for _, seen := range r.frames {
 			kinds = append(kinds, seen.kind)
 		}

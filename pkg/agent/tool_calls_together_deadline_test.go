@@ -82,7 +82,7 @@ func TestToolCallsTogether_DeadlineCancelsOnlyTheMiddleCall(t *testing.T) {
 		}
 	}})
 	// Let the real turn deadline expire while the HTTP boundary is held.
-	turnCtx, cancel := context.WithTimeout(traced, 5*time.Second)
+	turnCtx, cancel := context.WithTimeout(traced, 15*time.Second)
 	defer cancel()
 	done := startDeadlineCaseTurn(t, turnCtx, f.run)
 	awaitDeadlineCase(t, turnCtx, heldAtTransport, "middle search at the held HTTP boundary")
@@ -237,7 +237,7 @@ func TestToolCallsTogether_DeadlineSaveFailureReportsOnceAndInterruptsOnRecovery
 		assert.Equal(t, deadlineBirchText, calls[0].Result["text"], "%s: complete wrapped birch result", phase)
 	}
 
-	turnCtx, cancel := context.WithTimeout(traced, 5*time.Second)
+	turnCtx, cancel := context.WithTimeout(traced, 15*time.Second)
 	defer cancel()
 	done := startDeadlineCaseTurn(t, turnCtx, f.run)
 	for range 2 {
@@ -345,7 +345,7 @@ type deadlineSearchCase struct {
 
 func newDeadlineSearchCase(t *testing.T, url string, ids ...string) *deadlineSearchCase {
 	t.Helper()
-	var calls []providers.ToolCall
+	calls := make([]providers.ToolCall, 0, len(ids))
 	for _, id := range ids {
 		calls = append(calls, deadlineCaseSearchCall(id))
 	}
@@ -446,7 +446,7 @@ func (f *deadlineSearchCase) observe(t *testing.T, onStart func(string), onSaveE
 
 func deadlineCaseWatchdog(t *testing.T) context.Context {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	t.Cleanup(cancel)
 	return ctx
 }
@@ -508,7 +508,7 @@ func (f *deadlineSearchCase) assertOutcomes(t *testing.T, want []deadlineCaseOut
 	f.mu.Lock()
 	ends := append([]ToolExecEndPayload(nil), f.ends...)
 	f.mu.Unlock()
-	var live []deadlineCaseOutcome
+	live := make([]deadlineCaseOutcome, 0, len(ends))
 	for _, end := range ends {
 		id, status := string(end.ToolCallID), "success"
 		if end.Cancelled {

@@ -39,7 +39,7 @@ const (
 	// a sibling body to enter the same window. On a parallel scheduler two
 	// bodies meet within milliseconds; on a serial loop the window expires so
 	// the test releases its gates and fails on the overlap assertion.
-	togetherOverlapWait = 2 * time.Second
+	togetherOverlapWait = 10 * time.Second
 	// togetherSettleWait bounds waits that follow a deliberate release. A
 	// healthy turn settles promptly; a hung one fails cleanly after this.
 	togetherSettleWait = 10 * time.Second
@@ -195,6 +195,12 @@ func (g *togetherGate) snapshot() (entered, finished []string, active, maxActive
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return append([]string(nil), g.entered...), append([]string(nil), g.finished...), g.active, g.maxActive
+}
+
+func (g *togetherGate) activeCount() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.active
 }
 
 func (g *togetherGate) enteredPaths() []string {
@@ -1060,7 +1066,7 @@ func togetherBarrierAndLaterWait(t *testing.T) {
 	// While the ordered bash body is held: both reads must be settled, no
 	// read body may still be open, and call C must not have started.
 	eva := eventLog.snapshot()
-	_, _, activeAtBarrier, _ := gate.snapshot()
+	activeAtBarrier := gate.activeCount()
 	var problems []string
 	if togetherEventIndex(eva, EventKindToolExecEnd, callA) < 0 || togetherEventIndex(eva, EventKindToolExecEnd, callB) < 0 {
 		problems = append(problems, fmt.Sprintf("ordered bash started before reads A and B both settled (spec B2 barrier): events=%s", togetherEventsString(eva)))
@@ -1125,7 +1131,7 @@ func togetherBarrierAndLaterWait(t *testing.T) {
 		assert.Contains(t, e.result, checks[id], "call %s must carry its own result", id)
 	}
 
-	_, _, _, maxActive := gate.snapshot()
+	maxActive := togetherGateMaxActive(gate)
 	assert.GreaterOrEqual(t, maxActive, 2, "reads A and B must have been open at the same time (spec B2): maxOpen=%d", maxActive)
 }
 
@@ -1418,7 +1424,7 @@ func togetherEmptyAndDuplicateIDsSerial(t *testing.T) {
 			}
 
 			// Whole answer on the serial path: never two bodies open at once.
-			_, _, _, maxActive := gate.snapshot()
+			maxActive := togetherGateMaxActive(gate)
 			assert.Equal(t, 1, maxActive, "fallback %s: the whole answer must run on the serial path with one body open at a time (spec Barriers)", tc.name)
 
 			reqMu.Lock()

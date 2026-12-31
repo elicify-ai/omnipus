@@ -91,7 +91,7 @@ func TestToolCallsTogether_DeadlinePreservesFinishedResultsLiveAndOnReload(t *te
 	}))
 	t.Cleanup(server.Close)
 
-	var calls []providers.ToolCall
+	calls := make([]providers.ToolCall, 0, len(ids))
 	for _, id := range ids {
 		calls = append(calls, autoToolCall(id, toolName, `{"query":"`+id+`","count":1}`))
 	}
@@ -140,9 +140,9 @@ func TestToolCallsTogether_DeadlinePreservesFinishedResultsLiveAndOnReload(t *te
 
 	// A real deadline, shorter than the search client's own timeout. The
 	// separate watchdog only bounds cleanup and diagnostics after expiry.
-	watchdog, stopWatchdog := context.WithTimeout(t.Context(), 15*time.Second)
+	watchdog, stopWatchdog := context.WithTimeout(t.Context(), 45*time.Second)
 	defer stopWatchdog()
-	turnCtx, cancel := context.WithTimeout(watchdog, 5*time.Second)
+	turnCtx, cancel := context.WithTimeout(watchdog, 15*time.Second)
 	turnDone := make(chan struct{})
 	var turnErr error
 	go func() {

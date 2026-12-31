@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/agent/testutil"
@@ -186,28 +185,6 @@ func togetherRunSlotPair(
 	togetherWaitTurnFinished(t, turn, expected)
 	togetherAssertOwnResult(t, provider, callA, wantA, wantB)
 	togetherAssertOwnResult(t, provider, callB, wantB, wantA)
-}
-
-// togetherRunSlotPairEqual is togetherRunSlotPair for no-argument tools whose
-// two calls return identical content; it asserts the expected content on both
-// results and that both results are equal.
-func togetherRunSlotPairEqual(
-	t *testing.T, al *AgentLoop, provider *testutil.ScenarioProvider,
-	slots *togetherSlots, gate *togetherGate,
-	expected, callA, callB string, wants ...string,
-) {
-	t.Helper()
-	turn := startTogetherTurnInWorkspace(t, al, nil)
-	togetherWaitSlotsOverlap(t, gate, slots, expected)
-	togetherReleaseEnteredSecondFirst(t, gate, expected)
-	togetherWaitTurnFinished(t, turn, expected)
-	gotA := toolResultText(t, provider, callA)
-	gotB := toolResultText(t, provider, callB)
-	for _, want := range wants {
-		assert.Contains(t, gotA, want, "call %s must return the expected content %q; got: %s", callA, want, gotA)
-		assert.Contains(t, gotB, want, "call %s must return the expected content %q; got: %s", callB, want, gotB)
-	}
-	assert.Equal(t, gotA, gotB, "no-argument calls %s and %s must return the same content", callA, callB)
 }
 
 // runTogetherBuiltinPairs drives the B11 subtests from the named test entry in

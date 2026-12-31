@@ -82,8 +82,8 @@ func TestToolCallsTogether_FirstCallRunsWithWaitingMessageUnlessStopped(t *testi
 					// the real dispatcher can reserve or start any of its calls.
 					require.False(t, queued, "fixture: exactly one tool-call answer")
 					require.Equal(t, len(row.calls), p.ToolCalls, "fixture: the complete answer is ready")
-					_, status, err := al.enqueueHumanSteeringMessage(sid, inst.ID, providers.Message{Role: "user", Content: "Change course."}, "")
-					require.NoError(t, err)
+					_, status, enqueueErr := al.enqueueHumanSteeringMessage(sid, inst.ID, providers.Message{Role: "user", Content: "Change course."}, "")
+					require.NoError(t, enqueueErr)
 					require.Equal(t, EnqueueStatusNormal, status)
 					require.Equal(t, 1, al.pendingSteeringCountForScope(sid), "fixture: the new user message is waiting before dispatch")
 					queued = true
