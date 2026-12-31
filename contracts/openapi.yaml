@@ -1880,8 +1880,6 @@ components:
       $ref: ./components/schemas/ProgramIdentityCheck.yaml
     ProgramList:
       $ref: ./components/schemas/ProgramList.yaml
-    ProgramSettingsUpdate:
-      $ref: ./components/schemas/ProgramSettingsUpdate.yaml
     ChannelRoutingUpdateRequest:
       $ref: ./components/schemas/ChannelRoutingUpdateRequest.yaml
     ChannelCreateRequest:
@@ -6293,36 +6291,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ProgramEntry'
-        '400':
-          $ref: '#/components/responses/400BadRequest'
-        '401':
-          $ref: '#/components/responses/401Unauthorized'
-        '403':
-          $ref: '#/components/responses/403Forbidden'
-        '409':
-          $ref: '#/components/responses/409Conflict'
-  /programs/settings:
-    put:
-      operationId: updateProgramSettings
-      summary: Set the web-chat connected-programs setting
-      description: >
-        Spec cli-credentials FR-009 (S1). Independent work follows this
-        setting (founder Q1 = A). Signed-in person's browser session only.
-      tags:
-      - Programs
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ProgramSettingsUpdate'
-      responses:
-        '200':
-          description: The catalog after the change.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProgramList'
         '400':
           $ref: '#/components/responses/400BadRequest'
         '401':

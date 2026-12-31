@@ -24,9 +24,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 )
@@ -57,9 +57,9 @@ func loginConnected1979(t *testing.T) *programs.ResolvedPrograms {
 	cfg := &config.Config{Agents: config.AgentsConfig{List: []config.AgentConfig{
 		{ID: "dev", Programs: []string{"github"}},
 	}}}
-	cfg.Programs.WebChatAllowed = true
+
 	turn, err := programs.Resolve(cfg, store, nil,
-		programs.TurnRequest{AgentID: "dev", Provenance: bus.NewProvenance(bus.OriginWeb)})
+		programs.TurnRequest{AgentID: "dev", Provenance: joborigin.Web})
 	if err != nil {
 		t.Fatalf("setup: resolve the connected login: %v", err)
 	}

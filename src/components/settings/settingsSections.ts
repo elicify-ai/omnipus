@@ -221,7 +221,6 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   // web-chat card.
   S('programs', 'Connected programs', 'Connect a command-line program such as gh or fly, paste its token or disconnect it.'),
   S('programs', 'Custom programs', 'Add a command-line program that is not in the list.'),
-  S('programs', 'Programs in web chat', 'Whether agents may use connected programs for work that comes from the web chat.'),
   S('signin', 'Signed-in browsers', 'Browsers signed in to your account.'),
   S('signin', 'Sign out other browsers', 'End every sign-in except this browser.'),
   S('gateway', 'Bind address', 'Which network interfaces the gateway listens on.'),

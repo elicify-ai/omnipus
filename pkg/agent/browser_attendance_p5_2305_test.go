@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
-	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/security"
 	"github.com/elicify-ai/omnipus/pkg/task"
@@ -86,7 +86,7 @@ func browserAttendanceHeartbeat2305(t *testing.T, e *step52World, script ...prov
 	e.w.provider.setScript(meta.ID, append(script, providers.LLMResponse{Content: "Heartbeat steps complete.", FinishReason: "stop"}))
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
-	ctx = WithScheduledInputProvenance(ctx, bus.NewProvenance(bus.OriginIndependent))
+	ctx = WithScheduledInputProvenance(ctx, joborigin.Web)
 	reply, err := e.w.al.ProcessScheduled(ctx, "mia", meta.ID, "# Heartbeat Check\nCheck the website.", "", "")
 	require.NoError(t, err, "heartbeat went on instead of parking on a question")
 	require.Equal(t, "Heartbeat steps complete.", reply)

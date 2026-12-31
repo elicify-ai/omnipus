@@ -23,6 +23,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/commands"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/constants"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/media"
 	"github.com/elicify-ai/omnipus/pkg/memory"
@@ -1530,7 +1531,7 @@ func (al *AgentLoop) ProcessDirectWithChannelAs(
 		SessionKey: sessionKey,
 		Metadata:   map[string]string{"agent_id": agentID},
 		// The scheduler/heartbeat is a producer: independent work (I-2).
-		Provenance: bus.NewProvenance(bus.OriginIndependent),
+		Provenance: joborigin.Web,
 	}
 	resp, _, err := al.processMessage(ctx, msg)
 	return resp, err
@@ -1556,7 +1557,7 @@ func (al *AgentLoop) ProcessDirectWithChannel(
 		Content:    content,
 		SessionKey: sessionKey,
 		// The scheduler/heartbeat is a producer: independent work (I-2).
-		Provenance: bus.NewProvenance(bus.OriginIndependent),
+		Provenance: joborigin.Web,
 	}
 
 	resp, _, err := al.processMessage(ctx, msg)

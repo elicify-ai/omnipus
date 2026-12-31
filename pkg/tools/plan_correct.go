@@ -351,6 +351,8 @@ func (t *PlanCorrectTool) Execute(ctx context.Context, args map[string]any) *Too
 		return ErrorResult(fmt.Sprintf("plan_correct rejected: %v", vErr))
 	}
 
+	req.Provenance = ToolJobOrigin(ctx)
+
 	approvalNote, err := t.inheritTailApproval(ctx, callerID, req.TailMembers)
 	if err != nil {
 		return ErrorResult("plan_correct failed: " + err.Error())

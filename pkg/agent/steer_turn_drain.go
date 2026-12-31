@@ -191,6 +191,7 @@ func (al *AgentLoop) continueSteeredTurn(
 			ts.opts.InitialSteeringMessages = steeringMsgs
 			ts.opts.InitialSteeringCorrelationIDs = steeringCorrelationIDs
 			ts.opts.ConsumedInputOrigins = origins
+			ts.opts.InputOrigin.provenance = rec.Provenance
 			ts.opts.SkipInitialSteeringPoll = true
 			// A queued follow-up instruction delivered on this drain is a
 			// CONTINUATION of the session's existing conversation: for an

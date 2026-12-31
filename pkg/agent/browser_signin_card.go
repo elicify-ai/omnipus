@@ -29,7 +29,7 @@ func (r *agentLoopBrowserResolver) OpenSignInCard(ctx context.Context, ask tools
 	}
 	card, err := cards.OpenSignInCard(ctx, secretrequest.SignInRequest{
 		SessionID: tools.ToolTranscriptSessionID(ctx), AgentID: tools.ToolAgentID(ctx),
-		ChatID: tools.ToolChatID(ctx), OriginLabel: origin.Label(),
+		ChatID: tools.ToolChatID(ctx), OriginLabel: origin.Label(), JobOrigin: tools.ToolJobOrigin(ctx),
 		Site: ask.Site, Words: ask.Words, Field: ask.Field, Limit: limit,
 	})
 	if err != nil {

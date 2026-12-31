@@ -191,7 +191,6 @@ func DefaultConfig() *Config {
 		// Connected programs (spec FR-009, founder Q1 = A): the web-chat
 		// setting is on by default; each agent's program list and each
 		// connection's setting still default off.
-		Programs: ProgramsConfig{WebChatAllowed: true},
 		BuildInfo: BuildInfo{
 			Version:   Version,
 			GitCommit: GitCommit,

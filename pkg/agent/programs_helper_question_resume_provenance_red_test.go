@@ -1,37 +1,10 @@
 package agent
 
-// #1960 / S1 #1991, Chief Architect ruling 2026-11-29, addendum 12:18Z item 4B
-// and addendum 12:28Z (decisions/2026-11-29-ca-s1-secret-resume-provenance.md):
-// a turn that resumes after a question card is stamped
-// bus.UnresolvedProvenance() (pkg/gateway/ws_ask_user.go DispatchResume: "The
-// answer set records no provenance of the asking turn"). A delegate launched
-// from that resumed turn therefore stamps its helper with an empty lineage
-// (steeredLaunchProvenance), and the helper's very first command is withheld.
-//
-// Ruling: store the asking turn's origin on the question set
-// (provenanceOrigins, the stored form storedProvenance reads) at creation,
-// and stamp it back on the resume. A missing or empty stored value stays
-// unresolved (fail closed). The stored field is server-side only.
-//
-// RED: the ask turn, the pending set, the submit/resume dispatch into the real
-// bus, the resumed turn and the real delegate launch are all production code;
-// only the model is scripted. The one edge pkg/agent cannot drive is the
-// gateway's own DispatchResume — this file's resume dispatcher reproduces its
-// publish contract (same message shape; Provenance = the stored form of the
-// set's stored origins) so the loop side is end-to-end; the real
-// DispatchResume is pinned by the pkg/gateway pack
-// (s1_ask_question_provenance_red_test.go).
-//
-// The stored field is named askuser.PendingSet.ProvenanceOrigins []string
-// (json "provenance_origins", the file's own tag style: routing_session_key,
-// transcript_session_id, origin_label). The tests that must name it use a
-// reflection bridge so a missing field fails loudly ("BLOCKED: ...") instead
-// of breaking the build.
+// Test the real loop side of a question resume; the gateway pack tests the actual dispatcher.
 import (
 	"context"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -39,41 +12,13 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/askuser"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 	"github.com/stretchr/testify/require"
 )
-
-const s1AskQuestionFieldName = "ProvenanceOrigins"
-
-// s1QuestionStoredOrigins reads askuser.PendingSet.ProvenanceOrigins; a
-// missing or wrongly typed field is a loud failure, never a skip.
-func s1QuestionStoredOrigins(t testing.TB, set *askuser.PendingSet) []string {
-	t.Helper()
-	if set == nil {
-		t.Fatal("instrument: no pending set to read")
-	}
-	field := reflect.ValueOf(set).Elem().FieldByName(s1AskQuestionFieldName)
-	if !field.IsValid() {
-		t.Fatal("BLOCKED: askuser.PendingSet.ProvenanceOrigins []string not implemented — required by the Chief Architect 2026-11-29 item-4B ruling (the question set stores the asking turn's origin and the resume stamps it back)")
-	}
-	require.Equal(t, reflect.TypeFor[[]string](), field.Type(), "the stored origin is the []string form storedProvenance reads")
-	origins, ok := field.Interface().([]string)
-	require.True(t, ok)
-	return origins
-}
-
-// s1QuestionClearStoredOrigins returns set with the stored origins cleared
-// (a set written before the field, or a value that failed to store).
-func s1QuestionClearStoredOrigins(t testing.TB, set *askuser.PendingSet) *askuser.PendingSet {
-	t.Helper()
-	_ = s1QuestionStoredOrigins(t, set) // fails loudly while the field does not exist
-	field := reflect.ValueOf(set).Elem().FieldByName(s1AskQuestionFieldName)
-	field.Set(reflect.Zero(field.Type()))
-	return set
-}
 
 // programsAskResumeDispatcher publishes the §0.2 resume message the way the
 // production gateway dispatcher does, with the stored provenance stamped back
@@ -84,7 +29,7 @@ type programsAskResumeDispatcher struct {
 }
 
 func (d *programsAskResumeDispatcher) DispatchResume(set *askuser.PendingSet, resumeText string) error {
-	origins := s1QuestionStoredOrigins(d.t, set)
+	require.NotNil(d.t, set)
 	msg := bus.InboundMessage{
 		Channel:       set.Channel,
 		ChatID:        set.ChatID,
@@ -93,7 +38,7 @@ func (d *programsAskResumeDispatcher) DispatchResume(set *askuser.PendingSet, re
 		UserInitiated: true, // a human submitted the answer
 		Sender:        bus.SenderInfo{CanonicalID: "webchat_user"},
 		GatewayUserID: set.Owner,
-		Provenance:    storedProvenance(origins),
+		Provenance:    set.JobOrigin,
 	}
 	if set.AgentID != "" {
 		msg.Metadata = map[string]string{"agent_id": set.AgentID}
@@ -189,22 +134,21 @@ func TestProgramsHelperQuestionResumeProvenance_WebAskResumeDelegatesHelperWithW
 	set := programsAskQuestion(t, f, reg, parent)
 	asking := recorder.observed(parent)
 	require.NotEmpty(t, asking, "instrument: the asking turn reached the model boundary")
-	require.Equal(t, []string{"web"}, provenanceOrigins(asking[0]), "instrument: the asking turn ran under the web origin")
+	require.Equal(t, joborigin.Web, asking[0], "instrument: the asking turn ran under the web origin")
 
-	origins := s1QuestionStoredOrigins(t, set)
-	require.Equal(t, []string{"web"}, origins, "the set stored the asking turn's origin")
+	require.Equal(t, joborigin.Web, set.JobOrigin, "the set stored the asking turn's origin")
 
 	require.NoError(t, reg.Submit(set.CardID, parent, wu5Owner, []askuser.SubmittedAnswer{
 		{Header: "Scope", Selected: []string{"Only unanswered"}},
 	}))
 	resume := programsAskResumeTake(t, f, parent)
-	require.Equal(t, bus.NewProvenance(bus.OriginWeb), resume.Provenance,
+	require.Equal(t, joborigin.Web, resume.Provenance,
 		"the resume turn keeps the asking turn's origin, not unresolved")
 
 	child := programsDelegateFromInput(t, f, parent, "s1b-delegate", resume)
 	rec, err := f.al.GetSessionLifecycleStore().Load(child)
 	require.NoError(t, err)
-	require.Equal(t, []string{"web"}, rec.Provenance,
+	require.Equal(t, joborigin.Web, rec.Provenance,
 		"the helper launched from the resumed turn carries the asking turn's origin in its lifecycle row 1")
 
 	raw, err := os.ReadFile(filepath.Join(work, child+"-count"))
@@ -226,13 +170,15 @@ func TestProgramsHelperQuestionResumeProvenance_WebAskResumeDelegatesHelperWithW
 func TestProgramsHelperQuestionResumeProvenance_MissingStoredOriginStaysUnresolved(t *testing.T) {
 	f, parent, work, reg, _ := programsAskResumeFixture(t)
 
-	set := s1QuestionClearStoredOrigins(t, programsAskQuestion(t, f, reg, parent))
+	set := programsAskQuestion(t, f, reg, parent)
+	require.Equal(t, joborigin.Web, set.JobOrigin, "instrument: this set originally knew its author")
+	set.JobOrigin = ""
 	resumeText, err := askuser.ResumeMessage(set)
 	require.NoError(t, err)
 	disp := &programsAskResumeDispatcher{t: t, msgBus: f.bus}
 	require.NoError(t, disp.DispatchResume(set, resumeText))
 	resume := programsAskResumeTake(t, f, parent)
-	require.True(t, resume.Provenance.IsUnresolved(), "a missing stored value stays unresolved (fail closed)")
+	require.Empty(t, resume.Provenance, "a missing saved origin does not become web")
 
 	child := programsDelegateFromInput(t, f, parent, "s1b-delegate-control", resume)
 	rec, err := f.al.GetSessionLifecycleStore().Load(child)
@@ -244,5 +190,5 @@ func TestProgramsHelperQuestionResumeProvenance_MissingStoredOriginStaysUnresolv
 	require.Equal(t, "0", strings.TrimSpace(string(raw)), "fail closed: the helper's first command gets no token")
 	result := f.provider.resultForCall(child, "program-helper-count")
 	require.Contains(t, result, "PROGRAM_HELPER_CHILD_RAN", "instrument: the helper's real command ran")
-	require.Contains(t, result, programsUnresolvedNotice, "withheld with the unresolved notice, never a permissive fallback")
+	require.NotContains(t, result, programsDamagedOriginNotice, "missing is not damaged storage")
 }

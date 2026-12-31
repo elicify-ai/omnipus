@@ -53,8 +53,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/security"
 	"github.com/elicify-ai/omnipus/pkg/task"
@@ -193,12 +193,8 @@ type JudgeCriteriaInput struct {
 	// scope-correlation exclusivity rule below — it is orthogonal enrichment,
 	// not a scope-correlating id.
 	WorkspaceID string
-	// CheckProvenance is the saved origin of the work under review that a
-	// machine check runs under (connected-programs FR-041): the goal path sets
-	// it to goalWakeProvenance, the same origin the goal's own woken turn gets.
-	// The zero value is unresolved, so a check with no confirmable origin
-	// keeps programs withheld. Task and plan checks do not set it yet.
-	CheckProvenance bus.Provenance
+	// CheckProvenance is the origin of the saved instructions under review.
+	CheckProvenance joborigin.Value
 }
 
 // validate enforces JudgeCriteriaInput's scope invariant (7-reviewer gate
@@ -783,7 +779,7 @@ func (al *AgentLoop) runMachineCheck(
 	attempt int,
 	taskID string,
 	workspaceID string,
-	checkProvenance bus.Provenance,
+	checkProvenance joborigin.Value,
 ) (task.CriterionVerdict, *task.EvidenceRecord, NonVerdictClass) {
 	verdict := task.CriterionVerdict{CriterionID: c.ID}
 
@@ -855,9 +851,9 @@ func (al *AgentLoop) runMachineCheck(
 	// (JudgeCriteriaInput.CheckProvenance), so connected programs follow the
 	// same origin rule as the work's own turns. An unresolved origin attaches
 	// nothing: the check stays unresolved and programs stay withheld.
-	if !checkProvenance.IsUnresolved() {
+	if checkProvenance != "" {
 		origin := tools.NewTurnOrigin()
-		origin.AddProvenance(checkProvenance)
+		origin.SetProgramOrigin(checkProvenance)
 		callCtx = tools.WithTurnOrigin(callCtx, origin)
 	}
 

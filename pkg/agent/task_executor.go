@@ -401,12 +401,8 @@ func (te *TaskExecutor) mintTaskLifecycleRecordFor(sessionID string, t *task.Tas
 		ownerID = t.PlanID
 	}
 	rec := &session.LifecycleRecord{
-		SessionID: sessionID,
-		// FR-050 row 3: a task session is lineage, stamped from its work
-		// record: the task's stored provenance (FR-041, S-77). A task with
-		// none stays unresolved (fail closed, I-2).
-		ProvenanceMode: session.ProvenanceModeLineage,
-		Provenance:     append([]string(nil), t.Provenance...),
+		SessionID:  sessionID,
+		Provenance: t.Provenance,
 		// Generation starts at 1 (LifecycleRecord.Generation's own doc
 		// comment, and what every other minter writes —
 		// steer_launcher.go's launchDirect and launchSteered both use 1).
@@ -2194,10 +2190,7 @@ func (al *AgentLoop) processTaskDirect(
 		// leaving it unset here (while the external-CLI sibling below sets it)
 		// was the gap.
 		WorkspaceID: tools.ToolWorkspaceID(taskCtx),
-		// FR-041 / S-77: the task's instruction was written by whoever
-		// created or last changed the task; its origin is the run's stored
-		// lineage, never an unresolved input.
-		InputOrigin: al.sessionInstructionOrigin(taskChatID),
+		InputOrigin: al.directWorkOrigin(ctx, taskChatID),
 	})
 	// A Stop accepted while the run had no turn in flight is met by the next
 	// turn's admission as a cancelled dispatch. For a run that owns an

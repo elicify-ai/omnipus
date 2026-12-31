@@ -1379,7 +1379,6 @@ func (ex *agentLoopRunTurnToolsExecute) handleAsyncResult(
 		SourceKind:          toolName,
 		Content:             content,
 		// I-2: the background callback carries the turn that started it.
-		Provenance:         ex.rx.rr.rq.ri.rf.rt.ts.origin.Provenance(),
 		finishedToolName:   toolName,
 		finishedToolCallID: session.ToolCallID(toolCallID),
 	}); notifyErr != nil {

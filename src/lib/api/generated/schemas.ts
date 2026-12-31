@@ -2708,11 +2708,6 @@ type ProgramConnection = {
 };
 type ProgramList = {
   entries: Array<ProgramEntry>;
-  web_chat_allowed: boolean;
-  revision: ConfigurationRevision;
-};
-type ProgramSettingsUpdate = {
-  web_chat_allowed: boolean;
   revision: ConfigurationRevision;
 };
 type MailboxListResponse = {
@@ -6543,7 +6538,6 @@ export const ProgramEntry: z.ZodType<ProgramEntry> = z.object({
 });
 export const ProgramList: z.ZodType<ProgramList> = z.object({
   entries: z.array(ProgramEntry),
-  web_chat_allowed: z.boolean(),
   revision: ConfigurationRevision.regex(/^[a-f0-9]{64}$/),
 });
 export const ProgramCustomRequest: z.ZodType<ProgramCustomRequest> = z
@@ -6557,12 +6551,6 @@ export const ProgramCustomRequest: z.ZodType<ProgramCustomRequest> = z
     revision: z.number().int().gte(0),
   })
   .partial();
-export const ProgramSettingsUpdate: z.ZodType<ProgramSettingsUpdate> = z.object(
-  {
-    web_chat_allowed: z.boolean(),
-    revision: ConfigurationRevision.regex(/^[a-f0-9]{64}$/),
-  }
-);
 export const ProgramCredentialRequest = z.object({
   value: z.string(),
   expected_generation: z.number().int().gte(0).optional(),
@@ -16605,44 +16593,6 @@ Also updates max_tool_iterations, the global tool-iteration limit (issue #904, 1
       {
         status: 503,
         description: `Service unavailable — e.g. credential store locked.`,
-        schema: ErrorResponse,
-      },
-    ],
-  },
-  {
-    method: "put",
-    path: "/programs/settings",
-    alias: "updateProgramSettings",
-    description: `Spec cli-credentials FR-009 (S1). Independent work follows this setting (founder Q1 &#x3D; A). Signed-in person&#x27;s browser session only.
-`,
-    requestFormat: "json",
-    parameters: [
-      {
-        name: "body",
-        type: "Body",
-        schema: ProgramSettingsUpdate,
-      },
-    ],
-    response: ProgramList,
-    errors: [
-      {
-        status: 400,
-        description: `Bad request — missing or invalid field.`,
-        schema: ErrorResponse,
-      },
-      {
-        status: 401,
-        description: `Authentication required or credentials invalid.`,
-        schema: ErrorResponse,
-      },
-      {
-        status: 403,
-        description: `Insufficient permissions or CSRF validation failed.`,
-        schema: ErrorResponse,
-      },
-      {
-        status: 409,
-        description: `Conflict — e.g. resource already exists.`,
         schema: ErrorResponse,
       },
     ],

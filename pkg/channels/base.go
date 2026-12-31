@@ -14,6 +14,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/identity"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/media"
 )
@@ -317,7 +318,7 @@ func (c *BaseChannel) HandleMessage(
 		InstanceID: instanceID,
 		// The channel adapter is a provenance producer (I-2): every message
 		// it delivers is work that came from this connection.
-		Provenance: bus.NewProvenance(bus.ConnectorOrigin(instanceID)),
+		Provenance: joborigin.Connector(instanceID),
 		Sender:     sender,
 		ChatID:     chatID,
 		Content:    content,

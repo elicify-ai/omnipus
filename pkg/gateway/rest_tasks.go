@@ -28,9 +28,9 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/audit"
-	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/goal"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/taskwire"
@@ -223,9 +223,10 @@ func (a *restAPI) syncTaskGoalRecord(
 		if nErr != nil {
 			return fmt.Errorf("build goal record: %w", nErr)
 		}
+		g.Provenance = t.Provenance
 		return gs.Create(g)
 	}
-	_, err = gs.Update(existing.GoalID, goal.Write{Mutate: func(g *goal.Goal) error {
+	_, err = gs.Update(existing.GoalID, goal.Write{Provenance: &t.Provenance, Mutate: func(g *goal.Goal) error {
 		if criteriaProvided {
 			if sErr := g.SetCriteria(criteria, now); sErr != nil {
 				return sErr
@@ -959,9 +960,7 @@ func (a *restAPI) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
 		t.ApprovedLogins = logins
 	}
 
-	// FR-041 / S-77: a task a person creates on the Board is work with no
-	// starting message: its origin is independent.
-	t.Provenance = []string{string(bus.OriginIndependent)}
+	t.Provenance = joborigin.Web
 	if err := a.taskStore.Create(t); err != nil {
 		if isTaskValidationErr(err) {
 			jsonTaskValidationErr(w, err)
@@ -1491,9 +1490,12 @@ func (tp *taskPatch) applyUpdate() bool {
 	// holds the task's coordination lock across the task write and the paired
 	// goal's synchronisation (criteria/dod here, then the prompt), so REST and
 	// update_task writers of one task are strictly ordered.
-	// A person's UI write leaves the task's stored provenance unchanged
-	// (R3-C1): it carries none.
-	req := tools.TaskWriteRequest{Patch: tp.patch, Prior: true, Provenance: bus.UnresolvedProvenance()}
+	if tp.patch.Prompt != nil || tp.patch.Description != nil || tp.patch.Title != nil ||
+		tp.criteriaProvided || tp.dodProvided || tp.patch.Trigger != nil || tp.patch.AgentID != nil || tp.patch.MaxAttempts != nil {
+		writer := joborigin.Web
+		tp.patch.Provenance = &writer
+	}
+	req := tools.TaskWriteRequest{Patch: tp.patch, Prior: true}
 	if tp.detachResetsStatus {
 		// The detach above optimistically added `status: inbox`. A terminal or
 		// `blocked` member legitimately refuses that (done is frozen; blocked

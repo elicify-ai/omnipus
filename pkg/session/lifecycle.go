@@ -42,6 +42,7 @@ import (
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 )
 
 // ErrLifecycleNotFound is returned when a durable session_id has no
@@ -461,18 +462,8 @@ type LifecycleRecord struct {
 	// wire SessionLifecycleRecord (it is not session status).
 	Unattended bool `json:"unattended,omitempty"`
 
-	// ProvenanceMode is root or lineage (connected programs FR-050), written
-	// once at creation and never changed. A record loaded without it is
-	// classified by the same table (ClassifyProvenanceMode).
-	//
-	// not-wire-format: internal program-eligibility bookkeeping.
-	ProvenanceMode ProvenanceMode `json:"provenance_mode,omitempty"`
-	// Provenance is the stored origin set of a lineage record (I-2), stamped
-	// at creation from the launching turn or work record, like Unattended.
-	// A root stores none. Missing or malformed lineage provenance is
-	// unresolved (fail closed). Origins are bus.Origin strings; pkg/session
-	// cannot import pkg/bus, so the agent converts with bus.NewProvenance.
-	Provenance []string `json:"provenance,omitempty"`
+	// Provenance is the last ordinary job origin, or the copy made at helper launch.
+	Provenance joborigin.Value `json:"provenance,omitempty"`
 
 	// ExternalRunStarted is the durable "this steered external-CLI session has
 	// already started its native CLI conversation" fact (session-core N7,
@@ -1337,7 +1328,7 @@ func (s *LifecycleStore) PublishChildUnderParentLock(
 	} else {
 		// A missing parent record carries no stored provenance; fn decides
 		// its mode when it initialises the record.
-		parentRec = &LifecycleRecord{SessionID: parentID, Provenance: nil}
+		parentRec = &LifecycleRecord{SessionID: parentID}
 	}
 
 	childRec, fnErr := fn(parentRec, found)

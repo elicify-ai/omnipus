@@ -15,6 +15,7 @@ import (
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 )
 
 // signin.go — the second step of a website sign-in: a card with which
@@ -147,6 +148,7 @@ func (c *SignInCard) Close(end SignInEnd) SignInEnd {
 
 // SignInRequest is what one call asks for.
 type SignInRequest struct {
+	JobOrigin                               joborigin.Value
 	SessionID, AgentID, ChatID, OriginLabel string
 
 	Site  string // scheme, host and port of the page that asks
@@ -180,7 +182,7 @@ func (r *Registry) OpenSignInCard(ctx context.Context, ask SignInRequest) (*Sign
 		return EndedSignInCard(end, ask.Limit), nil
 	}
 	rec, err := r.createLocked(ctx, ask.SessionID, ask.AgentID, ask.ChatID, ask.OriginLabel,
-		Input{Purpose: ask.Words, SignInSite: ask.Site, SignInField: ask.Field})
+		Input{Purpose: ask.Words, SignInSite: ask.Site, SignInField: ask.Field, JobOrigin: ask.JobOrigin})
 	switch {
 	case errors.Is(err, errCardPending):
 		return EndedSignInCard(SignInAlreadyOpen, ask.Limit), nil

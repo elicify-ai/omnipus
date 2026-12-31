@@ -908,7 +908,9 @@ Three named exceptions:
 
 ## How program tokens are hidden
 
-A connected program's token (see [Settings → Programs](settings.md#programs) and [tools](tools.md#connected-programs)) reaches the agent's command, so the command's output could print it, for example `gh auth token` or `env`. Omnipus hides it where the output is produced, before anything else sees it:
+A connected program's token reaches a command only if the program is on for the agent. Web chat and work started by Omnipus need no separate switch; jobs started on a connection also need that connection’s [Programs switch](connectors.md#programs-on-a-connection). If a saved job origin cannot be read, Omnipus runs the command without program tokens and tells you to start again with a new message.
+
+A command that receives a token could print it, for example with `gh auth token` or `env`. Omnipus hides it where the output is produced, before anything else sees it:
 
 - **At the source.** Each output stream (standard output and standard error) of every program that receives program tokens is filtered as it is written: `bash` in the foreground, in the background and in God Mode, `environment_setup`, the token check in Settings → Programs, and the `git --version` check. The filter runs before output is shortened, saved, read back by the agent, shown in the chat or written to logs, so no later step ever holds the token.
 - **Parts count too.** Any run of 8 or more characters that equals part of a current program token, or of a token that was replaced or disconnected since Omnipus started, is replaced by one `[FILTERED]`. A whole token, a token cut short, the end of a token and repeated copies each become a single `[FILTERED]`. Output split across many small writes is handled the same way: the filter holds back at most the last 7 characters until it knows whether they start a token.

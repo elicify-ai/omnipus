@@ -27094,7 +27094,7 @@ type ProgramIdentityCheck struct {
 	TimeoutSeconds *int `json:"timeout_seconds,omitempty"`
 }
 
-// ProgramList The program catalog as listed by GET /programs (spec FR-002). Independent work follows `web_chat_allowed` (founder Q1 = A).
+// ProgramList The program catalog as listed by GET /programs.
 type ProgramList struct {
 	Entries []struct {
 		// Connection The connection state of one program entry (spec FR-004, FR-043). Value-free: never carries the token.
@@ -27145,8 +27145,7 @@ type ProgramList struct {
 	} `json:"entries"`
 
 	// Revision Opaque SHA-256 revision of the relevant resource state. Required as a write precondition for an existing resource; stale state is rejected without writes.
-	Revision       string `json:"revision"`
-	WebChatAllowed bool   `json:"web_chat_allowed"`
+	Revision string `json:"revision"`
 }
 
 // ProgramListEntriesConnectionState defines model for ProgramList.Entries.Connection.State.
@@ -27154,13 +27153,6 @@ type ProgramListEntriesConnectionState string
 
 // ProgramListEntriesKind defines model for ProgramList.Entries.Kind.
 type ProgramListEntriesKind string
-
-// ProgramSettingsUpdate The web-chat program setting (spec FR-009; also governs independent work).
-type ProgramSettingsUpdate struct {
-	// Revision Opaque SHA-256 revision of the relevant resource state. Required as a write precondition for an existing resource; stale state is rejected without writes.
-	Revision       string `json:"revision"`
-	WebChatAllowed bool   `json:"web_chat_allowed"`
-}
 
 // PromptGuardResponse Prompt injection guard level returned by GET /api/v1/security/prompt-guard.
 type PromptGuardResponse struct {
@@ -34178,9 +34170,6 @@ type UpdatePlanJSONRequestBody = PlanUpdateRequest
 
 // CreateProgramJSONRequestBody defines body for CreateProgram for application/json ContentType.
 type CreateProgramJSONRequestBody = ProgramCustomRequest
-
-// UpdateProgramSettingsJSONRequestBody defines body for UpdateProgramSettings for application/json ContentType.
-type UpdateProgramSettingsJSONRequestBody = ProgramSettingsUpdate
 
 // UpdateProgramJSONRequestBody defines body for UpdateProgram for application/json ContentType.
 type UpdateProgramJSONRequestBody = ProgramCustomRequest

@@ -124,7 +124,7 @@ func (te *TaskExecutor) runTask(
 	run = te.openRun(t.ID, occurrenceMs, kind, taskSessionID, te.captureRunRecipients(ctx, t, te.lifecycleInitiator(taskSessionID))...)
 	te.captureTaskOrigin(t, taskSessionID, kind, run)
 
-	taskCtx := tools.WithAgentID(ctx, t.AgentID)
+	taskCtx := WithScheduledInputProvenance(tools.WithAgentID(ctx, t.AgentID), t.Provenance)
 	if t.WorkspaceID != "" {
 		taskCtx = tools.WithWorkspaceID(taskCtx, t.WorkspaceID)
 	}
@@ -570,7 +570,7 @@ func (te *TaskExecutor) runTaskFromInProgress(
 	// started here is a manual run.
 	te.captureTaskOrigin(t, taskSessionID, task.RunKindManual, run)
 
-	taskCtx := tools.WithAgentID(ctx, t.AgentID)
+	taskCtx := WithScheduledInputProvenance(tools.WithAgentID(ctx, t.AgentID), t.Provenance)
 	if t.WorkspaceID != "" {
 		taskCtx = tools.WithWorkspaceID(taskCtx, t.WorkspaceID)
 	}
@@ -714,8 +714,7 @@ func (al *AgentLoop) runTaskExternalCLIOnce(
 		// FR-032: a continuation after a steer-interrupt delivers the person's
 		// instruction to the SAME native CLI conversation (never a fresh Run).
 		ExternalCLIResume: resume,
-		// FR-041 / S-77: as processTaskDirect's identical field.
-		InputOrigin: al.sessionInstructionOrigin(taskChatID),
+		InputOrigin:       al.directWorkOrigin(ctx, taskChatID),
 	}
 	// #1263 R1: who started the root decides whether somebody is there.
 	al.applyTurnAttendance(&opts)

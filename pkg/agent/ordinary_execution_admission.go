@@ -174,7 +174,7 @@ func (al *AgentLoop) admitOrdinarySessionExecution(ctx context.Context, sessionI
 	}
 	rec, err := store.Load(sessionID)
 	if errors.Is(err, session.ErrLifecycleNotFound) {
-		rec, err = al.ensureRootRecordStoring(store, sessionID, opts.TranscriptStore, scheduledRecordProvenance(opts, revival))
+		rec, err = al.ensureOrdinaryRootRecord(store, sessionID, opts.TranscriptStore)
 	}
 	if err != nil {
 		return ordinaryExecutionPreparation{}, fmt.Errorf("ordinary admission: read saved session: %w", err)
@@ -237,6 +237,9 @@ func (al *AgentLoop) admitOrdinarySessionExecution(ctx context.Context, sessionI
 		return ordinaryExecutionPreparation{}, refuseOrdinaryIfStale(steer.ErrStaleGeneration)
 	}
 	d := newExecutionDisposition(claim)
+	if rec.SteeredBy != nil {
+		d.helperOrigin = &rec.Provenance
+	}
 	if err := al.admission.attachExecution(sessionID, d); err != nil {
 		return ordinaryExecutionPreparation{}, err
 	}
