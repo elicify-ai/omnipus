@@ -126,9 +126,7 @@ func (al *AgentLoop) skillRestorationAllowed(ts *turnState, name string) (bool, 
 	}
 	view, err := cb.readSkillMenuView(workspace)
 	if err != nil {
-		logger.WarnCF("agent", "Skill restoration skipped: stored skill settings could not be read",
-			map[string]any{"skill": resolved.Slug, "reason": "skill_settings_read_failed"})
-		return false, nil //nolint:nilerr // deliberate skip: unreadable stored skill settings must not abort the turn; the restoration regression proves it
+		return false, err
 	}
 	key := config.NormalizeSkillKey(resolved.Slug)
 	if resolved.Shelf == skills.ShelfProject {
@@ -192,7 +190,9 @@ func (al *AgentLoop) restoreWindowSkills(ctx context.Context, ts *turnState, sna
 				var err error
 				ok, err = al.skillRestorationAllowed(ts, key.name)
 				if err != nil {
-					return skillRestoration{}, fmt.Errorf("skill restoration: cannot resolve current access: %w", err)
+					logger.WarnCF("agent", "skill restoration: skill access unreadable; the skill is not restored this turn",
+						map[string]any{"agent_id": ts.agent.ID, "skill": key.name, "error": err.Error(), "reason": "skill_access_read_failed"})
+					ok = false
 				}
 				allowed[key.name] = ok
 			}
