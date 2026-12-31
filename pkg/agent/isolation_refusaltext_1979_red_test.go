@@ -813,15 +813,8 @@ func TestIsolationRefusalMatrix1979_RecoveryUnsafe(t *testing.T) {
 	refusal1979Unsafe.spoil(t, copyDir, f.proj)
 	was := refusal1979Capture(t, f.al, res.SessionID, copyDir, f.proj)
 
-	_, err = f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
-
-	var stopped *tools.DelegateAdmissionStoppedError
-	if !errors.As(err, &stopped) {
-		t.Fatalf("Dispatch error = %v, want the unsafe-copy refusal", err)
-	}
-	if want := refusal1979Sentence(refusal1979Admission, copyDir, refusal1979Unsafe.reason); stopped.Text != want {
-		t.Errorf("refusal = %q\nwant %q", stopped.Text, want)
-	}
+	want := refusal1979Sentence(refusal1979Admission, copyDir, refusal1979Unsafe.reason)
+	starts2486CheckLegacyRefusal(t, f, starts2486DispatchFirstCopy(t, f, res), want, copyDir)
 	if dirs := f.provider.seen(); len(dirs) != 0 {
 		t.Errorf("the helper reached its model %d times in an unsafe copy", len(dirs))
 	}

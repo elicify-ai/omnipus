@@ -598,34 +598,40 @@ func (al *AgentLoop) promoteSteeredExecution(next steerQueueEntry) {
 	al.goSteeredTurn(func() {
 		ctx := context.WithValue(context.Background(), secretCardRevivalKey{}, next.cardRevival)
 		if _, err := al.dispatchSteeredSessionReserved(ctx, next.sessionID, next.generation, next.runID, next.bootSeq); err != nil {
-			// NEW-6: the promoted admission never reached a turn body, so no
-			// disposal will retire an external revival's hold bound to it.
-			al.retireExternalReservations(next.sessionID, next.executionClaim())
-			if classifyDrainDispatchError(err) {
-				logger.InfoCF("agent", "steer: drain queue: promoted session was no longer dispatchable (legitimate)",
-					map[string]any{"session_id": next.sessionID, "generation": next.generation, "error": err.Error()})
-				return
-			}
-			// Finding 6 (ADR-091 fix lane 2): the promoted entry is already
-			// out of the queue and its slot went to someone else — on any
-			// OTHER dispatch error (I/O failure, a lost race) the record is
-			// left neither queued, running, terminal nor failed unless we
-			// land it here, so its own parent's hasRunningOrQueuedDescendant
-			// check is not blocked forever on a worker that will never run.
-			logger.WarnCF("agent", "steer: drain queue: dispatch of the next queued session failed — landing it terminal so its parent is not blocked forever",
-				map[string]any{"session_id": next.sessionID, "generation": next.generation, "error": err.Error()})
-			// Failed promotion is an admission-identity failure, not a stop
-			// landing. The claim-bound writer keeps the queued run's identity;
-			// a generation-only terminal report could land the failure on a
-			// later same-generation owner. A failed owning commit reports a
-			// nonfatal persistence error through the existing parent inbox; its
-			// returned error still records that the outcome is not committed.
-			if reportErr := al.reportSteeredExecutionFailure(context.Background(), next.executionClaim(), fmt.Sprintf("dispatch_failed: %v", err)); reportErr != nil {
-				logger.ErrorCF("agent", "steer: promoted admission failure could not be fully reported",
-					map[string]any{"session_id": next.sessionID, "run_id": next.runID, "error": reportErr.Error()})
-			}
+			al.reportAnsweredSteeredDispatchError(next.executionClaim(), err)
 		}
 	})
+}
+
+// reportAnsweredSteeredDispatchError settles a failure after an admission
+// reply, whether it gave a slot immediately or queued the execution. The
+// final writer uses the full claim and will not replace a real Stop or
+// complete a later run in the same generation.
+func (al *AgentLoop) reportAnsweredSteeredDispatchError(claim executionClaim, err error) {
+	// No turn body ran to retire a hold on a retained external conversation.
+	al.retireExternalReservations(claim.SessionID, claim)
+	var refusal *firstIsolationDispatchError
+	var reason string
+	if errors.As(err, &refusal) {
+		reason = refusal.outcome.text
+		saveErr := al.saveFirstIsolationRefusal(claim, reason)
+		// A failed outcome write is diagnostic, not a reason to lose the
+		// final message. Only the exact refusal text belongs in that message.
+		err = errors.Join(err, refusal.outcome.cause, saveErr)
+	} else {
+		if classifyDrainDispatchError(err) {
+			logger.InfoCF("agent", "steer: answered dispatch was no longer dispatchable",
+				map[string]any{"session_id": claim.SessionID, "generation": claim.Generation, "error": err.Error()})
+			return
+		}
+		reason = fmt.Sprintf("dispatch_failed: %v", err)
+	}
+	logger.WarnCF("agent", "steer: answered dispatch failed before the turn started",
+		map[string]any{"session_id": claim.SessionID, "generation": claim.Generation, "run_id": claim.RunID, "error": err.Error()})
+	if reportErr := al.reportSteeredExecutionFailure(context.Background(), claim, reason); reportErr != nil {
+		logger.ErrorCF("agent", "steer: answered admission failure could not be fully reported",
+			map[string]any{"session_id": claim.SessionID, "run_id": claim.RunID, "error": reportErr.Error()})
+	}
 }
 
 // goSteeredTurn starts one detached goroutine on the steered-dispatch front

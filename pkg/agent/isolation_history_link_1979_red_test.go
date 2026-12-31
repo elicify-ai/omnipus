@@ -280,15 +280,8 @@ func TestIsolationHistoryLink1979_ChangedLinkRefusesRecovery(t *testing.T) {
 			shape.spoil(t, copyDir, f.proj)
 			was := refusal1979Capture(t, f.al, res.SessionID, copyDir, f.proj)
 
-			_, err = f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
-
-			var stopped *tools.DelegateAdmissionStoppedError
-			if !errors.As(err, &stopped) {
-				t.Fatalf("Dispatch error = %v, want the unsafe-copy refusal", err)
-			}
-			if want := refusal1979Sentence(refusal1979Admission, copyDir, historyLink1979Changed); stopped.Text != want {
-				t.Errorf("refusal = %q\nwant %q", stopped.Text, want)
-			}
+			want := refusal1979Sentence(refusal1979Admission, copyDir, historyLink1979Changed)
+			starts2486CheckLegacyRefusal(t, f, starts2486DispatchFirstCopy(t, f, res), want, copyDir)
 			if dirs := f.provider.seen(); len(dirs) != 0 {
 				t.Errorf("the helper reached its model %d times in an unsafe copy", len(dirs))
 			}
@@ -375,14 +368,9 @@ func TestIsolationHistoryLink1979_ProjectWithItsOwnLinkIsR11(t *testing.T) {
 		}
 		gitdir1979Write(t, historyLink1979File(f.proj), historyLink1979Other(t, f.proj)+"\n")
 
-		_, err = f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
-
 		want := "The helper could not start: work/proj no longer meets the isolation rules (it uses a git storage option " +
 			"(alternates) that isolated copies do not support yet). Nothing was delegated. Fix this first, or delegate without isolation."
-		var stopped *tools.DelegateAdmissionStoppedError
-		if !errors.As(err, &stopped) || stopped.Text != want {
-			t.Fatalf("Dispatch error = %v\nwant outcome %q", err, want)
-		}
+		starts2486CheckLegacyRefusal(t, f, starts2486DispatchFirstCopy(t, f, res), want, "")
 	})
 }
 

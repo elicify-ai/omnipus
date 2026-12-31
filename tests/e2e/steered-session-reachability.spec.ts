@@ -36,7 +36,7 @@ function requireApiKey(): void {
 //      session's direct agent children whose lifecycleState is exactly
 //      'running', one item per generation span
 //      (src/hooks/useRunningActivity.ts::useRunningActivity). A queued child
-//      renders "N queued"; background shell work renders on the separate
+//      renders "N waiting to start"; background shell work renders on the separate
 //      Commands pill — neither satisfies this predicate. In this spec's
 //      parent view A is the only delegated child, so every "N running" claim
 //      on this pill is A's.
@@ -237,7 +237,7 @@ async function openSteeredDelegation(page: Page): Promise<SteeredSessionHandles>
 
   const childRow = page.locator('[data-testid="activity-row"]').filter({ hasText: LABEL_A })
   await expect(childRow).toBeVisible({ timeout: 60_000 })
-  await expect(childRow).toContainText(/queued|running|working/i)
+  await expect(childRow).toContainText(/waiting to start|running|working/i)
   // data-testid="activity-row-open" — the exact hook ActivityPanel.test.tsx
   // ("ActivityPanel — open control (ADR-091 FR-E-004)") already asserts for
   // this control: rendered only when the row's AgentActivityItem carries a
