@@ -18,13 +18,15 @@
  * focus), §7.6 (target navigation), §8.4 (snapshot), D17 (confirm-dialog).
  */
 
-import { expect, test } from '@playwright/test'
+import { isDeepStrictEqual } from 'node:util'
+import { expect, test, type Page } from '@playwright/test'
 import { getFreePort, startGateway, stopGateway, type GatewayHandle } from './setup'
 import type {
   AboutResponse,
   AppState,
   ErrorResponse,
   NotificationList,
+  operations,
   ValidateTokenResponse,
   VersionResponse,
 } from '../../src/lib/api/generated/openapi-types'
@@ -112,6 +114,43 @@ const SESSION_DETAIL = {
   history_state: { status: 'unavailable', reason: 'index_missing', message: 'No stored history for this fixture session.' },
 }
 
+// Watch the real attach without forwarding the chat connection to the un-onboarded gateway.
+async function observeChatAttachment(page: Page, origin: string, unexpectedEdges: string[]): Promise<() => boolean> {
+  const chatSocketUrl = `${origin.replace(/^http/, 'ws')}/api/v1/chat/ws`
+  const attach = { type: 'attach_session', session_id: CHAT_SESSION }
+  const allowed = [
+    { type: 'ping' },
+    { type: 'chat_presence', session_id: CHAT_SESSION, watching: true },
+    { type: 'chat_presence', session_id: CHAT_SESSION, watching: false },
+  ]
+  let attached = false
+  await page.routeWebSocket(() => true, async (socket) => {
+    if (socket.url() !== chatSocketUrl) {
+      unexpectedEdges.push(`unexpected WebSocket address: ${socket.url()}`)
+      await socket.close()
+      return
+    }
+    socket.onMessage((message) => {
+      let frame: unknown
+      if (typeof message === 'string') {
+        try {
+          frame = JSON.parse(message)
+        } catch {
+          unexpectedEdges.push(`unexpected WebSocket send: ${message}`)
+          return
+        }
+      }
+      if (isDeepStrictEqual(frame, attach)) {
+        attached = true
+        return
+      }
+      if (allowed.some((expected) => isDeepStrictEqual(frame, expected))) return
+      unexpectedEdges.push(`unexpected WebSocket send: ${String(message)}`)
+    })
+  })
+  return () => attached
+}
+
 // §8.6: opening a centre entry marks it read — POST /notifications/{id}/read
 // (src/lib/api/system.ts::markNotificationRead) and
 // POST /notifications/read-all (markAllNotificationsRead) are the wire paths
@@ -131,19 +170,7 @@ test('the notification centre: entry, filter, navigation, delete, clear all', as
     const origin = gateway.baseURL
     await page.context().addCookies([{ name: 'csrf', value: 'centre-journey-fixture', url: origin }])
 
-    await page.routeWebSocket('**/api/v1/chat/ws', (socket) => {
-      // Idle transport edge: never forward to a server or invent chat frames
-      // (the suite's process-edge convention, providers-toast.spec.ts).
-      // Without this route the SPA's real WebSocket reaches the fresh
-      // un-onboarded gateway, the handshake closes with 1008, and
-      // src/lib/ws.ts force-logs the app out to /login before any assertion
-      // could run — found by the 2026-12-01 red2/centre diagnostic run.
-      socket.onMessage((message) => {
-        if (typeof message !== 'string' || (JSON.parse(message) as { type?: string }).type !== 'ping') {
-          unexpectedEdges.push(`unexpected WebSocket send: ${String(message)}`)
-        }
-      })
-    })
+    const chatAttached = await observeChatAttachment(page, origin, unexpectedEdges)
 
     await page.route('**/*', async (route) => {
       const request = route.request()
@@ -192,6 +219,8 @@ test('the notification centre: entry, filter, navigation, delete, clear all', as
         SEEDED_LIST.revision = 5
         status = 204
         body = ''
+      } else if (method === 'GET' && url.href === `${origin}/api/v1/agents/mia/activity-runs`) {
+        body = [] satisfies operations['listAgentActivityRuns']['responses'][200]['content']['application/json']
       } else if (method === 'GET') {
         switch (path) {
           case '/api/v1/auth/validate':
@@ -338,6 +367,10 @@ test('the notification centre: entry, filter, navigation, delete, clear all', as
     // ── §7.6 navigation from a chat target ──────────────────────────────────
     await sheet.getByText(NEEDS_YOU_TITLE).click()
     await page.waitForURL(new RegExp(`/sessions/${CHAT_SESSION}`))
+    await expect.poll(chatAttached, {
+      timeout: 10_000,
+      message: `The notification chat ${CHAT_SESSION} did not send attach_session before going back`,
+    }).toBe(true)
 
     // ── Re-open; delete one row (§8.6 row split) ────────────────────────────
     // The session page is the fullscreen chat layout: it has no sidebar and
