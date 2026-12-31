@@ -76,6 +76,7 @@ func (f *toolHardCutFixture) start() bool {
 
 func (f *toolHardCutFixture) checkOutcome(t *testing.T) {
 	t.Helper()
+	require.NoError(t, f.ts.settleCancelledTool())
 	var lifecycle []string
 	for {
 		select {
@@ -225,6 +226,7 @@ func TestHardCutLateOrdinaryToolSuccessCannotReplaceCancellation(t *testing.T) {
 	require.True(t, f.start())
 	require.True(t, f.ts.requestHardAbort())
 	hardCutWaitContexts(t, f)
+	require.NoError(t, f.ts.settleCancelledTool())
 	before := f.archiveBytes(t)
 	f.ex.tcRecord = uat6cCompletedCall("success")
 	require.ErrorIs(t, f.ex.recordAdmittedTranscript(), context.Canceled, "late success cannot be admitted after the cut")
