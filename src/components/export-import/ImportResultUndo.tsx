@@ -20,17 +20,19 @@ import { isApiError } from '@/lib/api-error'
 import {
   getPackageImport,
   invalidateAfterPackageImportUndo,
+  PACKAGE_IMPORTS_QUERY_KEY,
   packageErrorMessage,
   undoAnswerKind,
   undoPackageImport,
+  type PackageImportList,
   type PackageImportResult,
   type PackageImportState,
   type PackageImportUndoResult,
 } from '@/lib/api/packages'
 import { ImportResultStep, ImportUndoOutcome } from './ImportResultStep'
 import { importErrorText } from './importErrors'
-import { undoButtonText, undoConfirmText, ITEM_ROWS_TEXT } from './itemRowsText'
-import { StepHeading } from './shared'
+import { importChangeCount, undoButtonText, undoConfirmText, ITEM_ROWS_TEXT } from './itemRowsText'
+import { BusyNotice, StepHeading } from './shared'
 
 export const UNDO_READBACK_TEXT = {
   undone: 'This import was undone.',
@@ -47,6 +49,8 @@ export interface ImportResultWithUndoProps { // not-wire-format: React props
   result: PackageImportResult
   stagingId: string
   workspaceName: string
+  /** A full Result can include unchanged rows; use the authoritative list to count changes. */
+  listImports?: () => Promise<PackageImportList>
   onOpenTeam: () => void
   onImportAnother: () => void
   onOpenChat: (agentId: string) => void
@@ -71,6 +75,7 @@ export function ImportResultWithUndo({
   result,
   stagingId,
   workspaceName,
+  listImports,
   onOpenTeam,
   onImportAnother,
   onOpenChat,
@@ -78,7 +83,8 @@ export function ImportResultWithUndo({
   onUndone,
 }: ImportResultWithUndoProps) {
   const [phase, setPhase] = useState<Phase>({ kind: 'result', offered: true })
-  const [asking, setAsking] = useState(false)
+  const [asking, setAsking] = useState<number | null>(null)
+  const [readingCount, setReadingCount] = useState(false)
   const [sending, setSending] = useState(false)
   const queryClient = useQueryClient()
 
@@ -93,6 +99,9 @@ export function ImportResultWithUndo({
     if (state === 'undone') {
       undone()
       setPhase({ kind: 'undone' })
+    } else if (state === 'partly_undone') {
+      undone()
+      setPhase({ kind: 'result', offered: false, notice: 'This import was partly undone. Some items were kept because they changed after the import.' })
     } else if (state === 'committed') {
       setPhase({ kind: 'result', offered: true, notice: UNDO_READBACK_TEXT.notUndone })
     } else if (state === 'expired') {
@@ -137,6 +146,31 @@ export function ImportResultWithUndo({
       setPhase({ kind: 'result', offered: !closed, notice: packageErrorMessage(err, 'import') })
   }
 
+  const askUndo = async () => {
+    if (readingCount) return
+    if (!listImports) {
+      // A caller supplying only changed items already has the exact count.
+      setAsking(itemCount(result))
+      return
+    }
+    const unavailable = 'The Undo count could not be loaded. Select Undo this import to try again.'
+    setReadingCount(true)
+    setPhase({ kind: 'result', offered: true })
+    try {
+      const { imports } = await queryClient.fetchQuery({
+        queryKey: PACKAGE_IMPORTS_QUERY_KEY, queryFn: listImports, retry: false, staleTime: 0,
+      })
+      const summary = imports.find((imp) => imp.id === stagingId)
+      if (!summary) setPhase({ kind: 'result', offered: true, notice: unavailable })
+      else if (summary.state !== 'committed') showState(summary.state)
+      else setAsking(importChangeCount(summary))
+    } catch {
+      setPhase({ kind: 'result', offered: true, notice: unavailable })
+    } finally {
+      setReadingCount(false)
+    }
+  }
+
   // The one undo request of a press; never resent.
   const sendUndo = () => {
     if (sending) return
@@ -145,7 +179,7 @@ export function ImportResultWithUndo({
       .then(onApplied, onFailed)
       .finally(() => {
         setSending(false)
-        setAsking(false)
+        setAsking(null)
       })
   }
 
@@ -181,8 +215,9 @@ export function ImportResultWithUndo({
         onOpenTeam={onOpenTeam}
         onImportAnother={onImportAnother}
         onOpenChat={onOpenChat}
-        onUndo={offered ? () => setAsking(true) : undefined}
+        onUndo={offered ? () => void askUndo() : undefined}
       />
+      {readingCount && <BusyNotice>Checking what this import changed…</BusyNotice>}
       {notice && (
         <Callout variant="warning">
           <CalloutDescription>{notice}</CalloutDescription>
@@ -196,13 +231,13 @@ export function ImportResultWithUndo({
         </div>
       )}
       <ConfirmDialog
-        open={asking}
+        open={asking !== null}
         onOpenChange={(open) => {
-          if (!sending) setAsking(open)
+          if (!sending && !open) setAsking(null)
         }}
         title={ITEM_ROWS_TEXT.undoConfirmTitle}
-        description={undoConfirmText(itemCount(result))}
-        confirmLabel={undoButtonText(itemCount(result))}
+        description={asking === null ? '' : undoConfirmText(asking)}
+        confirmLabel={asking === null ? '' : undoButtonText(asking)}
         destructive
         pending={sending}
         onConfirm={sendUndo}

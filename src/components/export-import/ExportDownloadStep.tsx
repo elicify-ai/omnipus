@@ -3,7 +3,7 @@
 //
 // The pick screen has already made the plan (createPackageExportPlan with the
 // person's choice). This step reads that plan once to show its file name, its
-// size estimate and what is left out, then offers a plain link to
+// size estimate, included agents and workspaces, and what is left out, then offers a plain link to
 // GET /packages/export/plan/{plan_id}/file that opens in a new tab: no
 // `download` attribute, no scripted fetch, no copy of the file in the page.
 // The server streams the file and answers 409 plan_stale before any byte when
@@ -16,10 +16,14 @@ import { isApiError } from '@/lib/api'
 import type { PackageExportPlan } from '@/lib/api/generated/openapi-types'
 import { exportPlanFileUrl, getPackageExportPlan, packageErrorMessage } from '@/lib/api/packages'
 import { Button } from '@/components/ui/button'
+import { Callout, CalloutDescription } from '@/components/ui/callout'
 import { QueryErrorState } from '@/components/ui/query-error-state'
 import { Spinner } from '@/components/ui/spinner'
 import { BusyNotice, StepHeading } from './shared'
 import { sizeText } from './importErrors'
+
+/** The server's notice that saved notes are in the file as written; present only when the file holds memory. */
+const MEMORY_COPIED = 'memory_copied'
 
 const bodyText = 'text-[length:var(--type-body-compact-size)]'
 
@@ -41,6 +45,25 @@ function isPlanUnusable(err: unknown): boolean {
 function planExpired(plan: PackageExportPlan): boolean {
   const expires = Date.parse(plan.expires_at)
   return Number.isNaN(expires) || Date.now() >= expires
+}
+
+/** Names from the held plan, not from the catalog or the left-out list. */
+function IncludedNames({ items }: { items: PackageExportPlan['items'] }) {
+  const included = items?.filter((item) => item.kind === 'agent' || item.kind === 'workspace')
+  if (!included?.length) return null
+  return (
+    <section
+      aria-labelledby="export-included-heading"
+      className="flex flex-col gap-[var(--space-2)] rounded-md border border-[var(--color-border)] p-[var(--space-4)]"
+    >
+      <h3 id="export-included-heading" className={`${bodyText} font-medium text-[var(--color-secondary)]`}>
+        In the file
+      </h3>
+      <ul aria-label="Included agents and workspaces" className={`flex list-disc flex-col gap-[var(--space-1)] pl-[var(--space-4)] ${bodyText}`}>
+        {included.map((item) => <li key={item.ref}>{item.name}</li>)}
+      </ul>
+    </section>
+  )
 }
 
 /** "Left out of the file": the server's own messages, in its order, with the names concerned. */
@@ -130,6 +153,7 @@ export function ExportDownloadStep({ planId, onStale, onExportAnother, onDone }:
   // Neither pending nor failed: the query holds the plan.
   if (plan === undefined) return null
   const size = plan.size_estimate_bytes
+  const memoryNotice = plan.disclosures.find((d) => d.code === MEMORY_COPIED)?.message
   return (
     <section className="flex flex-col gap-[var(--space-4)]">
       <div className="flex flex-col gap-[var(--space-1)]">
@@ -138,6 +162,11 @@ export function ExportDownloadStep({ planId, onStale, onExportAnother, onDone }:
           {typeof size === 'number' ? `${plan.file_name} · about ${sizeText(size)}` : plan.file_name}
         </p>
       </div>
+      {memoryNotice && (
+        <Callout variant="warning">
+          <CalloutDescription>{memoryNotice}</CalloutDescription>
+        </Callout>
+      )}
       <div className="flex flex-wrap gap-[var(--space-2)]">
         <Button asChild>
           <a href={exportPlanFileUrl(planId)} target="_blank" rel="noopener noreferrer">
@@ -148,6 +177,7 @@ export function ExportDownloadStep({ planId, onStale, onExportAnother, onDone }:
           Change choice
         </Button>
       </div>
+      <IncludedNames items={plan.items} />
       <LeftOutBox rows={plan.left_out} />
       <p className={`${bodyText} text-[var(--color-muted)]`}>
         If nothing appears in your browser's download list after a few minutes, press Download file again.

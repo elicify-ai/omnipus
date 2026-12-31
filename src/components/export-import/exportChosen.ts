@@ -9,7 +9,7 @@
 //
 // Pure: every function takes the catalog and the selection and returns a new value.
 import type { PackageCatalog } from '@/lib/api/packages'
-import { rowState, untickRow, type ExportSelection } from './exportSelection'
+import { filenameItems, rowState, untickRow, type ExportSelection } from './exportSelection'
 
 type Item = PackageCatalog['items'][number]
 
@@ -27,6 +27,8 @@ export interface ChosenPart { // not-wire-format: page state
   ownerName: string
   /** Whether it goes into the file (false: left out). */
   inFile: boolean
+  /** Set only on a row that cannot be exported: why (the server's sentence, may be empty). */
+  blocked?: string
 }
 
 export type HitStatus = { state: 'free' } | { state: 'chosen' } | { state: 'comes_with'; with: string } // not-wire-format: page state
@@ -65,17 +67,29 @@ export function partName(catalog: PackageCatalog, it: Item): string {
     if (ownerKind === AGENT) return 'Agent memory'
     if (ownerKind === WORKSPACE) return 'Shared memory'
   }
+  // The server names a workspace's parts with their owner ("Work files of
+  // Research"); every place that shows a part names the owner itself.
+  const ownerName = it.owner !== undefined ? itemOf(catalog, it.owner)?.name : undefined
+  if (ownerName !== undefined && it.name.endsWith(` of ${ownerName}`)) return it.name.slice(0, -` of ${ownerName}`.length)
   return it.name
 }
 
 function part(catalog: PackageCatalog, sel: ExportSelection, it: Item, depth: number, ownerName: string): ChosenPart {
-  return { ref: it.ref, name: partName(catalog, it), kind: it.kind, depth, ownerName, inFile: rowState(catalog, sel, it.ref).ticked }
+  return {
+    ref: it.ref,
+    name: partName(catalog, it),
+    kind: it.kind,
+    depth,
+    ownerName,
+    inFile: rowState(catalog, sel, it.ref).ticked,
+    ...(it.exportable ? {} : { blocked: it.reason ?? '' }),
+  }
 }
 
-/** An item's own parts (by owner), then what it uses (by requires), each exportable and known. */
+/** An item's own parts (by owner), then what it uses (by requires), each known; a row that cannot be exported stays, marked blocked. */
 function directParts(catalog: PackageCatalog, owner: Item): Item[] {
-  const own = catalog.items.filter((i) => i.owner === owner.ref && i.exportable)
-  const uses = owner.requires.map((ref) => itemOf(catalog, ref)).filter((i): i is Item => i !== undefined && i.exportable)
+  const own = catalog.items.filter((i) => i.owner === owner.ref && i.everything_only !== true)
+  const uses = owner.requires.map((ref) => itemOf(catalog, ref)).filter((i): i is Item => i !== undefined)
   return [...own, ...uses]
 }
 
@@ -136,7 +150,7 @@ export function addChosen(catalog: PackageCatalog, sel: ExportSelection, refs: s
   const owned = { ...sel.owned }
   for (const ref of fresh) {
     if (itemOf(catalog, ref)?.kind !== WORKSPACE) continue
-    for (const p of catalog.items) if (p.owner === ref && p.exportable) owned[p.ref] = true
+    for (const p of catalog.items) if (p.owner === ref && p.exportable && p.everything_only !== true) owned[p.ref] = true
   }
   return { ...sel, roots: [...sel.roots, ...fresh], exclude: sel.exclude.filter((r) => !fresh.includes(r)), owned }
 }
@@ -147,9 +161,10 @@ export function removeChosen(catalog: PackageCatalog, sel: ExportSelection, ref:
   return untickRow(catalog, sel, ref)
 }
 
-/** How many items go into the file: every item that travels, each once, and the ticked parts. */
-export function fileCount(catalog: PackageCatalog, sel: ExportSelection): number {
-  return catalog.items.filter((i) => i.exportable && rowState(catalog, sel, i.ref).ticked).length
+/** Count travelling rows, or only those counted by the filename. */
+export function fileCount(catalog: PackageCatalog, sel: ExportSelection, basis: 'rows' | 'filename' = 'rows'): number {
+  const included = catalog.items.filter((i) => i.exportable && rowState(catalog, sel, i.ref).ticked)
+  return (basis === 'filename' ? filenameItems(included) : included).length
 }
 
 /** The workspace an agent is in: the workspace whose requires lists it (ruling 54). */
@@ -174,6 +189,14 @@ function comesWith(catalog: PackageCatalog, sel: ExportSelection, ref: string): 
     }
   }
   return undefined
+}
+
+/** Items of their own that cannot be exported and match the search: shown with their reason, never offered. */
+export function blockedHits(catalog: PackageCatalog, query: string, kind: string): Item[] {
+  const q = query.trim().toLowerCase()
+  return catalog.items.filter(
+    (i) => !i.exportable && rootEligible(catalog, i) && (kind === 'all' || i.kind === kind) && (q === '' || i.name.toLowerCase().includes(q)),
+  )
 }
 
 /** The Add to export search: exportable items that can be chosen, by part of the name (any case) and kind. */

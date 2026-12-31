@@ -128,13 +128,23 @@ func (a *restAPI) packageImportState(j omnpkg.JournalFile, now time.Time) (gen.P
 	return gen.PackageImportState{}, fmt.Errorf("unknown journal state %q", j.State)
 }
 
-// packageReadbackResult rebuilds the committed result from the journal: the
-// mode (a journal without one was written by the new-mode apply), one created
-// row per new agent in journal order with its bundle source ID (CA ruling 95)
-// and its current name, and the activation from the agent store. Historic
-// warnings and secrets are not kept, so both are empty lists. A new agent
-// without a source ID in the journal is an error, never an empty source_id.
+// packageReadbackResult prefers the result saved at commit. Only older
+// journals without a saved result rely on live agent data; they cannot
+// reconstruct item rows, historic warnings or secret prompts.
 func (a *restAPI) packageReadbackResult(j omnpkg.JournalFile, until *time.Time) (gen.PackageImportResult, error) {
+	saved, found, resultErr := completedPackageResult(j)
+	if resultErr != nil {
+		return gen.PackageImportResult{}, resultErr
+	}
+	if found {
+		if !saved.Mode.Valid() || !saved.Activation.Valid() || saved.Created == nil ||
+			saved.Warnings == nil || saved.NeedsSecrets == nil || saved.Items == nil {
+			return gen.PackageImportResult{}, errors.New("the completed import result is incomplete")
+		}
+		saved.UndoUntil = until
+		return saved, nil
+	}
+
 	mode := gen.PackageImportResultMode(j.Mode)
 	if j.Mode == "" {
 		mode = gen.PackageImportResultModeNew
@@ -160,7 +170,11 @@ func (a *restAPI) packageReadbackResult(j omnpkg.JournalFile, until *time.Time) 
 		res.Created[i].Type = omnpkg.ElementTypeAgent
 		res.Created[i].SourceId = src
 		res.Created[i].NewId = id
-		res.Created[i].WorkspaceId = j.WorkspaceID
+		ws := j.AgentWorkspaces[id]
+		if ws == "" {
+			ws = j.WorkspaceID // Older journals only record the selected workspace.
+		}
+		res.Created[i].WorkspaceId = ws
 		cfg, err := store.Get(id)
 		if errors.Is(err, entity.ErrNotFound) {
 			// Not published (still pending, or deleted since): no live name.

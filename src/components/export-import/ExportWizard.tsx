@@ -7,6 +7,7 @@ import type { ExportImportSearch } from '@/routes/_app/export-import'
 import { EXPORT_STEPS, useAddressView, WizardStepper } from './shared'
 import { EXPORT_EXPIRED_NOTICE } from './ExportChooseStep'
 import { ExportChosenScreen } from './ExportChosenScreen'
+import { ExportEverythingScreen } from './ExportEverythingScreen'
 import { ExportFileCount } from './ExportFileCount'
 import { EXPORT_STALE_NOTICE } from './ExportPickScreen'
 import type { ExportSelection } from './exportSelection'
@@ -25,15 +26,20 @@ interface ExportView {
    * "Back navigation"). Not in the address: a reload re-reads the review.
    */
   chosenIds?: string[]
-  /** The Chosen screen's selection (step 4): kept for Download and for the way back on a stale plan (D1 = A). */
+  /** Back up everything (the overview) instead of picking items; in the address as scope=everything. */
+  everything?: boolean
+  /** The picked items: kept for Download, for the way back on a stale plan (D1 = A) and while the overview is open. */
   selection?: ExportSelection
+  /** The overview's choice (parts left out), kept the same way. */
+  everythingSelection?: ExportSelection
 }
 
 function viewFromSearch(search: ExportImportSearch): ExportView {
   const step = search.step === 'review' || search.step === 'download' ? search.step : 'choose'
+  const everything = search.scope === 'everything'
   // A Review or Download address without a review to read starts at Choose.
-  if (step !== 'choose' && !search.plan_id) return { step: 'choose' }
-  return { step, planId: search.plan_id }
+  if (step !== 'choose' && !search.plan_id) return { step: 'choose', everything }
+  return { step, planId: search.plan_id, everything }
 }
 
 export function ExportWizard({ search }: { search: ExportImportSearch }) {
@@ -44,7 +50,7 @@ export function ExportWizard({ search }: { search: ExportImportSearch }) {
     go(next, {
       wizard: 'export',
       step: next.step,
-      scope: 'agents',
+      scope: next.everything ? 'everything' : 'agents',
       ...(keepPreselect && preselect !== undefined ? { preselect } : {}),
       ...(next.planId ? { plan_id: next.planId } : {}),
     })
@@ -56,17 +62,31 @@ export function ExportWizard({ search }: { search: ExportImportSearch }) {
     goStep({ step: 'choose', notice: EXPORT_EXPIRED_NOTICE })
   }
 
+  // What stays while the person moves between the steps and the two choose screens.
+  const choice = { everything: view.everything, selection: view.selection, everythingSelection: view.everythingSelection }
+  // Show the actual picked count only when this wizard still holds the choice.
+  const chosenRefs = view.everything ? undefined : view.selection?.roots
+
   const current = view.step === 'choose' ? 0 : view.step === 'review' ? 1 : 2
 
   return (
     <>
       <WizardStepper steps={EXPORT_STEPS} current={current} label="Export steps" />
-      {view.step === 'choose' && (
+      {view.step === 'choose' && view.everything && (
+        <ExportEverythingScreen
+          notice={view.notice}
+          initialSelection={view.everythingSelection}
+          onPlan={(planId, everythingSelection) => goStep({ ...choice, step: 'download', planId, everythingSelection })}
+          onPickItems={(everythingSelection) => goStep({ ...choice, step: 'choose', everything: false, everythingSelection })}
+        />
+      )}
+      {view.step === 'choose' && !view.everything && (
         <ExportChosenScreen
           preselect={preselect}
           notice={view.notice}
           initialSelection={view.selection}
-          onPlan={(planId, selection) => goStep({ step: 'download', planId, selection })}
+          onPlan={(planId, selection) => goStep({ ...choice, step: 'download', planId, selection })}
+          onBackupEverything={(selection) => goStep({ ...choice, step: 'choose', everything: true, selection })}
         />
       )}
       {view.step === 'review' && view.planId && (
@@ -78,15 +98,15 @@ export function ExportWizard({ search }: { search: ExportImportSearch }) {
           onExpired={expired}
         />
       )}
-      {view.step === 'download' && view.planId && view.selection && (
-        <ExportFileCount planId={view.planId} chosenRefs={view.selection.roots} />
+      {view.step === 'download' && view.planId && (
+        <ExportFileCount planId={view.planId} chosenRefs={chosenRefs} />
       )}
       {view.step === 'download' && view.planId && (
         <ExportDownloadStep
           planId={view.planId}
-          // A stale or gone plan goes back to the Chosen screen with the notice
+          // A stale or gone plan goes back to the screen it came from with the notice
           // and the same choice (D1 = A); after a reload only the notice remains.
-          onStale={() => goStep({ step: 'choose', notice: EXPORT_STALE_NOTICE, selection: view.selection })}
+          onStale={() => goStep({ ...choice, step: 'choose', notice: EXPORT_STALE_NOTICE })}
           onExportAnother={() => goStep({ step: 'choose' }, false)}
           onDone={() => go({ step: 'choose' }, {})}
         />

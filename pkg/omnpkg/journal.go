@@ -67,6 +67,9 @@ type JournalFile struct {
 	// a committed result back after the package itself is gone. Written by
 	// the apply with new_agent_ids; absent on journals written before it.
 	AgentSources map[string]string `json:"agent_source_ids,omitempty"`
+	// AgentWorkspaces records the workspace each new agent joined for result readback.
+	// Earlier journals only have the selected WorkspaceID.
+	AgentWorkspaces map[string]string `json:"agent_workspace_ids,omitempty"`
 	// AgentBaselines (CA ruling 125) holds every agent's undo baseline (U2g
 	// for the agents), written after the commit and the imported main chats
 	// for every import; part names and hashes only, never content. An agent
@@ -98,6 +101,9 @@ type JournalFile struct {
 	// PackageImportSummary undo_until; GET /packages/imports). A journal
 	// without it (written before landing 1) is not listed there.
 	CommittedAt *time.Time `json:"committed_at,omitempty"`
+	// CompletedResult is the gateway's completed display result. It contains
+	// names and counts, not secret values or imported file contents.
+	CompletedResult json.RawMessage `json:"completed_result,omitempty"`
 }
 
 // JournalVersionItems is the journal version that carries items (S8).

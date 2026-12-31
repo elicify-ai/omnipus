@@ -11,7 +11,7 @@ import type {
 } from '@/lib/api/generated/openapi-types'
 import { invalidateAfterPackageImportUndo, PACKAGE_IMPORTS_QUERY_KEY, packageErrorMessage } from '@/lib/api/packages'
 import { importErrorTextFor } from './importErrors'
-import { ITEM_ROWS_TEXT, undoButtonText, undoConfirmText } from './itemRowsText'
+import { importChangeCount, ITEM_ROWS_TEXT, undoButtonText, undoConfirmText } from './itemRowsText'
 
 // "Earlier imports" on the Import page (#1094, CA ruling on wireframe Q2;
 // WORK IN PROGRESS on BE1's contract commit 093d3dd87). It lists the imports
@@ -34,10 +34,6 @@ export interface EarlierImportsBoxProps { // not-wire-format: React props
 // "3 Dec 2026", the date form of the wireframe.
 function dayText(iso: string): string {
   return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
-}
-
-function itemCount(row: PackageImportSummary): number {
-  return Object.values(row.counts).reduce((sum, n) => sum + n, 0)
 }
 
 function undoFailureText(err: unknown): string {
@@ -151,8 +147,8 @@ export function EarlierImportsBox({ listImports, undoImport, onUndone, now = () 
           if (!open) setAsking(null)
         }}
         title={ITEM_ROWS_TEXT.undoConfirmTitle}
-        description={asking ? undoConfirmText(itemCount(asking)) : ''}
-        confirmLabel={asking ? undoButtonText(itemCount(asking)) : ''}
+        description={asking ? undoConfirmText(importChangeCount(asking)) : ''}
+        confirmLabel={asking ? undoButtonText(importChangeCount(asking)) : ''}
         destructive
         onConfirm={() => {
           if (asking) undo.mutate(asking.id)
