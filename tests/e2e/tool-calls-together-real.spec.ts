@@ -222,18 +222,25 @@ async function batches(page: Page, gw: GatewayHandle, session: string, agent: st
   // response, before dispatch. Never group chat-display rows by turn or timing.
   const groups = rows.filter(row => row.agent_id === agent && row.model_message?.role === 'assistant' && row.model_message.tool_calls?.length);
   const ids = groups.flatMap(row => (row.model_message?.tool_calls ?? []).map(call => call.id));
-  expect(new Set(ids).size, 'EVIDENCE: distinct submitted call IDs in the observed turn').toBe(ids.length);
-  expect(outcomes.map(call => call.id).sort(), 'EVIDENCE: all stored submissions have exact, same-turn tool settlements').toEqual([...ids].sort());
+  // Some model services give an identical call in a LATER reply the same ID again. Within one reply IDs are distinct.
+  for (const row of groups) {
+    const own = (row.model_message?.tool_calls ?? []).map(call => call.id);
+    expect(new Set(own).size, 'EVIDENCE: distinct submitted call IDs in one reply').toBe(own.length);
+  }
+  expect([...new Set(outcomes.map(call => call.id))].sort(), 'EVIDENCE: all stored submissions have exact, same-turn tool settlements')
+    .toEqual([...new Set(ids)].sort());
   return groups.map(row => (row.model_message?.tool_calls ?? []).map((call): Call => {
     expect([...LOOKUPS, ...permitted].includes(call.name), 'agent invoked only tools named by this scenario').toBe(true);
     const result = only(rows.filter(candidate => candidate.tool_result_for?.assistant_entry_id === row.id &&
       candidate.tool_result_for.tool_call_id === call.id), 'EVIDENCE: result belongs to this assistant response and call');
     expect(result.model_message?.tool_call_id, 'saved model result names the exact call').toBe(call.id);
     expect(result.model_message?.role, 'saved result has tool role').toBe('tool');
-    const settled = only(outcomes.filter(item => item.id === call.id), 'same-turn tool settlement');
+    const settlements = outcomes.filter(item => item.id === call.id);
     // A look-up may be refused. Every call that does the work of a scenario has to succeed.
-    expect(settled.tool, 'the settlement names the submitted tool').toBe(call.name);
-    if (!LOOKUPS.includes(call.name)) expect(settled.status, `real ${call.name} settled successfully`).toBe('success');
+    for (const settled of settlements) {
+      expect(settled.tool, 'the settlement names the submitted tool').toBe(call.name);
+      if (!LOOKUPS.includes(call.name)) expect(settled.status, `real ${call.name} settled successfully`).toBe('success');
+    }
     const args = decode(z.record(z.unknown()), json(call.function.arguments, 'submitted tool arguments'), 'submitted tool arguments');
     return { id: call.id, tool: call.name, args, result: result.model_message?.content ?? '' };
   }));
