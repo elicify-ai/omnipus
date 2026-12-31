@@ -184,7 +184,7 @@ func (p *PreparedToolExecution) FileTargetsForOrdering() ([]string, bool) {
 		}
 		return readOrderingTarget(p.ctx, tool.inner, joined)
 	case interface {
-		NotePathForOrdering(context.Context, map[string]any) (string, bool)
+		NotePathForOrdering(ctx context.Context, args map[string]any) (string, bool)
 	}:
 		abs, ok := tool.NotePathForOrdering(p.ctx, p.args)
 		if !ok || abs == "" {
@@ -217,11 +217,11 @@ func (p *PreparedToolExecution) PictureFolderForOrdering() (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	real, ok := orderingRealPath(folder)
+	realPath, ok := orderingRealPath(folder)
 	if !ok {
 		return "", false
 	}
-	return FilePathKey(real), true
+	return FilePathKey(realPath), true
 }
 
 func fileChangeOrderingTarget(ctx context.Context, path fileChangePath) ([]string, bool) {
@@ -232,14 +232,14 @@ func fileChangeOrderingTarget(ctx context.Context, path fileChangePath) ([]strin
 	if refusal != nil {
 		return nil, false
 	}
-	real, ok := orderingRealPath(handle)
-	if pin, pinned := ApprovalPinFrom(ctx).(fileChangeApprovalPin); pinned && real != pin.realPath {
+	realPath, ok := orderingRealPath(handle)
+	if pin, pinned := ApprovalPinFrom(ctx).(fileChangeApprovalPin); pinned && realPath != pin.realPath {
 		return nil, false
 	}
 	if !ok {
 		return nil, false
 	}
-	return []string{FilePathKey(real)}, true
+	return []string{FilePathKey(realPath)}, true
 }
 
 func readOrderingTarget(ctx context.Context, tool *ReadFileTool, path string) ([]string, bool) {
@@ -254,11 +254,11 @@ func readOrderingTarget(ctx context.Context, tool *ReadFileTool, path string) ([
 	if err != nil {
 		return nil, false
 	}
-	real, ok := orderingRealPath(handle)
+	realPath, ok := orderingRealPath(handle)
 	if !ok {
 		return nil, false
 	}
-	return []string{FilePathKey(real)}, true
+	return []string{FilePathKey(realPath)}, true
 }
 
 func imageReadOrderingTargets(ctx context.Context, tool *CreateImageTool, paths []string) ([]string, bool) {
@@ -275,17 +275,17 @@ func imageReadOrderingTargets(ctx context.Context, tool *CreateImageTool, paths 
 		if err != nil {
 			return nil, false
 		}
-		real, ok := orderingRealPath(handle)
+		realPath, ok := orderingRealPath(handle)
 		if !ok {
 			return nil, false
 		}
-		keys = append(keys, FilePathKey(real))
+		keys = append(keys, FilePathKey(realPath))
 	}
 	return keys, true
 }
 
 func orderingRealPath(handle *PathHandle) (string, bool) {
-	real, err := handle.RealPath()
+	realPath, err := handle.RealPath()
 	closeErr := handle.Close()
-	return real, err == nil && closeErr == nil && real != ""
+	return realPath, err == nil && closeErr == nil && realPath != ""
 }

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"unicode/utf8"
 
@@ -12,11 +13,11 @@ import (
 
 // This private cause retains cancellation semantics for the typed turn exit.
 // Only the rejected append can carry it into receipt settlement.
-type toolResultAppendStopped struct{ error }
+type toolResultAppendStoppedError struct{ error }
 
-func (e *toolResultAppendStopped) Unwrap() error { return e.error }
+func (e *toolResultAppendStoppedError) Unwrap() error { return e.error }
 
-var errToolResultAppendStopped = &toolResultAppendStopped{context.Canceled}
+var errToolResultAppendStopped = &toolResultAppendStoppedError{context.Canceled}
 
 // admitResultWindow persists full admitted bytes, obtains their actual archive
 // identity, and commits the exact first cut before any producer gets a message.
@@ -57,7 +58,7 @@ func admitResultWindow(ts *turnState, adm toolResultAdmission, archived provider
 		if err != nil {
 			// The archive returns ctx.Err() verbatim when it refuses the
 			// append before acceptance. Do not mask a concurrent write error.
-			if err == context.Canceled && context.Cause(appendCtx) == errToolResultAppendStopped {
+			if errors.Is(err, context.Canceled) && context.Cause(appendCtx) == errToolResultAppendStopped {
 				err = errToolResultAppendStopped
 			}
 			return providers.Message{}, -1, "", fmt.Errorf("context admission: append tool result: %w", err)

@@ -62,7 +62,9 @@ func tryObservedFileChangeLock(ctx context.Context, realPath string, stripe *syn
 
 // Picture output retains its path-only acquired notification.
 func fileChangeLockAcquired(realPath string) {
-	observeFileChangeLockAcquired(nil, realPath, nil)
+	if hook := fileChangeHook.Load(); hook != nil && hook.fn != nil {
+		hook.fn(FileChangeLockObservation{RealPath: realPath})
+	}
 }
 
 func observeFileChangeLockAcquired(ctx context.Context, realPath string, stripe *sync.Mutex) {
