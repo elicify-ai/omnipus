@@ -116,6 +116,10 @@ func toolCallSignature(toolName string, args map[string]any) string {
 		}
 		args = filtered
 	}
+	// nil and an empty object are the same call with no arguments (spec line 58).
+	if len(args) == 0 {
+		args = map[string]any{}
+	}
 	b, err := json.Marshal(args)
 	if err != nil {
 		return toolName + "\x00" + fmt.Sprintf("%#v", args)
