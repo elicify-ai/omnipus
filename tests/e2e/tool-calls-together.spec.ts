@@ -400,9 +400,11 @@ test('shows the same running calls in two tabs and after reload', async ({ page,
 
     // Phase 1. In a serial runner the next request cannot arrive: no reply
     // gate is opened until this exact assertion and the live checks succeed.
-    await expect.poll(() => ({ requests: observedRequests(fixture), held: fixture.heldIds(), released: fixture.releasedIds() }), {
+    const { stages, failures } = provider;
+    await expect.poll(() => ({ requests: observedRequests(fixture), held: fixture.heldIds(), released: fixture.releasedIds(),
+      model: stages.filter((stage) => stage !== 'discover'), modelFailures: failures }), {
       message: 'B12 overlap: all three real GET requests must still be held at once before any reply is released', timeout: 20_000,
-    }).toEqual({ requests: expectedRequests, held: PAGES.map(({ id }) => id), released: [] });
+    }).toEqual({ requests: expectedRequests, held: PAGES.map(({ id }) => id), released: [], model: ['three-calls'], modelFailures: [] });
     await expect.poll(() => startFrames(trafficA.frames, liveMark).map((frame) => frame.call_id),
       { message: 'B12: all three starts reach the live tab in model order', timeout: 15_000 }).toEqual(PAGES.map(({ id }) => id));
     expectStarts(trafficA.frames, liveMark, sessionId, fixture, 'initial live tab');

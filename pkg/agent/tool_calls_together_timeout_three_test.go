@@ -138,11 +138,11 @@ func TestToolCallsTogether_DeadlinePreservesFinishedResultsLiveAndOnReload(t *te
 	ready := make(chan int, len(ids))
 	al.onToolReplyBodyReady = func(pos int) { ready <- pos } // Observe, never gate dispatch here.
 
-	// A real deadline, shorter than the search client's own timeout. The
+	// A real deadline, shorter than the search client's own 10 s timeout. The
 	// separate watchdog only bounds cleanup and diagnostics after expiry.
 	watchdog, stopWatchdog := context.WithTimeout(t.Context(), 45*time.Second)
 	defer stopWatchdog()
-	turnCtx, cancel := context.WithTimeout(watchdog, 15*time.Second)
+	turnCtx, cancel := context.WithTimeout(watchdog, 8*time.Second)
 	turnDone := make(chan struct{})
 	var turnErr error
 	go func() {
