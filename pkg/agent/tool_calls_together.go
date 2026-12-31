@@ -314,8 +314,10 @@ func (b *toolReply) drain(end int) agentLoopRunTurnToolsExecuteFlow {
 			continue
 		}
 		frame := slot.frame
-		flow := b.settleSlot(i, slot)
-		slot.cancel()
+		flow := b.settleSlot(i, end, slot)
+		if slot.cancel != nil {
+			slot.cancel()
+		}
 		*slot = toolReplySlot{}
 		b.firstPending++
 		switch flow {
@@ -339,83 +341,89 @@ func (b *toolReply) drain(end int) agentLoopRunTurnToolsExecuteFlow {
 	return agentLoopRunTurnToolsExecuteNext
 }
 
-func (b *toolReply) settleSlot(i int, slot *toolReplySlot) agentLoopRunTurnToolsExecuteFlow {
+func (b *toolReply) settleSlot(i, end int, slot *toolReplySlot) agentLoopRunTurnToolsExecuteFlow {
 	rt := b.rx.rr.rq.ri.rf.rt
-	frame, call := slot.frame, b.calls[i]
+	var result tools.ToolBodyResult
+	var entered bool
 	select {
-	case result, entered := <-slot.result:
-		if rt.ts.hardAbortRequested() {
-			return frame.abortToolDispatch("tool_result")
-		}
-		if !entered {
-			return frame.settleUnentered(call)
-		}
-		frame.toolResult = slot.body.Finish(result)
-		frame.toolDuration = result.Duration()
-		if flow := frame.finishToolDispatch(call); flow != agentLoopRunTurnToolsExecuteNext {
-			return flow
-		}
-		return b.settle(i, frame)
+	case result, entered = <-slot.result:
 	case <-rt.turnCtx.Done():
+		select {
+		case result, entered = <-slot.result:
+		default:
+		}
+	}
+	if rt.ts.hardAbortRequested() {
+		return slot.frame.abortToolDispatch("tool_result")
+	}
+	// Use the same settlement if both the result and the context were ready.
+	if ctxErr := rt.turnCtx.Err(); ctxErr != nil {
+		return b.settleContextDone(i, end, result, entered, ctxErr)
+	}
+	if !entered {
+		return slot.frame.settleUnentered(b.calls[i])
+	}
+	return b.settleFinishedSlot(i, slot.frame, slot.body.Finish(result), result.Duration())
+}
+
+func (b *toolReply) settleFinishedSlot(i int, frame *agentLoopRunTurnToolsExecute, result *tools.ToolResult, duration time.Duration) agentLoopRunTurnToolsExecuteFlow {
+	frame.toolResult = result
+	frame.toolDuration = duration
+	if flow := frame.finishToolDispatch(b.calls[i]); flow != agentLoopRunTurnToolsExecuteNext {
+		return flow
+	}
+	return b.settle(i, frame)
+}
+
+func (b *toolReply) settleContextDone(first, end int, result tools.ToolBodyResult, entered bool, ctxErr error) agentLoopRunTurnToolsExecuteFlow {
+	const cancelledText = "Cancelled: this turn ran out of time or was cancelled while this tool call was running."
+	rt := b.rx.rr.rq.ri.rf.rt
+	firstFrame := b.slots[first].frame
+	var pictures []func()
+	defer func() { finishPicturesPrivately(pictures) }()
+	for i := first; i < end; i++ {
+		slot := &b.slots[i]
+		frame := slot.frame
+		if frame == nil {
+			continue // An empty slot in the admitted prefix has already been answered.
+		}
 		if rt.ts.hardAbortRequested() {
 			return frame.abortToolDispatch("tool_result")
 		}
-		var pictures []func()
-		defer func() { finishPicturesPrivately(pictures) }()
-		for j := i; j < len(b.slots); j++ {
-			pending := &b.slots[j]
-			if pending.frame == nil {
-				continue
-			}
-			var result tools.ToolBodyResult
-			var entered bool
-			var finished *tools.ToolResult
+		if i != first {
 			select {
-			case result, entered = <-pending.result:
-				if rt.ts.hardAbortRequested() {
-					return frame.abortToolDispatch("tool_result")
-				}
-				if entered {
-					finished = pending.body.Finish(result)
-				}
+			case result, entered = <-slot.result:
 			default:
+				entered = false
 			}
-			if finished != nil && !errors.Is(finished.Err, context.Canceled) && !errors.Is(finished.Err, context.DeadlineExceeded) {
-				pending.frame.toolResult = finished
-				pending.frame.toolDuration = result.Duration()
-				if flow := pending.frame.finishToolDispatch(b.calls[j]); flow != agentLoopRunTurnToolsExecuteNext {
-					return flow
-				}
-				if flow := b.settle(j, pending.frame); flow != agentLoopRunTurnToolsExecuteNext {
-					return flow
-				}
-				pending.cancel()
-			} else {
-				// Close this start before a later slot can publish its end.
-				pending.cancel()
-				if started := pending.frame.started; started != nil {
-					owned, _ := started.claimEnd()
-					if owned {
-						pending.frame.endClaimed = true
-						if started.picture != nil {
-							if finish := started.picture.TakePictureCleanup(); finish != nil {
-								pictures = append(pictures, finish)
-							}
-						}
-						if err := pending.frame.settleClaimedReceipt("cancelled", ""); err != nil {
-							return pending.frame.startedWriteFailure(err)
-						}
+		}
+		var finished *tools.ToolResult
+		if entered {
+			finished = slot.body.Finish(result)
+		}
+		var flow agentLoopRunTurnToolsExecuteFlow
+		if finished != nil && !errors.Is(finished.Err, context.Canceled) && !errors.Is(finished.Err, context.DeadlineExceeded) {
+			flow = b.settleFinishedSlot(i, frame, finished, result.Duration())
+			slot.cancel()
+		} else {
+			// Close this start before a later slot can publish its end.
+			slot.cancel()
+			if started := frame.started; started != nil {
+				if started.picture != nil {
+					if finish := started.picture.TakePictureCleanup(); finish != nil {
+						pictures = append(pictures, finish)
 					}
 				}
-			}
-			*pending = toolReplySlot{}
-			if j == i {
-				// drain still calls the current slot's cancel before clearing it.
-				pending.cancel = func() {}
+				call := started.terminalRecord("cancelled", cancelledText)
+				flow = frame.settleStartedDecision(b.calls[i], call, cancelledText)
 			}
 		}
-		return frame.contextWindowExit(rt.turnCtx.Err())
+		if flow != agentLoopRunTurnToolsExecuteNext && flow != agentLoopRunTurnToolsExecuteContinue {
+			return flow
+		}
+		*slot = toolReplySlot{}
 	}
+	return firstFrame.skipToolsAfterContextDone(end, ctxErr)
 }
 
 func (b *toolReply) finishInline(i int, frame *agentLoopRunTurnToolsExecute, flow agentLoopRunTurnToolsExecuteFlow) agentLoopRunTurnToolsExecuteFlow {

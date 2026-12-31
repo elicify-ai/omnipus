@@ -190,38 +190,7 @@ func (ex *agentLoopRunTurnToolsExecute) validateCall(i int, tc providers.ToolCal
 		if flow := ex.waitForEarlierCalls(); flow != agentLoopRunTurnToolsExecuteNext {
 			return flow
 		}
-		const ctxDoneSkipMessage = "Skipped: this turn ran out of time or was cancelled before this tool call could start."
-		skipReason := "turn context done (" + ctxErr.Error() + ")"
-		logger.InfoCF("agent", "Turn checkpoint: turn context done, skipping remaining tools",
-			map[string]any{
-				"agent_id":  ex.rx.rr.rq.ri.rf.rt.ts.agent.ID,
-				"completed": i,
-				"skipped":   len(ex.rx.rr.normalizedToolCalls) - i,
-				"reason":    skipReason,
-			})
-		for j := i; j < len(ex.rx.rr.normalizedToolCalls); j++ {
-			skippedTC := ex.rx.rr.normalizedToolCalls[j]
-			ex.rx.rr.rq.ri.rf.rt.al.emitEvent(
-				EventKindToolExecSkipped,
-				ex.rx.rr.rq.ri.rf.rt.ts.eventMeta("runTurn", "turn.tool.skipped"),
-				ToolExecSkippedPayload{
-					Tool:   skippedTC.Name,
-					Reason: skipReason,
-				},
-			)
-			// ADR-066 D4: a synthetic skipped result is a builtin-failure
-			// surface result like any other skip (FR-009).
-			if err := ex.admitAndCheckpoint(toolResultAdmission{
-				Tool: skippedTC.Name, ToolCallID: skippedTC.ID, Content: ctxDoneSkipMessage, IsError: true, ParallelN: len(ex.rx.rr.normalizedToolCalls),
-			}); err != nil {
-				return ex.contextWindowExit(err)
-			}
-		}
-		res, status, exitErr := ex.rx.rr.rq.ri.rf.rt.al.typedTurnExit(ex.rx.rr.rq.ri.rf.rt.ts, ex.rx.rr.rq.ri.rf.rt.iteration, ex.rx.rr.rq.ri.rf.rt.llmModel, ctxErr)
-		ex.rx.rr.rq.ri.turnStatus = status
-		ex.rx.ret0 = res
-		ex.rx.ret1 = exitErr
-		return agentLoopRunTurnToolsExecuteReturn
+		return ex.skipToolsAfterContextDone(i, ctxErr)
 	}
 
 	// Unsanitize tool name from LLM — dots were replaced with underscores
@@ -368,6 +337,36 @@ func (ex *agentLoopRunTurnToolsExecute) validateCall(i int, tc providers.ToolCal
 		return agentLoopRunTurnToolsExecuteContinue
 	}
 	return ex.refusePlaintextToolCall(tc)
+}
+
+// skipToolsAfterContextDone pairs calls that never started with a result before
+// taking the typed cancellation or deadline exit.
+func (ex *agentLoopRunTurnToolsExecute) skipToolsAfterContextDone(first int, ctxErr error) agentLoopRunTurnToolsExecuteFlow {
+	rt := ex.rx.rr.rq.ri.rf.rt
+	calls := ex.rx.rr.normalizedToolCalls
+	const skipMessage = "Skipped: this turn ran out of time or was cancelled before this tool call could start."
+	skipReason := "turn context done (" + ctxErr.Error() + ")"
+	if first < len(calls) {
+		logger.InfoCF("agent", "Turn checkpoint: turn context done, skipping remaining tools",
+			map[string]any{"agent_id": rt.ts.agent.ID, "completed": first, "skipped": len(calls) - first, "reason": skipReason})
+	}
+	for _, call := range calls[first:] {
+		if rt.ts.hardAbortRequested() {
+			return ex.abortToolDispatch("tool_loop")
+		}
+		rt.al.emitEvent(EventKindToolExecSkipped, rt.ts.eventMeta("runTurn", "turn.tool.skipped"),
+			ToolExecSkippedPayload{Tool: call.Name, Reason: skipReason})
+		// ADR-066 D4: this synthetic result uses the builtin-failure surface (FR-009).
+		if err := ex.admitAndCheckpoint(toolResultAdmission{
+			Tool: call.Name, ToolCallID: call.ID, Content: skipMessage, IsError: true, ParallelN: len(calls),
+		}); err != nil {
+			return ex.contextWindowExit(err)
+		}
+	}
+	if rt.ts.hardAbortRequested() {
+		return ex.abortToolDispatch("tool_loop")
+	}
+	return ex.contextWindowExit(ctxErr)
 }
 
 // applyQuarantineAndHooks applies denial quarantine, control gates, hooks, and the argument bound.
@@ -626,6 +625,9 @@ func (ex *agentLoopRunTurnToolsExecute) enforceExecutionPolicy(tc providers.Tool
 		if key, ok := ex.composeSkillWritePolicy(tc); ok {
 			ex.skillWriteKey = key
 			if ex.toctouPolicy == "deny" {
+				if flow := ex.waitForEarlierCalls(); flow != agentLoopRunTurnToolsExecuteNext {
+					return flow
+				}
 				return ex.denySkillWrite(tc)
 			}
 		}

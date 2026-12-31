@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/media"
 )
 
@@ -32,14 +33,16 @@ func (p *PreparedToolExecution) DeferPictureFinish() {
 
 func (p *preparedPicture) offer(answer *requestedPicture) {
 	p.mu.Lock()
-	closed := p.closed
-	if !closed {
+	if !p.closed {
 		p.answer = answer
+		p.mu.Unlock()
+		return
 	}
+	// The handoff closed before this worker returned its paid answer.
+	// Own the private save before another taker looks for a writer.
+	p.writing = make(chan struct{})
 	p.mu.Unlock()
-	if closed {
-		answer.folder.Close()
-	}
+	p.finish(answer, false)
 }
 
 // take closes provider admission to the handoff. If normal settlement already
@@ -62,7 +65,12 @@ func (p *preparedPicture) take() (*requestedPicture, <-chan struct{}) {
 func (p *preparedPicture) finish(answer *requestedPicture, show bool) (result *ToolResult) {
 	defer recoverToolExecution(p.tool.Name(), &result)
 	defer close(p.writing)
-	defer answer.folder.Close()
+	defer func() {
+		if err := answer.folder.Close(); err != nil {
+			logger.WarnCF(createImageLog, "the picture folder could not be closed",
+				map[string]any{"call_id": ToolCallID(p.ctx), "error": err.Error()})
+		}
+	}()
 	if !answer.limit.IsZero() {
 		// Waiting for an earlier slot isn't decoding or accounting time.
 		answer.limit = answer.limit.Add(time.Since(answer.receivedAt))
