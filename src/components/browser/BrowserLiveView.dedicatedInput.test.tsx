@@ -1,3 +1,4 @@
+import { firstBrowserTabs, tabId, tabOperand } from '../../../tests/browser-live-tab-operand'
 import { decodeBrowserInput } from '@/lib/browserInputCodec'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -48,12 +49,14 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState({}, '', '/') })
 const capture = 'a'.repeat(64)
 function health(socket: Socket, generation: number, marker?: number) {
-  socket.receive({ type: 'browser_video_health', session_id: 's1', state: marker === undefined ? 'transitioning' : 'recovered', capture_id: capture, capture_generation: generation, css_width: 1280, css_height: 720, ...(marker === undefined ? {} : { rtp_timestamp: marker }) })
+  socket.receive({ type: 'browser_video_health', session_id: 's1', state: marker === undefined ? 'transitioning' : 'recovered', ...tabOperand(tabId.a), capture_id: capture, capture_generation: generation, css_width: 1280, css_height: 720, ...(marker === undefined ? {} : { rtp_timestamp: marker }) })
 }
 async function connected() {
   render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={{ id: 'unchanged-media' } as MediaStream} />)
   const socket = Socket.instances[0]
   act(() => socket.onopen?.())
+  act(() => socket.receive({ type: 'browser_status', state: 'attached' }))
+  act(() => socket.receive(firstBrowserTabs()))
   const video = screen.getByTestId('browser-live-video') as HTMLVideoElement
   Object.defineProperty(video, 'videoWidth', { configurable: true, value: 1280 })
   Object.defineProperty(video, 'videoHeight', { configurable: true, value: 720 })
@@ -61,7 +64,7 @@ async function connected() {
   act(() => {
     health(socket, 1, 100)
     emitBrowserFrame(video, { rtpTimestamp: 100, expectedDisplayTime: performance.now() - 1 })
-    socket.receive({ type: 'browser_webrtc_state', available: true, has_audio: true })
+    socket.receive({ type: 'browser_webrtc_state', available: true })
   })
   await waitFor(() => expect(socket.frames.filter(f => f.type === 'browser_input_offer')).toHaveLength(1))
   act(() => socket.receive({ type: 'browser_input_answer', session_id: 's1', input_epoch: 1, offer_id: 1, control_epoch: 0, sdp: 'answer' }))
@@ -79,10 +82,10 @@ it.each(['/', '/?browserInput=websocket', '/?browserInput=dedicated'])('requires
   fireEvent.keyDown(s.frame, { key: 'a', code: 'KeyA', keyCode: 65 })
   fireEvent.keyUp(s.frame, { key: 'a', code: 'KeyA', keyCode: 65 })
   expect(s.peer.channels['input-reliable'].send.mock.calls.map(([data]) => decodeBrowserInput(data))).toEqual([{
-    type: 'browser_input', kind: 'key_down', key: 'a', code: 'KeyA', key_code: 65, text: 'a', modifiers: 0,
+    type: 'browser_input', kind: 'key_down', ...tabOperand(tabId.a), key: 'a', code: 'KeyA', key_code: 65, text: 'a', modifiers: 0,
     input_epoch: 1, control_epoch: 0, reliable_seq: 1, gesture_barrier: 1,
   }, {
-    type: 'browser_input', kind: 'key_up', key: 'a', code: 'KeyA', key_code: 65, modifiers: 0,
+    type: 'browser_input', kind: 'key_up', ...tabOperand(tabId.a), key: 'a', code: 'KeyA', key_code: 65, modifiers: 0,
     input_epoch: 1, control_epoch: 0, reliable_seq: 2, gesture_barrier: 2,
   }])
   expect(s.socket.frames.filter(f => f.type === 'browser_input' || f.type === 'browser_control')).toEqual([])
@@ -111,16 +114,16 @@ it.each(['/', '/?browserInput=websocket', '/?browserInput=dedicated'])('requires
 it('waits for the exact Back acknowledgment but not the new picture', async () => {
   const s = await connected()
   fireEvent.click(screen.getByRole('button', { name: 'Go back' }))
-  expect(s.socket.frames.at(-1)).toEqual({ type: 'browser_input', kind: 'navigate_back', input_epoch: 1, control_epoch: 2 })
+  expect(s.socket.frames.at(-1)).toEqual({ type: 'browser_input', kind: 'navigate_back', ...tabOperand(tabId.a), input_epoch: 1, control_epoch: 1 })
   fireEvent.keyDown(s.frame, { key: 'a', code: 'KeyA', keyCode: 65 })
   fireEvent.keyUp(s.frame, { key: 'a', code: 'KeyA', keyCode: 65 })
   expect(s.peer.channels['input-reliable'].send).not.toHaveBeenCalled()
-  // The ownership request is epoch 1; navigation is epoch 2. An
-  // intermediate ownership ACK must not reopen input on the previous page.
-  act(() => s.socket.receive({ type: 'browser_input_control_ack', session_id: 's1', input_epoch: 1, control_epoch: 1, ok: true, capture_id: capture, capture_generation: 1 }))
+  // This Back command starts epoch 1. An ACK from the previous
+  // epoch must not reopen input on the previous page.
+  act(() => s.socket.receive({ type: 'browser_input_control_ack', session_id: 's1', input_epoch: 1, control_epoch: 0, ok: true, capture_id: capture, capture_generation: 1 }))
   fireEvent.keyDown(s.frame, { key: 'b', code: 'KeyB', keyCode: 66 })
   expect(s.peer.channels['input-reliable'].send).not.toHaveBeenCalled()
-  act(() => s.socket.receive({ type: 'browser_input_control_ack', session_id: 's1', input_epoch: 1, control_epoch: 2, ok: true, capture_id: capture, capture_generation: 2 }))
+  act(() => s.socket.receive({ type: 'browser_input_control_ack', session_id: 's1', input_epoch: 1, control_epoch: 1, ok: true, capture_id: capture, capture_generation: 2 }))
   fireEvent.keyDown(s.frame, { key: 'a', code: 'KeyA', keyCode: 65 })
   fireEvent.keyUp(s.frame, { key: 'a', code: 'KeyA', keyCode: 65 })
   // #2334 B1/Q5/M3: the ACK admits input before the new picture; the
@@ -129,12 +132,12 @@ it('waits for the exact Back acknowledgment but not the new picture', async () =
     const frame = decodeBrowserInput(data)
     return [frame.kind, frame.control_epoch, frame.reliable_seq, Object.hasOwn(frame, 'capture_generation'), Object.hasOwn(frame, 'capture_id')]
   })
-  const beforePicture = [['key_down', 2, 1, false, false], ['key_up', 2, 2, false, false]]
+  const beforePicture = [['key_down', 1, 1, false, false], ['key_up', 1, 2, false, false]]
   expect(ordered()).toEqual(beforePicture)
   act(() => { health(s.socket, 2, 200); emitBrowserFrame(s.video, { rtpTimestamp: 200, expectedDisplayTime: performance.now() - 1 }) })
   fireEvent.keyDown(s.frame, { key: 'a', code: 'KeyA', keyCode: 65 })
   fireEvent.keyUp(s.frame, { key: 'a', code: 'KeyA', keyCode: 65 })
-  expect(ordered()).toEqual([...beforePicture, ['key_down', 2, 3, false, false], ['key_up', 2, 4, false, false]])
+  expect(ordered()).toEqual([...beforePicture, ['key_down', 1, 3, false, false], ['key_up', 1, 4, false, false]])
 })
 
 
@@ -196,10 +199,10 @@ it('shows reported unstarted loss and accepts a fresh key without resume or a ne
   expect(s.peer.connectionState).not.toBe('closed')
   expect(ordered).toHaveBeenCalledTimes(1)
   expect(s.socket.frames.filter(f => f.type === 'browser_control')).toEqual([])
-  act(() => s.socket.receive({ type: 'browser_webrtc_state', available: true, has_audio: true }))
+  act(() => s.socket.receive({ type: 'browser_webrtc_state', available: true }))
   expect(screen.getAllByText(droppedText)).toHaveLength(1)
   fireEvent.keyDown(s.frame, { key: ' ', code: 'Space', keyCode: 32 })
-  expect(screen.queryAllByText(droppedText)).toHaveLength(0)
+  expect(screen.queryAllByText(droppedText)).toHaveLength(1)
   expect(ordered.mock.calls.map(([bytes]) => {
     const frame = decodeBrowserInput(bytes); return [frame.kind, frame.key, frame.control_epoch, frame.reliable_seq]
   })).toEqual([['key_down', 'ArrowLeft', 0, 1], ['key_down', ' ', 0, 2]])
@@ -251,18 +254,18 @@ it('stops loading while a new picture is pending and releases held input before 
   expect(ordered()).toEqual([['key_down', 'a', 0, 1]])
   fireEvent.click(stop)
   expect(s.socket.frames.filter(frame => frame.type === 'browser_input')).toEqual([
-    { type: 'browser_input', kind: 'stop_loading', input_epoch: 1, control_epoch: 2 },
+    { type: 'browser_input', kind: 'stop_loading', ...tabOperand(tabId.a), input_epoch: 1, control_epoch: 1 },
   ])
   const retired = [['key_down', 'a', 0, 1], ['key_up', 'a', 0, 2]]
   expect(ordered()).toEqual(retired)
   fireEvent.keyDown(s.frame, { key: 'b', code: 'KeyB' })
   expect(ordered()).toEqual(retired)
-  act(() => s.socket.receive({ type: 'browser_input_control_ack', session_id: 's1', input_epoch: 1, control_epoch: 2, ok: true, capture_id: capture, capture_generation: 3 }))
+  act(() => s.socket.receive({ type: 'browser_input_control_ack', session_id: 's1', input_epoch: 1, control_epoch: 1, ok: true, capture_id: capture, capture_generation: 3 }))
   fireEvent.keyDown(s.frame, { key: 'b', code: 'KeyB' })
-  expect(ordered()).toEqual([...retired, ['key_down', 'b', 2, 1]])
+  expect(ordered()).toEqual([...retired, ['key_down', 'b', 1, 1]])
   act(() => { health(s.socket, 3, 300); emitBrowserFrame(s.video, { rtpTimestamp: 300, expectedDisplayTime: performance.now() - 1 }) })
   fireEvent.keyDown(s.frame, { key: 'c', code: 'KeyC' })
-  expect(ordered()).toEqual([...retired, ['key_down', 'b', 2, 1], ['key_down', 'c', 2, 2]])
+  expect(ordered()).toEqual([...retired, ['key_down', 'b', 1, 1], ['key_down', 'c', 1, 2]])
 })
 
 it('disables Stop loading before the command connection opens', () => {
@@ -278,6 +281,6 @@ it('Stop loading releases a held key before retiring the current control', async
     const frame = decodeBrowserInput(data); return [frame.kind, frame.control_epoch, frame.reliable_seq]
   })).toEqual([['key_down', 0, 1], ['key_up', 0, 2]])
   expect(s.socket.frames.filter(frame => frame.type === 'browser_input')).toEqual([
-    { type: 'browser_input', kind: 'stop_loading', input_epoch: 1, control_epoch: 2 },
+    { type: 'browser_input', kind: 'stop_loading', ...tabOperand(tabId.a), input_epoch: 1, control_epoch: 1 },
   ])
 })

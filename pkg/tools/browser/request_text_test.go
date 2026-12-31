@@ -127,24 +127,14 @@ func TestRequestText_NoLongerAvailable_OnlyWhenThatIsTrue(t *testing.T) {
 
 func TestRequestText_TabClosedMeanwhile(t *testing.T) {
 	for name, row := range map[string]struct {
-		own  bool
 		says string
 	}{
-		"a tab that the person sees": {false, "browser_get_text: the tab was closed meanwhile, so nothing was done. " +
+		"a tab that the person sees": {"browser_get_text: the tab was closed meanwhile, so nothing was done. " +
 			"Open a new one with browser_open_tab."},
-		"the agent's own tab": {true, "browser_get_text: your own tab is gone (it was closed, or the browser started again), " +
-			"so nothing was done. Open a new one with browser_open_tab"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			registry, mgr := parityRegistry(t)
 			pages := a16PageServer(t)
-			if row.own {
-				own, err := TabOwnerTurn(parityTurnID)
-				require.NoError(t, err)
-				_, err = mgr.OpenTurnTab(context.Background(), sessionKey(testKey, own))
-				require.NoError(t, err)
-				mgr.useOwnTabs(own, true)
-			}
 			parityNavigate(t, registry, pages.url+"/gone")
 			_, tab := onlyTab(t, mgr)
 

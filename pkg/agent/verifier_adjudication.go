@@ -1696,6 +1696,12 @@ func (va *agentLoopRunVerifierAdjudication) resolveJudge(attempt int) agentLoopR
 		va.ret6 = nil
 		return agentLoopRunVerifierAdjudicationReturn
 	}
+	if va.judgeInst.MaxTokens > 0 {
+		va.prompt = fmt.Sprintf("Each of your answers has room for at most %d tokens, your thinking included. "+
+			"An answer that is cut off can't be used. Think briefly, keep quotes and reasons short, "+
+			"and make sure the JSON is complete with a verdict for every criterion.\n\n%s",
+			va.judgeInst.MaxTokens, va.prompt)
+	}
 	return agentLoopRunVerifierAdjudicationNext
 }
 

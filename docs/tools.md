@@ -32,6 +32,10 @@ When an agent calls `list_jobs`, completed and failed jobs are hidden by default
 
 An agent sees common tools directly and searches the rest when a task calls for one. If it does not reach for a tool, name it in your request.
 
+**Long skill instructions.** When `Skill` returns only part of the instructions, it gives the next character offset at the top and bottom of the result. The agent calls `Skill` again with the same `name` and the indicated `offset`, and reads through the end before starting the work. Offsets start at zero and count Unicode characters in the instruction text, not bytes or the skill’s metadata.
+
+Chat cleanup leaves freshly loaded skill instructions intact for the next model request. To make room, it can trim older messages or shorten other tool results. When cleanup shortens a result in place, it keeps the original text if the replacement, including the recall notice, would be as long or longer.
+
 ## When you would use it
 
 - An agent is using a tool you do not want it to use — deny the tool.

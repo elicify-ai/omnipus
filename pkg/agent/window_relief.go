@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"sort"
 	"strings"
 
@@ -131,9 +132,10 @@ func (p *windowCheckpoint) slideOldest() bool {
 	return false
 }
 
-// Older retained results empty oldest-first. Once only newest text is eligible,
-// traverse its declared call order; each operation removes original source runes.
-func (p *windowCheckpoint) shortenNext() (bool, error) {
+// Older retained results empty oldest-first. Then traverse the newest group's
+// declared call order. Fresh Skill loads are eligible only as a last resort
+// during forced relief, after every other result has declined shortening.
+func (p *windowCheckpoint) shortenNext(force bool) (bool, error) {
 	steps := windowSteps(p.messages)
 	if len(steps) == 0 {
 		return false, nil
@@ -147,9 +149,19 @@ func (p *windowCheckpoint) shortenNext() (bool, error) {
 		}
 	}
 	newest := steps[len(steps)-1]
+	fresh := p.awaitingToolResults(newest)
+	var freshSkillResults []int
 	for _, call := range p.messages[newest.start].ToolCalls {
+		freshSkill := fresh && isSkillLoadCall(call)
+		if freshSkill && !force {
+			continue
+		}
 		for _, i := range newest.results {
 			if p.messages[i].ToolCallID != call.ID {
+				continue
+			}
+			if freshSkill {
+				freshSkillResults = append(freshSkillResults, i)
 				continue
 			}
 			changed, err := p.shortenResult(i, true)
@@ -158,7 +170,37 @@ func (p *windowCheckpoint) shortenNext() (bool, error) {
 			}
 		}
 	}
+	for _, i := range freshSkillResults {
+		changed, err := p.shortenResult(i, true)
+		if changed || err != nil {
+			return changed, err
+		}
+	}
 	return false, nil
+}
+
+// A group awaiting its next model response was issued this turn and has no
+// later assistant message. This also covers a group still collecting results.
+func (p *windowCheckpoint) awaitingToolResults(step windowStep) bool {
+	if p.ts.initialWindow == nil || p.lines[step.start] < p.ts.initialWindow.Count {
+		return false
+	}
+	for _, m := range p.messages[step.end:] {
+		if m.Role == "assistant" {
+			return false
+		}
+	}
+	return true
+}
+
+func isSkillLoadCall(call providers.ToolCall) bool {
+	if call.Function == nil || (call.Name != "Skill" && call.Function.Name != "Skill") {
+		return false
+	}
+	var args struct {
+		Name string `json:"name"`
+	}
+	return json.Unmarshal([]byte(call.Function.Arguments), &args) == nil && strings.TrimSpace(args.Name) != ""
 }
 
 func (p *windowCheckpoint) shortenResult(i int, halve bool) (bool, error) {
@@ -183,6 +225,11 @@ func (p *windowCheckpoint) shortenResult(i int, halve bool) (bool, error) {
 	content, err := projectSource(p.archive(), line, kept, tool, m.ToolCallID)
 	if err != nil {
 		return false, err
+	}
+	// The recall mark can cost more than the source it replaces. Decline
+	// without advancing projection state so the caller can try another result.
+	if len(content) >= len(m.Content) {
+		return false, nil
 	}
 	p.messages[i].Content = content
 	if kept == 0 {
