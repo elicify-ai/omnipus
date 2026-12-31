@@ -53,7 +53,11 @@ type AgentLoop struct {
 	connLaneMap map[string]*connectorLane
 	// admitDispatchHook, when set, replaces admitAndDispatch (tests only).
 	admitDispatchHook func(context.Context, bus.InboundMessage)
-
+	toolCallsTestMode
+	// onToolReplyBodyReady is nil in production. A test sets it before the
+	// turn and leaves it unchanged. It observes a buffered body result by
+	// zero-based reply position, before the worker closes the channel.
+	onToolReplyBodyReady func(position int)
 	// Core dependencies
 	bus      *bus.MessageBus
 	cfg      *config.Config

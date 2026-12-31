@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"image/color"
 	"net/http"
-	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -34,7 +32,12 @@ func TestCreateImageStopWithAQueuedHandoverKeepsLiveAndReloadInAgreement(t *test
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			picture := imagefixture.Picture(t, color.NRGBA{B: 176, A: 255})
-			peer := imagefixture.NewServer(t, func(imagefixture.Request) imagefixture.Reply {
+			secondRequested := make(chan struct{})
+			markSecondRequested := sync.OnceFunc(func() { close(secondRequested) })
+			peer := imagefixture.NewServer(t, func(req imagefixture.Request) imagefixture.Reply {
+				if req.Fields["prompt"] == imageHistorySavedCall {
+					markSecondRequested()
+				}
 				return imagefixture.Reply{Status: http.StatusOK, Body: imagefixture.Answer(picture, `{}`)}
 			})
 			imagefixture.WithAddress(t, func(_, _ string) string { return peer.URL })
@@ -92,6 +95,7 @@ func TestCreateImageStopWithAQueuedHandoverKeepsLiveAndReloadInAgreement(t *test
 			work, err := workspace.SafeWorkDir(config.OmnipusHomeDir(), testHarnessWorkspaceMembershipID)
 			require.NoError(t, err)
 			assertImageSocketFile(t, work, imageHistoryShownCall+".png", picture)
+			imageHistoryAwait(t, secondRequested, "second picture request at the provider before Stop")
 			before := pagingDrain(t, view)
 			require.Empty(t, queuedPictureMedia(t, before, f.sid), "no picture reached the live tab while the queue was held")
 
@@ -104,13 +108,10 @@ func TestCreateImageStopWithAQueuedHandoverKeepsLiveAndReloadInAgreement(t *test
 			require.NoError(t, imageHistoryAwait(t, turn, "stopped picture turn completed"))
 
 			require.EqualValues(t, 1, model.calls.Load(), "no follow-up chat model request after Stop")
-			assertOnlyQueuedPictureStarted(t, events.C, f.sid)
-			requests := peer.Requests()
-			require.Len(t, requests, 1, "no second image-provider request after Stop")
-			require.Equal(t, imageHistoryShownCall, requests[0].Fields["prompt"])
-			_, err = os.Stat(filepath.Join(work, "images", imageHistorySavedCall+".png"))
-			require.ErrorIs(t, err, os.ErrNotExist, "the second call did not save a picture")
-			require.Equal(t, map[string]int{imagefixture.Model: 1}, imageReviewUsage(t, f))
+			assertBothQueuedPicturesStarted(t, events.C, f.sid)
+			assertImageHistoryRequests(t, peer.Requests(), imageHistoryShownCall, imageHistorySavedCall)
+			assertImageSocketFile(t, work, imageHistorySavedCall+".png", picture)
+			require.Equal(t, map[string]int{imagefixture.Model: 2}, imageReviewUsage(t, f))
 
 			live := queuedPictureMedia(t, pagingDrain(t, view), f.sid)
 			reopen := f.newConn(reopened)
@@ -150,7 +151,7 @@ func (q *queuedPictureChannel) SendMedia(ctx context.Context, msg bus.OutboundMe
 	return q.webchatChannel.SendMedia(ctx, <-q.queue)
 }
 
-func assertOnlyQueuedPictureStarted(t *testing.T, events <-chan agent.Event, sid string) {
+func assertBothQueuedPicturesStarted(t *testing.T, events <-chan agent.Event, sid string) {
 	t.Helper()
 	require.Less(t, len(events), cap(events), "the tool-event observer did not fill")
 	var starts []string
@@ -165,7 +166,7 @@ func assertOnlyQueuedPictureStarted(t *testing.T, events <-chan agent.Event, sid
 			starts = append(starts, string(p.ToolCallID))
 		}
 	}
-	require.Equal(t, []string{imageHistoryShownCall}, starts, "no other tool step started")
+	require.ElementsMatch(t, []string{imageHistoryShownCall, imageHistorySavedCall}, starts, "both picture steps started exactly once and no other tool step started")
 }
 
 type queuedPictureIdentity struct {
@@ -183,6 +184,7 @@ func queuedPictureMedia(t *testing.T, frames []wireFrame, sid string) []queuedPi
 		require.NoError(t, json.Unmarshal(frame.raw, &m))
 		require.Equal(t, sid, m.SessionId)
 		require.NotNil(t, m.ToolCallId)
+		require.NotEqual(t, imageHistorySavedCall, *m.ToolCallId, "the second picture must not appear in the live or reloaded tab")
 		require.Equal(t, imageHistoryShownCall, *m.ToolCallId)
 		require.Len(t, m.Parts, 1)
 		p := m.Parts[0]
