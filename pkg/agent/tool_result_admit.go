@@ -44,6 +44,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -317,6 +318,9 @@ func encodedArchiveLineLen(msg providers.Message) int {
 
 // toolResultAdmission is what a producer hands the choke point.
 type toolResultAdmission struct {
+	// modelAppendCtx is used only to admit an executed tool's model result.
+	// Synthetic results and terminal receipts keep their own saving paths.
+	modelAppendCtx context.Context
 	// Tool is the registry name of the tool whose call this result answers.
 	// For the mark and the surface it must be the name on the owning
 	// assistant message's tool call (tc.Name), so reload classifies the
