@@ -63,8 +63,8 @@ type agentLoopRunTurnToolsExecute struct {
 	// tool enforces the same decision. Empty for every non-bash call.
 	shellModePin tools.ShellMode
 	// autoPin is the ADR-092 D9 Auto-approve verdict resolveAskPolicy
-	// reached for this call; when it ran the call, guardAndDispatch pins it
-	// on the tool's context (tools.WithAutoApproved). Reset for every call.
+	// reached for this call; when it ran the call, guardAndDispatch writes the
+	// audit row. Reset for every call.
 	autoPin tools.AutoVerdict
 	// ruleAskSettled is true when this bash call's one upfront prompt also
 	// settled an operator D3 ask rule (§5.7); guardAndDispatch pins it so
@@ -721,15 +721,27 @@ func (ex *agentLoopRunTurnToolsExecute) resolveAskPolicy(tc providers.ToolCall) 
 	}
 	ex.stageInstallOnAllow(tc)
 	if ex.toctouPolicy != "ask" {
+		ex.prepareOutboundWithoutCard(tc) // a stored Allow, or God Mode in force
 		return agentLoopRunTurnToolsExecuteNext
+	}
+	// An early Allow candidate can resolve to Ask after live policy or the
+	// skill-write policy is applied. Keep Ask on the serial path, even if
+	// Auto or a standing grant then settles it without a card.
+	if flow := ex.waitForEarlierCalls(); flow != agentLoopRunTurnToolsExecuteNext {
+		return flow
+	}
+	if flow, stop := ex.refuseAfterStop(tc); stop {
+		return flow
 	}
 	// ADR-092 Auto-approve: a bash call resolved to Auto skips the upfront
 	// prompt. The bash tool itself then runs the D3 rules and the D7/D8
 	// pre-flights and asks, through the same approver, only for what the
 	// kernel sandbox cannot confine (shellModePin carries this decision onto
 	// the tool's context, guardAndDispatch). Every other tool asks the
-	// Auto-approve classifier (autoApproveFor); a RUNS verdict is pinned on
-	// the call and never reads or records a grant. D3 operator rules that
+	// Auto-approve table (autoApproveFor); a RUNS verdict never reads or
+	// records a grant. For a skill it settles the open checks of the skill
+	// too, also for a version nobody has approved, and it records no
+	// approval of that version. D3 operator rules that
 	// already settle a bash call (all segments allowed, or any denied) skip
 	// the prompt too.
 	//
@@ -737,12 +749,6 @@ func (ex *agentLoopRunTurnToolsExecute) resolveAskPolicy(tc providers.ToolCall) 
 	// §3.4), so it must NOT write a pending placeholder — that would render
 	// an "awaiting approval" card for a call nobody was asked about.
 	ex.autoPin = ex.autoApproveFor()
-	if ex.skillTrustOpen {
-		if ex.autoPin.Run {
-			ex.skillCard.settlePermission() // Auto settles only the permission check (C-12)
-		}
-		ex.autoPin = tools.AutoVerdict{Class: tools.AutoVerdictClassAsks, Reason: "an unapproved skill version needs a person's trust approval"}
-	}
 	rules := bashCommandRuleVerdict(rt.ts, ex.toolName, ex.toolArgs)
 	ruleSettled := rules.settlesPrompt()
 	// §5.7 fix: the standing-grant lookup MUST fingerprint against the same
@@ -789,19 +795,17 @@ func (ex *agentLoopRunTurnToolsExecute) resolveAskPolicy(tc providers.ToolCall) 
 			// enforcement does not ask a second time for this call.
 			ex.ruleAskSettled = true
 		}
+		ex.prepareOutboundWithoutCard(tc) // Auto-approve
 		return agentLoopRunTurnToolsExecuteNext
-	}
-	if flow := ex.waitForEarlierCalls(); flow != agentLoopRunTurnToolsExecuteNext {
-		return flow
 	}
 	if ex.step != nil {
 		return ex.refuseStepApproval()
 	}
 	if rt.ts.opts.AutoDenyAsk {
-		// Headless auto-deny (issue #264, FR-009): a scheduled run has no
-		// operator to approve, so a call that still needs a human is denied
-		// without ever issuing an approval request — the run must never
-		// stall.
+		// Headless auto-deny (issue #264, FR-009): a heartbeat, a /loop tick
+		// or a schedule must never stall, so a call that still needs a human
+		// is denied without ever issuing an approval request. The run of a
+		// task is not among them: it asks below and waits.
 		return ex.autoDenyHeadlessAsk(tc)
 	}
 	return ex.requestAskApproval(tc, rules)
@@ -862,15 +866,11 @@ func (ex *agentLoopRunTurnToolsExecute) requestAskApproval(tc providers.ToolCall
 	// branch records "Always Allow" grants via the separate
 	// rest_tool_registry.go::approvalGrantRecorder mechanism, driven directly
 	// by the wire action.
-	// #2181 B4: an attended task root raises the approval in the chat a
-	// person reads: the run's own chat (a) or the person chat the task or
-	// plan came from (b). Every other turn asks in its own session.
-	approvalSessionID := rt.ts.transcriptSessionID
-	if routed := rt.al.askApprovalSessionFor(rt.ts); routed != "" {
-		approvalSessionID = routed
-	}
+	// Every turn asks in its own session, a helper too: the approver shows
+	// the card in the chat at the root of the chain, for a task run and its
+	// helpers the chat of the run.
 	approved, denialReason, _ := rt.al.CheckGrantOrRequestApproval(
-		withSkillCard(rt.turnCtx, ex.skillCard), approvalSessionID, rt.ts.agentID, ex.toolName, tc.ID, rt.ts.turnID, requestArgs,
+		withSkillCard(rt.turnCtx, ex.skillCard), rt.ts.transcriptSessionID, rt.ts.agentID, ex.toolName, tc.ID, rt.ts.turnID, requestArgs,
 	)
 	if ex.toolName == "bash" {
 		// Review finding #8(b) (LOW): the classic ask-policy human decision
@@ -1482,30 +1482,40 @@ func (ex *agentLoopRunTurnToolsExecute) prepareToolDispatch(tc providers.ToolCal
 	// #1449 C-I6: a question raised now records the turn's origin at
 	// creation (the same origin an approval raised now carries).
 	execCtx = tools.WithApprovalProvenance(execCtx, ex.rx.rr.rq.ri.rf.rt.ts.approvalProvenance)
-	// Carry the turn's EXISTING AutoDenyAsk onto the tool context.
-	// The loop already uses it to auto-deny `ask`-policy calls; a
-	// tool that must refuse one ARGUMENT rather than the whole call
-	// (browser_handle_dialog{accept:true}) has no other way to know
-	// whether anyone is there to approve. Deliberately the same
-	// field, not a second discriminator: two independently-computed
-	// answers to "is anyone there" would eventually disagree.
+	// Carry the turn's two facts onto the tool context: whether an approval
+	// is refused at once, for a tool that asks for one itself (the shell),
+	// and whether somebody is there at all, for a tool that needs a person
+	// for something else (a question, a code, a page's dialog).
 	execCtx = tools.WithAutoDenyAsk(execCtx, ex.rx.rr.rq.ri.rf.rt.ts.opts.AutoDenyAsk)
+	execCtx = tools.WithScheduledRun(execCtx, ex.rx.rr.rq.ri.rf.rt.ts.opts.ScheduledRun)
 	if ex.rx.rr.rq.ri.rf.rt.ts.opts.AutoDenyAsk && ex.rx.rr.rq.ri.rf.rt.ts.opts.askRefusalReason == autoDenyTaskPlanReason {
 		// #1263 R4 / gate round 1 SF-03: a tool that refuses its OWN
 		// escalation (the shell's pre-flights) refuses with the task/plan
 		// reason, and the loop settles it as the canonical refusal below.
 		execCtx = tools.WithAskRefusalReason(execCtx, autoDenyTaskPlanReason)
 	}
+	// Approval can wait while configuration changes. Recheck current authority
+	// immediately before dispatch, including connector assignments removed meanwhile.
+	admittedPolicy := ex.toctouPolicy
+	if flow := ex.enforceExecutionPolicy(tc); flow != agentLoopRunTurnToolsExecuteNext {
+		return nil, flow
+	}
+	if admittedPolicy != "ask" && ex.toctouPolicy == "ask" {
+		// The initial Allow did not settle an Ask. Use the same serial
+		// approval path as initial admission, then recheck for revocation.
+		ex.discardApprovalPin()
+		if flow := ex.resolveAskPolicy(tc); flow != agentLoopRunTurnToolsExecuteNext {
+			return nil, flow
+		}
+		if flow := ex.enforceExecutionPolicy(tc); flow != agentLoopRunTurnToolsExecuteNext {
+			return nil, flow
+		}
+	}
 	if ex.shellModePin != "" {
 		execCtx = withPinnedShellMode(execCtx, ex.shellModePin)
 	}
 	if ex.ruleAskSettled {
 		execCtx = tools.WithRuleAskSettled(execCtx)
-	}
-	// Approval can wait while configuration changes. Recheck current authority
-	// immediately before dispatch, including connector assignments removed meanwhile.
-	if flow := ex.enforceExecutionPolicy(tc); flow != agentLoopRunTurnToolsExecuteNext {
-		return nil, flow
 	}
 	// Channels Q2-B: the state a tool checked and showed on its card rides
 	// the context, so the approved arguments are never rewritten (S1).
@@ -1533,12 +1543,6 @@ func (ex *agentLoopRunTurnToolsExecute) prepareToolDispatch(tc providers.ToolCal
 	}
 	if flow, stop := ex.refuseAfterStop(tc); stop {
 		return nil, flow
-	}
-	autoApproved := ex.autoPin.Run && ex.toctouPolicy == "ask"
-	if autoApproved {
-		// ADR-092 D9 §5.3/§5.5: Auto runs this call without a prompt. Pin the
-		// decision so a RUNS-IF tool re-checks its final path against it.
-		execCtx = tools.WithAutoApproved(execCtx, tools.AutoPinForVerdict(ex.toolName, ex.autoPin))
 	}
 	return execCtx, agentLoopRunTurnToolsExecuteNext
 }

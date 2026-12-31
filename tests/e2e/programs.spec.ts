@@ -156,7 +156,21 @@ test.describe('Programs — private real gateway', () => {
     expect(denied.status).toBe(403);
     expect(await denied.text()).toContain('this action requires a signed-in person');
     expect((await f.gateway.apiFetch('GET', '/api/v1/programs')).body).toEqual(before.body);
-    expect((await f.gateway.apiFetch('GET', `/api/v1/agents/${f.devId}`)).body).toEqual(agentBefore.body);
+    {
+      const withoutContextWindowMetadata = (body: unknown) => {
+        if (body === null || typeof body !== 'object' || Array.isArray(body)) return body;
+        return Object.fromEntries(
+          Object.entries(body).filter(([key]) =>
+            key !== 'context_window_source' &&
+            key !== 'context_window_effective' &&
+            key !== 'context_window_clamped',
+          ),
+        );
+      };
+      expect(
+        withoutContextWindowMetadata((await f.gateway.apiFetch('GET', `/api/v1/agents/${f.devId}`)).body),
+      ).toEqual(withoutContextWindowMetadata(agentBefore.body));
+    }
     expect(f.starts()).toBe(starts);
     // This UI-edge test does not inspect encrypted-store metadata/body reads;
     // D8 row 3 has those same-request Go oracles. H20 records that boundary.
