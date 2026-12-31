@@ -64,6 +64,8 @@ An agent can also ask you to do something in the browser that only a person can 
 
 The agent can also switch to a tab in another group, for example from its chat's tabs to those of the workspace. Its later actions use the chosen tab. Only a panel that already shows this group follows the switch.
 
+If a site sends the browser to another page while the first page is still loading, and the next page opens, the agent's browser tool reports the page the tab ended up showing. A closed tab or a refused address still gives an error.
+
 If two people have the same tabs open, both can use them. In the normal view, the page fits the panel and resizes with it. When two panels show the same tabs, the page follows the panel whose size was changed last. A [website test](#test-a-website) can still show the page at a chosen screen size.
 
 An operator can set `tools.browser.take_control_enabled` to `false`. People can then only watch: the panel shows "Watch only", and clicks, keys, the address bar and the tab buttons are refused.
@@ -236,23 +238,26 @@ Each recording has its own folder, named by date and time, in `recordings` in th
 - **Browser restarted or switched off:** if that happens while an agent works, for example because the settings were changed, the recording ends there and is kept, and a running download is cancelled. The agent is told with a later browser result.
 - **Missing parts:** if the browser or the disk hangs just as the answer ends, the last seconds of a video can be missing. If part of a recording could not be saved, the agent is told with a later browser result.
 - **A tab behind another:** a video recording shows the tab in front. If the agent works in a tab behind it, the step pictures show the agent's tab and the video shows the one in front.
-- **Other tabs:** a video shows the tabs in which the recording was started. If the agent goes on in other tabs, the video ends there, the list says so, and steps and pictures go on.
+- **Switching tabs:** the step picture shows the tab the agent switches to. Video continues when the agent switches within the same group of tabs. If the agent switches to another group, the video ends there, the list says so, and steps and pictures go on.
 - **Video needs the live view**, so it does not work on Windows. If video is refused, start a new recording without it for steps and pictures.
 
 ## Limits and things to watch
 
 If Chrome stops a new tab's live picture with “Failed due to shutdown”, Omnipus tries to capture it once more without reconnecting, as long as the request and connection haven't changed and the connection is still open. If the tab still shows no picture, close it with **Close tab** and open it again. **Retry**, reloading, another address or switching tabs doesn't help in that case.
 
-The picture and your input each try to reconnect by themselves: after 1 second, then 2, 4 and so on up to 256 seconds, nine tries. Short gaps show no message, unless you click or type: then the panel says that it was not carried out. After 2 seconds without a picture, the last picture dims. If only your input connection is missing, the picture does not dim. A connection notice can appear while retries continue. Page errors still show their reason; connection failure details go to the logs. A late failure from a discarded video attempt does not interrupt its replacement.
+The picture and your input each try to reconnect by themselves: after 1 second, then 2, 4 and so on up to 256 seconds, nine tries. After the panel has shown its first picture, a refused click or key during a short gap can show a notice. After 2 seconds without a picture, the last picture dims. If only your input connection is missing, the picture does not dim. A connection notice can appear while retries continue. Page errors still show their reason; connection failure details go to the logs. A late failure from a discarded video attempt does not interrupt its replacement.
 
 | The panel says | What it means | What to do |
 |---|---|---|
-| Connecting to the live browser… | The panel is opening; no picture has arrived yet | Wait |
-| The browser didn't respond. Your last clicks and keys were not carried out. | One or more inputs were dropped before they started. Dropped inputs are never sent again. The notice clears after 10 seconds without another reported drop, or when you next click or press a key without triggering the notice again | Check the picture, then click or type again if needed |
+| Connecting to the live browser… | The panel is opening; no picture has arrived yet. Refused clicks and keys do not show a separate notice while you wait, even if the connection drops | Wait |
+| The new tab wasn't on screen yet, so your last click or key wasn't carried out. Try again. | An input was refused while switching to a different tab, before its first picture appeared. This can happen whether you, an agent, or another viewer changed tabs | Wait for the new picture, then try again |
+| The browser didn't respond. Your last clicks and keys were not carried out. | An input was dropped before it started for another reason, such as going back, reloading, resizing, losing the connection, or clicking a picture before its page size is known | Check the picture, then click or type again if needed |
 | Something changed on the page while you clicked or typed. Check whether it worked. | An action was interrupted after it may have reached the page | Look at the page before trying again |
 | The live view isn't connected. | The picture or your input has not connected or recovered. The notice can appear after 15 seconds when opening the panel, after Retry, or after a drop. The countdown starts over if you leave this browser tab and come back. The panel can keep trying after the notice appears | Select **Retry**; reload the page if it repeats. If only a tab that was just opened has no picture, close that tab and open it again |
 | The browser can't continue because this machine is low on memory; close a browser tab you don't need, then retry. | The browser couldn't start or complete the tab action with the memory available | Close a tab you don't need. Then select Retry if the panel couldn't open, or try the tab action again if the panel is already open |
 | The live browser was updated. Reload the page to use it again. | The server was updated while this page was open | Reload the page |
+
+Typing does not dismiss either notice. After the first picture, a failed click, key press, or piece of typed or pasted text shows one notice. It uses the reason for the latest loss and clears 10 seconds after that loss, when the next click goes through, or when you press **F6** to leave the picture. A modifier key on its own or a failed key release does not trigger a notice. Dropped inputs are never sent again.
 
 For a dropped video or input connection, check the browser's developer console and the gateway log for details. If the panel says the browser is switched off, ask an operator to check the settings. If Chrome cannot capture the tab, an operator can install a full Chrome build with the gateway installer or set `tools.browser.exec_path` to a local full Chrome binary.
 

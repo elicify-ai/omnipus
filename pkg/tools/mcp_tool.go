@@ -107,6 +107,11 @@ func (t *MCPTool) Category() ToolCategory { return CategoryMCP }
 
 func (t *MCPTool) MCPSource() (string, string) { return t.serverName, t.tool.Name }
 
+// ReadOnlyHint reports the server's explicit read-only annotation. It is not a permission grant.
+func (t *MCPTool) ReadOnlyHint() bool {
+	return t != nil && t.tool != nil && t.tool.Annotations != nil && t.tool.Annotations.ReadOnlyHint
+}
+
 var _ AutoApproveClassifier = (*MCPTool)(nil)
 
 // AutoApproveVerdict decides from the server's own annotations: under Auto an

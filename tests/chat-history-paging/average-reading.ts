@@ -1,8 +1,6 @@
 // Physical browser inputs and saved-entry observations only. The real list,
 // history store, measurements and virtualizer decide the resulting geometry.
-import { act, fireEvent, waitFor } from '@testing-library/react'
 import { expect } from 'vitest'
-import { useChatStore } from '@/store/chat'
 import type { watchSavedDraws } from './average-latest'
 
 export function savedReadingPlace(region: HTMLElement): { position: string; top: number } {
@@ -62,18 +60,4 @@ export async function expectNoNewDrawnSources(
     observer.disconnect()
     readWindow?.stop()
   }
-}
-
-export async function returnByOrdinaryScroll(region: HTMLElement, observeLayout: () => Promise<void>): Promise<void> {
-  expect(useChatStore.getState().history.viewMode, 'return starts with a genuine historical reader').toBe('historical')
-  expect(useChatStore.getState().history.hasLater, 'the loaded reader really reaches the saved latest boundary').toBe(false)
-  await act(async () => {
-    fireEvent.wheel(region, { deltaY: region.scrollHeight })
-    region.scrollTop = region.scrollHeight
-    fireEvent.scroll(region)
-  })
-  await observeLayout()
-  await observeLayout()
-  await waitFor(() => expect(useChatStore.getState().history.viewMode, 'ordinary downward scroll resumes latest-following').toBe('latest'))
-  expect(region.scrollHeight - region.scrollTop - region.clientHeight, 'the real browser position stays at the latest end after takeover').toBeLessThanOrEqual(1)
 }

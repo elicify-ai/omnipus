@@ -680,6 +680,7 @@ func (t *ReadFileTool) readOpenFile(
 	offset, length int64,
 	paginationSupplied bool,
 ) *ToolResult {
+	fileReadPause(handle)
 	var err error
 	// measure total size
 	totalSize := int64(-1) // -1 means unknown
@@ -1052,19 +1053,6 @@ func (t *WriteFileTool) Execute(ctx context.Context, args map[string]any) *ToolR
 		return ErrorResult("path is required")
 	}
 
-	policy, err := ResolveTurnFSPolicy(ctx, t.agentHome, t.restrict)
-	if err != nil {
-		return ErrorResult(fmt.Sprintf("failed to resolve filesystem policy: %v", err))
-	}
-
-	// Metadata guard: reject writes to agents/<id>/(SOUL|HEARTBEAT|MEMORY|AGENT).md
-	// via generic file tools — callers must use update_agent instead.
-	if policy.WorkDir != "" {
-		if denied := guardMetadataPath(policy.WorkDir, path, "write"); denied != nil {
-			return denied
-		}
-	}
-
 	content, ok := args["content"].(string)
 	if !ok {
 		return ErrorResult("content is required")
@@ -1072,10 +1060,11 @@ func (t *WriteFileTool) Execute(ctx context.Context, args map[string]any) *ToolR
 
 	overwrite, _ := args["overwrite"].(bool)
 
-	handle, err := ResolvePathAllowingPatterns(ctx, policy, t.Name(), "", FSOpWrite, path, t.patterns)
-	if err != nil {
-		return PermissionDeniedResult(t.Name(), err, err.Error())
+	handle, unlock, refusal := t.changePath(path).lock(ctx)
+	if refusal != nil {
+		return refusal
 	}
+	defer unlock()
 	defer handle.Close()
 
 	// Canonical path for audit-log keying — the handle's own resolved
@@ -1128,7 +1117,7 @@ func (t *WriteFileTool) Execute(ctx context.Context, args map[string]any) *ToolR
 		}
 	}
 
-	if err := handle.WriteFile([]byte(content)); err != nil {
+	if err := writeFileChange(ctx, handle, []byte(content)); err != nil {
 		return ErrorResult(err.Error())
 	}
 

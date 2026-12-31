@@ -22,10 +22,12 @@ func (ts *turnState) ClaimCancel() bool {
 // turn goroutine that ignored hard abort. Callers include the gateway cancel
 // watchdog and the delegated-turn timeout detach path.
 func (ts *turnState) MarkAbandoned() {
-	// The controller, not the abandoned goroutine, preserves the started
-	// call's terminal display evidence before the late-write fence closes.
-	ts.cancelStartedTool()
-	ts.persistCancelOutcome("hard")
+	// Close receipt ownership before abandoning the turn. A failed cut
+	// must not block detachment on another write to the same store.
+	ts.requestHardAbort()
+	if ts.settleCancelledTool() == nil {
+		ts.persistCancelOutcome("hard")
+	}
 	ts.abandoned.Store(true)
 }
 
@@ -57,6 +59,13 @@ func (ts *turnState) markTurnFailed() {
 // store error in *messageNotSavedError and ends the turn through its own
 // existing exit; nothing here ends the turn.
 func (al *AgentLoop) reportSessionSaveFailure(ts *turnState, wrapped error) LLMError {
+	llm := al.emitSessionSaveFailure(ts, wrapped)
+	// Persist the save failure for replay when this is not a bounded cut.
+	ts.appendClassifiedError(EventKindError.String(), "runTurn", llm)
+	return llm
+}
+
+func (al *AgentLoop) emitSessionSaveFailure(ts *turnState, wrapped error) LLMError {
 	ts.markTurnFailed()
 	llm := TranslateTurnError(wrapped)
 	al.emitEvent(
@@ -68,9 +77,6 @@ func (al *AgentLoop) reportSessionSaveFailure(ts *turnState, wrapped error) LLME
 			SessionID: string(ts.routingSessionID),
 		},
 	)
-	// US-1: persist the save failure to the JSONL transcript so the replay
-	// path re-renders it after reload (see appendErrorTranscript docstring).
-	ts.appendClassifiedError(EventKindError.String(), "runTurn", llm)
 	return llm
 }
 
@@ -168,26 +174,43 @@ func (ts *turnState) markGracefulTerminalUsed() {
 }
 
 func (ts *turnState) requestHardAbort() bool {
+	return ts.requestHardAbortWithStop(false)
+}
+
+// Only the matching accepted Stop escalation supplies selectedStop. A generic
+// hard abort or detach must not acquire the ordinary save-expiry publish right.
+func (ts *turnState) requestHardAbortWithStop(selectedStop bool) bool {
 	ts.mu.Lock()
 	if ts.hardAbort {
 		ts.mu.Unlock()
 		return false
 	}
 	ts.hardAbort = true
+	stopAccepted := ts.cancelFired.Load() && ts.stopRequested.Load()
+	cut := ts.claimToolCutLocked(selectedStop && stopAccepted && ts.toolSaveTerminal != nil)
 	turnCancel := ts.turnCancel
 	providerCancel := ts.providerCancel
+	appendCancel := ts.toolResultAppendCancel
 	ts.mu.Unlock()
 
-	// hardAbort already keeps a late result from replacing the cancelled one
-	// (startedToolOutcome.complete), so the contexts end first. Saving and
-	// showing the cancelled call can wait for the disk, a log or a browser.
+	// End the contexts before any receipt write. The cut already owns the
+	// unclaimed ends and cannot wait for an uncooperative body.
 	if providerCancel != nil {
 		providerCancel()
+	}
+	if appendCancel != nil {
+		if stopAccepted {
+			appendCancel(errToolResultAppendStopped)
+		} else {
+			appendCancel(context.Canceled)
+		}
 	}
 	if turnCancel != nil {
 		turnCancel()
 	}
-	ts.cancelStartedTool()
+	if cut != nil {
+		go cut.writeEnds(ts)
+	}
 	return true
 }
 

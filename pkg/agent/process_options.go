@@ -215,6 +215,10 @@ type processOptions struct {
 	// executionDisposition carries canonical admission ownership separately
 	// from routing, transcript containment and delegate tool authority.
 	executionDisposition *executionDisposition
+	// The exact saved input of an ordinary browser message, and the already
+	// classified audience of its own chat. Neither travels on the wire.
+	ordinarySavedInputID string
+	ordinaryChatAudience bool
 	// goalWake is an ordinary system input's expected pre-admission identity.
 	goalWake *ordinaryGoalWake
 	// goalReminderGoalID identifies only keeper reminders, not claim steers.

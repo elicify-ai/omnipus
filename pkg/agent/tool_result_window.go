@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"unicode/utf8"
 
@@ -9,6 +10,14 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 )
+
+// This private cause retains cancellation semantics for the typed turn exit.
+// Only the rejected append can carry it into receipt settlement.
+type toolResultAppendStoppedError struct{ error }
+
+func (e *toolResultAppendStoppedError) Unwrap() error { return e.error }
+
+var errToolResultAppendStopped = &toolResultAppendStoppedError{context.Canceled}
 
 // admitResultWindow persists full admitted bytes, obtains their actual archive
 // identity, and commits the exact first cut before any producer gets a message.
@@ -38,11 +47,20 @@ func admitResultWindow(ts *turnState, adm toolResultAdmission, archived provider
 		if !known {
 			return providers.Message{}, -1, "", fmt.Errorf("context admission: tool result %q has no recorded issuing assistant", adm.ToolCallID)
 		}
-		slot, appended, err := store.AppendModelMessage(ctx, ts.sessionKey, session.ModelAppend{
+		appendCtx := adm.modelAppendCtx
+		if appendCtx == nil {
+			appendCtx = ctx
+		}
+		slot, appended, err := store.AppendModelMessage(appendCtx, ts.sessionKey, session.ModelAppend{
 			Message: archived, ViewMembership: session.ViewMembershipModel,
 			Source: session.EntrySource{Kind: "tool"}, ToolResultFor: &issuer, AgentID: ts.agent.ID,
 		})
 		if err != nil {
+			// The archive returns ctx.Err() verbatim when it refuses the
+			// append before acceptance. Do not mask a concurrent write error.
+			if errors.Is(err, context.Canceled) && errors.Is(context.Cause(appendCtx), errToolResultAppendStopped) {
+				err = errToolResultAppendStopped
+			}
 			return providers.Message{}, -1, "", fmt.Errorf("context admission: append tool result: %w", err)
 		}
 		line, view = slot.Ordinal, appended

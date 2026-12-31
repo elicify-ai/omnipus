@@ -64,6 +64,9 @@ type turnAttendance struct {
 	// reads) the walk ended at (#2181 B4, FR-020 carry-forward). Empty for
 	// every other class.
 	RootSessionID string
+	// OrdinaryChat is the same-session root decision, using the existing
+	// lifecycle and metadata reads (not the attendance of a helper's root).
+	OrdinaryChat bool
 	// RootFinished is set when the task root has already ended (#2181
 	// B4): a person's re-entry still asks there, a system re-entry is
 	// refused (case (c)).
@@ -183,7 +186,11 @@ func (al *AgentLoop) classifySessionChain(sessionID string, declared session.Ori
 		if unattendedOrigin(kind) {
 			return turnAttendance{Unattended: true, RootKind: kind}
 		}
-		return turnAttendance{RootSessionID: sid}
+		return turnAttendance{
+			RootSessionID: sid,
+			OrdinaryChat: hop == 0 && kind == session.OriginKindChat && rec.SteeredBy == nil &&
+				meta.Type == session.SessionTypeChat && meta.ParentSessionID == "",
+		}
 	}
 	return unresolved(sid, fmt.Sprintf("parent chain longer than %d hops", attendanceMaxHops), nil)
 }
@@ -213,6 +220,7 @@ func (al *AgentLoop) applyTurnAttendance(opts *processOptions) {
 	}
 	stampedRefusal := opts.AutoDenyAsk
 	att := al.classifySessionChain(attendanceSessionID(opts), opts.OriginKind)
+	opts.ordinaryChatAudience = att.OrdinaryChat && att.RootSessionID == opts.TranscriptSessionID
 	if att.RootFinished && (opts.systemWake || att.Unattended && stampedRefusal) {
 		// #2181 B4 (spec L27 rule (c)): a system wake into a
 		// finished task or plan root has nobody driving it — the person who

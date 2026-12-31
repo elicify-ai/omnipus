@@ -1212,11 +1212,19 @@ jobs:
           fi
       - run: npm run build:storybook
       - name: Run browser checks for ${{ matrix.project }}
+        id: browser-checks
         run: npx playwright test --config=playwright.design-system.config.ts tests/design-system/browser.spec.ts tests/design-system/system-line-layout.browser.spec.ts --project=${{ matrix.project }}
         timeout-minutes: 27
         env:
           STORYBOOK_STATIC_DIR: dist/storybook
           CI: "true"
+      - name: Upload failed WebKit Storybook traces
+        if: failure() && matrix.project == 'webkit' && steps.browser-checks.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: design-system-webkit-failure-traces-${{ github.run_attempt }}
+          path: test-results/design-system-browser-artifacts/**/trace.zip
+          retention-days: 7
       - name: Move per-project browser evidence (for merge)
         if: always()
         run: |
@@ -4134,9 +4142,27 @@ jobs:
             echo "$var is set."
           done
 
+      - name: Key the preview-isolation Apt cache
+        if: matrix.group == 'preview-isolation'
+        id: preview-apt
+        continue-on-error: true
+        run: |
+          version=$(node -p "require('playwright/package.json').version")
+          printf 'key=preview-isolation-apt-%s-%s-%s-deb\n' "$version" "${ImageOS:?}" "${ImageVersion:?}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore preview-isolation Apt archives
+        if: matrix.group == 'preview-isolation' && steps.preview-apt.outputs.key != ''
+        id: preview-apt-restore
+        continue-on-error: true
+        uses: actions/cache/restore@v5
+        with:
+          path: /tmp/omnipus-playwright-apt/*.deb
+          key: ${{ steps.preview-apt.outputs.key }}
+
       - name: Install Playwright browsers
-        # timeout-minutes: 6 (#1786) bounds the WHOLE step: both attempts of
-        # scripts/ci-retry-once.sh plus its 15 s pause. A hung attempt 1 is ended
+        id: install-browsers
+        # timeout-minutes: 6 (#1786) bounds the WHOLE step: both attempts
+        # plus the 15 s pause. A hung attempt 1 is ended
         # at 6 min and not retried; the retry only covers a fast failure (a short
         # network or apt-mirror blip). Slowest install seen on a green run: 49 s
         # here, 115 s elsewhere; a hang held four PRs for 75+ min on 11 Nov.
@@ -4150,7 +4176,20 @@ jobs:
           if [ "${{ matrix.group }}" = "preview-isolation" ]; then
             # firefox and webkit DO need system libraries the runner image
             # does not ship, so this branch keeps --with-deps.
-            bash scripts/ci-retry-once.sh npx playwright install --with-deps chromium firefox webkit
+            use_archives() {
+              printf 'Dir::Cache::archives "%s";\n' "$1" | sudo tee /etc/apt/apt.conf.d/99-omnipus-playwright-apt >/dev/null
+            }
+            mkdir -p /tmp/omnipus-playwright-apt
+            use_archives /tmp/omnipus-playwright-apt
+            # The second attempt runs without the store, in case a stored package is damaged.
+            npx playwright install --with-deps chromium firefox webkit || {
+              printf 'retried=true\n' >> "$GITHUB_OUTPUT"
+              echo "::warning::browser install failed (attempt 1 of 2); retrying without the package store in ${CI_RETRY_PAUSE:-15}s"
+              sleep "${CI_RETRY_PAUSE:-15}"
+              mkdir -m 0755 /tmp/omnipus-playwright-apt-retry
+              use_archives /tmp/omnipus-playwright-apt-retry
+              npx playwright install --with-deps chromium firefox webkit
+            }
           else
             # NO --with-deps: chromium's shared libraries are already present
             # on ubuntu-24.04 runners. --with-deps runs `apt-get update` as
@@ -4164,6 +4203,18 @@ jobs:
             # which reads like a test failure and is not one.
             bash scripts/ci-retry-once.sh npx playwright install chromium
           fi
+
+      - name: Save preview-isolation Apt archives on release
+        # Never save the first folder after a retry.
+        if: >-
+          matrix.group == 'preview-isolation' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/release/v0.1.1' && steps.preview-apt.outputs.key != '' &&
+          steps.preview-apt-restore.outputs.cache-hit != 'true' && steps.install-browsers.outputs.retried != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v5
+        with:
+          path: /tmp/omnipus-playwright-apt/*.deb
+          key: ${{ steps.preview-apt.outputs.key }}
 
       - name: Verify Playwright browser binaries exist (preview-isolation shard)
         # Defensive check on top of the conditional install above: the original

@@ -845,10 +845,9 @@ func TestResolvePath_MidStringDotDotReentry_Read_NowOpen(t *testing.T) {
 // merges two call sites incorrectly) fails this test immediately rather
 // than only surfacing once the P2 ask-flow starts keying off op for real.
 //
-// #2305 §1 removed the Auto-approve pin; the tools call
-// ResolvePathAllowingPatterns directly with the same FSOp value (read_file
-// and list_directory in filesystem.go, write_file in filesystem.go,
-// edit_file/append_file in edit.go, send_file in send_file.go).
+// #2305 §1 removed the Auto-approve pin. read_file, list_directory and
+// send_file call ResolvePathAllowingPatterns directly; write_file, edit_file
+// and append_file use it through fileChangePath.authorize in file_change_lock.go.
 // browser_screenshot delegates its save to page_picture.go::saveInWorkFolder.
 // Pin both that delegation and the helper's FSOpWrite call: a correct helper
 // that the screenshot no longer uses must not make this guard pass.
@@ -879,20 +878,8 @@ func TestGenericTools_PassDocumentedFSOp(t *testing.T) {
 		{
 			dir:     toolsDir,
 			file:    "filesystem.go",
-			tool:    "write_file",
-			snippet: `ResolvePathAllowingPatterns(ctx, policy, t.Name(), "", FSOpWrite, path, t.patterns)`,
-		},
-		{
-			dir:     toolsDir,
-			file:    "filesystem.go",
 			tool:    "list_directory",
 			snippet: `ResolvePathAllowingPatterns(ctx, policy, t.Name(), "", FSOpList, path, t.patterns)`,
-		},
-		{
-			dir:     toolsDir,
-			file:    "edit.go",
-			tool:    "edit_file / append_file",
-			snippet: `ResolvePathAllowingPatterns(ctx, policy, t.Name(), "", FSOpWrite, path, t.patterns)`,
 		},
 		{
 			// FR-2.3a (ADR-063 / spec unified-file-access-and-mounts):
@@ -956,6 +943,67 @@ func TestGenericTools_PassDocumentedFSOp(t *testing.T) {
 			if !strings.Contains(data, tc.snippet) {
 				t.Errorf("%s: expected call site for %q not found (FSOp drifted from its documented value):\n  %s",
 					tc.file, tc.tool, tc.snippet)
+			}
+		})
+	}
+
+	// The shared file-change check: one FSOpWrite resolver call, each
+	// receiver's changePath wiring, and the exact lock call counts in the
+	// three Execute bodies.
+	changeCases := []struct {
+		file    string
+		tool    string
+		snippet string
+		want    int
+	}{
+		{
+			file:    "file_change_lock.go",
+			tool:    "shared file change path check",
+			snippet: `ResolvePathAllowingPatterns(ctx, policy, p.toolName, "", FSOpWrite, p.path, p.patterns)`,
+			want:    1,
+		},
+		{
+			file: "file_change_lock.go",
+			tool: "write_file changePath wiring",
+			snippet: "func (t *WriteFileTool) changePath(path string) fileChangePath {\n" +
+				"\treturn fileChangePath{t.agentHome, t.restrict, t.Name(), path, t.patterns}\n}",
+			want: 1,
+		},
+		{
+			file: "file_change_lock.go",
+			tool: "edit_file changePath wiring",
+			snippet: "func (t *EditFileTool) changePath(path string) fileChangePath {\n" +
+				"\treturn fileChangePath{t.agentHome, t.restrict, t.Name(), path, t.patterns}\n}",
+			want: 1,
+		},
+		{
+			file: "file_change_lock.go",
+			tool: "append_file changePath wiring",
+			snippet: "func (t *AppendFileTool) changePath(path string) fileChangePath {\n" +
+				"\treturn fileChangePath{t.agentHome, t.restrict, t.Name(), path, t.patterns}\n}",
+			want: 1,
+		},
+		{
+			file:    "filesystem.go",
+			tool:    "write_file lock call",
+			snippet: `t.changePath(path).lock(ctx)`,
+			want:    1,
+		},
+		{
+			file:    "edit.go",
+			tool:    "edit_file and append_file lock calls",
+			snippet: `t.changePath(path).lock(ctx)`,
+			want:    2,
+		},
+	}
+	for _, tc := range changeCases {
+		t.Run(tc.tool, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join(toolsDir, tc.file))
+			if err != nil {
+				t.Fatalf("read %s: %v", tc.file, err)
+			}
+			if got := strings.Count(string(raw), tc.snippet); got != tc.want {
+				t.Errorf("%s: expected %d occurrence(s) of %q, got %d (the file-change path check drifted)", tc.file, tc.want, tc.snippet, got)
 			}
 		})
 	}

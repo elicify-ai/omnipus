@@ -31,6 +31,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/oklog/ulid/v2"
@@ -119,6 +120,20 @@ func (us *UnifiedStore) appendEffectLocked(sessionID string, effect ToolCallEffe
 	return us.appendArchiveRecordLocked(sessionID, rec)
 }
 
+var toolCallSettleHold atomic.Pointer[func(store *UnifiedStore, sessionID string, target ArchiveAddress, callID ToolCallID, status string)]
+
+// SetToolCallSettleHoldForTest installs or clears (nil) a callback immediately
+// before the settle effect append, with the session lock held. Tests must filter
+// by store, session, target, call and status. The callback must not perform I/O
+// or call store methods that take locks. Never call this outside tests.
+func SetToolCallSettleHoldForTest(fn func(store *UnifiedStore, sessionID string, target ArchiveAddress, callID ToolCallID, status string)) {
+	if fn == nil {
+		toolCallSettleHold.Store(nil)
+		return
+	}
+	toolCallSettleHold.Store(&fn)
+}
+
 // SettleToolCall settles one tool call of the chat record at target to tc (a
 // wholesale post-image; tc.ID names the call). When ifStatus is non-empty the
 // settle applies only if the call's merged status equals it, which makes a
@@ -132,6 +147,9 @@ func (us *UnifiedStore) SettleToolCall(sessionID string, target ArchiveAddress, 
 	defer h.Unlock()
 	if err := us.checkToolCallTarget(sessionID, target, tc.ID); err != nil {
 		return ArchiveAddress{}, fmt.Errorf("unified_store: settle tool call: %w", err)
+	}
+	if hold := toolCallSettleHold.Load(); hold != nil {
+		(*hold)(us, sessionID, target, tc.ID, tc.Status)
 	}
 	addr, err := us.appendEffectLocked(sessionID, ToolCallEffect{Settle: &ToolCallSettle{Target: target, IfStatus: ifStatus, ToolCall: tc}})
 	if err != nil {

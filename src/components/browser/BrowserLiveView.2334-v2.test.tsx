@@ -351,7 +351,7 @@ it.each([true, false])('after click in round 3 and two Back commands shows P2 on
   expect(screen.queryAllByText(loss)).toHaveLength(lost ? 1 : 0)
   expect(Peer.instances).toHaveLength(1)
   key(s.frame, 'down')
-  expect(screen.queryAllByText(loss)).toHaveLength(0)
+  expect(screen.queryAllByText(loss)).toHaveLength(lost ? 1 : 0)
   expect(s.peer.reliable.sent.map(f => [f.kind, f.control_epoch, f.reliable_seq])).toEqual([
     ['mouse_down', 3, 1], ['mouse_up', 3, 2], ['key_down', 5, 1],
   ])
@@ -2131,7 +2131,7 @@ it.each(['new-tab-not-shown', 'input-state:switching'] as const)('drops a click 
   expect(lossNotices(), 'a tab change without picture input does not show a notice').toEqual([])
   expectNoRemotePageTraffic(s, 'before the click')
 
-  const noticeText = gate === 'new-tab-not-shown' ? newTabLoss : loss
+  const noticeText = newTabLoss
   pointer(s.frame, 'down')
   if (gate === 'new-tab-not-shown') {
     // The new tab's picture is unconfirmed: the click may still be carried out
@@ -2311,6 +2311,6 @@ it('does not impose a new-tab picture wait for a URL update within the same tab'
     ['key_down', 'b', commands[0].control_epoch, 1], ['key_up', 'b', commands[0].control_epoch, 2],
   ])
   expect(screen.getByTestId('browser-live-video')).toBe(priorPicture)
-  expect(screen.queryByText(loss)).not.toBeInTheDocument()
+  expect(screen.queryByText(loss)).toBeInTheDocument()
   expect(screen.queryByText(newTabLoss)).not.toBeInTheDocument()
 })

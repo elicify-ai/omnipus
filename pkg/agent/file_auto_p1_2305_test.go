@@ -133,6 +133,81 @@ func TestP12305OutsideFileRefusalIsTheSameWithoutACard(t *testing.T) {
 	}
 }
 
+// S-32/S-43: neither Auto nor a person's yes
+// grants write access to an existing file excluded by the fixture's policy.
+func TestP12305ExistingOutsideFileMutationsAreRefused(t *testing.T) {
+	const original = "original fixture line\n"
+	const changed = "different fixture line\n"
+	for _, row := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"write_file", map[string]any{"content": changed, "overwrite": true}},
+		{"edit_file", map[string]any{"old_text": original, "new_text": changed}},
+		{"append_file", map[string]any{"content": changed}},
+	} {
+		for _, mode := range []struct {
+			name string
+			auto bool
+		}{{"auto", true}, {"explicit_yes", false}} {
+			t.Run(row.tool+"/"+mode.name, func(t *testing.T) {
+				root, err := filepath.EvalSymlinks(t.TempDir())
+				require.NoError(t, err)
+				target := filepath.Join(root, "neighbor.txt")
+				allowed := filepath.Join(root, "permitted.txt")
+				require.NoError(t, os.WriteFile(target, []byte(original), 0o600))
+				before, err := os.ReadFile(target)
+				require.NoError(t, err)
+				require.Equal(t, []byte(original), before, "instrument: the target has the specified initial bytes")
+
+				args := map[string]any{"path": target}
+				for key, value := range row.args {
+					args[key] = value
+				}
+				encoded, err := json.Marshal(args)
+				require.NoError(t, err)
+				provider := testutil.NewScenario().WithToolCall(row.tool, string(encoded)).WithText("file turn settled")
+				withGodModeAvailable(t, false)
+				al := newAutoTestLoop(t, provider, mode.auto, func(cfg *config.Config) {
+					cfg.Agents.Defaults.RestrictToWorkspace = true
+					cfg.Sandbox.ToolPolicies = config.DefaultConfig().Sandbox.ToolPolicies
+					cfg.Sandbox.ToolPolicies[row.tool] = "ask"
+					cfg.Tools.AllowWritePaths = []string{"^" + regexp.QuoteMeta(allowed) + "$"}
+					offerToolLevels(cfg, row.tool)
+				})
+				inst, ok := al.GetRegistry().GetAgent("mia")
+				require.True(t, ok)
+				approver := &autoRecordingApprover{approve: !mode.auto}
+				al.SetToolApprover(approver)
+				answer, err := al.runAgentLoop(context.Background(), inst, processOptions{
+					SessionKey: "p1-existing-outside-file", Channel: "webchat", ChatID: "operator", WorkspaceID: testHarnessWorkspaceMembershipID,
+					UserInitiated: true, UserMessage: "Apply the specified change to the fixture file.",
+				})
+				require.NoError(t, err)
+				require.Equal(t, "file turn settled", answer, "instrument: the model received the tool result")
+
+				after, err := os.ReadFile(target)
+				require.NoError(t, err, "the refused change must leave the existing fixture in place")
+				assert.Equal(t, before, after, "the refused change must not alter any byte")
+				callID := row.tool + "-0"
+				calls := approver.requests()
+				if mode.auto {
+					assert.Empty(t, calls, "Auto must not ask about a path outside the allowed scope")
+				} else {
+					require.Len(t, calls, 1, "instrument: the scripted yes must answer one approval request")
+					assert.Equal(t, callID, calls[0].ToolCallID, "approval is for this call")
+					assert.Equal(t, row.tool, calls[0].ToolName, "approval is for this tool")
+					assert.Equal(t, target, calls[0].Args["path"], "approval is for this target")
+				}
+				refusal := l1WU2DecodeFilesystemRefusal(t, row.tool, toolResultText(t, provider, callID))
+				assert.Equal(t, "permission_denied", refusal.Error, "this is a structured filesystem refusal")
+				assert.Equal(t, row.tool, refusal.Tool, "the refusal names the tool that was called")
+				assert.Contains(t, refusal.Reason, tools.ErrOutsideScope.Error(), "the filesystem scope, not the approval answer, refused the change")
+			})
+		}
+	}
+}
+
 // S-08, keep-green; the safe probe is refused before it runs even in God Mode.
 func TestP12305GodModeDoesNotLiftAgentBashDeny(t *testing.T) {
 	withGodModeAvailable(t, true)

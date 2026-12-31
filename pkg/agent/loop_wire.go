@@ -1637,6 +1637,14 @@ func (rw *registerSharedToolsWire3) registerSkillTool(agentID string, agent *Age
 			if agent.DocumentRuntime != nil {
 				skillTool.SetDocumentRuntime(*agent.DocumentRuntime)
 			}
+			skillTool.SetInstructionFilter(func(text string) string {
+				// Redact the whole body regardless of length before a page cut
+				// can split a configured sensitive value across two results.
+				if cfg := rw.rs.al.GetConfig(); cfg != nil && cfg.Tools.IsFilterSensitiveDataEnabled() {
+					return cfg.SensitiveDataReplacer().Replace(text)
+				}
+				return text
+			})
 			skillTool.SetResolver(
 				// load resolves slug for the acting agent through the full
 				// per-shelf grant model (ADR-072 D4/D4.1, via
