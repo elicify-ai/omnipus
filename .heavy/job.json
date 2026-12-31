@@ -1,0 +1,1 @@
+{"v":1,"job":"20261231T131137Z-0cb5f4","team":"a","root":"/workspace/scratch/a-2305-allowed-command-check-20261231.GZawA5af/ci-base","cwd":"","argv":["go","test","-p","1","-tags","goolm,stdjson","-count=1","-v","-run","^TestApprovedCommandReliabilityLinux$","./pkg/sandbox"],"timeout_s":7200}
