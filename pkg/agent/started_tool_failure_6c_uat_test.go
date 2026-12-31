@@ -78,6 +78,7 @@ func Test6cUAT_F1_DispatchWriteFailurePublishesSessionSaveError(t *testing.T) {
 	visible = nil
 	require.NotNil(t, ex.started, "instrument: real dispatch installed its outcome")
 	ex.started.cancel()
+	_ = f.ts.settleCancelledTool()
 	require.Equal(t, want, visible, "instrument: cancel's genuine save failure reaches this exact observer")
 	restore()
 	assert.Equal(t, []string{uat6cA}, uat6cIDs(f.entries(t)), "a refused write did not fabricate a durable tool receipt")
