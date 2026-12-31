@@ -281,13 +281,10 @@ func (h *BrowserWSHandler) handleWebRTCOffer(
 	// An offer that ends any other way was discarded before it became the live
 	// connection. Without a word the panel would wait for its answer.
 	defer state.reportDiscardedWebRTCOffer(wc, request, viewerID, sessID, frame.OfferId, &answered)
-	sendState := func(available, active, audio bool, reason string, cause error) {
+	sendState := func(available, active bool, reason string, cause error) {
 		status := generated.BrowserWebRTCStateFrame{Type: string(generated.WsFrameTypeBrowserWebrtcState), SessionId: &sessID, Available: available}
 		if active {
 			status.Active = boolPtr(true)
-		}
-		if audio {
-			status.HasAudio = boolPtr(true)
 		}
 		if reason != "" {
 			status.Reason = &reason
@@ -313,7 +310,7 @@ func (h *BrowserWSHandler) handleWebRTCOffer(
 		return
 	}
 	if reason := webrtcUnavailableReason(cfg, mgr); reason != "" {
-		sendState(false, false, false, reason, nil)
+		sendState(false, false, reason, nil)
 		return
 	}
 	if request.ctx.Err() != nil {
@@ -328,7 +325,7 @@ func (h *BrowserWSHandler) handleWebRTCOffer(
 			}
 			if otherCS.ViewerCount() > 0 {
 				h.captureFenceMu.Unlock()
-				sendState(false, false, false, "multi_agent_capture_denied", nil)
+				sendState(false, false, "multi_agent_capture_denied", nil)
 				h.auditStream(userID, frame.AgentId, audit.SeverityWarn, audit.EventBrowserWebRTCStreamStartFailed,
 					map[string]any{"session_id": sessID, "reason": "multi_agent_capture_denied", "browsing_key": browsingKey, "other_browsing_key": other})
 				return
@@ -343,7 +340,7 @@ func (h *BrowserWSHandler) handleWebRTCOffer(
 	cs, err := h.ensureCaptureSession(mgr, frame.AgentId, panelSessionID, cfg)
 	h.captureFenceMu.Unlock()
 	if err != nil {
-		sendState(false, false, false, "error", err)
+		sendState(false, false, "error", err)
 		return
 	}
 	// Stop closes Done before its bounded shutdown-control send and relay close.
@@ -362,7 +359,7 @@ func (h *BrowserWSHandler) handleWebRTCOffer(
 	justStarted, startErr := cs.Start(negotiation, ingestURL)
 	if startErr != nil {
 		if negotiation.Err() == nil {
-			sendState(false, false, false, "error", startErr)
+			sendState(false, false, "error", startErr)
 		}
 		h.auditStream(userID, frame.AgentId, audit.SeverityWarn, audit.EventBrowserWebRTCStreamStartFailed,
 			map[string]any{"session_id": sessID, "error": startErr.Error()})
@@ -374,7 +371,7 @@ func (h *BrowserWSHandler) handleWebRTCOffer(
 	}
 	if refreshErr := h.applyColdStartRecapture(negotiation, snapshot, cs); refreshErr != nil {
 		if negotiation.Err() == nil {
-			sendState(true, false, false, "error", refreshErr)
+			sendState(true, false, "error", refreshErr)
 		}
 		return
 	}
@@ -385,7 +382,7 @@ func (h *BrowserWSHandler) handleWebRTCOffer(
 	confirmed, err := cs.WaitConfirmedFrame(negotiation, captureID, generation)
 	if err != nil {
 		if negotiation.Err() == nil {
-			sendState(true, false, false, "error", err)
+			sendState(true, false, "error", err)
 		}
 		return
 	}
@@ -414,7 +411,7 @@ func (h *BrowserWSHandler) handleWebRTCOffer(
 		slog.Warn("browser-webrtc: viewer offer failed", "error", browserLogValue(offerErr.Error()), "agent_id", browserLogValue(frame.AgentId), "viewer_id", browserLogValue(viewerID), "reason", browserLogValue(reason))
 		h.auditStream(userID, frame.AgentId, audit.SeverityWarn, audit.EventBrowserWebRTCViewerOfferFailed,
 			map[string]any{"session_id": sessID, "viewer_id": viewerID, "reason": reason, "error": offerErr.Error()})
-		sendState(true, false, false, reason, offerErr)
+		sendState(true, false, reason, offerErr)
 		return
 	}
 	frameCurrent := func() bool { return captureRunning(cs) && sameMeasuredFrame(cs.FrameState(), confirmed) }
@@ -441,11 +438,7 @@ func (h *BrowserWSHandler) handleWebRTCOffer(
 		return
 	}
 	answered = true
-	stats := cs.Stats()
 	active := generated.BrowserWebRTCStateFrame{Type: string(generated.WsFrameTypeBrowserWebrtcState), SessionId: &sessID, Available: true, Active: boolPtr(true)}
-	if stats.HasAudio {
-		active.HasAudio = boolPtr(true)
-	}
 	wc.sendCriticalScopedGen(active, dropContext(sessID, viewerID, "webrtc-state"), snapshot.ctx, answerCurrent)
 	if notice := h.mediaTransportNotice(); notice != "" {
 		wc.sendCriticalScopedGen(sessionErrorStatus(sessID, notice), dropContext(sessID, viewerID, "media-port-fallback"), snapshot.ctx, answerCurrent)
@@ -521,7 +514,7 @@ func webrtcUnavailableReason(cfg *config.Config, mgr *browser.BrowserManager) st
 // (RemoveViewer arms the grace-stop timer once it reaches zero, wave-plan
 // W2-A item 4), and unregisters the viewer from h.viewerConns (fix 3/7's
 // cross-goroutine registry). Independent of the connection's own
-// session/control-lock detach() (browser_ws.go's handleDetach), since both
+// session detach() (browser_ws.go's handleDetach), since both
 // can be active on the same connection.
 //
 // ALWAYS bumps state's webrtc epoch (invalidateWebRTCOffer, FIX WAVE A
@@ -749,7 +742,7 @@ func (h *BrowserWSHandler) ensureCaptureSession(
 			MediaTCPMux: h.sharedMediaTCPMux(cfg),
 			PublicIPs:   resolveWebRTCPublicIPs(cfg),
 		}
-		sink := newWebRTCContextInputSink(cfg.Gateway.ValidateInbound)
+		sink := newWebRTCContextInputSinkWithDispatch(cfg.Gateway.ValidateInbound, h.sendPersonInput)
 		logf := webrtcRelayLogf(agentID)
 		cs, err := browser.NewCaptureSessionWithContextInput(mgr, agentID, panelSessionID, webrtcCfg, sink, logf)
 		if err != nil {

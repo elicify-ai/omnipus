@@ -76,6 +76,20 @@ func (s *browserConnState) shouldSendInputFailure(a browserAttachmentSnapshot, k
 	return true
 }
 
+// noteResize notes how a resize ended, and reports whether it is the first one that
+// failed since the last that worked.
+func (s *browserConnState) noteResize(a browserAttachmentSnapshot, worked bool) (firstFailure bool) {
+	s.attachMu.Lock()
+	defer s.attachMu.Unlock()
+	if worked {
+		s.resizeFailed = nil
+		return false
+	}
+	firstFailure = s.resizeFailed != a.ctx
+	s.resizeFailed = a.ctx
+	return firstFailure
+}
+
 func operationErrorStatus(sessionID, message string) generated.BrowserStatusFrame {
 	status := sessionErrorStatus(sessionID, message)
 	status.OperationOnly = boolPtr(true)
