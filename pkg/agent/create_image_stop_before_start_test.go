@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -35,6 +36,7 @@ func TestAcceptedStopSkipsImageCallWaitingForItsStart(t *testing.T) {
 	sid, turn := f.start(t, loopImageChat)
 	loopImageAwait(t, gate.arrived, "waiting call reached the start reservation")
 	require.Equal(t, []string{first}, f.started(sid), "the first call started; the waiting call did not")
+	require.Eventually(t, func() bool { return len(server.Requests()) == 1 }, 5*time.Second, 10*time.Millisecond, "first picture request reached the server before Stop")
 	assertLoopImageRequests(t, server, first)
 	f.stop(t, sid)
 	gate.unblock()

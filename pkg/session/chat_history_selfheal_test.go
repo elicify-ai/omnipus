@@ -27,6 +27,8 @@ func TestChatHistorySelfHeal_RenataRecoversOnDemandAndNextAppendStaysIndexed(t *
 		require.NoError(t, err)
 		f.addresses = append(f.addresses, a)
 		require.NoError(t, f.store.CheckChatHistoryReadiness(context.Background(), f.sid), "a successful heal must not immediately re-break")
+		// Check the published checkpoint after the worker finishes the next append.
+		settleChatPages(t, f.store, f.sid)
 		after := historyCheckpointOf(t, f.store, f.sid)
 		require.Greater(t, after.ArchiveEnds[historyLaterDay], before.ArchiveEnds[historyLaterDay])
 		selfHealRequireIndexed(t, f)

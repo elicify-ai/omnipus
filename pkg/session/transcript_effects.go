@@ -32,6 +32,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/oklog/ulid/v2"
@@ -97,16 +98,41 @@ func (us *UnifiedStore) SettleToolCall(sessionID string, target ArchiveAddress, 
 	return us.SettleToolCallContext(context.Background(), sessionID, target, ifStatus, tc)
 }
 
+var toolCallSettleHold atomic.Pointer[func(store *UnifiedStore, sessionID string, target ArchiveAddress, callID ToolCallID, status string)]
+
+// SetToolCallSettleHoldForTest installs or clears (nil) a callback immediately
+// before the settle effect append, with the session lock held. Tests must filter
+// by store, session, target, call and status. The callback must not perform I/O
+// or call store methods that take locks. Never call this outside tests.
+func SetToolCallSettleHoldForTest(fn func(store *UnifiedStore, sessionID string, target ArchiveAddress, callID ToolCallID, status string)) {
+	if fn == nil {
+		toolCallSettleHold.Store(nil)
+		return
+	}
+	toolCallSettleHold.Store(&fn)
+}
+
+// SettleToolCallContext settles one tool call of the chat record at target to tc
+// (a wholesale post-image; tc.ID names the call). When ifStatus is non-empty,
+// the settle applies only if the call's merged status equals it. The returned
+// address names the effect, not the call being settled.
 func (us *UnifiedStore) SettleToolCallContext(ctx context.Context, sessionID string, target ArchiveAddress, ifStatus string, tc ToolCall) (ArchiveAddress, error) {
 	w, err := us.beginExistingArchiveWrite(ctx, sessionID)
 	if err != nil {
 		return ArchiveAddress{}, err
 	}
-	if err := us.checkToolCallTarget(sessionID, target, tc.ID); err != nil {
+	if targetErr := us.checkToolCallTarget(sessionID, target, tc.ID); targetErr != nil {
 		w.unlock()
+		return ArchiveAddress{}, fmt.Errorf("unified_store: settle tool call: %w", targetErr)
+	}
+	if hold := toolCallSettleHold.Load(); hold != nil {
+		(*hold)(us, sessionID, target, tc.ID, tc.Status)
+	}
+	addr, err := w.appendEffect(ctx, ToolCallEffect{Settle: &ToolCallSettle{Target: target, IfStatus: ifStatus, ToolCall: tc}})
+	if err != nil {
 		return ArchiveAddress{}, fmt.Errorf("unified_store: settle tool call: %w", err)
 	}
-	return w.appendEffect(ctx, ToolCallEffect{Settle: &ToolCallSettle{Target: target, IfStatus: ifStatus, ToolCall: tc}})
+	return addr, nil
 }
 
 // ProjectToolCalls records one atomic batch of checked edits.

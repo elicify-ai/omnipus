@@ -130,6 +130,10 @@ func (ts *turnState) warnAbandonedTranscriptWrite(writer string) {
 // The AgentID on the entry is the turn's own agent (a session has one immutable
 // owner and there is no mid-turn agent switch).
 func (ts *turnState) appendToolCallTranscript(tc session.ToolCall, archiveLine ...int) error {
+	return ts.appendToolCallTranscriptContext(context.Background(), tc, archiveLine...)
+}
+
+func (ts *turnState) appendToolCallTranscriptContext(ctx context.Context, tc session.ToolCall, archiveLine ...int) error {
 	if ts.abandoned.Load() {
 		abandonedWritesSuppressed.Add(1)
 		ts.warnAbandonedTranscriptWrite("appendToolCallTranscript")
@@ -138,10 +142,10 @@ func (ts *turnState) appendToolCallTranscript(tc session.ToolCall, archiveLine .
 		}
 		return nil
 	}
-	return ts.writeToolCallTranscript(tc, archiveLine...)
+	return ts.writeToolCallTranscript(ctx, tc, archiveLine...)
 }
 
-func (ts *turnState) writeToolCallTranscript(tc session.ToolCall, archiveLine ...int) (err error) {
+func (ts *turnState) writeToolCallTranscript(ctx context.Context, tc session.ToolCall, archiveLine ...int) (err error) {
 	if ts.transcriptStore == nil || ts.transcriptSessionID == "" {
 		return nil
 	}
@@ -152,7 +156,7 @@ func (ts *turnState) writeToolCallTranscript(tc session.ToolCall, archiveLine ..
 				map[string]any{"session_id": ts.transcriptSessionID, "tool": tc.Tool, "error": err.Error()})
 		}
 	}()
-	ctx := ts.toolChatWriteContext(context.Background(), ts.transcriptSessionID)
+	ctx = ts.toolChatWriteContext(ctx, ts.transcriptSessionID)
 	var recordAddr func(session.ArchiveAddress) error
 	if len(archiveLine) > 0 {
 		store, snap, snapshotErr := ts.resultTranscriptSnapshot(tc, archiveLine[0])

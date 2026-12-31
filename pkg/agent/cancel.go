@@ -39,10 +39,11 @@ var cancelHardAbortDelay = 3 * time.Second
 
 // cancelDetachDelay is PHASE C's safety net, measured from PHASE B's own
 // hard-abort firing (not from the original Stop): a turn that ignored even
-// the forced stop is abandoned (its later writes suppressed) and audited.
+// the forced stop is abandoned (its later writes suppressed) and audited. A turn
+// that has only its own exit left first gets up to cancelFinishLimit to end.
 // 3 s like every other stop wait (founder one-stop decision, 2026-10-05).
 // Declared as a var for the same test-shrinking reason as cancelHardAbortDelay.
-var cancelDetachDelay = 3 * time.Second
+var cancelDetachDelay = startedToolCutLimit
 
 // CancelScope identifies what to cancel.
 // At least one of SessionID or (Channel + ChatID) must be set; if both are
@@ -286,11 +287,12 @@ type agentLoopRequestCancel struct {
 //   - graceful cascade via Interrupt(sessionID, ScopeSubtree, hint) / providerCancel
 //   - approval auto-deny (via hooks.CancelPendingApprovals)
 //   - cancel_stage frame emission (via hooks.SendStageFrame)
-//   - session status → interrupted (via hooks.SetSessionInterrupted)
+//   - arm the 3s hard-abort timer (InterruptSessionHard(sessionID, ScopeSubtree, hint))
+//   - transport status update (via hooks.SetSessionInterrupted)
 //   - turn_canceled entry on Finish (its assistant entry is already written with the truncation flag, in one write)
 //   - turn_canceled audit on Finish
-//   - 3s timer → hard abort (InterruptSessionHard(sessionID, ScopeSubtree, hint))
 //   - 3s after the hard abort → detached / MarkAbandoned + turn_cancel_stuck audit
+//     (up to 1s later for a turn that has saved everything, see detachStuckTurns)
 //
 // Returns:
 //   - CancelOutcome{Fired: true, Descendants, TurnID} on a successful claim
@@ -334,8 +336,13 @@ func (al *AgentLoop) RequestCancel(
 	rc.installFinishReporting()
 
 	rc.interruptGracefully()
-
 	rc.scheduleEscalation()
+
+	// The transport's derived status write can wait on an in-flight save.
+	// Arm the hard cut before calling it, without moving durable Stop acceptance.
+	if rc.hooks.SetSessionInterrupted != nil {
+		rc.hooks.SetSessionInterrupted(rc.sessionID)
+	}
 
 	return CancelOutcome{
 		Fired:                    true,
@@ -798,18 +805,6 @@ func (rc *agentLoopRequestCancel) interruptGracefully() {
 	if rc.hooks.SendStageFrame != nil {
 		rc.hooks.SendStageFrame(rc.sessionID, "graceful")
 	}
-
-	// No lifecycle write here: RequestCancel only asks turns to stop. A
-	// durable stop is stamped by the one session Stop
-	// (stop_session.go::StopSession) and landed only by the owning execution
-	// after its running work shut down (ADR-20260928 D2).
-	// The hook (if supplied) fires for any additional transport-specific
-	// side-effects the WS layer needs beyond the UnifiedMeta mirror the
-	// mediator already performed (the WS hook itself also writes UnifiedMeta
-	// to interrupted — redundant with the mediator, but harmless: same value).
-	if rc.hooks.SetSessionInterrupted != nil {
-		rc.hooks.SetSessionInterrupted(rc.sessionID)
-	}
 }
 
 // scheduleEscalation schedules hard-abort and detach checkpoints while preserving late-spawn chain-reaction cancellation.
@@ -893,6 +888,7 @@ func (rc *agentLoopRequestCancel) scheduleEscalation() {
 			// something — the armed latch (if any) is this branch's own
 			// complete protection for whatever is still pending.
 		}
+		hardAt := time.Now()
 		if _, err := rc.interruptCancelTargets(true); err != nil {
 			slog.Warn("agent: RequestCancel: hard abort failed",
 				"session_id", rc.sessionID, "error", err)
@@ -910,8 +906,7 @@ func (rc *agentLoopRequestCancel) scheduleEscalation() {
 		// --- PHASE C: detach timer, measured from PHASE B's own hard abort →
 		// detach any turn CURRENTLY live in sessionID's tree (same fresh
 		// re-scan discipline as PHASE B; see above) ---
-		hardAt := time.Now()
-		time.AfterFunc(detachDelay, func() {
+		time.AfterFunc(time.Until(hardAt.Add(detachDelay)), func() {
 			defer func() {
 				if r := recover(); r != nil {
 					slog.Error("agent: RequestCancel: timer panic",
@@ -922,34 +917,7 @@ func (rc *agentLoopRequestCancel) scheduleEscalation() {
 					)
 				}
 			}()
-			stillAlive := rc.liveCancelTargets()
-			pendingSpawnAtC := !rc.scope.TurnOnly && rc.al.hasPendingDescendantSpawn(rc.sessionID, rc.scope)
-			if len(stillAlive) == 0 {
-				if pendingSpawnAtC {
-					// This is the LAST scheduled checkpoint — no further
-					// timer re-scans this identity after this point. Arming
-					// here is the decisive close for a spawn that is still
-					// slow to register: however much later it eventually
-					// reaches registerActiveTurn, consumePreArmedCancel finds
-					// this latch and gives it its own full cancel cascade.
-					rc.al.armChainReactionCancelLatch(rc.sessionID, rc.scope, rc.canceller, rc.hooks)
-				}
-				return // finished in the meantime
-			}
-			for _, ts := range stillAlive {
-				ts.MarkAbandoned()
-			}
-			if pendingSpawnAtC {
-				rc.al.armChainReactionCancelLatch(rc.sessionID, rc.scope, rc.canceller, rc.hooks)
-			}
-			if rc.hooks.SendStageFrame != nil {
-				rc.hooks.SendStageFrame(rc.sessionID, "detached")
-			}
-			audit.Emit(rc.ctx, rc.auditLogger, audit.EventTurnCancelStuck, audit.SeverityWarn, map[string]any{
-				"session_id":                      rc.sessionID,
-				"turn_id":                         rc.turnID,
-				"goroutine_age_after_hard_cancel": time.Since(hardAt).String(),
-			})
+			rc.detachStuckTurns(hardAt)
 		})
 	})
 }

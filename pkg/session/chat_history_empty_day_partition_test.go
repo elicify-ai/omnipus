@@ -123,6 +123,8 @@ func TestChatHistoryEmptyEarlierPartition_RolloverAfterStampedEmptySessionKeepsI
 
 	historyRequireAvailable(t, s.CheckChatHistoryReadiness(context.Background(), sid))
 
+	// Readiness can use an in-memory cut before the checkpoint is published.
+	settleChatPages(t, s, sid)
 	// The index covers both records and knows the empty earlier partition.
 	cp := historyCheckpointOf(t, s, sid)
 	require.Equal(t, historyLaterDay, cp.CurrentKey)

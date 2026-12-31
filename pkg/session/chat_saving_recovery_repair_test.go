@@ -1339,31 +1339,7 @@ func TestReopenHealsPageIndexFarBehindWithEffectsAndDispositions(t *testing.T) {
 		require.Equal(t, historyExpectedPosition(sid, wantAddrs[i]), page.Entries[i].Position, "position of entry %d (%s)", i, wantIDs[i])
 	}
 
-	ownerEntry := page.Entries[0].Entry
-	require.Len(t, ownerEntry.ToolCalls, 1)
-	require.Equal(t, ToolCallID("call"), ownerEntry.ToolCalls[0].ID)
-	require.Equal(t, "success", ownerEntry.ToolCalls[0].Status)
-	require.Equal(t, "capped", ownerEntry.ToolCalls[0].ContentState)
-	require.Equal(t, "short", ownerEntry.ToolCalls[0].Result["text"])
-
-	discarded := page.Entries[1].Entry
-	require.NotNil(t, discarded.InputDisposition)
-	require.Equal(t, InputStateDiscarded, discarded.InputDisposition.State)
-	require.Equal(t, InputReasonStoppedBeforeDelivery, discarded.InputDisposition.Reason)
-	require.Equal(t, "client-1", discarded.InputDisposition.ClientMessageID)
-
-	lagZero := page.Entries[2].Entry
-	require.Equal(t, "lag-000", lagZero.ID)
-	require.NotNil(t, lagZero.InputDisposition, "a discarded label written while the index lagged must survive the rebuild")
-	require.Equal(t, InputStateDiscarded, lagZero.InputDisposition.State)
-	require.Equal(t, "client-lag", lagZero.InputDisposition.ClientMessageID)
-
-	lagTool := page.Entries[23].Entry
-	require.Equal(t, "lag-021", lagTool.ID)
-	require.Len(t, lagTool.ToolCalls, 1)
-	require.Equal(t, "success", lagTool.ToolCalls[0].Status)
-	require.Equal(t, "capped", lagTool.ToolCalls[0].ContentState)
-	require.Equal(t, "lag short", lagTool.ToolCalls[0].Result["text"])
+	savingRequireHealedEffectsAndDispositions(t, page)
 
 	afterAddr, err := s.AppendTranscriptAddressed(sid, TranscriptEntry{
 		ID: "after-heal", Role: "user", Content: "after heal", AgentID: "mia", Timestamp: dayTime.Add(time.Hour),
@@ -1407,6 +1383,35 @@ func TestReopenHealsPageIndexFarBehindWithEffectsAndDispositions(t *testing.T) {
 	require.Equal(t, "assistant", page4.Entries[len(page4.Entries)-1].Entry.Role)
 	require.Equal(t, historyExpectedPosition(sid, after2), page4.Entries[len(page4.Entries)-1].Position)
 	require.NoError(t, s.Close())
+}
+
+func savingRequireHealedEffectsAndDispositions(t *testing.T, page ChatHistoryPage) {
+	t.Helper()
+	ownerEntry := page.Entries[0].Entry
+	require.Len(t, ownerEntry.ToolCalls, 1)
+	require.Equal(t, ToolCallID("call"), ownerEntry.ToolCalls[0].ID)
+	require.Equal(t, "success", ownerEntry.ToolCalls[0].Status)
+	require.Equal(t, "capped", ownerEntry.ToolCalls[0].ContentState)
+	require.Equal(t, "short", ownerEntry.ToolCalls[0].Result["text"])
+
+	discarded := page.Entries[1].Entry
+	require.NotNil(t, discarded.InputDisposition)
+	require.Equal(t, InputStateDiscarded, discarded.InputDisposition.State)
+	require.Equal(t, InputReasonStoppedBeforeDelivery, discarded.InputDisposition.Reason)
+	require.Equal(t, "client-1", discarded.InputDisposition.ClientMessageID)
+
+	lagZero := page.Entries[2].Entry
+	require.Equal(t, "lag-000", lagZero.ID)
+	require.NotNil(t, lagZero.InputDisposition, "a discarded label written while the index lagged must survive the rebuild")
+	require.Equal(t, InputStateDiscarded, lagZero.InputDisposition.State)
+	require.Equal(t, "client-lag", lagZero.InputDisposition.ClientMessageID)
+
+	lagTool := page.Entries[23].Entry
+	require.Equal(t, "lag-021", lagTool.ID)
+	require.Len(t, lagTool.ToolCalls, 1)
+	require.Equal(t, "success", lagTool.ToolCalls[0].Status)
+	require.Equal(t, "capped", lagTool.ToolCalls[0].ContentState)
+	require.Equal(t, "lag short", lagTool.ToolCalls[0].Result["text"])
 }
 
 func savingCopyTree(t *testing.T, src, dst string) {

@@ -171,7 +171,7 @@ func historyOverlayNeedsPublishedRoot(err error) bool {
 }
 
 func historyCanReplayRefusal(err error) bool {
-	return err == nil || historyOverlayNeedsPublishedRoot(err) || err == ErrHistoryPositionNotFound
+	return err == nil || historyOverlayNeedsPublishedRoot(err) || err == ErrHistoryPositionNotFound //nolint:errorlint // a wrapped position error must not count as a replayable refusal
 }
 
 func (c *historyReadSnapshot) apply(t *chatHistoryIndexTree, streams []historyCapturedStream, disposition int64, refusal error) (historyCheckpoint, error) {

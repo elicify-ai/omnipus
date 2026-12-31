@@ -488,6 +488,9 @@ func (ts *turnState) finalizeStreamer(ctx context.Context) error {
 		// when the WS client disconnects mid-stream and every Update() call
 		// silently failed against a closed sendCh, leaving the streamer
 		// without any tokens to record.
+		if ts.toolSaveTerminal != nil {
+			ctx = context.WithValue(ctx, ordinaryToolSaveFinalizeKey{}, ts)
+		}
 		if saver, ok := s.(streamerChatSaveBoundary); ok {
 			ts.bindStreamerChatSave(saver)
 		}

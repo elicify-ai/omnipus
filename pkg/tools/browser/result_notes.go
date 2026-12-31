@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
@@ -64,7 +65,40 @@ type browserCall struct {
 	silentTab context.Context
 	// atEnd runs once when the call has ended, also after a crash.
 	atEnd []func()
+	// failed says that the call ended with an error.
+	failed bool
+	// look is the tab that the call got, and when. personActs is how many acts of people
+	// it had seen by then.
+	look       lastLook
+	personActs uint64
+	// before is the last look of the chat when the call got its tab.
+	before lastLook
+	// switchedSet is the group a successful switch moved to. Recording follows it.
+	switchedSet string
+	// inUse are the tabs that the call works in.
+	inUse []context.Context
+	// opened says that the page of an address was opened in that tab.
+	opened bool
+	// unseenTab says that the call was refused because a person had switched the tab.
+	unseenTab bool
+	// buttonHeld says that a person still held a mouse button when the action began.
+	buttonHeld bool
+	// viewBehind says that Chrome didn't bring the tab to the front that is active now.
+	viewBehind bool
 }
+
+func noteViewBehind(ctx context.Context, err error) {
+	if call, ok := ctx.Value(currentCallKey{}).(*browserCall); ok && err != nil {
+		call.viewBehind = true
+	}
+}
+
+var _ = noteResults(func(ctx context.Context, _ turnScope) []resultNote {
+	if call, _ := ctx.Value(currentCallKey{}).(*browserCall); call == nil || !call.viewBehind || call.failed {
+		return nil
+	}
+	return []resultNote{{"view", "The tab was switched, but the view may still show the previous one. Take a screenshot before you go on."}}
+})
 
 // callWatcher follows browser calls. Both functions are optional. A watcher
 // that panics is logged and never changes what the tool does or returns.
@@ -92,6 +126,23 @@ func watchCalls(w callWatcher) struct{} {
 
 type currentCallKey struct{}
 
+// openedAddress notes that the call has opened an address in the tab, which it began to
+// use at that time.
+func openedAddress(ctx context.Context, tab context.Context, at time.Time) {
+	if call, ok := ctx.Value(currentCallKey{}).(*browserCall); ok {
+		call.opened = true
+		if call.look.tab != tab {
+			call.look = lastLook{tab, at.UnixNano()}
+		}
+	}
+}
+
+// showedPage reports whether the agent knows from the result what is in call.look's tab:
+// it read the page, waited there with success, or opened an address. "Clicked" is none.
+func (call *browserCall) showedPage() bool {
+	return !call.failed && (call.opened || call.readsPage() || call.tool == "browser_wait")
+}
+
 // ExecuteTool runs one call, tells the watchers, and adds the notes to its
 // result. The registry uses it in place of a direct call. Every browser tool has
 // it through the embedded browserAudit.
@@ -110,6 +161,10 @@ func (b *browserAudit) ExecuteTool(ctx context.Context, tool tools.Tool, args ma
 	}()
 	if result == nil || call.scope.mgr == nil {
 		return result
+	}
+	call.failed = result.IsError
+	if call.look.tab != nil && call.showedPage() {
+		call.scope.mgr.looked(callCtx, call.scope.sid, call)
 	}
 	var notes []resultNote
 	for _, n := range resultNoters {
@@ -159,6 +214,10 @@ func rememberCallScope(ctx context.Context, scope turnScope) {
 		return
 	}
 	call.scope = scope
+	scope.mgr.personInputOf(scope.sid).seen.LoadOrStore(agentInChat(ctx), lastLook{})
+	if tab, err := scope.mgr.chatTab(ctx, scope.sid); err == nil {
+		scope.mgr.agentsComeTo(scope.sid, tab.ctx) // what a person does while the first call waits is news too
+	}
 	for _, w := range callWatchers {
 		if w.started != nil {
 			guardWatcher(call.tool, func() { w.started(ctx, *call) })

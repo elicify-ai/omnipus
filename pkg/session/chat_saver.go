@@ -10,6 +10,7 @@ import (
 	"sort"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
 )
@@ -101,6 +102,7 @@ type pendingChatSave struct {
 	frozen              uint64
 	waiters             map[uint64]int
 	entries             map[string]uint64
+	confirmations       map[*ChatWriteConfirmation]uint64
 	changed             chan struct{}
 	failure             error
 	refusedFrom         map[string]int64
@@ -149,10 +151,10 @@ func (s *chatSaver) stateLocked(store *ArchiveDayStore) *pendingChatSave {
 }
 
 func (s *chatSaver) admit(store *ArchiveDayStore, batch chatSaveBatch, wait bool) (*pendingChatSave, uint64, error) {
-	return s.admitEntry(store, batch, wait, "")
+	return s.admitEntry(store, batch, wait, "", nil)
 }
 
-func (s *chatSaver) admitEntry(store *ArchiveDayStore, batch chatSaveBatch, wait bool, id string) (*pendingChatSave, uint64, error) {
+func (s *chatSaver) admitEntry(store *ArchiveDayStore, batch chatSaveBatch, wait bool, id string, receipt *ChatWriteConfirmation) (*pendingChatSave, uint64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if store.removed.Load() {
@@ -166,6 +168,7 @@ func (s *chatSaver) admitEntry(store *ArchiveDayStore, batch chatSaveBatch, wait
 	if !batch.empty() {
 		state.accepted++
 		batch.seq = state.accepted
+		state.trackConfirmation(receipt, batch.seq)
 		if id != "" {
 			state.entries[id] = batch.seq
 		}
@@ -320,6 +323,7 @@ func (s *chatSaver) serve(state *pendingChatSave) {
 		previous, err = s.confirmWindow(state.store, batch.image)
 		refusedRepair = err != nil && batch.repairWindow
 	}
+	confirmedAt := time.Now()
 	s.mu.Lock()
 	if err != nil {
 		state.exclude(batch)
@@ -328,6 +332,7 @@ func (s *chatSaver) serve(state *pendingChatSave) {
 	} else {
 		state.store.windowSave.confirmed(batch.image)
 		state.confirmed = batch.seq
+		state.finishConfirmations(confirmedAt, nil)
 		if batch.archive && (batch.marker || state.store.initiallyEmpty) && batch.day != "" && state.firstDay == "" {
 			state.firstDay = batch.day
 		}

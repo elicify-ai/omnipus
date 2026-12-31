@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -32,7 +33,16 @@ type recoveryStart struct {
 // archive mutex: nobody can use this instance until its open result is ready.
 func (s *ArchiveDayStore) repairChatOnOpen() (err error) {
 	report := chatRepairReport{step: "inspect partitions"}
-	defer func() { report.log(s.sessionID, err) }()
+	var tail recoveryTail
+	defer func() {
+		if err == nil && tail.omitted > 0 && !tail.interiorDamage {
+			slog.Warn("Chat archive recovery left rows out of the model order", "session_id", s.sessionID,
+				"rows_omitted", tail.omitted, "first_record_id", tail.firstOmitted.EntryID,
+				"bytes_cut", report.bytesCut, "lines_cut", report.linesCut)
+			return
+		}
+		report.log(s.sessionID, err)
+	}()
 	parts, err := s.recoveryPartitions()
 	if err != nil {
 		return err
@@ -62,7 +72,7 @@ func (s *ArchiveDayStore) repairChatOnOpen() (err error) {
 	if err != nil || start.partition == len(parts) {
 		return err
 	}
-	tail, err := s.inspectRecoveryTail(parts, start)
+	tail, err = s.inspectRecoveryTail(parts, start)
 	if err != nil || tail.interiorDamage {
 		return err
 	}
@@ -195,8 +205,8 @@ func recoveryRecordAt(p recoveryPartition, offset int64) (ArchiveRecord, int64, 
 	}
 	defer f.Close()
 	reader := bufio.NewReader(io.NewSectionReader(f, offset, p.size-offset))
-	rec, width, valid, err := readRecoveryFrame(reader)
-	if !valid {
+	rec, width, framed, _, err := readRecoveryFrame(reader)
+	if !framed {
 		width = 0
 	}
 	return rec, width, err
@@ -205,25 +215,26 @@ func recoveryRecordAt(p recoveryPartition, offset int64) (ArchiveRecord, int64, 
 // A frame is bounded by the same envelope limit as an append. Oversized
 // frames and read errors prove nothing about the suffix and are never cut.
 // Decodable legacy records are left intact even if they cannot occupy a slot.
-func readRecoveryFrame(reader *bufio.Reader) (ArchiveRecord, int64, bool, error) {
+func readRecoveryFrame(reader *bufio.Reader) (rec ArchiveRecord, width int64, framed, decoded bool, err error) {
 	var line []byte
 	for {
 		fragment, err := reader.ReadSlice('\n')
 		if len(line)+len(fragment) > archiveRecordBound+1 {
-			return ArchiveRecord{}, 0, false, errors.New("archive recovery: frame exceeds archive bound")
+			return ArchiveRecord{}, 0, false, false, errors.New("archive recovery: frame exceeds archive bound")
 		}
 		line = append(line, fragment...)
 		switch {
 		case errors.Is(err, bufio.ErrBufferFull):
 			continue
 		case errors.Is(err, io.EOF):
-			return ArchiveRecord{}, int64(len(line)), false, nil
+			return ArchiveRecord{}, int64(len(line)), false, false, nil
 		case err != nil:
-			return ArchiveRecord{}, 0, false, err
+			return ArchiveRecord{}, 0, false, false, err
 		}
-		var rec ArchiveRecord
-		err = json.Unmarshal(bytes.TrimSuffix(line, []byte{'\n'}), &rec)
-		return rec, int64(len(line)), err == nil || json.Valid(line), nil
+		if err := json.Unmarshal(bytes.TrimSuffix(line, []byte{'\n'}), &rec); err != nil {
+			return rec, int64(len(line)), json.Valid(line), false, nil //nolint:nilerr // Record decode failure is reported by the frame status flags, not as a filesystem read error.
+		}
+		return rec, int64(len(line)), true, true, nil
 	}
 }
 
@@ -232,6 +243,19 @@ type recoveryTail struct {
 	lines          int   // invalid frames in that suffix, including a partial last line
 	interiorDamage bool
 	rows           []ordinalRow
+	omitted        int
+	firstOmitted   ArchiveAddress
+}
+
+func (t *recoveryTail) omit(addr ArchiveAddress) {
+	// Row validation and issuer checking make separate passes over the suffix.
+	// The first omitted record is the earliest one on disk, not the first found.
+	first := t.firstOmitted
+	if t.omitted == 0 || addr.PartitionKey < first.PartitionKey ||
+		(addr.PartitionKey == first.PartitionKey && addr.ByteOffset < first.ByteOffset) {
+		t.firstOmitted = addr
+	}
+	t.omitted++
 }
 
 func (s *ArchiveDayStore) inspectRecoveryTail(parts []recoveryPartition, start recoveryStart) (recoveryTail, error) {
@@ -245,7 +269,7 @@ func (s *ArchiveDayStore) inspectRecoveryTail(parts []recoveryPartition, start r
 		}
 		start.offset = 0
 	}
-	if err := s.checkRecoveredIssuers(tail.rows, start.rows); err != nil {
+	if err := s.checkRecoveredIssuers(&tail, start.rows); err != nil {
 		return recoveryTail{}, err
 	}
 	return tail, nil
@@ -262,7 +286,7 @@ func (s *ArchiveDayStore) inspectRecoveryPartition(p recoveryPartition, offset i
 	defer f.Close()
 	reader := bufio.NewReader(io.NewSectionReader(f, offset, p.size-offset))
 	for offset < p.size {
-		rec, width, valid, err := readRecoveryFrame(reader)
+		rec, width, framed, decoded, err := readRecoveryFrame(reader)
 		if err != nil {
 			return err
 		}
@@ -270,79 +294,129 @@ func (s *ArchiveDayStore) inspectRecoveryPartition(p recoveryPartition, offset i
 			return io.ErrUnexpectedEOF
 		}
 		switch {
-		case !valid && !last, valid && tail.cut >= 0:
+		case !framed && !last, framed && tail.cut >= 0:
 			tail.interiorDamage = true
 			return nil
-		case !valid:
+		case !framed:
 			if tail.cut < 0 {
 				tail.cut = offset
 			}
 			tail.lines++
-		case valid && rec.holdsModelSlot():
-			row, err := s.recoverOrdinalRow(ArchiveAddress{PartitionKey: p.key, ByteOffset: offset, EntryID: rec.ID}, rec)
+		case rec.holdsModelSlot():
+			addr := ArchiveAddress{PartitionKey: p.key, ByteOffset: offset, EntryID: rec.ID}
+			if !decoded {
+				tail.omit(addr)
+				break
+			}
+			row, keep, err := s.recoverOrdinalRow(addr, rec)
 			if err != nil {
 				return err
 			}
-			tail.rows = append(tail.rows, row)
+			if keep {
+				tail.rows = append(tail.rows, row)
+			} else {
+				tail.omit(addr)
+			}
 		}
 		offset += width
 	}
 	return nil
 }
 
-func (s *ArchiveDayStore) recoverOrdinalRow(addr ArchiveAddress, rec ArchiveRecord) (ordinalRow, error) {
+func (s *ArchiveDayStore) recoverOrdinalRow(addr ArchiveAddress, rec ArchiveRecord) (ordinalRow, bool, error) {
 	if err := rec.Validate(); err != nil {
-		return ordinalRow{}, err
+		return ordinalRow{}, false, nil //nolint:nilerr // Record validation failure omits the ordinal row; it is not a filesystem read error.
 	}
-	if ref, ok := rec.ReferenceAddress(); ok && (ref.PartitionKey > addr.PartitionKey ||
-		(ref.PartitionKey == addr.PartitionKey && ref.ByteOffset >= addr.ByteOffset)) {
-		return ordinalRow{}, fmt.Errorf("archive recovery: model_ref %s does not point to earlier content", rec.ID)
+	ref, ok := rec.ReferenceAddress()
+	if !ok {
+		return rowForArchiveRecord(addr, rec, nil), true, nil
 	}
-	src, err := s.resolveOrdinalSource(rec)
+	if ref.PartitionKey > addr.PartitionKey || (ref.PartitionKey == addr.PartitionKey && ref.ByteOffset >= addr.ByteOffset) {
+		return ordinalRow{}, false, nil
+	}
+	src, found, err := s.readRecoveryAddress(ref)
 	if err != nil {
-		return ordinalRow{}, err
+		return ordinalRow{}, false, err
 	}
-	return rowForArchiveRecord(addr, rec, src), nil
+	if !found || src.ModelMessage == nil {
+		return ordinalRow{}, false, nil
+	}
+	return rowForArchiveRecord(addr, rec, &src), true, nil
+}
+
+// A lookup during exclusive open recovery distinguishes an absent or invalid
+// record from a filesystem failure before the two can become one ReadAt error.
+func (s *ArchiveDayStore) readRecoveryAddress(addr ArchiveAddress) (ArchiveRecord, bool, error) {
+	f, err := s.openArchivePartitionLocked(addr.PartitionKey)
+	if errors.Is(err, errNoPartition) {
+		return ArchiveRecord{}, false, nil
+	}
+	if err != nil {
+		return ArchiveRecord{}, false, err
+	}
+	if s.onRead != nil {
+		s.onRead("record", addr)
+	}
+	reader := bufio.NewReader(io.NewSectionReader(f, addr.ByteOffset, archiveRecordBound+1))
+	rec, _, _, decoded, readErr := readRecoveryFrame(reader)
+	if err := errors.Join(readErr, f.Close()); err != nil {
+		return ArchiveRecord{}, false, err
+	}
+	return rec, decoded && rec.ID == addr.EntryID, nil
 }
 
 // For a tool result, the record carries the exact issuing entry ID and call
 // ID, but not its offset. Use preceding rows to resolve that one occurrence;
 // never pair by call ID alone (providers can reuse one).
-func (s *ArchiveDayStore) checkRecoveredIssuers(rows []ordinalRow, prefix int) error {
+func (s *ArchiveDayStore) checkRecoveredIssuers(tail *recoveryTail, prefix int) error {
 	issuers := make(map[string]ordinalRow)
-	for _, row := range rows {
+	kept := tail.rows[:0]
+	for _, row := range tail.rows {
 		if row.Role == "assistant" {
 			issuers[row.content().EntryID] = row
 		}
-		if row.Role != "tool" {
-			continue
-		}
-		rec, err := s.ReadAt(row.content())
-		if err != nil {
-			return err
-		}
-		target := rec.ToolResultFor
-		if target == nil {
-			return fmt.Errorf("archive recovery: tool result %s does not name an issuer", rec.ID)
-		}
-		issuer, ok := issuers[target.AssistantEntryID]
-		if !ok {
-			issuer, err = s.recoveryIssuerInPrefix(target.AssistantEntryID, prefix)
+		if row.Role == "tool" {
+			ok, err := s.recoveredResultHasIssuer(row, issuers, prefix)
 			if err != nil {
 				return err
 			}
-			issuers[target.AssistantEntryID] = issuer
+			if !ok {
+				tail.omit(row.Slot)
+				continue
+			}
 		}
-		origin, err := s.ReadAt(issuer.content())
-		if err != nil {
-			return err
-		}
-		if origin.ModelMessage == nil || origin.ModelMessage.Role != "assistant" ||
-			!payloadDeclaresCall(*origin.ModelMessage, target.ToolCallID) {
-			return fmt.Errorf("archive recovery: entry %s did not issue call %s", target.AssistantEntryID, target.ToolCallID)
-		}
+		kept = append(kept, row)
 	}
+	tail.rows = kept
 	return nil
+}
+
+func (s *ArchiveDayStore) recoveredResultHasIssuer(row ordinalRow, issuers map[string]ordinalRow, prefix int) (bool, error) {
+	rec, err := s.ReadAt(row.content())
+	if err != nil {
+		return false, err
+	}
+	target := rec.ToolResultFor
+	if target == nil || target.AssistantEntryID == "" {
+		return false, nil
+	}
+	issuer, ok := issuers[target.AssistantEntryID]
+	if !ok {
+		issuer, err = s.recoveryIssuerInPrefix(target.AssistantEntryID, prefix)
+		if err != nil {
+			return false, err
+		}
+		issuers[target.AssistantEntryID] = issuer
+	}
+	if issuer.Role != "assistant" {
+		return false, nil // no preceding occurrence with that ID
+	}
+	origin, found, err := s.readRecoveryAddress(issuer.content())
+	if err != nil {
+		return false, err
+	}
+	return found && origin.ModelMessage != nil && origin.ModelMessage.Role == "assistant" &&
+		payloadDeclaresCall(*origin.ModelMessage, target.ToolCallID), nil
 }
 
 func (s *ArchiveDayStore) recoveryIssuerInPrefix(id string, n int) (ordinalRow, error) {
@@ -356,7 +430,7 @@ func (s *ArchiveDayStore) recoveryIssuerInPrefix(id string, n int) (ordinalRow, 
 			return row, nil
 		}
 	}
-	return ordinalRow{}, fmt.Errorf("archive recovery: issuing assistant %s was not saved before its result", id)
+	return ordinalRow{}, nil
 }
 
 func (s *ArchiveDayStore) publishRecoveredRows(parts []recoveryPartition, rows []ordinalRow) error {

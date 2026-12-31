@@ -238,13 +238,14 @@ Older session details can also supply the number shown. If a session's historica
 
 A conversation opens at its recent end, with roughly three screens of messages rather than its entire saved history. As you scroll within two screens of the loaded beginning, Omnipus requests roughly two more screens. Message and tool heights change the amount fetched; a finished tool's start and result stay together. **Show earlier messages** also works in a short conversation or the simpler list used when your browser cannot measure virtual rows. Use **Tab** to reach it, then **Enter** or **Space**.
 
-You can scroll up and down through a long conversation with many code blocks and tool rows, and Omnipus keeps the message you are reading in its place while the rest loads. A code block that is just getting its colours can move the messages below it for a moment; they then return to their place.
+You can scroll up and down through a long conversation with many code blocks and tool rows, and Omnipus keeps the message you are reading in its place while the rest loads.
 
 In some cases the text still moves:
 
 - **Dragging the scroll bar while older messages load.** The text can jump by more than a screen.
 - **Long answers.** The text can shift for about a tenth of a second while older messages load.
 - **Messages of very different heights.** The text can move back a little while you drag the scroll bar.
+- **A small move back up after reaching the end.** In a very long chat, if you drag to the end and then move the scroll bar about 3 pixels back up before letting go, the chat can still go to the newest message. A fresh drag up keeps your reading position.
 - **The Home key.** It can stop a few messages below the top of what is loaded. Press it again.
 - **Turning the phone.** The text can move by up to about a screen.
 - **A short chat on a narrow screen.** Opening the Browser panel can lose the line you were reading. Scroll back up to find it.
@@ -267,7 +268,7 @@ While you are at the recent end, the chat follows new messages as they arrive. F
 
 The chat also keeps your place when you go to another page, such as Settings, and come back with the browser's **Back** button or by selecting the chat in the sidebar: the message you were reading is where you left it. If you open a different agent chat in between, the first one opens at its recent end again. After a group in between, it can sometimes open several messages away from the line you were reading. A chat you left at its recent end opens there too, with anything that arrived in the meantime. Omnipus remembers these places only until you reload the page, and only for the last 20 conversations. [Group chats](group-chats.md#opening-a-group-and-reading-earlier-messages) also keep your place when you switch between groups, or open an agent chat and come back.
 
-Scrolling back down to the end of the loaded conversation by hand — with the mouse wheel or trackpad, the keyboard (**Down arrow**, **Page Down**, **End**, **Space**), a touch swipe, or by dragging the scrollbar — resumes following on its own. A position change you did not make yourself, such as the chat keeping your place while older messages load, never counts as returning to the bottom. The **Return to latest** arrow goes away and the chat follows new messages again, exactly as selecting it would have done. That read fetches the newest messages first, so the chat never claims to be at the latest without actually reading it; if it fails, the arrow stays and the usual error and **Retry** appear.
+Scrolling back down to the end of the loaded conversation by hand — with the mouse wheel or trackpad, the keyboard (**Down arrow**, **Page Down**, **End**, **Space**), a touch swipe, or by dragging the scrollbar — resumes following on its own. With the scrollbar, this happens when you let go at the end, not while you hold it. A position change you did not make yourself, such as the chat keeping your place while older messages load, never counts as returning to the bottom. The **Return to latest** arrow goes away and the chat follows new messages again, exactly as selecting it would have done. That read fetches the newest messages first, so the chat never claims to be at the latest without actually reading it; if it fails, the arrow stays and the usual error and **Retry** appear.
 
 While following is paused, a **Return to latest** button with a down arrow floats at the bottom of the chat, just above the message box. It appears without moving what you are reading, and focusing it does not scroll the chat. Select it, or reach it with **Tab** and press **Enter** or **Space**, to load the newest messages and resume following. While that load runs, **Loading latest messages…** appears just above the button and pressing it again starts nothing new; if the load fails, **Could not load latest messages.** appears there with its own **Retry**, and your place in older history stays as it was. The same two notices appear at the bottom of the chat for a latest read started while the chat is still following, such as the unavailable-history **Retry**; they stay in that one place while you move between older history and the recent end, and one load is announced once.
 
@@ -310,7 +311,7 @@ While the full content loads, the preview stays visible. If loading fails for a 
 
 Full content you load is kept only while you stay in the chat. Leaving the chat releases it, and opening the item again reads it afresh. When the chat's history is refreshed or reloaded, an open item is read again so you always see the current saved version.
 
-If a result shows the label **Hidden** or the sentence **This text is hidden because Protection is set to High.**, loading did not fail and nothing needs a retry. With the **Defense level** at **High**, text from files, web pages and searches is hidden from you and from the agent. Opening the row does not bring it back. To read such text again, an admin chooses **Low** or **Medium** under **Settings → Protection** and clicks **Save changes**. The new level is in use as soon as the save is confirmed, without a restart. The agent then repeats the step to create a new result. Results that are already hidden stay hidden.
+If a result shows the label **Hidden** or the sentence **This text is hidden because Protection is set to High.**, loading did not fail and nothing needs a retry. At **High**, results from tools such as file reads, web searches and browser navigation are hidden from you and from the agent. Page snapshots and tab details stay visible; the agent receives them marked as text from outside the chat, just as at **Medium**. Opening the row does not bring it back. To read such text again, an admin chooses **Low** or **Medium** under **Settings → Protection** and clicks **Save changes**. The new level is in use as soon as the save is confirmed, without a restart. The agent then repeats the step to create a new result. Results that are already hidden stay hidden.
 
 ### Answering a question card
 
@@ -393,7 +394,7 @@ Chat follows the current gateway connection. Once a replacement connection opens
 
 When a native chat turn reaches its tool-step limit without a final answer, Omnipus shows one saved system notice explaining the limit. It is separate from any earlier narration and has no model attribution. The notice stays visible at the **Normal** detail level, including after reconnecting, reopening the conversation or reloading the page.
 
-**Open browser** at the top of the chat shows the agent's [live browser](browser.md) (not on a group page). Library is in the sidebar, and opens every workspace's files. When an agent builds something reviewable, like a small site, the chat links to it ([previews](previews.md)).
+**Open browser** at the top of the chat shows the agent's [live browser](browser.md) (not on a group page). The page fits the panel. Unless you see **Watch only**, you and the agent can use it at the same time. The speaker starts muted. Select **Unmute audio** to hear the tab shown in the panel. Library is in the sidebar, and opens every workspace's files. When an agent builds something reviewable, like a small site, the chat links to it ([previews](previews.md)).
 
 While a turn is running, the message box stays yours:
 
@@ -436,6 +437,8 @@ Three slash commands in the message box control the current chat directly:
 | `/stop-redirect <instruction>` | Any root or native helper chat | Stops this chat's current turn, then continues this same chat with your instruction — for example `/stop-redirect focus on the failing tests`. Its helpers keep working; the command does not target one of them. Refused in an **external-CLI helper chat** (a helper running on Claude Code, Codex or OpenCode): use Stop, or the parent's delegate actions. |
 
 If [Activity](#open-and-close-activity) is the topmost dialog, **Escape** closes it without stopping the turn. After a first **Stop**, an **Escape** that reaches the chat, or `/stop`, the same Stop button stays available for three seconds. Press Stop or Escape again in that window to confirm Stop all; `/stop` follows the same activation rule. There is no separate **Stop all** button. The window closes after three seconds, when the window loses focus, or when you switch chats; the next activation is a first Stop again, including its pending-approval cleanup. `/cancel` needs no second activation.
+
+**If a tool result is still being saved when Stop reaches its limit:** In an ordinary web chat, the reply ends with a save error rather than waiting for the result to be saved. Any new message stays pending until it can be saved. When history is available after a reload, it shows only what has been saved so far. If the chat was not already loaded, or an earlier message was still waiting, Stop can take until saving works again.
 
 **Pending approvals belong to the owning chat.** Pressing **Stop** there also cancels pending requests from that chat's helpers, including nested helpers. Their approval cards resolve as cancelled, their waiting executions stop, and the unapproved actions do not run. Requests in other chats are not affected. Helpers already working without a pending approval keep working after a first Stop; use Stop all to stop the whole tree. Escape is not a Deny decision on an approval card.
 
@@ -645,5 +648,5 @@ Each server page has a **4 MiB soft projected-size target**. Whole groups and th
 - [tasks](tasks.md) — the board, list, and graph views, and plans.
 - [tools](tools.md) — what agents can do, and the permissions that gate them.
 - [mail](mail.md) — read, compose, and manage drafts in the Mail panel.
-- [browser](browser.md) — watch or drive an agent's live browser in its panel.
+- [browser](browser.md) — watch the agent work or use the same page alongside it.
 - [settings](settings.md) — every settings tab in detail.

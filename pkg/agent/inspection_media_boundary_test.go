@@ -277,8 +277,8 @@ func TestReadImage_InterruptedTurnDoesNotPersistInspection(t *testing.T) {
 	// the live one first and prove it finished, so its page publication cannot
 	// race the reopen.
 	live := al.GetSessionStore()
-	if err := live.Close(); err != nil {
-		t.Fatalf("close the live store: %v", err)
+	if closeErr := live.Close(); closeErr != nil {
+		t.Fatalf("close the live store: %v", closeErr)
 	}
 	if !live.Closed() {
 		t.Fatal("the live store did not finish closing before the chat is reopened")

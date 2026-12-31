@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -81,6 +85,17 @@ func mustLoadRec(t *testing.T, al *AgentLoop, id string) *session.LifecycleRecor
 }
 
 func TestTimeoutAfterFinalHandback_CompletesWithHandbackResultAndNoTimeoutNotice(t *testing.T) {
+	t.Run("the error alone", func(t *testing.T) {
+		timeoutAfterFinalHandbackCompletes(t, turnResult{})
+	})
+	// The real exit of a timed-out turn returns its failed status as well.
+	t.Run("the error and the failed status", func(t *testing.T) {
+		timeoutAfterFinalHandbackCompletes(t, turnResult{status: TurnEndStatusError, turnFailed: true})
+	})
+}
+
+func timeoutAfterFinalHandbackCompletes(t *testing.T, result turnResult) {
+	t.Helper()
 	al, cleanup := newSteerAL(t)
 	defer cleanup()
 	parent := newTestSteeringSession(t, al, "ws-1215-a")
@@ -89,7 +104,7 @@ func TestTimeoutAfterFinalHandback_CompletesWithHandbackResultAndNoTimeoutNotice
 	rec := admitExecution(t, al, child.SessionID, "run-a")
 
 	sendFinalHandback(t, al, child.SessionID, "RESULT-MARKER-1215")
-	if err := al.completeSteeredTurn(context.Background(), rec, turnResult{}, context.DeadlineExceeded); err != nil {
+	if err := al.completeSteeredTurn(context.Background(), rec, result, context.DeadlineExceeded); err != nil {
 		t.Fatalf("completeSteeredTurn(deadline): %v", err)
 	}
 
@@ -104,6 +119,114 @@ func TestTimeoutAfterFinalHandback_CompletesWithHandbackResultAndNoTimeoutNotice
 	}
 	if !strings.Contains(strings.Join(parentNoticeTexts(t, al, parent, child.SessionID), "\n"), "RESULT-MARKER-1215") {
 		t.Errorf("the handback result never reached the parent")
+	}
+}
+
+// A Stop wins: an aborted turn is never turned into a finished one.
+func TestTimeoutAfterFinalHandback_AbortedTurnKeepsItsStatus(t *testing.T) {
+	al, cleanup := newSteerAL(t)
+	defer cleanup()
+	parent := newTestSteeringSession(t, al, "ws-2486-abort")
+	child := u1LaunchChild(t, al, parent, "t2486-abort")
+	wireSteerCompletionDeps(t, al)
+	rec := admitExecution(t, al, child.SessionID, "run-abort")
+	sendFinalHandback(t, al, child.SessionID, "RESULT-MARKER-ABORT")
+
+	aborted := turnResult{status: TurnEndStatusAborted}
+	require.NoError(t, al.completeSteeredTurn(context.Background(), rec, aborted, context.DeadlineExceeded))
+	got := mustLoadRec(t, al, child.SessionID)
+	require.NotEqual(t, session.LifecycleCompleted, got.State, "an aborted turn is not a finished one")
+}
+
+// toolCutOutOfTime lets a real hard cut run out of time while the save of its
+// call's end hangs, and returns what the real tool exit then hands to the
+// helper's completion.
+func toolCutOutOfTime(t *testing.T) (turnResult, error) {
+	t.Helper()
+	f := newUAT6cTranscriptFixture(t)
+	ex := f.begin(t)
+	ex.rx.rr.rq.ri.rf.rt.al.eventBus = NewEventBus()
+	atSave, unblock := make(chan string, 1), make(chan struct{})
+	release := sync.OnceFunc(func() { close(unblock) })
+	session.SetToolCallSettleHoldForTest(func(store *session.UnifiedStore, sid string, _ session.ArchiveAddress, id session.ToolCallID, status string) {
+		if store != f.store || sid != f.sid || id != uat6cCall {
+			return
+		}
+		select {
+		case atSave <- status:
+		default:
+		}
+		<-unblock
+	})
+	t.Cleanup(func() {
+		release()
+		uat6cReceive(t, ex.started.endDone, "the released save of the cut")
+		session.SetToolCallSettleHoldForTest(nil)
+	})
+	require.True(t, f.ts.requestHardAbort(), "instrument: the hard cut starts")
+	require.Equal(t, "cancelled", uat6cReceive(t, atSave, "the cut's own save"), "instrument: the cut hangs in its save")
+
+	flow := ex.abortToolDispatch("tool_result")
+	require.Equal(t, agentLoopRunTurnToolsExecuteReturn, flow)
+	var notSaved *messageNotSavedError
+	require.ErrorAs(t, ex.rx.ret1, &notSaved, "instrument: the cut ran out of time during its save")
+	return ex.rx.ret0, ex.rx.ret1
+}
+
+// A helper that has handed over its final answer stays finished when its hard
+// cut then runs out of time in a save that hangs. The first case has the cut's
+// error only, like the cases above. The second also has the failed status that
+// the real exit returns with it.
+func TestTimeoutAfterFinalHandback_ToolCutOutOfTime_StaysCompleted(t *testing.T) {
+	cutResult, cutErr := toolCutOutOfTime(t)
+	for _, tc := range []struct {
+		name   string
+		result turnResult
+	}{
+		{"the error of the cut", turnResult{}},
+		{"the whole result of the cut turn", cutResult},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			al, cleanup := newSteerAL(t)
+			defer cleanup()
+			parent := newTestSteeringSession(t, al, "ws-2486-cut")
+			child := u1LaunchChild(t, al, parent, "t2486-cut")
+			wireSteerCompletionDeps(t, al)
+			rec := admitExecution(t, al, child.SessionID, "run-cut")
+			sendFinalHandback(t, al, child.SessionID, "RESULT-MARKER-2486")
+
+			require.NoError(t, al.completeSteeredTurn(context.Background(), rec, tc.result, cutErr))
+
+			got := mustLoadRec(t, al, child.SessionID)
+			require.Equal(t, session.LifecycleCompleted, got.State,
+				"a helper that handed over its answer stays finished; failed reason %q, stop note %+v", got.FailedReason, got.StopNote)
+			notices := strings.Join(parentNoticeTexts(t, al, parent, child.SessionID), "\n")
+			require.Contains(t, notices, "RESULT-MARKER-2486", "the parent keeps the handed-over answer")
+			for _, bad := range []string{"failed:", "stopped_child", "cause: timeout", "couldn't save"} {
+				require.NotContains(t, notices, bad, "the parent gets no second, failed ending")
+			}
+		})
+	}
+}
+
+// #2487: a handback can absorb a deadline, not a save failure joined with it.
+func TestOnlyHandbackDeadline_RejectsJoinedSaveFailure(t *testing.T) {
+	saveRefused := errors.New("transcript save refused")
+	mixed := errors.Join(context.DeadlineExceeded, saveRefused)
+	nested := errors.Join(errToolCutTimeLimit, mixed)
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"mixed join", mixed, false},
+		{"nested mixed join", nested, false},
+		{"wrapped mixed join", fmt.Errorf("settle tool call: %w", nested), false},
+		{"wrapped deadline-only join", fmt.Errorf("settle tool call: %w", errors.Join(context.DeadlineExceeded, errToolCutTimeLimit)), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, onlyHandbackDeadline(tc.err), "classification of %v", tc.err)
+		})
 	}
 }
 

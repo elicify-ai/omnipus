@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
 )
@@ -140,6 +141,7 @@ func (r *pageSaveRuntime) checkConfirmation(err error) error {
 func (state *pendingChatSave) refuse(err error, previous *archiveBackendMeta, windowRepair bool) error {
 	if state.failure == nil {
 		state.failure = &chatSaveRefusedError{cause: err, windowRepair: windowRepair, queuedPage: state.page != nil}
+		state.finishConfirmations(time.Now(), state.failure)
 		for _, part := range state.pending {
 			state.exclude(part)
 		}

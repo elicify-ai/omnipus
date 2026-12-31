@@ -484,7 +484,7 @@ func (us *UnifiedStore) readChatHistoryPage(ctx context.Context, sid string, sel
 			continue
 		}
 		page, refusal, moved, err := us.readHistoryAtCut(ctx, c, selectAtCut)
-		if err == errHistorySelectPublished {
+		if err == errHistorySelectPublished { //nolint:errorlint // a wrapped error must not count as a fallback request
 			checkedCold, publishedOnly = true, true
 			continue
 		}
@@ -499,7 +499,7 @@ func (us *UnifiedStore) readChatHistoryPage(ctx context.Context, sid string, sel
 		if err != nil {
 			// Only a bare unknown selector can mean it named a refused entry.
 			// A storage or projection error may also wrap this sentinel.
-			if refusal != nil && err == ErrHistoryPositionNotFound {
+			if refusal != nil && err == ErrHistoryPositionNotFound { //nolint:errorlint // a wrapped position error must not count as a refused entry
 				return ChatHistoryPage{}, refusal
 			}
 			return ChatHistoryPage{}, err
@@ -522,7 +522,7 @@ func (us *UnifiedStore) readHistoryAtCut(ctx context.Context, c *historyReadSnap
 	}
 	if selectAtCut != nil {
 		if err = historyReadEvent(ctx, chatHistoryReadEvent{SessionID: c.cp.SessionID, Scope: "page", Phase: "cut_captured", Cut: cut}); err != nil {
-			if err == ctx.Err() {
+			if err == ctx.Err() { //nolint:errorlint // a wrapped error must not count as bare cancellation
 				return page, nil, false, err
 			}
 			return page, nil, false, historyUnavailable("storage_error", err)

@@ -41,10 +41,10 @@ func TestChatHistoryPage_OverflowOpenCompletesAtCapturedCutDespiteLaterSaves(t *
 
 	appendLine := func(id, entryID, text string, at time.Time) {
 		t.Helper()
-		address, err := s.AppendTranscriptAddressedContext(TurnWaitsLater, id, TranscriptEntry{
+		address, appendErr := s.AppendTranscriptAddressedContext(TurnWaitsLater, id, TranscriptEntry{
 			ID: entryID, Content: text, Timestamp: at, Role: "user", AgentID: "mia", ViewMembership: ViewMembershipChat,
 		})
-		require.NoError(t, err, "admit %s", entryID)
+		require.NoError(t, appendErr, "admit %s", entryID)
 		require.NotNil(t, address, "canonical address for %s", entryID)
 	}
 	const count, limit = 65, 40 // just beyond the overlay; ask only for a recent slice
@@ -129,8 +129,11 @@ func TestChatHistoryPage_OverflowOpenCompletesAtCapturedCutDespiteLaterSaves(t *
 		require.NoError(t, readErr, "confirmed cut must open while later sync remains parked")
 		require.Equal(t, wantIDs, historyIDs(page), "newest 40 from the captured cut in order, exactly once; exclude later pending writes")
 		var gotText []string
-		for _, row := range page.Entries {
-			gotText = append(gotText, row.Entry.Content)
+		if len(page.Entries) > 0 {
+			gotText = make([]string, len(page.Entries))
+			for i, row := range page.Entries {
+				gotText[i] = row.Entry.Content
+			}
 		}
 		require.Equal(t, wantText, gotText, "retain the whole captured transcript bodies")
 	case <-time.After(savingGuard):

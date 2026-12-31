@@ -125,7 +125,7 @@ func TestWebSocketFirstMessageWithRefusedSaveShowsAgreedRefusalSentence(t *testi
 // answer, its stop notice and the turn_canceled marker in that order and wait.
 func TestStreamedStoppedTurnWaitsOnceAfterAnswerAndNotices(t *testing.T) {
 	const answerText = "Partial response before"
-	const noticeText = "This turn was stopped before it finished."
+	noticeText := agent.UserMessageForCode(agent.CodeTurnCanceled)
 	t.Setenv("OMNIPUS_BEARER_TOKEN", "")
 	tmpDir := t.TempDir()
 	cfg := &config.Config{

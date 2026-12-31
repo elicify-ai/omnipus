@@ -30,7 +30,7 @@ func (wsf *wsStreamerFinalize) chatSaveWriteContext(ctx context.Context) context
 	return ctx
 }
 
-func (wsf *wsStreamerFinalize) confirmChatSave(persistErr error) error {
+func (wsf *wsStreamerFinalize) confirmChatSave(persistErr error) (result, notice error) {
 	b := wsf.chatSaveBoundary
 	var cutErr error
 	switch {
@@ -39,15 +39,13 @@ func (wsf *wsStreamerFinalize) confirmChatSave(persistErr error) error {
 	case wsf.s.agentStore != nil && wsf.s.sessionID != "":
 		cutErr = wsf.s.agentStore.WaitSaved(context.Background(), wsf.s.sessionID)
 	}
-	result := errors.Join(persistErr, cutErr)
-	if result == nil {
-		return nil
-	}
-	wsf.persistFailed = true
+	result = errors.Join(persistErr, cutErr)
+	wsf.persistFailed = result != nil
 	// An earlier turn.end already reported this same refusal. A new strict
 	// failure after a successful earlier cut still needs its own notice.
+	// The caller publishes it only after winning the live completion claim.
 	if !b.earlier || cutErr == nil {
-		wsf.publishSaveFailureNotice(result)
+		notice = result
 	}
-	return result
+	return result, notice
 }

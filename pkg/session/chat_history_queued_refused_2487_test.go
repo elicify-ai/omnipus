@@ -39,11 +39,11 @@ func TestChatHistoryPage_QueuedConfirmedPrefixSurvivesRefusedSuffix(t *testing.T
 			var wantIDs, wantBodies []string
 			for i := 1; i <= facts; i++ {
 				id, body := fmt.Sprintf("confirmed-%03d", i), fmt.Sprintf("confirmed body %03d", i)
-				_, err := s.AppendTranscriptAddressedContext(TurnWaitsLater, sid, TranscriptEntry{
+				_, appendErr := s.AppendTranscriptAddressedContext(TurnWaitsLater, sid, TranscriptEntry{
 					ID: id, Content: body, Role: "user", AgentID: "mia", ViewMembership: ViewMembershipChat,
 					Timestamp: day.Add(time.Duration(i+1) * time.Second),
 				})
-				require.NoError(t, err, "fixture: canonical confirmed prefix append %d", i)
+				require.NoError(t, appendErr, "fixture: canonical confirmed prefix append %d", i)
 				if i > facts-limit {
 					wantIDs, wantBodies = append(wantIDs, id), append(wantBodies, body)
 				}
@@ -51,11 +51,11 @@ func TestChatHistoryPage_QueuedConfirmedPrefixSurvivesRefusedSuffix(t *testing.T
 			if tc.calls != 0 {
 				// Use the same input shape as the established oversized held-node
 				// fixture, but fully confirm it before the refused suffix.
-				_, err := s.AppendTranscriptAddressedContext(TurnWaitsLater, sid, TranscriptEntry{
+				_, appendErr := s.AppendTranscriptAddressedContext(TurnWaitsLater, sid, TranscriptEntry{
 					ID: "confirmed-large-group", Type: EntryTypeToolCall, Role: "assistant", AgentID: "mia",
 					ViewMembership: ViewMembershipChat, ToolCalls: historyHeldNodeCalls(tc.calls), Timestamp: day.Add(2 * time.Minute),
 				})
-				require.NoError(t, err)
+				require.NoError(t, appendErr)
 				wantIDs = []string{"seed-1", "seed-2"}
 				wantBodies = []string{"saved seed line seed-1", "saved seed line seed-2"}
 			}

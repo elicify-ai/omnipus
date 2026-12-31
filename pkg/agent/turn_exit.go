@@ -22,24 +22,18 @@ func (ts *turnState) ClaimCancel() bool {
 // turn goroutine that ignored hard abort. Callers include the gateway cancel
 // watchdog and the delegated-turn timeout detach path.
 func (ts *turnState) MarkAbandoned() {
-	ts.mu.Lock()
-	if ts.abandoned.Swap(true) {
-		ts.mu.Unlock()
+	// The cut owns every unclaimed end before the turn can be abandoned.
+	ts.requestHardAbort()
+	if ts.nativeChatWrites.Load() {
+		if !ts.abandoned.Swap(true) {
+			// An uncooperative execution must not make the controller wait
+			// for a separate marker. The marker still follows the tool cut.
+			go ts.persistCancelOutcome("hard")
+		}
 		return
 	}
-	started, persist := ts.startedTool, ts.onCancelPersist
-	ts.mu.Unlock()
-	if started != nil {
-		started.cancel()
-	}
-	if persist != nil {
-		go func() {
-			if started != nil {
-				<-started.writeDone
-			}
-			ts.persistCancelOutcome("hard")
-		}()
-	}
+	ts.persistCancelOutcome("hard")
+	ts.abandoned.Store(true)
 }
 
 // markTurnFailed records that this turn did NOT end in a real, successful model
@@ -70,11 +64,25 @@ func (ts *turnState) markTurnFailed() {
 // store error in *messageNotSavedError and ends the turn through its own
 // existing exit; nothing here ends the turn.
 func (al *AgentLoop) reportSessionSaveFailure(ts *turnState, wrapped error) LLMError {
+	llm, shown := al.emitSessionSaveFailure(ts, wrapped)
+	// A refused or expired cut must not trigger a write to the same drive.
+	if shown && !session.IsChatSaveRefused(wrapped) {
+		ts.appendClassifiedError(EventKindError.String(), "runTurn", llm)
+	}
+	return llm
+}
+
+func (al *AgentLoop) emitSessionSaveFailure(ts *turnState, wrapped error) (LLMError, bool) {
 	ts.markTurnFailed()
 	llm := TranslateTurnError(wrapped)
-	refused := session.IsChatSaveRefused(wrapped)
-	if refused && !ts.saveRefusalReported.CompareAndSwap(false, true) {
-		return llm
+	if terminal := ts.toolSaveTerminal; terminal != nil && terminal.owner.Load() == toolSaveTerminalExpired {
+		logger.WarnCF("agent", "could not confirm chat save after tool cut", map[string]any{
+			"session_id": ts.transcriptSessionID, "error": wrapped.Error(),
+		})
+		return llm, false
+	}
+	if session.IsChatSaveRefused(wrapped) && !ts.saveRefusalReported.CompareAndSwap(false, true) {
+		return llm, false
 	}
 	al.emitEvent(
 		EventKindError,
@@ -85,12 +93,7 @@ func (al *AgentLoop) reportSessionSaveFailure(ts *turnState, wrapped error) LLME
 			SessionID: string(ts.routingSessionID),
 		},
 	)
-	// US-1: persist the save failure to the JSONL transcript so the replay
-	// path re-renders it after reload (see appendErrorTranscript docstring).
-	if !refused {
-		ts.appendClassifiedError(EventKindError.String(), "runTurn", llm)
-	}
-	return llm
+	return llm, true
 }
 
 func (ts *turnState) clearProviderCancel(_ context.CancelFunc) {
@@ -187,25 +190,43 @@ func (ts *turnState) markGracefulTerminalUsed() {
 }
 
 func (ts *turnState) requestHardAbort() bool {
+	return ts.requestHardAbortWithStop(false)
+}
+
+// Only the matching accepted Stop escalation supplies selectedStop. A generic
+// hard abort or detach must not acquire the ordinary save-expiry publish right.
+func (ts *turnState) requestHardAbortWithStop(selectedStop bool) bool {
 	ts.mu.Lock()
 	if ts.hardAbort {
 		ts.mu.Unlock()
 		return false
 	}
 	ts.hardAbort = true
+	stopAccepted := ts.cancelFired.Load() && ts.stopRequested.Load()
+	cut := ts.claimToolCutLocked(selectedStop && stopAccepted && ts.toolSaveTerminal != nil)
 	turnCancel := ts.turnCancel
 	providerCancel := ts.providerCancel
+	appendCancel := ts.toolResultAppendCancel
 	ts.mu.Unlock()
 
-	// hardAbort already prevents a late result from replacing cancellation.
-	// End compute first; publish the live outcome without joining its save.
+	// End compute before any receipt write. The cut already owns the
+	// unclaimed ends and cannot wait for an uncooperative body.
 	if providerCancel != nil {
 		providerCancel()
+	}
+	if appendCancel != nil {
+		if stopAccepted {
+			appendCancel(errToolResultAppendStopped)
+		} else {
+			appendCancel(context.Canceled)
+		}
 	}
 	if turnCancel != nil {
 		turnCancel()
 	}
-	ts.cancelStartedTool()
+	if cut != nil {
+		go cut.writeEnds(ts)
+	}
 	return true
 }
 

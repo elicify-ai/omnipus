@@ -2560,6 +2560,14 @@ func TestProcessMessage_PublishesToolFeedbackWhenEnabled(t *testing.T) {
 	msgBus := bus.NewMessageBus()
 	provider := &toolFeedbackProvider{filePath: heartbeatFile}
 	al := mustNewAgentLoop(t, cfg, msgBus, provider)
+	store := al.GetSessionStore()
+	t.Cleanup(func() {
+		al.Close()
+		if assert.NotNil(t, store, "test requires a session store") {
+			assert.NoError(t, store.Close())
+			assert.True(t, store.Closed(), "session store must finish closing before directory cleanup")
+		}
+	})
 	defaultAgent := al.GetRegistry().primaryChatAgentForTest()
 	if defaultAgent == nil {
 		t.Fatal("expected default agent")

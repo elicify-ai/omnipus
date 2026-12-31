@@ -11,6 +11,8 @@ export const BROWSER_LIVE_NOTICE_TEXT: Record<BrowserLiveNotice, string> = {
   reload: 'The live browser was updated. Reload the page to use it again.',
 }
 
+export const NEW_TAB_INPUT_DROPPED_TEXT = "The new tab wasn't on screen yet, so your last click or key wasn't carried out. Try again."
+
 /** The input-state reason an updated server sends to a page that is older
  * than the server. The text is the reload message itself. */
 export const RELOAD_REASON = BROWSER_LIVE_NOTICE_TEXT.reload
@@ -26,7 +28,7 @@ export const NOT_CONNECTED_AFTER_MS = 15_000
  * nothing. */
 export const PICTURE_DIM_AFTER_MS = 2_000
 
-/** The drop message goes after this long, or at the next click or key. */
+/** The drop message goes after this long, on the next sent click, or on F6. */
 export const INPUTS_DROPPED_NOTICE_MS = 10_000
 
 export interface BrowserLiveNoticeInput { // not-wire-format: local view state, never serialized

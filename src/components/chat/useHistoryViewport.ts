@@ -135,55 +135,120 @@ function logViewportReadRejection(action: FillDirection | 'latest', error: unkno
   logDiagnostic('chatHistoryReadRejected', { action, error: error instanceof Error ? error.name : 'unknown' })
 }
 
+/** The reader's hold on the scroll bar, from the press to the release. */
+type BarHold = { // not-wire-format
+  pointerId: number; pressedY: number; scrolled: boolean
+  touchedEnd: boolean; endTop: number | null
+}
+/** How far the pointer can move up without changing intent: 1 px of mouse can be 20 px of text. */
+const RELEASE_SLACK = 2
+
+/** Native scrollbar moves are not delivered to the DOM. Compare the scroll position
+ * with the contacted end, in content pixels, allowing for whole-pixel pointer rounding. */
+function leftHeldEnd(scroller: HTMLElement, endTop: number): boolean {
+  return scroller.clientHeight <= 0 || endTop - scroller.scrollTop > (RELEASE_SLACK + 1) * scroller.scrollHeight / scroller.clientHeight
+}
+
+/**
+ * Whether the input belongs to a box inside the list that scrolls on its own (a
+ * long code block or table). A wide box counts only while it can still move
+ * sideways the way `deltaX` turns.
+ */
+function insideOwnScroller(target: EventTarget | null, scroller: HTMLElement, deltaX = 0): boolean {
+  const scrolls = (overflow: string) => overflow === 'auto' || overflow === 'scroll'
+  for (let element = target instanceof Element ? target : null; element && element !== scroller; element = element.parentElement) {
+    if (element.scrollHeight > element.clientHeight + 1 && scrolls(getComputedStyle(element).overflowY)) return true
+    const room = deltaX > 0 ? element.scrollWidth - element.clientWidth - element.scrollLeft : deltaX < 0 ? element.scrollLeft : 0
+    if (room >= 1 && scrolls(getComputedStyle(element).overflowX)) return true
+  }
+  return false
+}
+
 /**
  * Reader intent from real input. `downward` is armed by the reader's own
  * downward input (wheel, ArrowDown/PageDown/End/Space, a touch swipe up) and
  * disarmed by upward input: only an armed reader may resume follow-latest by
  * reaching the end of the loaded window. A scroll with no reader input behind
  * it (the list's own placement, a measurement re-anchor, a restore) never
- * counts as the reader returning to the bottom.
+ * counts as the reader returning to the bottom. At the end itself nothing can
+ * scroll any more, so there `followAtEnd` asks at once.
+ *
+ * While the scroll bar is held, the browser and our own corrections take turns
+ * in placing the list, and it can touch the end although the reader drags up.
+ * So nothing is decided before the release, and then by the mouse (#1772).
  */
-function bindReaderIntent(scroller: HTMLElement, enterReading: () => void, upAtTop: () => void, dragging: { current: boolean }, downward: { current: boolean }): () => void {
+function bindReaderIntent(scroller: HTMLElement, enterReading: () => void, upAtTop: () => void, followAtEnd: (heldContact?: boolean) => void, hold: { current: BarHold | null }, downward: { current: boolean }): () => void {
   // Intent to read earlier content means something only when there is earlier
   // content to scroll to: a conversation that fits never leaves the live end,
   // so it must not show Return to latest (final-gate architect item A).
   const enter = () => { if (scroller.scrollHeight > scroller.clientHeight) enterReading() }
   const up = () => { downward.current = false; if (scroller.scrollTop <= 0) upAtTop(); enter() }
+  const down = (atOnce = true) => { downward.current = true; if (atOnce) followAtEnd() }
   let touchY: number | null = null
   const wheel = (event: WheelEvent) => {
     if (event.ctrlKey) return
+    if (hold.current) hold.current.endTop = null
     if (event.deltaY < 0) up()
-    else if (event.deltaY > 0) downward.current = true
+    else if (event.deltaY > 0) down(event.deltaY > Math.abs(event.deltaX) && !insideOwnScroller(event.target, scroller, event.deltaX))
   }
   const key = (event: KeyboardEvent) => {
+    // Tab moves the focus, also out of a text field: the scroll it causes is no wish to go down.
+    if (event.key === 'Tab') downward.current = false
     if (event.defaultPrevented || (event.target instanceof Element && event.target.closest('input, textarea, [contenteditable="true"], [role="combobox"]'))) return
     if (['ArrowUp', 'PageUp', 'Home'].includes(event.key)) up()
     else if (event.key === ' ' && event.shiftKey) downward.current = false
-    else if (['ArrowDown', 'PageDown', 'End', ' '].includes(event.key)) downward.current = true
+    // Space on a control uses that control: no wish to go down.
+    else if (event.key === ' ' && event.target instanceof Element && event.target.closest('a, button, select, summary, [role="button"]')) downward.current = false
+    else if (['ArrowDown', 'PageDown', 'End', ' '].includes(event.key)) down(!insideOwnScroller(event.target, scroller))
   }
   const touchStart = (event: TouchEvent) => { touchY = event.touches.length === 1 ? event.touches[0].clientY : null }
   const touchMove = (event: TouchEvent) => {
     const y = event.touches.length === 1 ? event.touches[0].clientY : null
     if (y !== null && touchY !== null && y > touchY) up()
-    else if (y !== null && touchY !== null && y < touchY) downward.current = true
+    else if (y !== null && touchY !== null && y < touchY) down(!insideOwnScroller(event.target, scroller))
     touchY = y
   }
-  const pointerDown = (event: PointerEvent) => { dragging.current = event.target === scroller }
-  const pointerEnd = () => { dragging.current = false }
+  const press = (event: PointerEvent) => {
+    if (event.target !== scroller || event.button !== 0) return
+    hold.current = { pointerId: event.pointerId, pressedY: event.clientY, scrolled: false, touchedEnd: false, endTop: null }
+    // Earlier input down does not count for this drag.
+    downward.current = false
+  }
+  const release = (event: MouseEvent) => {
+    const held = hold.current
+    if (!held || ('pointerId' in event && event.pointerId !== held.pointerId)) return
+    hold.current = null
+    if (held.touchedEnd) {
+      // Do not fall back to the original press after a departure from the bottom.
+      downward.current = false
+      if (held.endTop !== null && event.clientY >= held.pressedY - RELEASE_SLACK && !leftHeldEnd(scroller, held.endTop)) followAtEnd(true)
+      return
+    }
+    // A scroll event still to come finds `downward` armed.
+    if (event.clientY > held.pressedY + RELEASE_SLACK || (held.scrolled && event.clientY >= held.pressedY - RELEASE_SLACK)) down()
+    else downward.current = false
+  }
+  const letGo = () => { hold.current = null }
+  // The page may not hear of a release on the scroll bar: a new press, a key
+  // or a wheel turn without a pressed button shows that it is over.
+  const missedRelease = (event: Event) => { if (event.type !== 'wheel' || !(event as WheelEvent).buttons) letGo() }
   scroller.addEventListener('wheel', wheel, { passive: true })
   scroller.addEventListener('keydown', key)
   scroller.addEventListener('touchstart', touchStart, { passive: true })
   scroller.addEventListener('touchmove', touchMove, { passive: true })
-  scroller.addEventListener('pointerdown', pointerDown)
-  document.addEventListener('pointerup', pointerEnd)
-  document.addEventListener('pointercancel', pointerEnd)
-  window.addEventListener('blur', pointerEnd)
+  // On the window and before all others, so that no handler can hide them.
+  for (const type of ['pointerdown', 'keydown', 'wheel']) window.addEventListener(type, missedRelease, { capture: true, passive: true })
+  scroller.addEventListener('pointerdown', press)
+  window.addEventListener('pointerup', release, true)
+  window.addEventListener('pointercancel', letGo, true)
+  window.addEventListener('blur', letGo)
   return () => {
     scroller.removeEventListener('wheel', wheel); scroller.removeEventListener('keydown', key)
     scroller.removeEventListener('touchstart', touchStart); scroller.removeEventListener('touchmove', touchMove)
-    scroller.removeEventListener('pointerdown', pointerDown); document.removeEventListener('pointerup', pointerEnd)
-    document.removeEventListener('pointercancel', pointerEnd); window.removeEventListener('blur', pointerEnd)
-    pointerEnd()
+    for (const type of ['pointerdown', 'keydown', 'wheel']) window.removeEventListener(type, missedRelease, true)
+    scroller.removeEventListener('pointerdown', press); window.removeEventListener('pointerup', release, true)
+    window.removeEventListener('pointercancel', letGo, true); window.removeEventListener('blur', letGo)
+    letGo()
   }
 }
 
@@ -618,7 +683,7 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
   const priorFocus = useRef<Element | null>(null)
   const priorWidth = useRef(0)
   const lastTop = useRef(0)
-  const dragging = useRef(false)
+  const hold = useRef<BarHold | null>(null)
   // Armed by the reader's own downward input; see bindReaderIntent.
   const downward = useRef(false)
   const compensating = useRef(false)
@@ -714,6 +779,27 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
       } else if (state.history.hasLater && historyPixelTrigger(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight, scroller.clientHeight, !document.hidden)) fill('newer')
     }
   }, [fill, scrollRef])
+  // Re-enter follow-latest exactly as the Return-to-latest control does:
+  // a fresh latest READ. It LOADS the true latest page, so it never
+  // silently claims a window whose end is not the live end (a window with
+  // newer pages beyond it is corrected by that same read).
+  const returnToLatest = useCallback((scroller: HTMLElement) => {
+    downward.current = false
+    // Its status line makes the list taller, so the same wheel turn scrolls on.
+    if (current.current.source?.read()?.history.requests.latest.status === 'loading') return
+    const size = historyPageSizing(scroller.clientHeight, samples.current.average, HISTORY_OPENING_SCREENS)
+    void current.current.source?.returnToLatest(size).catch(error => logViewportReadRejection('latest', error))
+  }, [])
+  /** Downward input at the end, including a released thumb whose contacted end has moved. */
+  const followAtEnd = useCallback((heldContact = false) => {
+    const scroller = scrollRef.current
+    // As it is now, not as last drawn: one wheel turn sends many events. A
+    // running or failed read is not asked for again; that is Retry's part.
+    const history = current.current.source?.read()?.history
+    if (!scroller || hold.current || !leftFollowLatest.current || history?.viewMode !== 'historical' || history.requests.latest.status !== 'idle') return
+    const { scrollHeight, scrollTop, clientHeight } = scroller
+    if (scrollHeight > clientHeight && (heldContact || scrollHeight - scrollTop - clientHeight <= 1)) returnToLatest(scroller)
+  }, [returnToLatest, scrollRef])
   const onScroll = useCallback(() => {
     const scroller = scrollRef.current
     const state = current.current
@@ -734,23 +820,26 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
     // measurement may already have moved the content again: keep holding the
     // same anchor then. Any other position is genuine reader movement.
     const own = settledTop.current !== null && Math.abs(scroller.scrollTop - settledTop.current) < 0.5
-    if (state.history.viewMode === 'latest' && !owned && awayFromEnd && (scroller.scrollTop < lastTop.current - 1 || dragging.current)) {
+    const held = hold.current
+    if (held && !own && !owned) {
+      held.scrolled = true
+      if (overflowing && !awayFromEnd && scroller.scrollTop > lastTop.current) {
+        held.touchedEnd = true
+        held.endTop = scroller.scrollTop
+      } else if (awayFromEnd && held.endTop !== null && leftHeldEnd(scroller, held.endTop)) held.endTop = null
+    }
+    if (state.history.viewMode === 'latest' && !owned && awayFromEnd && (scroller.scrollTop < lastTop.current - 1 || hold.current)) {
       state.source?.enterReading()
     } else if (state.history.viewMode === 'historical' && leftFollowLatest.current && overflowing && !awayFromEnd && !own && !owned
-      && (downward.current || dragging.current) && scroller.scrollTop > lastTop.current + 1) {
+      && downward.current && !hold.current && scroller.scrollTop > lastTop.current + 1) {
       // The reader scrolled back to the END of the loaded window by hand --
-      // with their own input (downward wheel/keys/swipe or a scrollbar drag).
-      // An application-owned or input-less scroll that lands at the end is
-      // not the reader returning, and never triggers this read.
-      downward.current = false
-      // Re-enter follow-latest exactly as the Return-to-latest control does:
-      // a fresh latest READ. It LOADS the true latest page, so it never
-      // silently claims a window whose end is not the live end (a window with
-      // newer pages beyond it is corrected by that same read). Passive page,
-      // live and reconnect updates never reach this branch: they do not move
-      // the reader downward, and our own anchor correction is excluded.
-      const size = historyPageSizing(scroller.clientHeight, samples.current.average, HISTORY_OPENING_SCREENS)
-      void state.source?.returnToLatest(size).catch(error => logViewportReadRejection('latest', error))
+      // with their own input (downward wheel/keys/swipe or a scrollbar drag
+      // that is over). An application-owned or input-less scroll that lands at
+      // the end is not the reader returning, and never triggers this read.
+      // Passive page, live and reconnect updates never reach this branch: they
+      // do not move the reader downward, and our own anchor correction is
+      // excluded.
+      returnToLatest(scroller)
     }
     arrived.current = true
     if (!own) { dropPassedReadingRoom(scroller); trimRoomBelow(scroller) }
@@ -767,7 +856,7 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
     // boundary INCLUDING the prefix controls above the first row, i.e. scrollTop.
     if (historyPixelTrigger(scroller.scrollTop, scroller.clientHeight, !document.hidden)) fill('older', opening.current)
     else if (historyPixelTrigger(distanceToEnd, scroller.clientHeight, !document.hidden) && state.history.hasLater) fill('newer')
-  }, [capture, correct, fill, scrollRef])
+  }, [capture, correct, fill, returnToLatest, scrollRef])
   // The source of THIS opened conversation, for the reset's cleanup below.
   const sourceRef = useRef(source)
   sourceRef.current = source
@@ -799,8 +888,8 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
       anchor.current = null
       capture()
     }
-    return bindReaderIntent(scroller, () => opened.enterReading(), upAtTop, dragging, downward)
-  }, [sid, scrollRef, capture])
+    return bindReaderIntent(scroller, () => opened.enterReading(), upAtTop, followAtEnd, hold, downward)
+  }, [sid, scrollRef, capture, followAtEnd])
   useLayoutEffect(() => {
     const visibility = () => {
       if (document.hidden) cancelFill()

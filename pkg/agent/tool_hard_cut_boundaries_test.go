@@ -82,7 +82,7 @@ func (f *toolHardCutFixture) waitCancelledReceipt(t *testing.T) {
 	t.Helper()
 	started := f.ex.started
 	require.NotNil(t, started, "the hard-cut call installed its outcome")
-	uat6cReceive(t, started.writeDone, "cancelled receipt save")
+	uat6cReceive(t, started.endDone, "cancelled receipt write")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	require.NoError(t, f.store.WaitSaved(ctx, f.sid), "the cancelled receipt must be confirmed")
@@ -90,6 +90,7 @@ func (f *toolHardCutFixture) waitCancelledReceipt(t *testing.T) {
 
 func (f *toolHardCutFixture) checkOutcome(t *testing.T) {
 	t.Helper()
+	require.NoError(t, f.ts.settleCancelledTool())
 	var lifecycle []string
 	for {
 		select {
@@ -240,6 +241,7 @@ func TestHardCutLateOrdinaryToolSuccessCannotReplaceCancellation(t *testing.T) {
 	require.True(t, f.start())
 	require.True(t, f.ts.requestHardAbort())
 	hardCutWaitContexts(t, f)
+	require.NoError(t, f.ts.settleCancelledTool())
 	f.waitCancelledReceipt(t)
 	before := f.archiveBytes(t)
 	f.ex.tcRecord = uat6cCompletedCall("success")

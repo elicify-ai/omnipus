@@ -152,7 +152,8 @@ func (w *chatWrite) finish(ctx context.Context, writeErr error) error {
 	if w.batch.archive || w.batch.disposition {
 		w.batch.pageHooks = snapshotPageSaveHooks()
 	}
-	state, cut, err := w.us.saver.admitEntry(w.store, w.batch, wait, w.entryID)
+	receipt, _ := ctx.Value(chatWriteConfirmationKey{}).(*ChatWriteConfirmation)
+	state, cut, err := w.us.saver.admitEntry(w.store, w.batch, wait, w.entryID, receipt)
 	if err == nil && w.strict {
 		w.store.modelWriteWithoutIdentity = true
 	}

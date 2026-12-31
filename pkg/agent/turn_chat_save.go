@@ -71,6 +71,8 @@ type streamerChatSaveBoundary interface {
 
 func (ts *turnState) bindStreamerChatSave(s streamerChatSaveBoundary) {
 	s.SetChatSaveBoundary(ts.transcriptStore, ts.transcriptSessionID, ts.saveBoundaryPassed.Load(), func() error {
+		ts.liveSaveWaiting.Store(true)
+		defer ts.liveSaveWaiting.Store(false)
 		err, _ := ts.confirmTurnSave()
 		return err
 	})
@@ -83,7 +85,18 @@ func (ts *turnState) addOwnTurnModelMessage(msg providers.Message) error {
 	return ts.agent.Sessions.AddFullMessage(ts.sessionKey, msg)
 }
 
+// steeredAfterTurnSaveTestHook pauses only the calling turn, not the saver.
+// It runs after confirmation, before turn.end and upward completion.
+var steeredAfterTurnSaveTestHook func(sessionID string, captured, waiting bool)
+
 func (al *AgentLoop) confirmBeforeTurnEnd(ts *turnState, status *TurnEndStatus, result *turnResult, runErr *error) {
+	if hook, sessionID := steeredAfterTurnSaveTestHook, ts.opts.SteeredSessionID; hook != nil && sessionID != "" {
+		defer func() {
+			wait := result.steeredDescendants
+			captured := wait != nil && wait.err == nil
+			hook(sessionID, captured, captured && wait.waiting)
+		}()
+	}
 	ts.mu.RLock()
 	_, streamerOwnsSave := ts.lastStreamer.(streamerChatSaveBoundary)
 	ts.mu.RUnlock()

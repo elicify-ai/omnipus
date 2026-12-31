@@ -326,9 +326,9 @@ Look for these phrases in the browser tool's result. Messages about website logi
 | "… does not exist (name not found)" | No website has this address, often a typing error | Check the address |
 | "the name lookup for … failed" | The address could not be checked; it may still exist | Check the internet connection of the computer Omnipus runs on, then try again |
 | "… is refused by the address protection" | Omnipus does not open this address, for example one in your private network | An operator can allow it; see [security](security.md) |
-| "this page asks to prove that a person is there" | A captcha. The agent doesn't solve it | Take over if live control is available; otherwise ask for the page's address. Solve the check, then send a message |
+| "this page asks to prove that a person is there" | A captcha. The agent doesn't solve it | Solve it in the browser panel, then send a message. If you can't use the panel, ask for the page's address |
 | "… elements match …, nothing was done" | Several things fit, for example three **Delete** buttons | Ask the agent to check the list and identify the right one |
-| "a person is driving the browser" | You, or someone else in this workspace, took over the browser | Send the agent a message to hand it back |
+| "a person clicked or typed in this tab while this was running, so it stopped" | You, or someone else in this workspace, used the tab while the agent was in the middle of an action with several parts | Finish what you are doing. Check which parts ran, then ask the agent to look at the page and go on |
 | "video needs the live view" | A recording with video needs the live view, which is off or not available, for example on Windows | Start a new recording without video for steps and pictures |
 
 ## The provider rejects your model requests

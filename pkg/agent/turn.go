@@ -91,9 +91,15 @@ type turnResult struct {
 	// continuation cannot erase it (SFH-1). The chat was already told
 	// (announceExternalSaveFailure); completionDisposition tells the parent.
 	saveFailure error
+	// steeredDescendants keeps the producing turn's completion decision across
+	// the save wait. Nil for paths that don't take a pre-save snapshot.
+	steeredDescendants *steeredDescendantWait
 }
 
 type turnState struct {
+	// captureSteeredDescendants is set by the steered turn body for goal-less
+	// helpers; the goal loop owns goal-bearing helpers' successful completion.
+	captureSteeredDescendants bool
 	// approvalOrigin is the origin approvals raised by this turn carry: the
 	// starter input's, raised by inputs consumed later (spec §6.18; guarded
 	// by approvalOriginMu — a joined input is noted from the steering poll).
@@ -104,8 +110,17 @@ type turnState struct {
 	// toolLimitLines names the tools whose limit line this turn has saved;
 	// guarded by mu (saveToolCallLimitLine).
 	toolLimitLines map[string]struct{}
-	// startedTool is installed only at actual dispatch; guarded by mu.
-	startedTool *startedToolOutcome
+	// Actual dispatch reservations, in reply order; guarded by mu.
+	startedTools           []*startedToolOutcome
+	toolCut                *startedToolCut
+	toolSaveTerminal       *ordinaryToolSaveTerminal // immutable after turn registration
+	toolEndFailureShown    bool
+	toolCheckpointFailure  *toolCheckpointFailure
+	toolResultAppendCancel context.CancelCauseFunc // only the current ordered settlement
+
+	// inlineToolBodies counts the tool bodies the turn's own goroutine is
+	// inside: one for a call that runs alone, more while its steps run.
+	inlineToolBodies atomic.Int32
 
 	// userInputInWindow is set by assembleMessages when this turn's re-read
 	// instruction is already the newest line of the model window.
@@ -511,6 +526,7 @@ type turnState struct {
 	transcriptStore     *session.UnifiedStore
 	nativeChatWrites    atomic.Bool // explicit opt-in belongs to the native turn
 	saveBoundaryPassed  atomic.Bool // closes opt-in for later terminal writes
+	liveSaveWaiting     atomic.Bool // the live stream is waiting on its final save cut
 	saveBoundaryErr     error       // owned by the turn finalizer
 	lateSaveRefusal     atomic.Pointer[messageNotSavedError]
 	saveRefusalReported atomic.Bool
@@ -623,22 +639,6 @@ type turnState struct {
 	// denied nothing yet, so no counter or quarantine entry ever survives
 	// into a new turn or crosses into another session's turnState.
 	denialLedger turnDenialLedger
-
-	// browserDeferralLedger is ADR-085's per-turn control-gate deferral
-	// state (BROWSER-FR-013/FR-014/FR-017): a plain aggregate count of how
-	// many control-gated browser tool calls this turn has been deferred on
-	// (BROWSER-FR-013), modelled on denialLedger immediately above but
-	// deliberately a SEPARATE counter — the two refusals share this file's
-	// tool-dispatch point and nothing else (see pkg/agent/loop.go's
-	// shared-file-chain doc: E2's cap counts verifier tool-call denials and
-	// refuses at its own ceiling; this counts control-gate deferrals per
-	// turn and refuses at three). Its type and every method that reads/
-	// mutates it are defined in browser_deferral.go. Guarded by mu above,
-	// same discipline as denialLedger. Zero value (used 0) is correct — a
-	// fresh turnState (one per turn) has deferred nothing yet, and a
-	// delegated child turn gets its OWN turnState and therefore its own
-	// independent count (FR-017).
-	browserDeferralLedger turnBrowserDeferralLedger
 
 	// externalLiveOutput is set by the steered external-CLI body
 	// (steer_turn_body.go::runExternalCLISteeredTurn) before the run: each CLI

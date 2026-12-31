@@ -16,6 +16,28 @@ import (
 	"github.com/google/uuid"
 )
 
+type steeredDescendantWait struct {
+	waiting bool
+	err     error
+}
+
+// captureSteeredDescendantWait is read-only. Only a successful answer that
+// would otherwise be eligible for a final hand-back needs this snapshot.
+func (al *AgentLoop) captureSteeredDescendantWait(ts *turnState, result turnResult) *steeredDescendantWait {
+	if !ts.captureSteeredDescendants || result.stopped || result.status == TurnEndStatusParked {
+		return nil
+	}
+	answer := strings.TrimSpace(result.finalContent)
+	if answer == "" {
+		return nil
+	}
+	if outcome, _, _ := completionDisposition(result, nil, answer); outcome != "" {
+		return nil
+	}
+	waiting, err := al.hasRunningOrQueuedDescendant(ts.sessionKey)
+	return &steeredDescendantWait{waiting: waiting, err: err}
+}
+
 // completeSteeredTurnForExecution is completeSteeredTurn's claim-carrying
 // form: the completion presents the producing turn's immutable execution
 // handle (execution_identity.go), so the boundary's identity match has a
@@ -63,15 +85,15 @@ func (al *AgentLoop) completeSteeredTurnDurably(ctx context.Context, snapshot *s
 	if goalErr != nil {
 		return false, fmt.Errorf("steer: complete: cannot determine goal state: %w", goalErr)
 	}
-	// Issue #1215: a final handback already delivered in THIS execution makes
-	// a later deadline error (since #1306 only a provider request timeout —
-	// sessions have no lifetime limit) a normal completion with that result:
-	// the helper has finished and reported, so it must not be failed (and its
-	// parent sent a second notice). A goal-bearing session is excluded: the claim/
-	// Judge loop owns how it ends.
-	if activeGoal == nil && !session.IsChatSaveRefused(runErr) && errors.Is(runErr, context.DeadlineExceeded) {
+	// A final handback in this execution can absorb a pure provider deadline
+	// or tool-cut limit, but not a Stop or a real save failure. An unset status
+	// with a non-nil runErr also takes the error disposition below.
+	if activeGoal == nil && (result.status == "" || result.status == TurnEndStatusError) &&
+		!result.stopped && !rec.Stopped() && result.saveFailure == nil &&
+		!session.IsChatSaveRefused(runErr) && onlyHandbackDeadline(runErr) {
 		if handedBack, ok := rec.FinalHandbackThisExecution(); ok {
 			runErr = nil
+			result.status, result.turnFailed = TurnEndStatusCompleted, false
 			answer = strings.TrimSpace(handedBack)
 			result.finalContent = answer
 		}
@@ -102,13 +124,24 @@ func (al *AgentLoop) completeSteeredTurnDurably(ctx context.Context, snapshot *s
 			nextState = session.LifecycleFailed
 			failureReason = "empty_answer: the session produced no final answer"
 		} else {
-			blocked, blockErr := al.hasRunningOrQueuedDescendant(rec.SessionID)
-			if blockErr != nil {
-				return false, blockErr
+			wait := result.steeredDescendants
+			// A captured wait or lookup error must not strand input accepted
+			// after the drain last checked the queue. A new turn decides afresh.
+			if wait != nil && (wait.waiting || wait.err != nil) && al.steering != nil && !al.steering.scopeEmpty(rec.SessionID) {
+				return false, errCompleteSteeringPending
 			}
-			if blocked {
-				// The answer is already durable in the child's transcript. Keep the
-				// lifecycle running until the last executing descendant completes.
+			if wait == nil {
+				// A result without a pre-save snapshot (for example a deferred
+				// goal verdict) still uses the existing live check.
+				waiting, waitErr := al.hasRunningOrQueuedDescendant(rec.SessionID)
+				wait = &steeredDescendantWait{waiting: waiting, err: waitErr}
+			}
+			if wait.err != nil {
+				return false, wait.err
+			}
+			if wait.waiting {
+				// Never publish this turn's answer, even if its descendant has
+				// since finished.
 				return false, nil
 			}
 			outcome = steer.OutcomeFinalAnswer
@@ -137,6 +170,28 @@ func (al *AgentLoop) completeSteeredTurnDurably(ctx context.Context, snapshot *s
 		}
 		return al.deliverSteeredCompletionForExecution(ctx, rec, outcome, nextState, answer, failureReason, claim)
 	})
+}
+
+// onlyHandbackDeadline requires every cause to be a deadline. Finding one
+// deadline inside a joined error does not make a concurrent write error safe
+// to absorb.
+func onlyHandbackDeadline(err error) bool {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		causes := joined.Unwrap()
+		if len(causes) == 0 {
+			return false
+		}
+		for _, child := range causes {
+			if !onlyHandbackDeadline(child) {
+				return false
+			}
+		}
+		return true
+	}
+	if next := errors.Unwrap(err); next != nil {
+		return onlyHandbackDeadline(next)
+	}
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errToolCutTimeLimit)
 }
 
 // deliverSteeredCompletionForExecution is deliverSteeredCompletion's

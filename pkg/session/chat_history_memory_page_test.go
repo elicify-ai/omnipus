@@ -225,7 +225,7 @@ func historyUnconfirmedCases() []historyUnconfirmedCase {
 			prepare: func(t *testing.T, s *UnifiedStore, sid string, day time.Time) ArchiveAddress {
 				_, err := s.AppendTranscriptAddressed(sid, TranscriptEntry{
 					ID: "assistant-stop", Role: "assistant", Content: "partial answer", TurnID: "turn-stop",
-					AgentID: "mia", Timestamp: day.Add(2*time.Second), ViewMembership: ViewMembershipChat,
+					AgentID: "mia", Timestamp: day.Add(2 * time.Second), ViewMembership: ViewMembershipChat,
 				})
 				require.NoError(t, err)
 				return ArchiveAddress{}

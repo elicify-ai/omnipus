@@ -93,15 +93,11 @@ func Test6cUAT_F1_DispatchWriteFailurePublishesSessionSaveError(t *testing.T) {
 	mu.Unlock()
 	require.NotNil(t, ex.started, "instrument: real dispatch installed its outcome")
 	ex.started.cancel()
-	select {
-	case <-ex.started.writeDone:
-	case <-time.After(10 * time.Second):
-		t.Fatal("instrument: cancel of the refused start never finished")
-	}
+	require.NoError(t, f.ts.settleCancelledTool(), "a refused start does not owe a saved end")
 	mu.Lock()
 	got := append([]ErrorPayload(nil), visible...)
 	mu.Unlock()
-	assert.Empty(t, got, "a cancel whose start was refused must not publish a session-save error")
+	assert.Empty(t, got, "a cancel whose start was refused must not publish a second session-save error")
 	restore()
 	assert.Equal(t, []string{uat6cA}, uat6cIDs(f.entries(t)), "a refused write did not fabricate a durable tool receipt")
 	assert.Empty(t, toolCallsFor(t, f.store, f.sid, uat6cCall),
@@ -133,11 +129,7 @@ func Test6cUAT_F1_DispatchWriteFailurePublishesSessionSaveError(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("instrument: the refused end's genuine save failure never reached the synchronized observer")
 	}
-	select {
-	case <-ex2.started.writeDone:
-	case <-time.After(10 * time.Second):
-		t.Fatal("instrument: the positive control's cancellation never finished")
-	}
+	require.Error(t, f2.ts.settleCancelledTool(), "instrument: the positive control's cancellation returned the save failure")
 	mu.Lock()
 	got = append([]ErrorPayload(nil), visible...)
 	mu.Unlock()

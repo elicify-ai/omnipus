@@ -11,7 +11,8 @@
         "tests/e2e/truncation-notice-live.spec.ts",
         "tests/e2e/terminal-outcome.spec.ts",
         "tests/e2e/parent-wake-stream.spec.ts",
-        "tests/e2e/groupchat1449-remote-image.spec.ts"
+        "tests/e2e/groupchat1449-remote-image.spec.ts",
+        "tests/e2e/tool-calls-together-real.spec.ts"
       ]
     },
     {
@@ -174,6 +175,7 @@
       "port": 6077,
       "specs": [
         "tests/e2e/chat-history-paging.cancelled-tool-reload.spec.ts",
+        "tests/e2e/tool-calls-together.spec.ts",
         "tests/e2e/chat-history-paging.reconnect-retention-retry.spec.ts",
         "tests/e2e/mcp-add.spec.ts",
         "tests/e2e/notifications-centre.spec.ts",
@@ -242,7 +244,7 @@
       ]
     },
     {
-      "_comment": "Chat links (TDD row 22), Skills & Tools (#1963 order 31), its FR-070 Learn more touch target, the design-system browser checks of the five Skills & Tools surfaces (fix round 4, Part G) and the Library active-workspace spec (#2082 T-E-01..05, chat-links precedent). Five render specs, with the Skills & Tools and Library specs on private native gateways/scripted external edges; top up this smallest same-character shard rather than the ~6-spec render shards. Kept off the solo list.",
+      "_comment": "Chat links, Skills & Tools and its Learn more touch target, the design-system browser checks of the five Skills & Tools surfaces and the Library active-workspace spec (chat-links precedent). Five render specs, with the Skills & Tools and Library specs on private native gateways/scripted external edges; top up this smallest same-character shard rather than the ~6-spec render shards. Kept off the solo list.",
       "group": "ui-chat-links",
       "key_slot": "a",
       "port": 6084,
@@ -271,7 +273,8 @@
       "key_slot": "a",
       "port": 6086,
       "specs": [
-        "tests/e2e/chat-crash-roundtrip.spec.ts"
+        "tests/e2e/chat-crash-roundtrip.spec.ts",
+        "tests/e2e/chat-scrollbar-hold.spec.ts"
       ]
     },
     {

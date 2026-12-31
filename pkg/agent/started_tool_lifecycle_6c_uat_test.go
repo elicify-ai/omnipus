@@ -316,16 +316,34 @@ func (gate *uat6cDispatchJSONBarrier) MarshalJSON() ([]byte, error) {
 	return json.Marshal(uat6cCmd)
 }
 
-// The hard cut no longer joins the held dispatch write. With the serialization
-// barrier held, the real requestHardAbort returns and the live cancelled end is
-// shown before any receipt is accepted. Release only after observing both, not
-// after an elapsed sleep.
-func uat6cAwaitHardCutBeforeRelease(t *testing.T, cancelled <-chan bool, cancelExited <-chan struct{}, started *startedToolOutcome) {
+// Exercise the same cancellation race with enough parked goroutines for the
+// all-goroutine dump to exceed 1 MiB. The race itself no longer reads stacks.
+func Test6cUAT_UD16_g_CancellationProbeReadsDumpOver1MiB(t *testing.T) {
+	release := make(chan struct{})
+	var parked sync.WaitGroup
+	t.Cleanup(func() { close(release); parked.Wait() })
+	for len(u2Stacks()) <= 1<<20+64<<10 {
+		for range 500 {
+			parked.Add(1)
+			go func() { defer parked.Done(); <-release }()
+		}
+	}
+	Test6cUAT_UD16_g_CancelRacingDispatchWriteKeepsOneCancelledRecord(t)
+}
+
+// Release the serialization barrier only after observing both the real hard
+// Stop return and the matching live cancellation, not after an elapsed sleep.
+func uat6cAwaitHardCutBeforeRelease(t *testing.T, cancelled <-chan bool, cancelExited <-chan struct{}, live <-chan Event, sid string) {
 	t.Helper()
-	require.NotNil(t, started, "instrument: real dispatch installed its outcome")
 	require.True(t, uat6cReceive(t, cancelled, "hard Stop returns while the dispatch write is held"))
 	uat6cReceive(t, cancelExited, "hard Stop goroutine exits while the dispatch write is held")
-	uat6cReceive(t, started.cancelShown, "live cancelled end is shown while the dispatch write is held")
+	event := uat6cReceive(t, live, "live cancelled end is shown while the dispatch write is held")
+	require.Equal(t, EventKindToolExecEnd, event.Kind)
+	end, ok := event.Payload.(ToolExecEndPayload)
+	require.True(t, ok, "live cancellation carries the tool end payload")
+	require.Equal(t, uat6cCall, end.ToolCallID)
+	require.Equal(t, sid, end.SessionID)
+	require.True(t, end.Cancelled, "the live end is a cancellation")
 }
 
 func Test6cUAT_UD16_g_CancelRacingDispatchWriteKeepsOneCancelledRecord(t *testing.T) {
@@ -337,8 +355,10 @@ func Test6cUAT_UD16_g_CancelRacingDispatchWriteKeepsOneCancelledRecord(t *testin
 	unblock := func() { once.Do(func() { close(release) }) }
 	gate := &uat6cDispatchJSONBarrier{entered: make(chan struct{}), release: release}
 	ex := f.execution()
-	ex.rx.rr.rq.ri.rf.rt.al.eventBus = NewEventBus()
-	t.Cleanup(ex.rx.rr.rq.ri.rf.rt.al.eventBus.Close)
+	bus := NewEventBus()
+	ex.rx.rr.rq.ri.rf.rt.al.eventBus = bus
+	t.Cleanup(bus.Close)
+	live := bus.Subscribe(8)
 	ex.toolArgs = map[string]any{"command": gate}
 	// Dispatch persists recordArgs; keep the barrier on that real write path.
 	ex.recordArgs = ex.toolArgs
@@ -362,12 +382,16 @@ func Test6cUAT_UD16_g_CancelRacingDispatchWriteKeepsOneCancelledRecord(t *testin
 		defer close(cancelExited)
 		cancelled <- f.ts.requestHardAbort()
 	}()
-	uat6cAwaitHardCutBeforeRelease(t, cancelled, cancelExited, ex.started)
+	require.NotNil(t, ex.started, "instrument: real dispatch installed its outcome")
+	uat6cAwaitHardCutBeforeRelease(t, cancelled, cancelExited, live.C, f.sid)
 	require.True(t, f.ts.hardAbortRequested(), "the real hard-cancel request arrived before the dispatch write finished")
 	unblock()
 	require.True(t, uat6cReceive(t, accepted, "dispatch receipt"))
 	uat6cReceive(t, dispatchExited, "dispatch writer exit")
-	uat6cReceive(t, ex.started.writeDone, "cancelled receipt save")
+	settled := make(chan error, 1)
+	go func() { settled <- f.ts.settleCancelledTool() }()
+	require.NoError(t, uat6cReceive(t, settled, "cancelled tool settlement"))
+	uat6cReceive(t, ex.started.endDone, "cancelled receipt write")
 	saveCtx, saveCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer saveCancel()
 	require.NoError(t, f.store.WaitSaved(saveCtx, f.sid), "the cancelled receipt must be confirmed before the disk checks")

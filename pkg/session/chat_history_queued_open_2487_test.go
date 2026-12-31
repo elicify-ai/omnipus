@@ -36,11 +36,11 @@ func TestChatHistoryPage_QueuedConfirmedOpenDoesNotWaitForLaterOtherChat(t *test
 	var wantIDs, wantBodies []string
 	for i := 1; i <= count; i++ {
 		id, body := fmt.Sprintf("queued-%02d", i), fmt.Sprintf("confirmed queued line %02d", i)
-		_, err := s.AppendTranscriptAddressedContext(TurnWaitsLater, sid, TranscriptEntry{
+		_, appendErr := s.AppendTranscriptAddressedContext(TurnWaitsLater, sid, TranscriptEntry{
 			ID: id, Content: body, Role: "user", AgentID: "mia", ViewMembership: ViewMembershipChat,
 			Timestamp: day.Add(time.Duration(i+1) * time.Second),
 		})
-		require.NoError(t, err, "fixture: real append %d", i)
+		require.NoError(t, appendErr, "fixture: real append %d", i)
 		if i > count-limit {
 			wantIDs, wantBodies = append(wantIDs, id), append(wantBodies, body)
 		}
