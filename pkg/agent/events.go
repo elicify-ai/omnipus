@@ -347,6 +347,9 @@ type TurnStartPayload struct {
 	// reattach a root/child distinction if one is needed again — but do
 	// not assume a reader exists; check before relying on it.
 	IsRoot bool
+
+	ordinaryToolSaveTerminal *ordinaryToolSaveTerminal
+	ordinarySavedInputID     string
 }
 
 // TurnEndPayload describes the completion of a turn.
