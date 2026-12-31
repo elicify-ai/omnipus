@@ -596,6 +596,10 @@ type PathHandle struct {
 	// §5.5). WriteFile then delegates to skills.ApplyChange instead of doing
 	// raw I/O, and MkdirAll refuses (the pipeline creates folders itself).
 	skillWrite *skillWriteTarget
+
+	// fileChangeMode preserves existing permissions when replacing a link's
+	// authorized regular-file target through the locked mutation tools.
+	fileChangeMode *os.FileMode
 }
 
 // recheckUnrestrictedCarveOut re-resolves h.abs (following any symlink that
@@ -667,7 +671,11 @@ func (h *PathHandle) WriteFile(data []byte) error {
 		h.emitSkillsWriteAuditIfNeeded()
 		return nil
 	}
-	if err := writeFileAtomicRoot(h.root, h.rel, data); err != nil {
+	if h.fileChangeMode == nil {
+		if err := writeFileAtomicRoot(h.root, h.rel, data); err != nil {
+			return err
+		}
+	} else if err := writeFileAtomicRootMode(h.root, h.rel, data, h.fileChangeMode); err != nil {
 		return err
 	}
 	h.emitSkillsWriteAuditIfNeeded()
@@ -694,7 +702,11 @@ const maxNewNameNumber = 1000
 // case of its letters, gets a number, and a name that is too long is shortened.
 // h is the handle of the FOLDER; name is one name, not a path.
 func (h *PathHandle) WriteNew(name string, data []byte) (finalName string, err error) {
-	return h.writeNew(name, func(f *os.File) error {
+	return h.writeNew(name, newFileContents(data))
+}
+
+func newFileContents(data []byte) func(*os.File) error {
+	return func(f *os.File) error {
 		if _, werr := f.Write(data); werr != nil {
 			return fmt.Errorf("failed to write the new file: %w", werr)
 		}
@@ -702,7 +714,7 @@ func (h *PathHandle) WriteNew(name string, data []byte) (finalName string, err e
 			return fmt.Errorf("failed to sync the new file: %w", serr)
 		}
 		return nil
-	})
+	}
 }
 
 // UnfinishedFileError is what WriteNew returns when writing the new file
@@ -722,6 +734,12 @@ func (e *UnfinishedFileError) Unwrap() []error { return []error{e.Write, e.Clean
 // created. If write or closing fails, only that file is removed; if that fails
 // as well, the error is an *UnfinishedFileError.
 func (h *PathHandle) writeNew(name string, write func(*os.File) error) (string, error) {
+	return h.writeNewWithLock(name, write, nil)
+}
+
+type newFileLock func(folder *os.Root, name string) (unlock func(), err error)
+
+func (h *PathHandle) writeNewWithLock(name string, write func(*os.File) error, lock newFileLock) (string, error) {
 	if err := h.checkNewFilesAllowed(); err != nil {
 		return "", err
 	}
@@ -734,9 +752,12 @@ func (h *PathHandle) writeNew(name string, write func(*os.File) error) (string, 
 	}
 	defer folder.Close()
 
-	f, finalName, err := createNumbered(folder, name)
+	f, finalName, unlock, err := createNumbered(folder, name, lock)
 	if err != nil {
 		return "", err
+	}
+	if unlock != nil {
+		defer unlock()
 	}
 	// Both gates fail nothing in a normal build.
 	if err = testseam.NewFileFailure(testseam.NewFileWrite); err == nil {
@@ -810,14 +831,11 @@ func validateNewFileName(name string) error {
 }
 
 // createNumbered creates name in folder, or the first free "name (n).ext".
-func createNumbered(folder *os.Root, name string) (*os.File, string, error) {
-	entries, err := fs.ReadDir(folder.FS(), ".")
+// A successful candidate retains its optional lock for the rest of the write.
+func createNumbered(folder *os.Root, name string, lock newFileLock) (*os.File, string, func(), error) {
+	taken, err := newFileNames(folder)
 	if err != nil {
-		return nil, "", fmt.Errorf("failed to read directory: %w", err)
-	}
-	taken := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		taken = append(taken, entry.Name())
+		return nil, "", nil, err
 	}
 	for n := range maxNewNameNumber + 1 {
 		number := ""
@@ -828,15 +846,40 @@ func createNumbered(folder *os.Root, name string) (*os.File, string, error) {
 		if _, found := pathsafe.FindFold(taken, candidate); found {
 			continue
 		}
+		var unlock func()
+		if lock != nil {
+			unlock, err = lock(folder, candidate)
+			if errors.Is(err, os.ErrExist) {
+				continue
+			}
+			if err != nil {
+				return nil, "", nil, err
+			}
+		}
 		f, err := folder.OpenFile(candidate, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err == nil {
-			return f, candidate, nil
+			return f, candidate, unlock, nil
+		}
+		if unlock != nil {
+			unlock()
 		}
 		if !errors.Is(err, os.ErrExist) {
-			return nil, "", fmt.Errorf("failed to create the new file: %w", err)
+			return nil, "", nil, fmt.Errorf("failed to create the new file: %w", err)
 		}
 	}
-	return nil, "", fmt.Errorf("no free name in this folder: %w", os.ErrExist)
+	return nil, "", nil, fmt.Errorf("no free name in this folder: %w", os.ErrExist)
+}
+
+func newFileNames(folder *os.Root) ([]string, error) {
+	entries, err := fs.ReadDir(folder.FS(), ".")
+	if err != nil {
+		return nil, fmt.Errorf("failed to read directory: %w", err)
+	}
+	taken := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		taken = append(taken, entry.Name())
+	}
+	return taken, nil
 }
 
 // fitFileName puts number before the ending of name. If the result is too long,
@@ -2297,6 +2340,10 @@ func writeFileAtomicHost(abs string, data []byte) error {
 // the pre-ADR-046 sandboxFs.WriteFile used — this is the confined,
 // os.Root-backed write path FR-006 requires.
 func writeFileAtomicRoot(root *os.Root, relPath string, data []byte) error {
+	return writeFileAtomicRootMode(root, relPath, data, nil)
+}
+
+func writeFileAtomicRootMode(root *os.Root, relPath string, data []byte, mode *os.FileMode) error {
 	dir := filepath.Dir(relPath)
 	if dir != "." && dir != "/" {
 		if err := root.MkdirAll(dir, 0o755); err != nil {
@@ -2319,6 +2366,12 @@ func writeFileAtomicRoot(root *os.Root, relPath string, data []byte) error {
 				map[string]any{"error": rmErr.Error()})
 		}
 		return fmt.Errorf("failed to write temp file: %w", err)
+	}
+
+	if mode != nil {
+		if err := tmpFile.Chmod(*mode); err != nil {
+			return errors.Join(fmt.Errorf("failed to preserve target file permissions: %w", err), tmpFile.Close(), root.Remove(tmpRelPath))
+		}
 	}
 
 	// CRITICAL: Force sync to storage medium before rename. This ensures
