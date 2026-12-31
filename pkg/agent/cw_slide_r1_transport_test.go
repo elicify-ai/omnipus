@@ -139,6 +139,9 @@ func cwR1FinishResult(t *testing.T, h *cwR1Harness, rr *agentLoopRunTurnResponse
 		admitted: admitted, toolResultMsg: admitted.Message,
 		tcRecord: session.ToolCall{ID: session.ToolCallID(id), Tool: "r1_tool", Status: "success"},
 	}
+	projection, err := ex.persistToolResult()
+	require.NoError(t, err)
+	ex.emitCompletedToolResult(projection)
 	flow := ex.finishCall(index)
 	require.NoError(t, rx.midTurnGuardErr,
 		"MAJ-CW-004: real post-admission checkpoint cannot return a size-only error")
