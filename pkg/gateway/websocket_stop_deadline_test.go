@@ -251,9 +251,6 @@ func TestWSStopDeadline_EarlierSaveFailed_KeepsItsErrorAndEndsTheOldTurn(t *test
 	assert.Equal(t, 1, r.provider.count(c.prompt), "one model call for the stopped turn")
 }
 
-// wsStopDeadlineGeneralSentence is what a live error with code "unknown" shows.
-const wsStopDeadlineGeneralSentence = "This reply failed with an error. Retry, or switch model if it repeats."
-
 // wsStopDeadlineHook aborts the turn as soon as a tool has returned. This is a
 // hard cut that no person's Stop asked for.
 type wsStopDeadlineHook struct{}
@@ -290,7 +287,7 @@ func TestWSStopDeadline_CutWithoutStop_ShowsTheSaveError(t *testing.T) {
 	}
 	seen := describeWSStopRace(c.read.frames[c.start:], c.deadline)
 	if assert.Len(t, notices, 1, "one error while the save is held; frames seen:\n%s", seen) {
-		assert.Equal(t, wsStopDeadlineGeneralSentence, notices[0].Message, "the sentence shown; frames seen:\n%s", seen)
+		assert.Equal(t, agent.UserMessageForCode(agent.CodeUnknown), notices[0].Message, "the sentence shown; frames seen:\n%s", seen)
 		if assert.NotNil(t, notices[0].Payload, "the error names its code; frames seen:\n%s", seen) {
 			assert.Equal(t, string(agent.CodeUnknown), notices[0].Payload.LlmError.Code, "the save error's code")
 			if assert.NotNil(t, notices[0].Payload.LlmError.Detail, "the error has a detail") {

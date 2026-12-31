@@ -707,9 +707,10 @@ func wsStopRaceExamples() []wsStopRaceExample {
 		cardB       = `{"type":"tool_call_result","session_id":"s","call_id":"b7-wire-b","status":"cancelled"}`
 		cardOther   = `{"type":"tool_call_result","session_id":"s","call_id":"someone-else","status":"success"}`
 		token       = `{"type":"token","session_id":"s","content":"late text"}`
-		blame       = `{"type":"token","session_id":"s","content":"The model provider didn’t answer this request in time."}`
 		wrongNotice = `{"type":"error","session_id":"s","seq":8,"message":"something else"}`
 	)
+	blame := fmt.Sprintf(`{"type":"token","session_id":"s","content":%q}`,
+		strings.SplitAfterN(agent.UserMessageForCode(agent.CodeTurnTimedOut), ".", 2)[0])
 	saveError := fmt.Sprintf(`{"type":"error","session_id":"s","seq":8,"message":%q}`, agent.MessageNotSavedReply)
 	facts := func(first, second string) map[string]wsStopRaceFact {
 		return map[string]wsStopRaceFact{wsStopExpiryA: {first, "success"}, wsStopExpiryB: {second, "cancelled"}}
