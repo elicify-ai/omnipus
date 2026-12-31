@@ -215,6 +215,9 @@ func (al *AgentLoop) runInboundTurnWithRevival(
 	d := preparation.execution
 	entry.disposition = d
 	opts.executionDisposition = d
+	if msg.Channel == "webchat" && msg.OperatorPrompt && msg.SessionID == opts.TranscriptSessionID {
+		opts.ordinarySavedInputID = msg.TranscriptEntryID
+	}
 	if directOwner {
 		defer func() { runErr = errors.Join(runErr, al.finishExecutionDisposition(d)) }()
 	}
