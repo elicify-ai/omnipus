@@ -128,7 +128,11 @@ func (ts *turnState) warnAbandonedTranscriptWrite(writer string) {
 //
 // The AgentID on the entry is the turn's own agent (a session has one immutable
 // owner and there is no mid-turn agent switch).
-func (ts *turnState) appendToolCallTranscript(tc session.ToolCall, archiveLine ...int) (err error) {
+func (ts *turnState) appendToolCallTranscript(tc session.ToolCall, archiveLine ...int) error {
+	return ts.appendToolCallTranscriptOutcome(tc, false, archiveLine...)
+}
+
+func (ts *turnState) appendToolCallTranscriptOutcome(tc session.ToolCall, admittedEnd bool, archiveLine ...int) (err error) {
 	if ts.abandoned.Load() {
 		abandonedWritesSuppressed.Add(1)
 		ts.warnAbandonedTranscriptWrite("appendToolCallTranscript")
@@ -181,7 +185,11 @@ func (ts *turnState) appendToolCallTranscript(tc session.ToolCall, archiveLine .
 	// no-op on read; a settle failure is returned, never a second record.
 	if tc.Status != toolCallStatusRunning {
 		if rec, known := ts.callRecordFor(tc.ID); known && rec.tc.Status == toolCallStatusRunning {
-			if _, settleErr := ts.transcriptStore.SettleToolCall(ts.transcriptSessionID, rec.addr, toolCallStatusRunning, tc); settleErr != nil {
+			var save *session.ToolCallAppendState
+			if admittedEnd {
+				save = ts.toolSaveTerminal.observeAppend()
+			}
+			if _, settleErr := ts.transcriptStore.SettleToolCallTracked(ts.transcriptSessionID, rec.addr, toolCallStatusRunning, tc, save); settleErr != nil {
 				return settleErr
 			}
 			ts.rememberCallRecord(tc, rec.addr)

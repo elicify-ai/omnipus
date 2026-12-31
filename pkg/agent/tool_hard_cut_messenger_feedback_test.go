@@ -5,6 +5,7 @@ package agent
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/steer"
@@ -46,6 +47,7 @@ func TestHardCutDuringMessengerFeedbackNeverInvokesTool(t *testing.T) {
 	cut, err := f.loop.InterruptSessionHard(sid, ScopeSelfOnly, "hard cut")
 	require.NoError(t, err)
 	require.Len(t, cut, 1, "hard cut accepted the held messenger turn before feedback resumed")
+	waitHardCutLiveEnd(t, f, sid, callID)
 	require.True(t, f.liveEnd(t, sid, callID).Cancelled, "the tool end was already shown while feedback was held")
 	held.unblock()
 	require.NoError(t, loopImageAwait(t, turn, "hard-cut messenger turn completed"))
@@ -55,6 +57,31 @@ func TestHardCutDuringMessengerFeedbackNeverInvokesTool(t *testing.T) {
 	require.True(t, end.IsError)
 	require.Equal(t, "cancelled", f.savedCall(t, sid, callID).Status, "one saved cancelled call, never a later success")
 	require.EqualValues(t, 1, tool.calls.Load(), "after a hard cut held at messenger feedback, the cancelled tool must be invoked zero times")
+}
+
+// waitHardCutLiveEnd waits at most 3 s for the live end of the held call while
+// the messenger feedback is still held.
+func waitHardCutLiveEnd(t *testing.T, f *loopImageFixture, sid, callID string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		f.mu.Lock()
+		ended := false
+		for _, item := range f.ends {
+			if item.SessionID == sid && string(item.ToolCallID) == callID {
+				ended = true
+				break
+			}
+		}
+		f.mu.Unlock()
+		if ended {
+			return
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("the held call %s showed no live end within 3s while messenger feedback was held", callID)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 type hardCutMessengerFeedback struct {
