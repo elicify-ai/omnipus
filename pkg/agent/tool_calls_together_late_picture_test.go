@@ -116,7 +116,13 @@ func runLatePaidPicture(t *testing.T, deadline bool) {
 	saved := f.savedCall(t, sid, latePictureID)
 	assert.Equal(t, "cancelled", saved.Status, "the saved call stays cancelled")
 	assert.NotContains(t, saved.Result, "media", "the late picture is no replayable chat media")
-	assert.Equal(t, []deadlineCaseOutcome{{latePictureID, "cancelled"}, {deadlineBirch, "success"}},
+	// A Stop cancels every call whose result was not shown yet, also a finished
+	// one behind the picture; a time limit keeps it.
+	birch := "cancelled"
+	if deadline {
+		birch = "success"
+	}
+	assert.Equal(t, []deadlineCaseOutcome{{latePictureID, "cancelled"}, {deadlineBirch, birch}},
 		deadlineCaseSavedOutcomes(deadlineCaseReadCalls(t, f.store, sid)), "one saved end per call, in reply order")
 	assert.NotContains(t, readLog(), lateCrashLine, "the late save must not crash")
 }
