@@ -368,7 +368,11 @@ test('three fetch_url calls in one answer', async ({ page }, info) => {
           'one complete native HTTP request for every submitted fetch').toEqual([...submitted].sort().map(target => ({ target, finished: true })));
         for (const call of calls) {
           const fixture = origin.fixtures[urls.indexOf(String(call.args.url))];
-          const result = decode(z.object({ url: z.string(), status: z.number(), text: z.string() }), json(call.result, 'fetch tool result'), 'fetch tool result');
+          const wrapped = /^\[UNTRUSTED_CONTENT\]\n([\s\S]*)\n\[\/UNTRUSTED_CONTENT\]$/.exec(call.result);
+          if (!wrapped || wrapped[0].length !== call.result.length || wrapped[1] === undefined) {
+            throw new Error('EVIDENCE: saved fetch result must have the complete untrusted-content wrapper');
+          }
+          const result = decode(z.object({ url: z.string(), status: z.number(), text: z.string() }), json(wrapped[1], 'fetch tool result'), 'fetch tool result');
           expect(result, 'exact content from each actual fetch tool result').toEqual({ url: fixture.url, status: 200, text: fixture.word });
         }
         await info.attach(`fetch-intervals-attempt-${n}`, { body: JSON.stringify(origin.records), contentType: 'application/json' });

@@ -490,7 +490,135 @@ func TestToolCallsTogether_HardCutAndLateResult(t *testing.T) {
 	t.Run("hard cut wins while a body sticks", func(t *testing.T) {
 		togetherHardCutCase(t, false)
 	})
+	t.Run("a held claimed end write joins the hard cut and ends once in order", func(t *testing.T) {
+		t.Run("settlement claims the end first", func(t *testing.T) { togetherHeldClaimedEndWrite(t, true) })
+		t.Run("the hard cut claims the end first", func(t *testing.T) { togetherHeldClaimedEndWrite(t, false) })
+	})
 	t.Run("a failed claimed end write ends Stop with a visible save error", togetherFailedClaimedEndWrite)
+}
+
+// togetherHeldClaimedEndWrite holds the first call's end inside the real
+// archive append while the hard cut is on. The cut has to wait for that write
+// and may not overtake it with the second call's end.
+func togetherHeldClaimedEndWrite(t *testing.T, settleFirst bool) {
+	oldHard, oldDetach := cancelHardAbortDelay, cancelDetachDelay
+	cancelHardAbortDelay, cancelDetachDelay = 150*time.Millisecond, 200*time.Millisecond
+	wantA := "cancelled"
+	if settleFirst {
+		// Leave the first body time to return and claim its end before the cut.
+		cancelHardAbortDelay, wantA = 2*time.Second, "success"
+	}
+	t.Cleanup(func() { cancelHardAbortDelay, cancelDetachDelay = oldHard, oldDetach })
+
+	const (
+		callA = "exit-b7-held-a"
+		callB = "exit-b7-held-b"
+		pathA = "/b7-held-a"
+		pathB = "/b7-held-b"
+	)
+	gate := newTogetherGate(pathA, pathB)
+	t.Cleanup(gate.releaseAll)
+	server := togetherFetchGateServer(t, gate, map[string]string{pathA: "B7-HELD-A-2486", pathB: "B7-HELD-B-2486"},
+		map[string]bool{pathA: true, pathB: true})
+	provider := testutil.NewScenario().WithToolCalls([]providers.ToolCall{
+		togetherFetchCall(callA, server.URL+pathA),
+		togetherFetchCall(callB, server.URL+pathB),
+	}).WithText("late model answer that must not be requested")
+	al := newRepeatStopLoop(t, provider)
+	registerTogetherFetchTool(t, al)
+	evCap := newTogetherExitCapture(t, al)
+
+	atAppend, proceed := make(chan string, 4), make(chan struct{})
+	release := sync.OnceFunc(func() { close(proceed) })
+	t.Cleanup(func() { release(); session.SetToolCallSettleHoldForTest(nil) })
+	turn := startTogetherTranscriptTurn(t, al, nil, func(run *togetherTurn) {
+		store, sid := run.store, run.sid
+		session.SetToolCallSettleHoldForTest(func(s *session.UnifiedStore, chat string, _ session.ArchiveAddress, id session.ToolCallID, status string) {
+			if s != store || chat != sid || id != callA {
+				return
+			}
+			atAppend <- status
+			<-proceed
+		})
+	})
+	entered, ok := waitTogetherPaths(gate, []string{pathA, pathB}, togetherOverlapWait)
+	require.True(t, ok, "both bodies must meet before Stop; entered %v", entered)
+	require.True(t, pressStop(al), "Stop is accepted while both bodies are held")
+	if settleFirst {
+		gate.releaseOne(pathA)
+	}
+	select {
+	case status := <-atAppend:
+		require.Equal(t, wantA, status, "fixture: the intended side claimed the first call's end")
+	case <-time.After(togetherSettleWait):
+		t.Fatal("the first call's end never reached the archive append")
+	}
+	require.Eventually(t, func() bool { return togetherHardCutRunning(al) }, togetherSettleWait, 5*time.Millisecond,
+		"the hard cut must be on while the claimed write is held")
+	if !settleFirst {
+		// The losing side: the body returns after the cut has claimed its end.
+		gate.releaseOne(pathA)
+		_, finished := waitTogetherFinishedPath(gate, pathA, togetherSettleWait)
+		require.True(t, finished, "the late first body returned")
+	}
+	for _, id := range []string{callA, callB} {
+		require.Zero(t, togetherExitCount(evCap.snapshot(), EventKindToolExecEnd, id), "no live end for %s while the claimed write is held", id)
+	}
+	select {
+	case <-turn.done:
+		t.Fatal("Stop completed although the claimed end write was still held")
+	default:
+	}
+	release()
+	require.True(t, turn.wait(togetherSettleWait), "Stop completes after the held write")
+
+	events := evCap.snapshot()
+	var ends []string
+	for _, event := range events {
+		if event.kind == EventKindToolExecEnd {
+			ends = append(ends, event.id)
+		}
+	}
+	assert.Equal(t, []string{callA, callB}, ends, "one live end per started call, in reply order: %s", togetherExitEventsString(events))
+	assert.Equal(t, []string{callA + " " + wantA, callB + " cancelled"}, togetherSavedEnds(t, turn),
+		"one saved end per started call, in reply order")
+	assert.Zero(t, togetherExitCount(events, EventKindError, ""), "a write released in time is no save error")
+	assert.Equal(t, 1, provider.CallCount(), "no model request follows the stopped calls")
+
+	gate.releaseAll()
+	_, finished := waitTogetherFinishedPath(gate, pathB, togetherSettleWait)
+	require.True(t, finished, "cleanup: the second body returned")
+	<-time.After(togetherAbsenceWindow)
+	assert.Len(t, togetherSavedEnds(t, turn), 2, "the late second body writes no further end")
+	assert.Len(t, evCap.snapshot(), len(events), "the late second body shows no further event")
+}
+
+func togetherHardCutRunning(al *AgentLoop) bool {
+	running := false
+	al.activeTurnStates.Range(func(_, value any) bool {
+		if ts, ok := value.(*turnState); ok {
+			ts.mu.RLock()
+			running = running || ts.toolCut != nil
+			ts.mu.RUnlock()
+		}
+		return true
+	})
+	return running
+}
+
+// togetherSavedEnds lists every end written to the archive, in file order.
+func togetherSavedEnds(t *testing.T, turn *togetherTurn) []string {
+	t.Helper()
+	archive, err := session.NewArchiveDayStore(turn.store.BaseDir(), turn.sid)
+	require.NoError(t, err)
+	var ends []string
+	require.NoError(t, archive.ScanAll(func(_ session.ArchiveAddress, record session.ArchiveRecord) bool {
+		if effect := record.ToolCallEffect; effect != nil && effect.Settle != nil {
+			ends = append(ends, string(effect.Settle.ToolCall.ID)+" "+effect.Settle.ToolCall.Status)
+		}
+		return true
+	}))
+	return ends
 }
 
 func togetherHardCutCase(t *testing.T, settleWins bool) {
