@@ -193,6 +193,9 @@ func TestWU22FinishCallSubTurnArchiveFailureEndsTurn(t *testing.T) {
 			restore = wu22BlockModelWrite(t, h.store, h.sid)
 		}
 	})
+	projection, err := ex.persistToolResult()
+	require.NoError(t, err)
+	ex.emitCompletedToolResult(projection)
 	flow := ex.finishCall(0)
 	require.NotNil(t, restore, "instrument: preceding result checkpoint must succeed and reach the SubTurn cut")
 	assert.Equal(t, agentLoopRunTurnToolsExecuteReturn, flow, "failed SubTurn window write must not continue the turn")
@@ -204,6 +207,9 @@ func TestWU22FinishCallSubTurnArchiveFailureEndsTurn(t *testing.T) {
 func TestWU22FinishCallSubTurnHealthyStorePersistsResult(t *testing.T) {
 	h := wu22NewHarness(t, wu22HealthyProvider())
 	ex := wu22SubTurnStage(t, h)
+	projection, err := ex.persistToolResult()
+	require.NoError(t, err)
+	ex.emitCompletedToolResult(projection)
 	require.Equal(t, agentLoopRunTurnToolsExecuteNext, ex.finishCall(0))
 	require.NoError(t, ex.rx.ret1)
 	history := h.store.GetHistory(h.sid)
