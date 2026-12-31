@@ -10,6 +10,10 @@ Delegated input becomes delivered only after exact text/identity is durably in t
 
 One message route/record for every sender (planned transcript-as-record direction), waiting-message reboot reconstruction, aggregate 256 KiB cap, ledger compaction and live failed-descendant-stop retry are **deferred to #1198 (founder 2026-10-06)**. These guides' old queue/drop/API descriptions are historical source sketches, not a claim of current release conformance. Unrelated implementation disagreements are for team-lead. Authority: [The sub-agent control plane: stop, redirect, receipts, owner-question relay, restart resume](../architecture/ADR-20260928-sub-agent-control-plane.md)::D2/D4/D5 and [Steering commands: no person question](../architecture/ADR-20261004-steering-commands-no-person-question.md)::C1; R1 commit-boundary ruling.
 
+## Amended 2026-12-31 — tool calls in one model response (#2486)
+
+[Tool calls sent together](../specs/2486-tool-calls-together.md) supersedes the requirement that every call run alone. Native chats and native helpers can overlap eligible, independent calls from one model response. Admission and result settlement remain in response order. The flow and checkpoint 2 below describe that boundary; the original queue and API sketches remain historical.
+
 ## Problem
 
 When the agent is running (executing a chain of tool calls), the user has no way to redirect it. They must wait for the full cycle to complete before sending a new message. This creates a poor experience when the agent takes a wrong direction — the user watches it waste time on tools that are no longer relevant.
@@ -18,11 +22,11 @@ When the agent is running (executing a chain of tool calls), the user has no way
 
 Steering introduces a **message queue** that external callers can push into at any time. The agent loop polls this queue at well-defined checkpoints. When a steering message is found, the agent:
 
-1. Stops executing further tools in the current batch
-2. Injects the user's message into the conversation context
-3. Calls the LLM again with the updated context
+1. Stops admitting further calls at the steering checkpoint, lets calls already running finish, and closes unresolved calls that have not started as skipped.
+2. Processes the running calls' results in response order, then injects the user's message into the conversation context.
+3. Calls the model again with the updated context.
 
-The user's intent reaches the model **as soon as the current tool finishes**, not after the entire turn completes.
+The new instruction can reach the model in the current turn. It does not have to wait for the full turn to end.
 
 ## Architecture Overview
 
@@ -175,25 +179,21 @@ sequenceDiagram
     runLLMIteration->>LLM: Chat(messages, tools)
     LLM-->>runLLMIteration: response with toolCalls[0..N]
 
-    loop for each tool call (sequential)
-        ToolExecution->>ToolExecution: execute tool[i]
-        ToolExecution->>ToolExecution: process result,<br/>append to messages[]
-
-        ToolExecution->>AgentLoop: dequeueSteeringMessages()
-        AgentLoop-->>ToolExecution: steeringMessages
-
-        alt steering found
-            opt remaining tools > 0
-                Note over ToolExecution: Mark tool[i+1..N-1] as<br/>"Skipped due to queued user message."
+    loop until response is settled or steering is applied
+        ToolExecution->>AgentLoop: Check Stop and pending input before a start
+        Note over ToolExecution: Stop fences new starts.<br/>Pending input alone does not skip the first call.
+        alt Eligible independent call, no barrier
+            ToolExecution->>ToolExecution: Admit and start; other bodies may be running
+        else Ordered call, approval, pending input or end of response
+            ToolExecution->>ToolExecution: Settle earlier running calls in response order
+            ToolExecution->>AgentLoop: Check for steering at the settlement boundary
+            alt Steering found
+                ToolExecution->>ToolExecution: Skip only the calls that have not started
+                ToolExecution-->>runLLMIteration: Continue with the new instruction
+            else More work and no stop or park
+                ToolExecution->>ToolExecution: Handle the next call under its normal rules
             end
-            Note over ToolExecution: steeringAfterTools = steeringMessages
-            Note over ToolExecution: break out of tool loop
         end
-    end
-
-    alt steeringAfterTools not empty
-        ToolExecution-->>runLLMIteration: pendingMessages = steeringAfterTools
-        Note over runLLMIteration: next iteration will inject<br/>these before calling LLM
     end
 
     Note over runLLMIteration: ── loop back to iteration start ──
@@ -204,11 +204,11 @@ sequenceDiagram
 | # | Location | When | Purpose |
 |---|----------|------|---------|
 | 1 | Top of `runLLMIteration`, before first LLM call | Once, at loop entry | Catch messages enqueued while the agent was still setting up context |
-| 2 | After every tool completes (including the first and the last) | Immediately after each tool's result is processed | Interrupt the batch as early as possible — if steering is found and there are remaining tools, they are all skipped |
+| 2 | Before starts and after ordered settlement | Check Stop before each start. From the second call onward, check for pending steering before admitting another call, and process steering after settling the running calls in order. | Do not start more calls once steering is taken. Keep the results of calls already running and skip only calls that have not started. The first call is not skipped for pending steering alone; Stop can still prevent it. |
 
 ### What happens to skipped tools
 
-When steering interrupts a tool batch after tool `[i]` completes, all tools from `[i+1]` to `[N-1]` are **not executed**. Instead, a tool result message is generated for each:
+Suppose two fetches are already running and a file write has not started. If a steering message arrives, both fetches settle in response order and the write is skipped. The model receives one skip result for the unstarted write:
 
 ```json
 {
@@ -218,11 +218,7 @@ When steering interrupts a tool batch after tool `[i]` completes, all tools from
 }
 ```
 
-These results are:
-- Appended to the conversation `messages[]`
-- Saved to the session via `AddFullMessage`
-
-This ensures the LLM knows which of its requested actions were not performed.
+These results are recorded in response order with their original call IDs. The model can tell which actions did not run before responding to the new instruction.
 
 ### Loop condition change
 
@@ -240,34 +236,13 @@ for iteration < agent.MaxIterations || len(pendingMessages) > 0
 
 This allows **one extra iteration** when steering arrives right at the max iteration boundary, ensuring the steering message is always processed.
 
-### Tool execution: parallel → sequential
+### Tool execution: independent work, ordered results
 
-**Before steering:** all tool calls in a batch were executed in parallel using `sync.WaitGroup`.
+The original design moved from unrestricted parallel execution to one call at a time so steering could stop the rest of the response. #2486 keeps that control at admission and settlement while allowing eligible call bodies to overlap. An ordered call waits for earlier results and runs alone. For example, when a new message arrives during a search and an email call has not started, the email can be skipped. Steering does not undo actions a call already performed.
 
-**After steering:** tool calls execute **sequentially**. This is required because steering must be polled between individual tool completions. A parallel execution model would not allow interrupting mid-batch.
+The existing permissions, approval waits and turn limits still apply. Calls with missing or repeated IDs use the serial path for the whole response, and verifier turns stay serial. Calls that depend on the same authorized path stay in order within one response; file-change locks protect that path across chats. Hard-link aliases are not covered by this path-based ordering.
 
-> **Trade-off:** This introduces latency when the LLM requests multiple independent tools in a single turn. In practice, most batches contain 1-2 tools, so the impact is minimal. The benefit of being able to interrupt outweighs the cost.
-
-### Why skip remaining tools (instead of letting them finish)
-
-Two strategies were considered when a steering message is detected mid-batch:
-
-1. **Skip remaining tools** (chosen) — stop executing, mark the rest as skipped, inject steering
-2. **Finish all tools, then inject** — let everything run, append steering afterwards
-
-Strategy 2 was rejected for three reasons:
-
-**Irreversible side effects.** Tools can send emails, write files, spawn subagents, or call external APIs. If the user says "stop" or "change direction", those actions have already happened and cannot be undone.
-
-| Tool batch | Steering | Skip (1) | Finish (2) |
-|---|---|---|---|
-| `[search, send_email]` | "don't send it" | Email not sent | Email sent |
-| `[query, write_file, spawn]` | "wrong database" | Only query runs | File + subagent wasted |
-| `[fetch₁, fetch₂, fetch₃, write]` | topic change | 1 fetch | 3 fetches + write, all discarded |
-
-**Wasted latency.** Tools like web fetches and API calls take seconds each. In a 3-tool batch averaging 3-4s per tool, the user would wait 10+ seconds for work that gets thrown away.
-
-**The LLM retains full awareness.** Skipped tools receive an explicit `"Skipped due to queued user message."` result, so the model knows what was not done and can decide whether to re-execute with the new context or take a different path.
+Stop is separate from steering. A hard cut does not wait for a tool body. If the turn already claimed an end write, the cut joins that write in order, waiting at most **3 s from the hard cut**. A time limit without Stop keeps results already finished and available for settlement, closes unfinished running calls as cancelled and skips calls that have not started. Stop can instead win the cut; a result not yet shown can be cancelled even if the body finished. See [Exits and terminal receipts](../specs/2486-tool-calls-together.md#exits-and-terminal-receipts) for ownership, saving errors and picture accounting.
 
 ## The Continue() method
 
@@ -305,7 +280,7 @@ flowchart TD
 
 | Decision | Rationale |
 |----------|-----------|
-| Sequential tool execution | Required for per-tool steering polls. Parallel execution cannot be interrupted mid-batch. |
+| Ordered admission and settlement; independent bodies may overlap | A steering message fences new work at a checkpoint. Started calls can settle in order before the next model request; ordered calls still run alone. |
 | Polling-based (not channel/signal) | Keeps the implementation simple. No need for `select` or signal channels. The polling cost is negligible (mutex lock + slice length check). |
 | `one-at-a-time` as default | Gives the model a chance to react to each steering message individually. More predictable behavior than dumping all messages at once. |
 | Skipped tools get explicit error results | The LLM protocol requires a tool result for every tool call in the assistant message. Omitting them would cause API errors. The skip message also informs the model about what was not done. |
