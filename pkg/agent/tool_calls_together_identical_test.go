@@ -10,6 +10,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,6 +25,9 @@ const (
 	togetherIdenticalCallB     = "t2486-identical-b"
 	togetherIdenticalAgentID   = "agent-identical-2486"
 	togetherIdenticalAgentName = "Identical Agent 2486"
+	// togetherIdenticalHoldWindow is how long the held first body watches
+	// for the identical second call to start before releasing the first.
+	togetherIdenticalHoldWindow = 500 * time.Millisecond
 )
 
 func TestToolCallsTogether_Identical(t *testing.T) {
@@ -80,6 +84,29 @@ func togetherIdenticalHeldSecond(t *testing.T, argsFirst, argsSecond string) {
 	if !ok {
 		gate.releaseAll()
 		t.Fatalf("the first list_agents body never entered within %s; entered: %v", togetherSettleWait, entered)
+	}
+	// While the first body is still held, watch for a bounded time that the
+	// identical second call neither enters its body nor starts.
+	holdWindow := time.NewTimer(togetherIdenticalHoldWindow)
+	defer holdWindow.Stop()
+watching:
+	for {
+		if togetherEventIndex(eventLog.snapshot(), EventKindToolExecStart, togetherIdenticalCallB) >= 0 {
+			gate.releaseAll()
+			t.Fatalf("the identical second call started while the first body was still held; spec line 58 requires the second to wait until the first ended; events: %s",
+				togetherEventsString(eventLog.snapshot()))
+		}
+		if gate.countEntered("second") > 0 {
+			gate.releaseAll()
+			t.Fatalf("the identical second body entered while the first body was still held; spec line 58 requires the second to wait until the first ended; entered: %v",
+				gate.enteredPaths())
+		}
+		select {
+		case <-gate.enteredC:
+		case <-eventLog.notify:
+		case <-holdWindow.C:
+			break watching
+		}
 	}
 	gate.releaseOne("first")
 	if entered, ok := waitTogetherPaths(gate, []string{"second"}, togetherSettleWait); !ok {
