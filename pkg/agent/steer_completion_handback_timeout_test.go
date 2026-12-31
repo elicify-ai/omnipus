@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -104,6 +107,77 @@ func TestTimeoutAfterFinalHandback_CompletesWithHandbackResultAndNoTimeoutNotice
 	}
 	if !strings.Contains(strings.Join(parentNoticeTexts(t, al, parent, child.SessionID), "\n"), "RESULT-MARKER-1215") {
 		t.Errorf("the handback result never reached the parent")
+	}
+}
+
+// toolCutOutOfTime lets a real hard cut run out of time while the save of its
+// call's end hangs, and returns what the real tool exit then hands to the
+// helper's completion.
+func toolCutOutOfTime(t *testing.T) (turnResult, error) {
+	t.Helper()
+	f := newUAT6cTranscriptFixture(t)
+	ex := f.begin(t)
+	ex.rx.rr.rq.ri.rf.rt.al.eventBus = NewEventBus()
+	atSave, unblock := make(chan string, 1), make(chan struct{})
+	release := sync.OnceFunc(func() { close(unblock) })
+	session.SetToolCallSettleHoldForTest(func(store *session.UnifiedStore, sid string, _ session.ArchiveAddress, id session.ToolCallID, status string) {
+		if store != f.store || sid != f.sid || id != uat6cCall {
+			return
+		}
+		select {
+		case atSave <- status:
+		default:
+		}
+		<-unblock
+	})
+	t.Cleanup(func() {
+		release()
+		uat6cReceive(t, ex.started.endDone, "the released save of the cut")
+		session.SetToolCallSettleHoldForTest(nil)
+	})
+	require.True(t, f.ts.requestHardAbort(), "instrument: the hard cut starts")
+	require.Equal(t, "cancelled", uat6cReceive(t, atSave, "the cut's own save"), "instrument: the cut hangs in its save")
+
+	flow := ex.abortToolDispatch("tool_result")
+	require.Equal(t, agentLoopRunTurnToolsExecuteReturn, flow)
+	var notSaved *messageNotSavedError
+	require.ErrorAs(t, ex.rx.ret1, &notSaved, "instrument: the cut ran out of time during its save")
+	return ex.rx.ret0, ex.rx.ret1
+}
+
+// A helper that has handed over its final answer stays finished when its hard
+// cut then runs out of time in a save that hangs. The first case has the cut's
+// error only, like the cases above. The second also has the failed status that
+// the real exit returns with it.
+func TestTimeoutAfterFinalHandback_ToolCutOutOfTime_StaysCompleted(t *testing.T) {
+	cutResult, cutErr := toolCutOutOfTime(t)
+	for _, tc := range []struct {
+		name   string
+		result turnResult
+	}{
+		{"the error of the cut", turnResult{}},
+		{"the whole result of the cut turn", cutResult},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			al, cleanup := newSteerAL(t)
+			defer cleanup()
+			parent := newTestSteeringSession(t, al, "ws-2486-cut")
+			child := u1LaunchChild(t, al, parent, "t2486-cut")
+			wireSteerCompletionDeps(t, al)
+			rec := admitExecution(t, al, child.SessionID, "run-cut")
+			sendFinalHandback(t, al, child.SessionID, "RESULT-MARKER-2486")
+
+			require.NoError(t, al.completeSteeredTurn(context.Background(), rec, tc.result, cutErr))
+
+			got := mustLoadRec(t, al, child.SessionID)
+			require.Equal(t, session.LifecycleCompleted, got.State,
+				"a helper that handed over its answer stays finished; failed reason %q, stop note %+v", got.FailedReason, got.StopNote)
+			notices := strings.Join(parentNoticeTexts(t, al, parent, child.SessionID), "\n")
+			require.Contains(t, notices, "RESULT-MARKER-2486", "the parent keeps the handed-over answer")
+			for _, bad := range []string{"failed:", "stopped_child", "cause: timeout", "couldn't save"} {
+				require.NotContains(t, notices, bad, "the parent gets no second, failed ending")
+			}
+		})
 	}
 }
 
