@@ -2142,6 +2142,7 @@ func (ex *agentLoopRunTurnToolsExecute) recordToolResult(tc providers.ToolCall) 
 		Media:      mediaMsg.Media,
 		IsError:    ex.toolResult.IsError,
 		CutText:    ex.toolResult.CutText,
+		SkillPart:  ex.toolResult.SkillPart,
 		ParallelN:  len(ex.rx.rr.normalizedToolCalls),
 	})
 	if ex.admitted.Err != nil {

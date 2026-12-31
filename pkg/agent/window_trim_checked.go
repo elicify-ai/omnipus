@@ -33,7 +33,7 @@ func (al *AgentLoop) trimWindowChecked(ctx context.Context, agent *AgentInstance
 	if cfg := al.GetConfig(); cfg != nil {
 		cs = cfg.Context
 	}
-	p := &windowCheckpoint{ts: ts, snapshot: snap, slots: storeSlots{store: store, key: key}, state: snap.State.Clone(), lines: lines,
+	p := &windowCheckpoint{ts: ts, snapshot: snap, state: snap.State.Clone(), lines: lines,
 		policy: capPolicyFor(cs, agentContextBudget(agent)), anchor: -1}
 	ts.mu.RLock()
 	p.notice = ts.windowNotice.clone()

@@ -271,10 +271,16 @@ type turnState struct {
 	// the store had nothing projected (or no store).
 	initialEmptiedSet memory.ProjectionSet
 	// Captured once from the atomic store, including the actual cursor/anchor.
-	initialWindow  *memory.WindowState
-	windowError    error
-	windowControls []providers.Message
-	windowNotice   contextReliefNotice
+	initialWindow *memory.WindowState
+	// skillTurnStart is the first ordinal that can belong to this turn,
+	// independent of later user-role steering.
+	skillTurnStart   int
+	skillRecovery    skillRestoration
+	skillWindowDirty bool
+	windowBreadcrumb string // exact current block, also for plain-Content prompts
+	windowError      error
+	windowControls   []providers.Message
+	windowNotice     contextReliefNotice
 	// callIssuers maps each tool call id this turn issued to the exact archive
 	// address of the assistant record that declared it, as returned by that
 	// record's own checked append (session-core U2 Decision B: identity is the
@@ -1023,7 +1029,11 @@ func newTurnState(agent *AgentInstance, opts processOptions, scope turnEventScop
 				if err == nil {
 					start := snap.State.Clone()
 					ts.initialWindow = &start
-					history, _ := snap.History()
+					ts.skillTurnStart = start.Count
+					history, lines := snap.History()
+					if opts.InputAlreadyArchived && newestLineIsInput(history, opts.UserMessage) {
+						ts.skillTurnStart = lines[len(lines)-1] + 1
+					}
 					ts.initialHistoryLength = len(history)
 					ts.initialEmptiedSet = start.Projection.Entries.Clone()
 				}
