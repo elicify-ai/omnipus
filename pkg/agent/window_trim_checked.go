@@ -80,7 +80,7 @@ func (al *AgentLoop) trimWindowChecked(ctx context.Context, agent *AgentInstance
 		changed = p.trimWholeTurns(fits, force) || changed
 	}
 	for (!force && !fits(p.messages)) || (force && !changed) {
-		shortened, shortenErr := p.shortenNext()
+		shortened, shortenErr := p.shortenNext(force)
 		if shortenErr != nil {
 			return compressionResult{Err: shortenErr}, false
 		}

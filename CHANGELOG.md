@@ -9,6 +9,7 @@ Pre-1.0 versions are tracked by the active release branch rather than by tagged 
 ### Removed
 
 - **Backup and Restore has been removed from Settings → Data and the API.** Existing backup files on disk are not deleted. Use agent packages (export/import) to move agents between installations; packages are not a full backup of the data folder. (#1919)
+- **Two settings that had no effect are gone:** "Network proxy for shell commands" (`tools.exec.enable_proxy`) and `sandbox.allow_network_outbound`. Existing settings files that contain them still load; the keys are ignored. `omnipus doctor` and the `run_doctor` check no longer warn about the missing proxy. (#2305)
 
 ### Changed
 

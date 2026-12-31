@@ -890,6 +890,8 @@ func (rw *registerSharedToolsWire3) registerTaskAndPlanTools(agentID string, age
 		// Founder decision 2026-09-15: refuse assigning a task to an agent
 		// that cannot finish it (task_assignee_readiness.go).
 		taskCreate.SetAssigneeReadinessChecker(rw.rs.al.TaskAssigneeCannotFinish)
+		taskCreate.SetUnaskedReadinessChecker(rw.rs.al.UnaskedTaskAssigneeCannotFinish)
+		taskCreate.SetCallingTaskRunFn(rw.rs.al.callingTaskRunForTool)
 		// D2 rule 5 (FR-017/052, review r1 major M5): reject an all-check
 		// criteria create outright when the assignee's effective bash
 		// policy is deny or ask — structurally unsatisfiable, mirrors
@@ -935,6 +937,7 @@ func (rw *registerSharedToolsWire3) registerTaskAndPlanTools(agentID string, age
 		taskUpdate.SetPlanStore(rw.rs.al.GetPlanStore())
 		taskUpdate.SetPlanningConfigFn(func() config.PlanningConfig { return planningConfigOf(rw.rs.al) })
 		taskUpdate.SetAssigneeReadinessChecker(rw.rs.al.TaskAssigneeCannotFinish)
+		taskUpdate.SetUnaskedReadinessChecker(rw.rs.al.UnaskedTaskAssigneeCannotFinish)
 		// r17 TK-30: a trigger write reconciles the live scheduler under the
 		// task's coordination lock (reconciliation step 3).
 		taskUpdate.SetScheduleReconciler(rw.rs.al.ReconcileTaskScheduleLocked)
@@ -1634,6 +1637,14 @@ func (rw *registerSharedToolsWire3) registerSkillTool(agentID string, agent *Age
 			if agent.DocumentRuntime != nil {
 				skillTool.SetDocumentRuntime(*agent.DocumentRuntime)
 			}
+			skillTool.SetInstructionFilter(func(text string) string {
+				// Redact the whole body regardless of length before a page cut
+				// can split a configured sensitive value across two results.
+				if cfg := rw.rs.al.GetConfig(); cfg != nil && cfg.Tools.IsFilterSensitiveDataEnabled() {
+					return cfg.SensitiveDataReplacer().Replace(text)
+				}
+				return text
+			})
 			skillTool.SetResolver(
 				// load resolves slug for the acting agent through the full
 				// per-shelf grant model (ADR-072 D4/D4.1, via
@@ -1992,6 +2003,7 @@ func (al *AgentLoop) wirePlanToolsForAgent(agent *AgentInstance, planStore *plan
 	// stop_plan admits only the plan's own owner agent. The adjudicator
 	// corrects; the owner contains.
 	planCorrect := tools.NewPlanCorrectTool(planStore, al.taskStore)
+	planCorrect.SetCallingTaskRunFn(al.callingTaskRunForTool)
 	planCorrect.SetAppendCorrection(func(
 		ctx context.Context, planID string, caller tools.CorrectionCaller, req tools.CorrectionRequest,
 	) (string, bool, error) {
