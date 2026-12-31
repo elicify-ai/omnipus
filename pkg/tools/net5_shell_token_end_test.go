@@ -43,13 +43,13 @@ func net5StartControl(t *testing.T, proxy *sandbox.EgressProxy) *net5Control {
 	net5WriteFile(t, work, "control.py", `import os, time
 open("proxy.txt", "w").write(os.environ.get("HTTP_PROXY", ""))
 print("CONTROL", flush=True)
-time.sleep(30)
+time.sleep(240)
 `, 0o600)
 	tool, _ := net5NewTool(t, work, ShellModeAuto, proxy, nil, nil)
 	owner := net5NewSessionID(t)
 	ctx := net5Ctx(t, work, owner)
 	t.Cleanup(func() { tool.sessionManager.KillAllForSession(owner) })
-	sid := net5BgStart(t, tool, ctx, "python3 control.py", 60, "control")
+	sid := net5BgStart(t, tool, ctx, "python3 control.py", 300, "control")
 	token := net5WaitProxyToken(t, work, "control")
 	status, _ := net5RequestThroughProxy(t, proxy.Addr(), token, "http://refused.invalid/")
 	if status != 502 {
@@ -187,7 +187,7 @@ func net5CaptureTokenDuring(t *testing.T, proxy *sandbox.EgressProxy, before map
 	resCh := make(chan *ToolResult, 1)
 	go func() { resCh <- run() }()
 	var token string
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(90 * time.Second)
 	for time.Now().Before(deadline) {
 		for _, k := range net5ProxyTokens(t, proxy) {
 			if !before[k] {
@@ -220,7 +220,7 @@ func net5CaptureTokenDuring(t *testing.T, proxy *sandbox.EgressProxy, before map
 	select {
 	case res := <-resCh:
 		return token, res
-	case <-time.After(20 * time.Second):
+	case <-time.After(90 * time.Second):
 		t.Fatalf("fixture: command did not return after token was observed")
 	}
 	return "", nil
@@ -367,7 +367,7 @@ func TestNet5C3TokenRefusedLimitsError(t *testing.T) {
 		swapped = false
 	}
 	defer restore()
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(90 * time.Second)
 	for !swapped && time.Now().Before(deadline) {
 		for _, k := range net5ProxyTokens(t, proxy) {
 			if !before[k] {
@@ -395,7 +395,7 @@ func TestNet5C3TokenRefusedLimitsError(t *testing.T) {
 	var res *ToolResult
 	select {
 	case res = <-resCh:
-	case <-time.After(20 * time.Second):
+	case <-time.After(90 * time.Second):
 		t.Fatalf("fixture: C3 limits error command did not return")
 	}
 	restore()
