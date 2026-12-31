@@ -29545,7 +29545,7 @@ type SessionMessageBlockerSeverity string
 
 // SessionMessageCheckpoint SessionMessage `oneOf` variant, `kind: checkpoint` (ADR-053 §Contract Surface). Child -> parent. The durable checkpoint that powers Play-from- commit (D13) and the boot-sweep recover-to-checkpoint (§5). Envelope fields are duplicated inline (ADR-034 precedent, see SessionMessageProgress for the rationale).
 type SessionMessageCheckpoint struct {
-	// CommitRef The go-git boundary commit hash this checkpoint corresponds to (rung-1 evidence, R§8.4). Absent when the runtime degraded below the worktree/clone isolation rungs (no boundary commit taken).
+	// CommitRef The go-git boundary commit hash the sender gave for this checkpoint (R§8.4). Absent when the sender gave none.
 	CommitRef       *string                           `json:"commit_ref,omitempty"`
 	CreatedAt       time.Time                         `json:"created_at"`
 	Depth           int                               `json:"depth"`
@@ -30761,7 +30761,7 @@ type Task struct {
 	// WorkspaceId Workspace this task belongs to. Required-scoped — every task lives in a workspace; reads and writes are workspace-scoped.
 	WorkspaceId string `json:"workspace_id"`
 
-	// WriteSet ADR-053 §Contract Surface — "write_sets + rationale on create_plan" (US-11/G-16). Concrete paths this plan MEMBER task creates/edits. Plan-lint reads this at approve to reject overlapping parallel `stream`s and join-less convergence points. Empty for an exploratory member whose write footprint is unknowable up front — it runs in its own isolated checkout at the highest available isolation rung (worktree -> go-git clone -> subdir, FR-154) rather than declaring a write-set (D10). Meaningful only when `plan_id` is set; ignored on a standalone task.
+	// WriteSet ADR-053 §Contract Surface — "write_sets + rationale on create_plan" (US-11/G-16). Concrete paths this plan MEMBER task creates/edits. Plan-lint reads this at approve to reject overlapping parallel `stream`s and join-less convergence points. Empty for an exploratory member whose write footprint is unknowable up front (D10). Meaningful only when `plan_id` is set; ignored on a standalone task.
 	WriteSet *[]string `json:"write_set,omitempty"`
 }
 

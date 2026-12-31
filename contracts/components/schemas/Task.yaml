@@ -185,10 +185,8 @@ properties:
       (US-11/G-16). Concrete paths this plan MEMBER task creates/edits.
       Plan-lint reads this at approve to reject overlapping parallel
       `stream`s and join-less convergence points. Empty for an
-      exploratory member whose write footprint is unknowable up front —
-      it runs in its own isolated checkout at the highest available
-      isolation rung (worktree -> go-git clone -> subdir, FR-154) rather
-      than declaring a write-set (D10). Meaningful only when `plan_id` is
+      exploratory member whose write footprint is unknowable up front
+      (D10). Meaningful only when `plan_id` is
       set; ignored on a standalone task.
     example:
       - "pkg/plan/plan_lint.go"

@@ -13360,7 +13360,7 @@ export interface components {
              */
             plan_id?: string;
             /**
-             * @description ADR-053 §Contract Surface — "write_sets + rationale on create_plan" (US-11/G-16). Concrete paths this plan MEMBER task creates/edits. Plan-lint reads this at approve to reject overlapping parallel `stream`s and join-less convergence points. Empty for an exploratory member whose write footprint is unknowable up front — it runs in its own isolated checkout at the highest available isolation rung (worktree -> go-git clone -> subdir, FR-154) rather than declaring a write-set (D10). Meaningful only when `plan_id` is set; ignored on a standalone task.
+             * @description ADR-053 §Contract Surface — "write_sets + rationale on create_plan" (US-11/G-16). Concrete paths this plan MEMBER task creates/edits. Plan-lint reads this at approve to reject overlapping parallel `stream`s and join-less convergence points. Empty for an exploratory member whose write footprint is unknowable up front (D10). Meaningful only when `plan_id` is set; ignored on a standalone task.
              * @example [
              *       "pkg/plan/plan_lint.go",
              *       "pkg/plan/plan_lint_test.go"
@@ -19704,7 +19704,7 @@ export interface components {
              */
             result_so_far?: string;
             /**
-             * @description The go-git boundary commit hash this checkpoint corresponds to (rung-1 evidence, R§8.4). Absent when the runtime degraded below the worktree/clone isolation rungs (no boundary commit taken).
+             * @description The go-git boundary commit hash the sender gave for this checkpoint (R§8.4). Absent when the sender gave none.
              * @example 8f3a1c2e9b7d4f6a1c0e2b3d4f5a6b7c8d9e0f1a
              */
             commit_ref?: string;
