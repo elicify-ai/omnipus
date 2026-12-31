@@ -33,30 +33,40 @@ func (ex *agentLoopRunTurnToolsExecute) refuseAfterStop(tc providers.ToolCall) (
 // its skipped result. It is the one settlement for the check before dispatch
 // (refuseAfterStop) and for a start that found Stop accepted (startCall).
 func (ex *agentLoopRunTurnToolsExecute) skipAfterStop(tc providers.ToolCall) agentLoopRunTurnToolsExecuteFlow {
+	if flow := ex.waitForEarlierCalls(); flow != agentLoopRunTurnToolsExecuteNext {
+		return flow
+	}
 	ts := ex.rx.rr.rq.ri.rf.rt.ts
 	logger.InfoCF("agent", "Tool call not started: Stop was accepted",
 		map[string]any{"agent_id": ts.agent.ID, "tool": ex.toolName, "tool_call_id": tc.ID})
-	deniedAsk := ex.settleApprovedCall(tc)
+	return ex.skipUnstartedCall(tc, stopSkipMessage, stopSkipRecordText, stopSkipReason)
+}
+
+// A skipped position is a protocol result, not a second started-call end.
+// A pending approval, if any, is updated at its existing address.
+func (ex *agentLoopRunTurnToolsExecute) skipUnstartedCall(tc providers.ToolCall, message, recordText, reason string) agentLoopRunTurnToolsExecuteFlow {
+	rt := ex.rx.rr.rq.ri.rf.rt
+	if rt.ts.hardAbortRequested() {
+		return ex.abortToolDispatch("tool_loop")
+	}
+	var deniedAsk *DeniedAskResult
+	if reason == stopSkipReason {
+		deniedAsk = ex.settleApprovedCall(tc)
+	} else {
+		deniedAsk = ex.settleWaitingRecord(tc, recordText, reason, false)
+	}
 	if err := ex.admitAndCheckpoint(toolResultAdmission{
-		Tool: tc.Name, ToolCallID: tc.ID, Content: stopSkipMessage, IsError: true, ParallelN: len(ex.rx.rr.normalizedToolCalls),
+		Tool: tc.Name, ToolCallID: tc.ID, Content: message, IsError: true, ParallelN: len(ex.rx.rr.normalizedToolCalls),
 	}); err != nil {
 		return ex.contextWindowExit(err)
 	}
-	ex.rx.rr.rq.ri.rf.rt.al.emitEvent(
-		EventKindToolExecSkipped,
-		ts.eventMeta("runTurn", "turn.tool.skipped"),
-		ToolExecSkippedPayload{Tool: ex.toolName, Reason: stopSkipReason, DeniedAsk: deniedAsk},
-	)
+	rt.al.emitEvent(EventKindToolExecSkipped, rt.ts.eventMeta("runTurn", "turn.tool.skipped"),
+		ToolExecSkippedPayload{Tool: ex.toolName, Reason: reason, DeniedAsk: deniedAsk})
 	return agentLoopRunTurnToolsExecuteContinue
 }
 
-// settleApprovedCall settles the record a call left while it waited for
-// approval. The approval came, but Stop was accepted before the call started,
-// so nothing else settles that record and a reload would show the call as
-// running. The record says that the call did not run. It returns the refusal
-// for the live chat, so a tab that already shows the waiting call is settled
-// without a reload. A call that never waited has no record, gets none, and
-// returns nil.
+// settleApprovedCall closes the waiting record of a call that Stop prevented
+// from starting, without adding a separate started-call receipt.
 func (ex *agentLoopRunTurnToolsExecute) settleApprovedCall(tc providers.ToolCall) *DeniedAskResult {
 	return ex.settleWaitingRecord(tc, stopSkipRecordText, stopSkipReason, true)
 }
