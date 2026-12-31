@@ -325,10 +325,12 @@ test(
     // SC-I-004(i): badge count — two tool calls must produce two tool-call-badge elements.
     // SC-I-004(i): badge count — two tool calls must produce two tool-call-badge elements.
     // #2313 AC-1: disclose the Step, then check both named rows in order.
-    const steps = asstMsgs.getByRole('button', { name: 'Step', exact: true })
-    const stepCount = await steps.count()
-    for (let i = 0; i < stepCount; i++) await steps.nth(i).click()
+    const step = asstMsgs.getByRole('button', { name: /^Step\b/ })
+    await expect(step).toHaveCount(1)
+    await expect(step).toHaveAttribute('aria-expanded', 'false')
     const compact = asstMsgs.getByTestId('tool-call-compact-line')
+    await expect(compact).toHaveCount(0)
+    await step.click()
     await expect(compact).toHaveText(['Shell', 'List'])
     expect(await compact.evaluateAll(rows => rows.map(row => row.getAttribute('data-tool')))).toEqual(['shell', 'fs.list'])
     await expect(asstMsgs.getByTestId('tool-call-toggle')).toHaveCount(0)
@@ -492,11 +494,12 @@ async function closeActivityPanel(page: Page): Promise<void> {
  */
 async function expectParentDelegationSurface(page: Page, taskLabel: string, verbose = false): Promise<void> {
   // #2313 AC-1: a generic spawn row is inside the collapsed Step at Normal.
-  const steps = page.getByRole('button', { name: 'Step', exact: true })
-  const stepCount = await steps.count()
-  for (let i = 0; i < stepCount; i++) {
-    const step = steps.nth(i)
-    if ((await step.getAttribute('aria-expanded')) !== 'true') await step.click()
+  if (!verbose) {
+    const step = page.getByRole('button', { name: /^Step\b/ })
+    await expect(step).toHaveCount(1)
+    await expect(step).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.getByTestId('tool-call-compact-line')).toHaveCount(0)
+    await step.click()
   }
   // Notifications spec :1048–1049: this legacy spawn call is L6; the L7 summary and Activity remain separate.
   const ownReply = assistantMessages(page).filter({ has: page.getByText('Spawning a subagent.', { exact: true }) })
