@@ -370,7 +370,7 @@ test('shows the same running calls in two tabs and after reload', async ({ page,
   let gateway: GatewayProcess | undefined;
   let second: Page | undefined;
   let primaryFailed = false;
-  let cleanupErrors: unknown[] = [];
+  let cleanupErrors: unknown[];
   try {
     provider = await startTogetherProvider(fixture);
     // fetch_url uses its own host setting, not the shared fixture's sandbox setting.
@@ -479,8 +479,8 @@ test('shows the same running calls in two tabs and after reload', async ({ page,
       await expect(tab.getByText(FINAL_TEXT, { exact: true }), `${label}: final answer visible`).toBeVisible({ timeout: 30_000 });
       await expect(tab.getByTestId('streaming-message-anchor'), `${label}: turn finished, live anchor gone`).toHaveCount(0, { timeout: 30_000 });
       await expectFetchRows(tab, fixture, `${label} after the final answer`, PAGES);
-      await expect.poll(() => tab.locator('[data-history-tool-row]').evaluateAll((elements) =>
-        elements.map((element) => element.getAttribute('data-history-tool-row')).filter((id) => id !== DISCOVERY_ID)),
+      await expect.poll(() => tab.locator('[data-history-tool-row]').evaluateAll((elements, skip) =>
+        elements.map((element) => element.getAttribute('data-history-tool-row')).filter((id) => id !== skip), DISCOVERY_ID),
       { message: `${label}: settled rows carry the same three call IDs once, in model order` }).toEqual(PAGES.map(({ id }) => id));
       await expect(tab.getByTestId('user-message'), `${label}: one user message`).toHaveCount(1);
       await expect(tab.getByTestId('user-message').getByText(TASK_TEXT, { exact: true }),

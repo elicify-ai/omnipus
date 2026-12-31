@@ -143,7 +143,9 @@ async function createAttempt(page: Page, gw: GatewayHandle, primaryTools: string
     // do not need. In particular the parent cannot repair the shared file.
     const set = Object.fromEntries(catalog.filter(tool => tool.source === 'builtin' && !tool.permission_fixed && !keep.has(tool.name))
       .map(tool => [tool.name, 'deny' as const]));
-    const common = { name: `Together ${nonce} ${suffix}`, ...ROUTE, fallback_models: [], tool_policy_changes: { set },
+    // A new agent starts without the note tools, so what this scenario needs is allowed by name.
+    const grant = Object.fromEntries(allowed.map(name => [name, 'allow' as const]));
+    const common = { name: `Together ${nonce} ${suffix}`, ...ROUTE, fallback_models: [], tool_policy_changes: { set: { ...set, ...grant } },
       soul: 'Perform only the specified synthetic workspace actions. Use ToolSearch if a requested tool is not yet available. Never invent results.' };
     const body: AgentCreateRequestMain | AgentCreateRequestSubagent = type === 'Main'
       ? { ...common, type }
@@ -155,7 +157,7 @@ async function createAttempt(page: Page, gw: GatewayHandle, primaryTools: string
   }
   const main = await agent('Main', 'parent', primaryTools);
   const helpers: string[] = [];
-  for (let n = 0; n < helperCount; n++) helpers.push(await agent('Subagent', `helper ${n + 1}`, ['edit_file', 'message_parent']));
+  for (let n = 0; n < helperCount; n++) helpers.push(await agent('Subagent', `helper ${n + 1}`, ['read_file', 'edit_file', 'message_parent']));
   const workspace = decode(Workspace, await api(page, gw, 'POST', 'workspaces', {
     name: `Together ${nonce}`, core_team: [main, ...helpers],
   } satisfies WorkspaceCreateRequest), 'new fixture workspace');
@@ -206,6 +208,9 @@ function requireProvider(rows: ArchiveRecord[], agent: string, turn: string) {
   'EVIDENCE: no failed, truncated, cancelled, or fallback turn').toBe(false);
 }
 
+// Looking for a tool or a skill changes nothing, and a real model does it before it starts.
+const LOOKUPS = ['ToolSearch', 'Skill'];
+
 async function batches(page: Page, gw: GatewayHandle, session: string, agent: string, turn: string,
   rows: ArchiveRecord[], permitted: string[]): Promise<Batch[]> {
   const history = decode(SessionHistoryResponse, await api(page, gw, 'GET', `sessions/${session}/messages?limit=100`), 'session history');
@@ -220,13 +225,15 @@ async function batches(page: Page, gw: GatewayHandle, session: string, agent: st
   expect(new Set(ids).size, 'EVIDENCE: distinct submitted call IDs in the observed turn').toBe(ids.length);
   expect(outcomes.map(call => call.id).sort(), 'EVIDENCE: all stored submissions have exact, same-turn tool settlements').toEqual([...ids].sort());
   return groups.map(row => (row.model_message?.tool_calls ?? []).map((call): Call => {
-    expect(permitted.includes(call.name), 'agent invoked only tools named by this scenario').toBe(true);
+    expect([...LOOKUPS, ...permitted].includes(call.name), 'agent invoked only tools named by this scenario').toBe(true);
     const result = only(rows.filter(candidate => candidate.tool_result_for?.assistant_entry_id === row.id &&
       candidate.tool_result_for.tool_call_id === call.id), 'EVIDENCE: result belongs to this assistant response and call');
     expect(result.model_message?.tool_call_id, 'saved model result names the exact call').toBe(call.id);
     expect(result.model_message?.role, 'saved result has tool role').toBe('tool');
     const settled = only(outcomes.filter(item => item.id === call.id), 'same-turn tool settlement');
-    expect({ tool: settled.tool, status: settled.status }, 'real tool settled successfully').toEqual({ tool: call.name, status: 'success' });
+    // A look-up may be refused. Every call that does the work of a scenario has to succeed.
+    expect(settled.tool, 'the settlement names the submitted tool').toBe(call.name);
+    if (!LOOKUPS.includes(call.name)) expect(settled.status, `real ${call.name} settled successfully`).toBe('success');
     const args = decode(z.record(z.unknown()), json(call.function.arguments, 'submitted tool arguments'), 'submitted tool arguments');
     return { id: call.id, tool: call.name, args, result: result.model_message?.content ?? '' };
   }));
@@ -444,7 +451,7 @@ test('write a new file and list its folder in one answer', async ({ page }, info
       const together = observed.grouped.find(group => group.some(call => call.tool === 'write_file') && group.some(call => call.tool === 'list_directory'));
       if (!together) return 'not-exercised';
       const list = only(lists, 'the original list result');
-      expect(together.filter(call => call.tool !== 'ToolSearch').map(call => call.id), 'model submitted the write before the list in that batch')
+      expect(together.filter(call => !LOOKUPS.includes(call.tool)).map(call => call.id), 'model submitted the write before the list in that batch')
         .toEqual([only(writes, 'one write in the attempt').id, list.id]);
       expect(list.result.split(/\r?\n/).filter(line => line === `FILE: ${leaf}`), 'the original same-batch list result names the new file as an exact file entry').toHaveLength(1);
       return 'exercised';
@@ -458,7 +465,7 @@ async function verifyHelper(page: Page, gw: GatewayHandle, child: string, agent:
     'unique provider-backed helper turn');
   if (!turn) throw new Error('EVIDENCE: helper turn is missing its ID');
   requireProvider(rows, agent, turn);
-  const grouped = await batches(page, gw, child, agent, turn, rows, ['ToolSearch', 'edit_file', 'message_parent']);
+  const grouped = await batches(page, gw, child, agent, turn, rows, ['read_file', 'edit_file', 'message_parent']);
   const edit = only(grouped.flat().filter(call => call.tool === 'edit_file'), 'helper made one successful edit, not a later repair');
   expect({ path: edit.args.path, old_text: edit.args.old_text, new_text: edit.args.new_text }, 'helper performed its own exact assigned change')
     .toEqual({ path: file, old_text: oldText, new_text: newText });
@@ -505,9 +512,12 @@ test('two distinct helpers change the same synthetic workspace file', async ({ p
       // not just the first parent answer (a helper completion can wake it again).
       const persisted = await readFile(absolute, 'utf8');
       for (const [child, { agent, index }] of children) await verifyHelper(page, gw, child, agent, file, old[index], updated[index]);
+      // Asking how a helper is doing changes nothing, so it is not a repair.
+      const asksForStatus = (call: { name: string; function: { arguments: string } }) => call.name === 'delegate' &&
+        decode(z.record(z.unknown()), json(call.function.arguments, 'parent tool arguments'), 'parent tool arguments').action === 'status';
       const parentCalls = (await archive(gw, attempt.session))
         .filter(row => row.agent_id === attempt.main && row.model_message?.role === 'assistant')
-        .flatMap(row => row.model_message?.tool_calls ?? []).filter(call => call.name !== 'ToolSearch');
+        .flatMap(row => row.model_message?.tool_calls ?? []).filter(call => !LOOKUPS.includes(call.name) && !asksForStatus(call));
       expect(parentCalls.map(call => ({ id: call.id, tool: call.name })), 'no later parent call may repair either helper’s edit')
         .toEqual(launches.map(call => ({ id: call.id, tool: 'delegate' })));
       observed.requireIntact();
