@@ -88,7 +88,7 @@ const LINES: [tool: string, args: Record<string, unknown>, line: string][] = [
   ['browser_steps', { steps: [{ tool: 'browser_type', arguments: { text: 't0psecret' } }, { tool: 'browser_click' }] }, 'Carry out 2 steps'],
   ['browser_handle_dialog', { accept: true, prompt_text: 't0psecret' }, "Confirm the page's message"],
   ['browser_handle_dialog', {}, "Dismiss the page's message"],
-  ['browser_handover', { reason: 'Please solve the check' }, 'Ask you to take over the browser'],
+  ['browser_handover', { reason: 'Please solve the check' }, 'Ask for your help in the browser'],
   ['browser_login', { action: 'save', name: 't0psecret' }, 'Save the sign-in'],
   ['browser_login', { action: 'load', name: 't0psecret' }, 'Load a saved sign-in'],
   ['browser_login', { action: 'list' }, 'List the saved sign-ins'],

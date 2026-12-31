@@ -21,11 +21,8 @@ import (
 // every tool rather than for whichever tool remembered to ask.
 //
 // The gap this closes was total: before it, `owner` was always
-// TabOwnerSession(...), so (a) no production path could reach the operator's
-// tabs at all, while browser_list_tabs listed them as drivable, and (b) the
-// human-control lock — which the live panel takes on
-// sessionKey(key, TabOwnerWorkspace()) — was asked about a string that can
-// never equal it, so it answered "nobody is driving" every single time.
+// TabOwnerSession(...), so no production path could reach the operator's
+// tabs at all, while browser_list_tabs listed them as drivable.
 //
 // The error is RETURNED, never swallowed into a shared browser or the
 // operator's tab set (FR-008, FR-080) — that swallowing is the whole defect
@@ -68,7 +65,7 @@ func resolveTurnScope(
 	if mgr == nil {
 		return turnScope{}, tools.ErrorResult(toolName + ": " + ErrNoBrowsingContext.Error())
 	}
-	owner, failure := callTabSet(ctx, mgr, key, home, toolName)
+	owner, failure := callTabSet(ctx, mgr, home, toolName)
 	if failure != nil {
 		return turnScope{}, failure
 	}
@@ -89,90 +86,25 @@ func resolveTurnScope(
 	if ba != nil {
 		scope.files = ba.files
 	}
-	mgr.Live().waitForWheelNews(ctx, scope.sid, toolName)
 	rememberCallScope(ctx, scope)
 	return scope, nil
 }
 
 // callTabSet picks the tab set one call acts on. A call that will open the first
-// tab of its set marks that set, or waits for the shared tab when that one is
-// being opened. A call that opens no tab, or that is refused because a person
-// drives, does neither.
+// tab of its set marks that set, or waits for the shared tab when that one is being
+// opened.
 func callTabSet(
-	ctx context.Context, mgr *BrowserManager, key BrowsingKey, home TabOwner, toolName string,
+	ctx context.Context, mgr *BrowserManager, home TabOwner, toolName string,
 ) (TabOwner, *tools.ToolResult) {
-	owner, failure := pickTabSet(ctx, mgr, key, home, toolName)
-	if failure != nil || owner.IsTurn() || !opensFirstTab(ctx, toolName) {
-		return owner, failure
-	}
-	if _, held := heldTabSet(ctx, mgr, key, owner); held {
-		return owner, nil
+	if !opensFirstTab(ctx, toolName) {
+		return mgr.focusedTabSet(home), nil
 	}
 	owner, release, err := mgr.claimFocusedTabSet(ctx, home)
 	if err != nil {
 		return TabOwner{}, tools.ErrorResult(toolName + ": " + err.Error())
 	}
-	// A person may have taken the wheel during the wait.
-	if _, held := heldTabSet(ctx, mgr, key, owner); held {
-		release()
-		return pickTabSet(ctx, mgr, key, home, toolName)
-	}
 	atCallEnd(ctx, release)
 	return owner, nil
 }
 
-// pickTabSet is the choice itself. It is worked out anew for every
-// call, because a person can take the browser or give it back at any moment:
-//
-//   - nobody drives: the turn's normal set (focusedTabSet), unless the agent
-//     switched to one of its own extra tabs after getting the browser back;
-//   - a person drives: the turn's own extra tabs, if it has any. browser_open_tab
-//     opens the first one. Every other call stays on the normal set, where
-//     controlledResult refuses it.
-func pickTabSet(
-	ctx context.Context, mgr *BrowserManager, key BrowsingKey, home TabOwner, toolName string,
-) (TabOwner, *tools.ToolResult) {
-	normal := mgr.focusedTabSet(home)
-	_, held := heldTabSet(ctx, mgr, key, normal)
-	opensTab := toolName == openTabToolName
-	own, err := TabOwnerTurn(tools.ToolTurnID(ctx))
-	if err != nil {
-		if held && opensTab {
-			return TabOwner{}, tools.ErrorResult(toolName + ": " + err.Error())
-		}
-		return normal, nil
-	}
-	if held {
-		// Once the browser is given back, the next call acts in the normal tabs.
-		mgr.useOwnTabs(own, false)
-	}
-	inOwn := held || mgr.ownTabsInUse(own)
-	address, dropped, left := mgr.dropClosedTabs(ctx, sessionKey(key, own))
-	if dropped && (inOwn || tabIndexTools[toolName]) && !opensTab && toolName != listTabsToolName {
-		return TabOwner{}, tools.ErrorResult(ownTabGoneMessage(toolName, address))
-	}
-	switch {
-	case opensTab && held:
-		return own, nil
-	case opensTab, !inOwn, left == 0:
-		return normal, nil
-	}
-	return own, nil
-}
-
-const (
-	openTabToolName  = "browser_open_tab"
-	listTabsToolName = "browser_list_tabs"
-)
-
-// tabIndexTools take a number from browser_list_tabs. When a listed tab is gone,
-// the numbers after it have moved.
-var tabIndexTools = map[string]bool{"browser_switch_tab": true, "browser_close_tab": true}
-
-// ownTabGoneMessage says which of the agent's own tabs no longer exists.
-func ownTabGoneMessage(toolName, address string) string {
-	if address != "" {
-		return toolName + ": " + errOwnTabGone.Error() + ". Its address was " + address
-	}
-	return toolName + ": " + errOwnTabGone.Error()
-}
+const openTabToolName = "browser_open_tab"
