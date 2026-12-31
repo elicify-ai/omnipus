@@ -39,6 +39,9 @@ func (ex *agentLoopRunTurnToolsExecute) admitPlaintextRefusal(tc providers.ToolC
 	if refusal == nil {
 		return agentLoopRunTurnToolsExecuteNext
 	}
+	if flow := ex.waitForEarlierCalls(); flow != agentLoopRunTurnToolsExecuteNext {
+		return flow
+	}
 	if err := ex.admitAndCheckpoint(toolResultAdmission{
 		Tool: tc.Name, ToolCallID: tc.ID, Content: refusal.ForLLM, IsError: true,
 		ParallelN: len(ex.rx.rr.normalizedToolCalls),
