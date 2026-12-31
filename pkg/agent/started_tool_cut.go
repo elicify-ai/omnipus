@@ -2,11 +2,17 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 )
 
 const startedToolCutLimit = 3 * time.Second
+
+// errToolCutTimeLimit is the cut's own time limit. It is not a
+// context.DeadlineExceeded, which the chat explains as a model provider that
+// did not answer.
+var errToolCutTimeLimit = errors.New("the tool call's end was not saved before the stop gave up")
 
 type cutToolSlot struct {
 	outcome *startedToolOutcome
@@ -16,13 +22,15 @@ type cutToolSlot struct {
 // A hard cut owns all unclaimed ends at once, but writes them in reply order.
 // A single deadline covers the entire cut, including any earlier claimed write.
 type startedToolCut struct {
-	al     *AgentLoop
-	ctx    context.Context
-	cancel context.CancelFunc
-	done   chan struct{}
-	once   sync.Once
-	err    error // published by done
+	al      *AgentLoop
+	ctx     context.Context
+	cancel  context.CancelFunc
+	done    chan struct{}
+	once    sync.Once
+	err     error // published by done
+	unsaved bool  // published by done: an end's save had not returned at the deadline
 
+	slots        []cutToolSlot
 	ordinaryStop bool
 	pictures     []func()
 }
@@ -66,19 +74,19 @@ func (ts *turnState) claimToolCheckpointNotice() bool {
 
 // claimToolCutLocked runs at the same decision as the hard abort. Reserved
 // bodies can no longer enter, even if their start I/O returns during the cut.
-func (ts *turnState) claimToolCutLocked(ordinaryStop bool) (*startedToolCut, []cutToolSlot) {
+func (ts *turnState) claimToolCutLocked(ordinaryStop bool) *startedToolCut {
 	var al *AgentLoop
 	if len(ts.startedTools) != 0 {
 		al = ts.startedTools[0].al
 	} else if primary := ts.toolCheckpointFailure; primary != nil {
 		al = primary.al
 	} else {
-		return nil, nil
+		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), startedToolCutLimit)
+	ctx, cancel := context.WithTimeoutCause(context.Background(), startedToolCutLimit, errToolCutTimeLimit)
 	cut := &startedToolCut{al: al, ctx: ctx, cancel: cancel, done: make(chan struct{}), ordinaryStop: ordinaryStop}
 	ts.toolCut = cut
-	slots := make([]cutToolSlot, 0, len(ts.startedTools))
+	cut.slots = make([]cutToolSlot, 0, len(ts.startedTools))
 	for _, o := range ts.startedTools {
 		owned := o.state == toolReserved || o.state == toolEntered
 		if owned {
@@ -89,14 +97,14 @@ func (ts *turnState) claimToolCutLocked(ordinaryStop bool) (*startedToolCut, []c
 				cut.pictures = append(cut.pictures, finish)
 			}
 		}
-		slots = append(slots, cutToolSlot{outcome: o, owned: owned})
+		cut.slots = append(cut.slots, cutToolSlot{outcome: o, owned: owned})
 	}
-	return cut, slots
+	return cut
 }
 
-func (c *startedToolCut) writeEnds(ts *turnState, slots []cutToolSlot) {
+func (c *startedToolCut) writeEnds(ts *turnState) {
 	var firstErr error
-	for _, slot := range slots {
+	for _, slot := range c.slots {
 		o := slot.outcome
 		var err error
 		if slot.owned {
@@ -105,7 +113,7 @@ func (c *startedToolCut) writeEnds(ts *turnState, slots []cutToolSlot) {
 			// No body wait: this is the signal from the sole end writer.
 			select {
 			case <-c.ctx.Done():
-				err = c.ctx.Err()
+				err = context.Cause(c.ctx)
 			case <-o.endDone:
 				err = o.endErr
 			}
@@ -113,10 +121,9 @@ func (c *startedToolCut) writeEnds(ts *turnState, slots []cutToolSlot) {
 		if firstErr == nil {
 			firstErr = err
 		}
-		deadlineErr := c.ctx.Err()
-		if deadlineErr != nil || c.expiredOrdinarySave(ts) {
+		if c.timeIsUp() {
 			if firstErr == nil {
-				firstErr = deadlineErr
+				firstErr = context.Cause(c.ctx)
 			}
 			break
 		}
@@ -135,15 +142,15 @@ func (o *startedToolOutcome) writeCutEnd(ctx context.Context) error {
 	select {
 	case <-o.startDone:
 	case <-ctx.Done():
-		return ctx.Err()
+		return context.Cause(ctx)
 	}
-	if err := ctx.Err(); err != nil {
-		return err
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
 	}
 	call := o.terminalRecord("cancelled", "")
-	err := o.ts.appendToolCallTranscript(call)
+	err := o.endSaved(o.ts.appendToolCallTranscript(call))
 	if err == nil {
-		err = ctx.Err()
+		err = context.Cause(ctx)
 	}
 	if err == nil && o.allowEndPublication() {
 		o.emitTerminal(call, "")
@@ -152,8 +159,44 @@ func (o *startedToolOutcome) writeCutEnd(ctx context.Context) error {
 	return err
 }
 
+// timeIsUp stops an ordinary Stop at the deadline itself. The context's timer
+// can wake a little later.
+func (c *startedToolCut) timeIsUp() bool {
+	if c.ctx.Err() != nil {
+		return true
+	}
+	deadline, _ := c.ctx.Deadline()
+	return c.ordinaryStop && !time.Now().Before(deadline)
+}
+
+// savesAtDeadline reports whether any end had no returned save at the
+// deadline, begun or not, and the first error a save returned.
+func (c *startedToolCut) savesAtDeadline() (unsaved bool, firstErr error) {
+	deadline, _ := c.ctx.Deadline()
+	for _, slot := range c.slots {
+		save := slot.outcome.endSave.Load()
+		if save == nil || save.at.After(deadline) {
+			unsaved = true
+		}
+		if save != nil && firstErr == nil {
+			firstErr = save.err
+		}
+	}
+	return unsaved, firstErr
+}
+
+// finish decides once, for every caller, how the cut ended. For an ordinary
+// Stop only the saves count, so a deadline noticed late is no failure of its own.
 func (c *startedToolCut) finish(ts *turnState, err error) {
 	c.once.Do(func() {
+		unsaved, saveErr := c.savesAtDeadline()
+		c.unsaved = unsaved
+		if c.ordinaryStop {
+			err = saveErr
+			if unsaved && err == nil {
+				err = errToolCutTimeLimit
+			}
+		}
 		showNotice := true
 		ts.mu.RLock()
 		primary := ts.toolCheckpointFailure
@@ -162,20 +205,19 @@ func (c *startedToolCut) finish(ts *turnState, err error) {
 			showNotice = !primary.noCutOwnsNotice
 		}
 		ts.mu.RUnlock()
-		expired := primary == nil && c.expiredOrdinarySave(ts)
-		if expired && err == nil {
-			err = context.DeadlineExceeded
-		}
+		expired := unsaved && c.ordinaryStop && ts.toolSaveTerminal.publish.Load() != nil
 		if err != nil {
 			c.err = &messageNotSavedError{role: "tool", cause: err}
-			if expired {
-				// Seal exact live ownership before opening the join. A later
-				// ordinary reply reads this decision without taking a claim.
-				ts.publishToolSaveDeadline()
-			} else if showNotice {
+			if showNotice && (primary != nil || !expired) {
 				// The disk may be the reason we timed out. Do not queue
 				// another write to the same disk to make the failure visible.
 				c.al.showToolEndSaveFailure(ts, c.err, false)
+			}
+			if expired {
+				// Seal exact live ownership before opening the join. A later
+				// ordinary reply reads this decision without taking a claim.
+				// An earlier failure has its own notice, so only done follows it.
+				ts.publishToolSaveDeadline(primary == nil && ts.claimToolEndFailureNotice())
 			}
 		}
 		close(c.done)
@@ -196,7 +238,7 @@ func (ts *turnState) settleCancelledTool() error {
 	select {
 	case <-cut.done:
 	case <-cut.ctx.Done():
-		cut.finish(ts, cut.ctx.Err())
+		cut.finish(ts, context.Cause(cut.ctx))
 	}
 	return cut.err
 }

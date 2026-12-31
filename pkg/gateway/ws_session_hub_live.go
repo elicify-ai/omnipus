@@ -104,9 +104,9 @@ func (h *WSHandler) hubDeliverTurnStarted(meta agent.EventMeta, p agent.TurnStar
 		return
 	}
 	sessionID, turnID := p.SessionID, meta.TurnID
-	p.BindOrdinaryToolSaveDeadline(func(savedInputID string) func(messageID, goalID string) {
-		return func(messageID, goalID string) {
-			h.publishOrdinaryToolSaveDeadline(sessionID, turnID, savedInputID, messageID, goalID)
+	p.BindOrdinaryToolSaveDeadline(func(savedInputID string) func(messageID, goalID string, showError bool) {
+		return func(messageID, goalID string, showError bool) {
+			h.publishOrdinaryToolSaveDeadline(sessionID, turnID, savedInputID, messageID, goalID, showError)
 		}
 	})
 	h.hubs.deliverLive(p.SessionID, data)

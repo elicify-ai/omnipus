@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/providers"
@@ -19,6 +20,13 @@ const (
 	toolEndFinished
 )
 
+// toolEndSave is the one attempt to save a call's end: when it returned, and
+// with which error.
+type toolEndSave struct {
+	at  time.Time
+	err error
+}
+
 // A receipt is reserved once, in reply order. State and the terminal write's
 // result are owned under ts.mu. Neither that lock nor the Stop admission lock
 // covers a transcript write, tool body or publication.
@@ -32,6 +40,7 @@ type startedToolOutcome struct {
 	state     startedToolState
 	endErr    error
 	cutOwned  bool
+	endSave   atomic.Pointer[toolEndSave]
 	picture   *tools.PreparedToolExecution
 
 	firstReplyCall bool
@@ -123,6 +132,13 @@ func (o *startedToolOutcome) claimEndWithResultAppend(cancel context.CancelCause
 	return true, nil
 }
 
+// endSaved notes the return of the end's save, at once and before anything is
+// published, so that a cut can tell a save in time from one noticed in time.
+func (o *startedToolOutcome) endSaved(err error) error {
+	o.endSave.Store(&toolEndSave{at: time.Now(), err: err})
+	return err
+}
+
 // finishEnd publishes the outcome to any joined cut. A failed end stays
 // closed in the live set so a racing cut cannot overlook it or retry it.
 func (o *startedToolOutcome) finishEnd(err error) {
@@ -159,7 +175,7 @@ func (o *startedToolOutcome) allowEndPublication() bool {
 	o.ts.mu.RLock()
 	defer o.ts.mu.RUnlock()
 	cut := o.ts.toolCut
-	return !o.ts.abandoned.Load() && (cut == nil || (cut.ctx.Err() == nil && !cut.expiredOrdinarySave(o.ts)))
+	return !o.ts.abandoned.Load() && (cut == nil || !cut.timeIsUp())
 }
 
 func (o *startedToolOutcome) terminalRecord(status, message string) session.ToolCall {

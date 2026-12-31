@@ -55,10 +55,15 @@ func (ex *agentLoopRunTurnToolsExecute) recordAdmittedTranscript() error {
 
 func (ex *agentLoopRunTurnToolsExecute) writeAdmittedTranscript() error {
 	ts := ex.rx.rr.rq.ri.rf.rt.ts
-	if ts.opts.NoHistory || ex.admitted.ArchiveLine < 0 {
-		return ts.appendToolCallTranscript(ex.tcRecord)
+	var line []int
+	if !ts.opts.NoHistory && ex.admitted.ArchiveLine >= 0 {
+		line = append(line, ex.admitted.ArchiveLine)
 	}
-	return ts.appendToolCallTranscriptOutcome(ex.tcRecord, ex.started != nil && ex.endClaimed, ex.admitted.ArchiveLine)
+	err := ts.appendToolCallTranscript(ex.tcRecord, line...)
+	if ex.started != nil {
+		return ex.started.endSaved(err)
+	}
+	return err
 }
 
 func (ex *agentLoopRunTurnToolsExecute) recordedProjection() (*windowProjectionChange, error) {

@@ -42,22 +42,11 @@ import (
 // address. The caller holds the session shard (lock order: shard, then the
 // store's own lock).
 func (us *UnifiedStore) appendArchiveRecordLocked(sessionID string, rec ArchiveRecord) (ArchiveAddress, error) {
-	return us.appendArchiveRecordTrackedLocked(sessionID, rec, nil, nil)
-}
-
-func (us *UnifiedStore) appendArchiveRecordTrackedLocked(sessionID string, rec ArchiveRecord, appendState *ToolCallAppendState, hold func()) (ArchiveAddress, error) {
 	store, err := us.archiveStore(sessionID)
 	if err != nil {
 		return ArchiveAddress{}, err
 	}
-	addr, err := func() (ArchiveAddress, error) {
-		appendState.begin()
-		defer appendState.finish()
-		if hold != nil {
-			hold()
-		}
-		return store.Append(rec)
-	}()
+	addr, err := store.Append(rec)
 	if err == nil {
 		us.historyAccepted(sessionID, addr, rec)
 	}
@@ -121,19 +110,14 @@ func newEffectRecord(effect ToolCallEffect) (ArchiveRecord, error) {
 
 // appendEffectLocked validates and appends one effect record.
 func (us *UnifiedStore) appendEffectLocked(sessionID string, effect ToolCallEffect) (ArchiveAddress, error) {
-	rec, err := validatedEffectRecord(effect)
+	rec, err := newEffectRecord(effect)
 	if err != nil {
 		return ArchiveAddress{}, err
 	}
-	return us.appendArchiveRecordLocked(sessionID, rec)
-}
-
-func validatedEffectRecord(effect ToolCallEffect) (ArchiveRecord, error) {
-	rec, err := newEffectRecord(effect)
-	if err != nil {
-		return ArchiveRecord{}, err
+	if err := rec.Validate(); err != nil {
+		return ArchiveAddress{}, err
 	}
-	return rec, rec.Validate()
+	return us.appendArchiveRecordLocked(sessionID, rec)
 }
 
 var toolCallSettleHold atomic.Pointer[func(store *UnifiedStore, sessionID string, target ArchiveAddress, callID ToolCallID, status string)]
@@ -155,12 +139,6 @@ func SetToolCallSettleHoldForTest(fn func(store *UnifiedStore, sessionID string,
 // settle applies only if the call's merged status equals it, which makes a
 // double settle a no-op evaluated on read. It returns the effect's own address.
 func (us *UnifiedStore) SettleToolCall(sessionID string, target ArchiveAddress, ifStatus string, tc ToolCall) (ArchiveAddress, error) {
-	return us.SettleToolCallTracked(sessionID, target, ifStatus, tc, nil)
-}
-
-// SettleToolCallTracked performs the same addressed save and records the
-// canonical append interval in appendState, if supplied by its sole writer.
-func (us *UnifiedStore) SettleToolCallTracked(sessionID string, target ArchiveAddress, ifStatus string, tc ToolCall, appendState *ToolCallAppendState) (ArchiveAddress, error) {
 	if err := validateSessionID(sessionID); err != nil {
 		return ArchiveAddress{}, err
 	}
@@ -170,15 +148,10 @@ func (us *UnifiedStore) SettleToolCallTracked(sessionID string, target ArchiveAd
 	if err := us.checkToolCallTarget(sessionID, target, tc.ID); err != nil {
 		return ArchiveAddress{}, fmt.Errorf("unified_store: settle tool call: %w", err)
 	}
-	rec, err := validatedEffectRecord(ToolCallEffect{Settle: &ToolCallSettle{Target: target, IfStatus: ifStatus, ToolCall: tc}})
-	if err != nil {
-		return ArchiveAddress{}, fmt.Errorf("unified_store: settle tool call: %w", err)
-	}
-	var beforeAppend func()
 	if hold := toolCallSettleHold.Load(); hold != nil {
-		beforeAppend = func() { (*hold)(us, sessionID, target, tc.ID, tc.Status) }
+		(*hold)(us, sessionID, target, tc.ID, tc.Status)
 	}
-	addr, err := us.appendArchiveRecordTrackedLocked(sessionID, rec, appendState, beforeAppend)
+	addr, err := us.appendEffectLocked(sessionID, ToolCallEffect{Settle: &ToolCallSettle{Target: target, IfStatus: ifStatus, ToolCall: tc}})
 	if err != nil {
 		return ArchiveAddress{}, fmt.Errorf("unified_store: settle tool call: %w", err)
 	}

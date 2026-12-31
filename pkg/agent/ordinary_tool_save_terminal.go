@@ -3,9 +3,6 @@ package agent
 import (
 	"context"
 	"sync/atomic"
-	"time"
-
-	"github.com/elicify-ai/omnipus/pkg/session"
 )
 
 const (
@@ -18,35 +15,15 @@ const (
 // publisher is bound before provider work, independent of how it streams.
 type ordinaryToolSaveTerminal struct {
 	owner   atomic.Uint32
-	publish atomic.Pointer[func(messageID, goalID string)]
-	// The scheduler alone writes admitted outcomes in order. A hard cut
-	// prevents new claims, so no later outcome can replace the observed save.
-	appendState atomic.Pointer[session.ToolCallAppendState]
+	publish atomic.Pointer[func(messageID, goalID string, showError bool)]
 }
 
-func (t *ordinaryToolSaveTerminal) observeAppend() *session.ToolCallAppendState {
-	if t == nil || t.publish.Load() == nil {
-		return nil
-	}
-	state := &session.ToolCallAppendState{}
-	t.appendState.Store(state)
-	return state
-}
-
-// expiredOrdinarySave checks the existing hard-cut deadline against the
-// actual in-flight interval, including when cut and save wake out of order.
-func (c *startedToolCut) expiredOrdinarySave(ts *turnState) bool {
-	if !c.ordinaryStop {
-		return false
-	}
-	deadline, _ := c.ctx.Deadline()
-	return !time.Now().Before(deadline) && ts.toolSaveTerminal.appendState.Load().PendingAt(deadline)
-}
-
-func (ts *turnState) publishToolSaveDeadline() {
+// publishToolSaveDeadline ends the old turn for the chat. showError is false
+// when the chat already has the save error.
+func (ts *turnState) publishToolSaveDeadline(showError bool) {
 	t := ts.toolSaveTerminal
 	if publish := t.publish.Load(); publish != nil && t.owner.CompareAndSwap(toolSaveTerminalOpen, toolSaveTerminalExpired) {
-		(*publish)(ts.getCurrentMessageID(), ts.goalID)
+		(*publish)(ts.getCurrentMessageID(), ts.goalID, showError)
 	}
 }
 
@@ -82,7 +59,7 @@ func OrdinaryToolSaveFinalizeClaim(ctx context.Context, sessionID, turnID string
 // BindOrdinaryToolSaveDeadline is called by the synchronous session hub tap for
 // the already-authorized ordinary browser turn, before it starts a provider or
 // a save. The bound publisher must only enqueue frames for that exact audience.
-func (p TurnStartPayload) BindOrdinaryToolSaveDeadline(bind func(savedInputID string) func(messageID, goalID string)) {
+func (p TurnStartPayload) BindOrdinaryToolSaveDeadline(bind func(savedInputID string) func(messageID, goalID string, showError bool)) {
 	if p.ordinaryToolSaveTerminal == nil {
 		return
 	}

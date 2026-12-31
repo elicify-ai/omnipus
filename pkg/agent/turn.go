@@ -112,6 +112,10 @@ type turnState struct {
 	toolCheckpointFailure  *toolCheckpointFailure
 	toolResultAppendCancel context.CancelCauseFunc // only the current ordered settlement
 
+	// inlineToolBodies counts the tool bodies the turn's own goroutine is
+	// inside: one for a call that runs alone, more while its steps run.
+	inlineToolBodies atomic.Int32
+
 	// userInputInWindow is set by assembleMessages when this turn's re-read
 	// instruction is already the newest line of the model window.
 	userInputInWindow bool

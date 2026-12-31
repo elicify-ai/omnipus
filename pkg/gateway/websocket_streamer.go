@@ -926,7 +926,7 @@ func (wsf *wsStreamerFinalize) publishDoneFrame(h *WSHandler, stats *generated.D
 
 // publishOrdinaryToolSaveDeadline uses only exact identities captured when
 // the admitted turn started. Neither audience nor usage is read from disk.
-func (h *WSHandler) publishOrdinaryToolSaveDeadline(sessionID, turnID, savedInputID, messageID, goalID string) {
+func (h *WSHandler) publishOrdinaryToolSaveDeadline(sessionID, turnID, savedInputID, messageID, goalID string, showError bool) {
 	h.mu.Lock()
 	h.removePendingWorkingStatusLocked(sessionID, func(p pendingMessageStatus) bool {
 		return p.transcriptEntryID == savedInputID
@@ -937,7 +937,9 @@ func (h *WSHandler) publishOrdinaryToolSaveDeadline(sessionID, turnID, savedInpu
 		s:      &wsStreamer{h: h, sessionID: sessionID, goalID: goalID},
 		turnID: turnID, messageID: messageID,
 	}
-	wsf.publishSaveFailureNotice()
+	if showError {
+		wsf.publishSaveFailureNotice()
+	}
 	failed := true
 	wsf.publishDoneFrame(h, &generated.DoneStats{TurnFailed: &failed})
 	releaseStreamOwnershipClaim(&h.streamOwners, sessionID, turnID)

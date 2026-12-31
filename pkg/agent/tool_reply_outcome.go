@@ -156,7 +156,7 @@ func (ex *agentLoopRunTurnToolsExecute) failStartedReceipt(text string) error {
 func (ex *agentLoopRunTurnToolsExecute) settleClaimedReceipt(status, text string) error {
 	o := ex.started
 	call := o.terminalRecord(status, text)
-	err := o.ts.appendToolCallTranscript(call)
+	err := o.endSaved(o.ts.appendToolCallTranscript(call))
 	if err == nil && o.allowEndPublication() {
 		o.emitTerminal(call, text)
 	}
@@ -182,11 +182,7 @@ func (ex *agentLoopRunTurnToolsExecute) startedWriteFailure(err error) agentLoop
 // A failed end can be observed by both the turn and the hard cut. Only one
 // reports it, and the cut never waits on the durable error notice.
 func (al *AgentLoop) showToolEndSaveFailure(ts *turnState, err error, persist bool) {
-	ts.mu.Lock()
-	alreadyShown := ts.toolEndFailureShown
-	ts.toolEndFailureShown = true
-	ts.mu.Unlock()
-	if alreadyShown {
+	if !ts.claimToolEndFailureNotice() {
 		return
 	}
 	if persist {
@@ -194,6 +190,15 @@ func (al *AgentLoop) showToolEndSaveFailure(ts *turnState, err error, persist bo
 	} else {
 		al.emitSessionSaveFailure(ts, err)
 	}
+}
+
+// claimToolEndFailureNotice is true for the first caller only.
+func (ts *turnState) claimToolEndFailureNotice() bool {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	first := !ts.toolEndFailureShown
+	ts.toolEndFailureShown = true
+	return first
 }
 
 func (ex *agentLoopRunTurnToolsExecute) settleUnentered(tc providers.ToolCall) agentLoopRunTurnToolsExecuteFlow {
@@ -224,7 +229,7 @@ func (ex *agentLoopRunTurnToolsExecute) settleStartedDecision(tc providers.ToolC
 		Tool: tc.Name, ToolCallID: tc.ID, Content: text, IsError: true, ParallelN: len(ex.rx.rr.normalizedToolCalls),
 	})
 	o.ts.rememberToolCheckpointFailure(o.al, checkpointErr)
-	err = o.ts.appendToolCallTranscript(call)
+	err = o.endSaved(o.ts.appendToolCallTranscript(call))
 	if err == nil && o.allowEndPublication() {
 		o.emitTerminal(call, text)
 	}
@@ -289,7 +294,7 @@ func (ts *turnState) closeUnresolvedToolEnds() error {
 			}
 		}
 		call := o.terminalRecord("cancelled", "")
-		err = ts.appendToolCallTranscript(call)
+		err = o.endSaved(ts.appendToolCallTranscript(call))
 		if err == nil && o.allowEndPublication() {
 			o.emitTerminal(call, "")
 		}

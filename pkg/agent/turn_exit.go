@@ -187,7 +187,7 @@ func (ts *turnState) requestHardAbortWithStop(selectedStop bool) bool {
 	}
 	ts.hardAbort = true
 	stopAccepted := ts.cancelFired.Load() && ts.stopRequested.Load()
-	cut, slots := ts.claimToolCutLocked(selectedStop && stopAccepted && ts.toolSaveTerminal != nil)
+	cut := ts.claimToolCutLocked(selectedStop && stopAccepted && ts.toolSaveTerminal != nil)
 	turnCancel := ts.turnCancel
 	providerCancel := ts.providerCancel
 	appendCancel := ts.toolResultAppendCancel
@@ -209,7 +209,7 @@ func (ts *turnState) requestHardAbortWithStop(selectedStop bool) bool {
 		turnCancel()
 	}
 	if cut != nil {
-		go cut.writeEnds(ts, slots)
+		go cut.writeEnds(ts)
 	}
 	return true
 }

@@ -39,7 +39,8 @@ var cancelHardAbortDelay = 3 * time.Second
 
 // cancelDetachDelay is PHASE C's safety net, measured from PHASE B's own
 // hard-abort firing (not from the original Stop): a turn that ignored even
-// the forced stop is abandoned (its later writes suppressed) and audited.
+// the forced stop is abandoned (its later writes suppressed) and audited. A turn
+// that has only its own exit left first gets up to cancelFinishLimit to end.
 // 3 s like every other stop wait (founder one-stop decision, 2026-10-05).
 // Declared as a var for the same test-shrinking reason as cancelHardAbortDelay.
 var cancelDetachDelay = startedToolCutLimit
@@ -291,6 +292,7 @@ type agentLoopRequestCancel struct {
 //   - turn_canceled entry on Finish (its assistant entry is already written with the truncation flag, in one write)
 //   - turn_canceled audit on Finish
 //   - 3s after the hard abort → detached / MarkAbandoned + turn_cancel_stuck audit
+//     (up to 1s later for a turn that has saved everything, see detachStuckTurns)
 //
 // Returns:
 //   - CancelOutcome{Fired: true, Descendants, TurnID} on a successful claim
@@ -912,34 +914,7 @@ func (rc *agentLoopRequestCancel) scheduleEscalation() {
 					)
 				}
 			}()
-			stillAlive := rc.liveCancelTargets()
-			pendingSpawnAtC := !rc.scope.TurnOnly && rc.al.hasPendingDescendantSpawn(rc.sessionID, rc.scope)
-			if len(stillAlive) == 0 {
-				if pendingSpawnAtC {
-					// This is the LAST scheduled checkpoint — no further
-					// timer re-scans this identity after this point. Arming
-					// here is the decisive close for a spawn that is still
-					// slow to register: however much later it eventually
-					// reaches registerActiveTurn, consumePreArmedCancel finds
-					// this latch and gives it its own full cancel cascade.
-					rc.al.armChainReactionCancelLatch(rc.sessionID, rc.scope, rc.canceller, rc.hooks)
-				}
-				return // finished in the meantime
-			}
-			for _, ts := range stillAlive {
-				ts.MarkAbandoned()
-			}
-			if pendingSpawnAtC {
-				rc.al.armChainReactionCancelLatch(rc.sessionID, rc.scope, rc.canceller, rc.hooks)
-			}
-			if rc.hooks.SendStageFrame != nil {
-				rc.hooks.SendStageFrame(rc.sessionID, "detached")
-			}
-			audit.Emit(rc.ctx, rc.auditLogger, audit.EventTurnCancelStuck, audit.SeverityWarn, map[string]any{
-				"session_id":                      rc.sessionID,
-				"turn_id":                         rc.turnID,
-				"goroutine_age_after_hard_cancel": time.Since(hardAt).String(),
-			})
+			rc.detachStuckTurns(hardAt)
 		})
 	})
 }

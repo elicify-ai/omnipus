@@ -1409,7 +1409,10 @@ func (ex *agentLoopRunTurnToolsExecute) dispatchPreparedInline(execCtx context.C
 	if ex.started != nil && !ex.started.enter(execCtx) {
 		return ex.settleUnentered(tc)
 	}
+	inside := &ex.rx.rr.rq.ri.rf.rt.ts.inlineToolBodies
+	inside.Add(1)
 	ex.toolResult = ex.executeOrPreRefused(execCtx)
+	inside.Add(-1)
 	ex.toolDuration = time.Since(toolStart)
 	return ex.finishToolDispatch(tc)
 }
