@@ -9,7 +9,7 @@ What it does not own: Shell access restrictions on `.git` or plan-state persiste
 
 ## Pitfalls here
 
-- Restoring a commit does not call Git. `restore_commit_test.go::TestRestoreCommit_PackageCalls` checks this.
+- Restoring a commit does not call Git. Tests with a stand-in `git` check this at run time: `restore_commit_test.go::TestRestoreCommit_FirstCommit`, `::TestRestoreCommit_RestoreRemoveRestore`, `::TestRestoreCommit_RemoveOnly`, and `pkg/agent/plan_resume_restore_test.go::TestPlanResumeRestore_RepeatedPlay`, `::TestPlanResumeRestore_ReplaceAndRemove`. They skip on Windows.
 
 ## Never bring back
 

@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-func TestGitEvidence_Isolation_ForcedSubdirRungSharesTheSameCheckout(t *testing.T) {
+func TestGitEvidence_Isolation_CleanupRemovesSubfolderAndKeepsBaseDir(t *testing.T) {
 	r, dir := newTestRepo(t, WithClock(fixedClock()))
 	writeFile(t, dir, "shared.txt", "shared content")
 	res, err := r.Commit(BoundaryTask, CommitMeta{TaskID: "t1"}, []string{"shared.txt"})
@@ -41,7 +41,7 @@ func TestGitEvidence_Isolation_ForcedSubdirRungSharesTheSameCheckout(t *testing.
 	}
 }
 
-func TestGitEvidence_Isolation_SubdirCleanupRefusesToRemoveBaseDir(t *testing.T) {
+func TestGitEvidence_Isolation_RemoveIsolatedCheckoutRefusesBaseDir(t *testing.T) {
 	_, dir := newTestRepo(t, WithClock(fixedClock()))
 
 	if err := RemoveIsolatedCheckout(dir, dir); err == nil {
@@ -151,16 +151,16 @@ func TestGitEvidence_Isolation_RestoreAtCommit_RejectsMalformedHash(t *testing.T
 	}
 }
 
-func TestGitEvidence_Isolation_RestoreAtCommit_UnknownCommitFailsEveryRung(t *testing.T) {
+func TestGitEvidence_Isolation_RestoreAtCommit_UnknownCommitFails(t *testing.T) {
 	dir, _, _ := seedTwoCommits(t)
 	target := filepath.Join(t.TempDir(), "restored")
 	// An unknown commit must leave no half-restored tree behind.
 	missing := "0123456789abcdef0123456789abcdef01234567"
 	if _, err := OpenIsolatedCheckoutAtCommit(dir, target, missing); err == nil {
-		t.Fatalf("OpenIsolatedCheckoutAtCommit(unknown hash) = nil error, want ladder exhaustion")
+		t.Fatalf("OpenIsolatedCheckoutAtCommit(unknown hash) = nil error, want an error")
 	}
 	if entries, err := os.ReadDir(target); err == nil && len(entries) > 0 {
-		t.Errorf("half-restored tree left behind at %s after ladder exhaustion: %d entries", target, len(entries))
+		t.Errorf("half-restored tree left behind at %s after a failed restore: %d entries", target, len(entries))
 	}
 }
 

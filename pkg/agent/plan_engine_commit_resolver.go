@@ -181,8 +181,7 @@ func (r *LastMemberCommitResolver) ResetMemberCheckout(planID, taskID, hash stri
 	// Replace semantics: tear down any prior resume tree for this member
 	// first, so a re-Play never stacks checkouts and a fresh attempt leaves
 	// no tree behind. For the no-evidence degrade (ok == false) this cleanup
-	// is all we do — the removal needs no repo handle (RemoveIsolatedCheckout
-	// guards on the base repo's .git itself).
+	// is all we do — the removal needs no repo handle.
 	if _, statErr := os.Stat(target); statErr == nil {
 		if rmErr := gitevidence.RemoveIsolatedCheckout(workDir, target); rmErr != nil {
 			return "", fmt.Errorf("plan_engine: member resume checkout: remove stale tree %s: %w", target, rmErr)
