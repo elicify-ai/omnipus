@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/memory"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -123,9 +124,11 @@ func (al *AgentLoop) skillRestorationAllowed(ts *turnState, name string) (bool, 
 	if allowed, err := al.canUseResolvedSkill(ts.agent.ID, workspace, resolved); err != nil || !allowed {
 		return false, err
 	}
-	view, err := cb.skillMenuView(workspace)
+	view, err := cb.readSkillMenuView(workspace)
 	if err != nil {
-		return false, err
+		logger.WarnCF("agent", "Skill restoration skipped: stored skill settings could not be read",
+			map[string]any{"skill": resolved.Slug, "reason": "skill_settings_read_failed"})
+		return false, nil //nolint:nilerr // deliberate skip: unreadable stored skill settings must not abort the turn; the restoration regression proves it
 	}
 	key := config.NormalizeSkillKey(resolved.Slug)
 	if resolved.Shelf == skills.ShelfProject {
