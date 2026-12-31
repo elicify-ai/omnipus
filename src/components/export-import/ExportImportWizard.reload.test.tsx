@@ -232,6 +232,33 @@ const doneRecord = {
   result: { name: 'Writer (imported)', new_id: 'a-new', workspace_name: 'Marketing', activation: 'active' },
 }
 
+// Explicit ordinary fixtures for the completed-Result readback and its
+// failed-read/Check again retry: literal expected values, never helpers from
+// the production observer under test.
+const RELOADED_RESULT_UNDO_UNTIL = '2030-01-15T12:00:00Z'
+const RELOADED_RESULT_UNTIL_TEXT = 'You can undo this import until 15 Jan 2030.'
+const RELOADED_RESULT_EMBEDDED_UNTIL = '2029-12-31T12:00:00Z'
+const RELOADED_RESULT_EMBEDDED_UNTIL_TEXT = 'You can undo this import until 31 Dec 2029.'
+const reloadedResult: PackageImportResult = {
+  mode: 'new',
+  created: [{ type: 'agent', source_id: 'a-writer', new_id: 'a-new', name: 'Writer (imported)', workspace_id: 'ws-marketing' }],
+  warnings: [],
+  needs_secrets: [],
+  activation: 'active',
+  // Deliberately different from the authoritative state.undo_until: choosing
+  // the embedded prior result must fail the literal 15 Jan 2030 assertion.
+  undo_until: RELOADED_RESULT_EMBEDDED_UNTIL,
+  items: [
+    { ref: 'agent:a-writer', source_id: 'a-writer', kind: 'agent', kind_label: 'Agents', name: 'Writer (imported)', action: 'add' },
+    { ref: 'agent_memory:workspace:ws-marketing', source_id: 'ws-marketing', owner: 'workspace:ws-marketing', kind: 'agent_memory', kind_label: 'Memory', name: 'Shared memory', action: 'add', counts: { notes: 2 }, details: ['Added: 2 notes.'] },
+  ],
+}
+
+function getReloadedResultAgent(url: string): Response {
+  if (url.endsWith('/agents/a-new')) return jsonResponse(200, makeAgent({ id: 'a-new', name: 'Writer (imported)' }))
+  throw new Error(`unexpected fetch after reload: ${url}`)
+}
+
 interface ReloadRow {
   label: string
   search: Record<string, string | undefined>
@@ -503,14 +530,28 @@ describe('Reload mid-import (US-5, D3 rows 9–10c)', () => {
       },
     },
     {
-      label: 'result + done record: the stored summary under Import finished, no package request',
+      label: 'result + done record: one read shows the full Result with the original Undo deadline',
       search: { wizard: 'import', step: 'result', staging_id: 'S' },
       record: doneRecord,
-      cancel: { cancel: () => noContent() },
+      cancel: {
+        cancel: () => noContent(),
+        readback: () => jsonResponse(200, {
+          state: 'committed',
+          result: reloadedResult,
+          undo_until: RELOADED_RESULT_UNDO_UNTIL,
+        }),
+        get: getReloadedResultAgent,
+      },
       cancelCount: 0,
+      readbackCount: 1,
       assert: async () => {
-        expect(await screen.findByText('Import finished')).toBeInTheDocument()
-        expect(screen.getByText('Writer (imported) was added to Marketing.')).toBeInTheDocument()
+        expect(await screen.findByRole('heading', { name: 'Result' })).toBeVisible()
+        expect(screen.getByText('Writer (imported) was added to Marketing.')).toBeVisible()
+        expect(screen.getByText('Added: 2 notes.')).toBeVisible()
+        expect(screen.getByText(RELOADED_RESULT_UNTIL_TEXT)).toBeVisible()
+        expect(screen.queryByText(RELOADED_RESULT_EMBEDDED_UNTIL_TEXT)).toBeNull()
+        expect(screen.getByRole('button', { name: 'Undo this import' })).toBeEnabled()
+        expect(screen.queryByText('Import finished')).toBeNull()
         expect(readRecord()).not.toBeNull()
       },
     },
@@ -545,6 +586,55 @@ describe('Reload mid-import (US-5, D3 rows 9–10c)', () => {
       }
     })
   }
+
+  it('failed read: saved summary, no Undo and Check again; one explicit Check again restores the full Result', async () => {
+    let readCount = 0
+    let resolveFailedRead!: (response: Response) => void
+    const failedRead = new Promise<Response>((resolve) => {
+      resolveFailedRead = resolve
+    })
+    const { counts } = installFetch({
+      cancel: () => noContent(),
+      readback: () => {
+        readCount += 1
+        return readCount === 1
+          ? failedRead
+          : Promise.resolve(jsonResponse(200, { state: 'committed', result: reloadedResult, undo_until: RELOADED_RESULT_UNDO_UNTIL }))
+      },
+      get: getReloadedResultAgent,
+    })
+    seedRecord(doneRecord)
+    renderAt({ wizard: 'import', step: 'result', staging_id: 'S' })
+    resolveFailedRead(jsonResponse(500, { error: 'import read failed' }))
+    expect(await screen.findByText('Omnipus could not read whether this import can still be undone.')).toBeInTheDocument()
+    expect(screen.getByText('Writer (imported) was added to Marketing.')).toBeVisible()
+    expect(screen.queryByRole('heading', { name: 'Result' })).toBeNull()
+    expect(screen.queryByText('Added: 2 notes.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Undo this import' })).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled())
+    const checkAgain = screen.getByRole('button', { name: 'Check again' })
+    expect(counts.readback, 'one read on the initial mount, with no automatic retry').toBe(1)
+    expect(counts.upload).toBe(0)
+    expect(counts.apply).toBe(0)
+    expect(counts.cancel).toBe(0)
+    expect(counts.other, 'no Undo or other package write').toBe(0)
+    expect(counts.list).toBe(0)
+
+    fireEvent.click(checkAgain)
+
+    expect(await screen.findByRole('heading', { name: 'Result' })).toBeVisible()
+    expect(screen.getByText('Writer (imported) was added to Marketing.')).toBeVisible()
+    expect(screen.getByText('Added: 2 notes.')).toBeVisible()
+    expect(screen.getByText(RELOADED_RESULT_UNTIL_TEXT)).toBeVisible()
+    expect(screen.queryByText(RELOADED_RESULT_EMBEDDED_UNTIL_TEXT)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Undo this import' })).toBeEnabled()
+    await waitFor(() => expect(counts.readback, 'Check again adds exactly one read').toBe(2))
+    expect(counts.upload).toBe(0)
+    expect(counts.apply).toBe(0)
+    expect(counts.cancel).toBe(0)
+    expect(counts.other, 'no Undo or other package write').toBe(0)
+    expect(counts.list).toBe(0)
+  })
 })
 
 // ── Fresh-flow rows (CHECK F06 round 2): a LEAVE is a fresh wizard driven to
@@ -937,16 +1027,23 @@ const placements = [
 ]
 
 describe.each(['Result', 'Import finished'])('Added agent placement on %s', (heading) => {
-  it.each(placements)('reports $label, not the Confirm default', async ({ created, sentence }) => {
+  it.each(placements)('reports $label, not the Confirm default', async ({ label, created, sentence }) => {
     const { view, counts } = await applyWithPlacement(importResult(created))
     if (heading === 'Import finished') {
       view.unmount()
       renderAt(resultAddress)
     }
-    expect(await screen.findByRole('heading', { name: heading })).toBeVisible()
+    const fullResultAfterReload = heading === 'Import finished' && (label === 'distinct workspaces' || label === 'an unavailable workspace name')
+    expect(await screen.findByRole('heading', { name: fullResultAfterReload ? 'Result' : heading })).toBeVisible()
     expect(await screen.findByText(sentence)).toBeVisible()
     expect(screen.queryByText(/was added to General|were added to General|was added to ws-missing/)).toBeNull()
     expect(counts.apply).toBe(1)
+    if (fullResultAfterReload) {
+      await waitFor(() => expect(counts.readback, 'one read for the reloaded Result').toBe(1))
+      expect(counts.upload, 'only the initial upload, no replay').toBe(1)
+      expect(counts.cancel, 'no cancel on a Result reload').toBe(0)
+      expect(counts.other, 'no Undo or other package write').toBe(0)
+    }
     if (created.length > 1) expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Open Team' }))
     expect(navigateSpy).toHaveBeenLastCalledWith({
@@ -990,10 +1087,20 @@ it('uses actual placement when the same tab reloads before reading the lost answ
   const view = renderAt({ wizard: 'import', step: 'confirm', staging_id: 'S' })
   expect(await screen.findByRole('heading', { name: 'Result' })).toBeVisible()
   expect(await screen.findByText('Writer was added to Cedarwatch Observatory.')).toBeVisible()
+  expect(counts.readback, 'one read recovers the lost answer').toBe(1)
+  expect(counts.upload).toBe(0)
+  expect(counts.apply).toBe(0)
+  expect(counts.cancel).toBe(0)
+  expect(counts.other, 'no Undo or other package write').toBe(0)
+  expect(counts.list).toBe(0)
   view.unmount()
   renderAt(resultAddress)
-  expect(await screen.findByRole('heading', { name: 'Import finished' })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: 'Result' })).toBeVisible()
   expect(await screen.findByText('Writer was added to Cedarwatch Observatory.')).toBeVisible()
+  await waitFor(() => expect(counts.readback, 'one more read on the Result reload').toBe(2))
+  expect(counts.upload).toBe(0)
   expect(counts.apply).toBe(0)
-  expect(counts.readback).toBe(1)
+  expect(counts.cancel).toBe(0)
+  expect(counts.other, 'no Undo or other package write').toBe(0)
+  expect(counts.list).toBe(0)
 })

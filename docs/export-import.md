@@ -136,7 +136,7 @@ No choice asks for your password. Nothing is written before you select **Import*
 
 ## Undo this import
 
-After a finished import, the **Result** says "You can undo this import until {date}." with the button **Undo this import**. It takes back the whole import. It is offered for 7 days after the import, also after you reload the page. It asks once, with no password: "Undo this import?" and "This takes back the {n} items this import added or changed. Items you changed since are kept.", with **Cancel** and **Undo {n} items**.
+After a finished import, the **Result** says "You can undo this import until {date}." with the button **Undo this import**. It takes back the whole import. It is offered for 7 days after the import. Reloading does not restart those 7 days (see [Reloading the page](#reloading-the-page)). Undo asks once, with no password: "Undo this import?" and "This takes back the {n} items this import added or changed. Items you changed since are kept.", with **Cancel** and **Undo {n} items**.
 
 **Earlier imports.** The Import page lists your imports from the last 7 days under **Earlier imports**, newest first, so you can undo one from a new tab or another browser. Each row says "Earlier import · {date}" and one of: "You can undo it until {date}.", "This import was undone.", "This import was partly undone. Some items were kept because they changed after the import." or "An undo of this import is running." A partly undone import is not offered for Undo again. When the 7 days end, Undo is no longer offered for that import; the page goes by what Omnipus answers, not by your device's clock. **Undo this import** asks the same question as on the Result. If the list cannot be read, the box says "Earlier imports could not be loaded." with **Retry**. With no import in the last 7 days the box is not shown.
 
@@ -155,7 +155,7 @@ If Omnipus stops in the middle of an undo, the next start finishes it by the sam
 
 A warning box under the heading says if something is left for you to do after a finished undo, for example "The undo finished, but Omnipus could not refresh its agent list. Restart Omnipus to see the final state." Follow what it says; the items themselves are already undone. If the undo cannot finish removing an MCP server, for example because its downloads cannot be deleted or the running settings cannot be refreshed, the page says that the undo is unfinished, and Omnipus tries again the next time it starts.
 
-If the page has to read the state again (after a reload, or when the answer to Undo did not arrive), it shows one of:
+If the answer to Undo does not arrive and the page checks what happened, it shows one of:
 
 - "This import was undone."
 - "This import was partly undone. Some items were kept because they changed after the import." (Undo is not offered again.)
@@ -219,8 +219,10 @@ The wizard keeps a small note in this browser tab (never the bundle, a password 
 
 - Reload on Preview or Confirm while the upload is cancellable (not used yet, or the import was refused before anything changed): the wizard sends one cancel attempt for the upload, and its answer decides the screen. If the cancel ran, the page asks you to choose the file again ("The page was reloaded. Choose the file again."). Any other answer, or no answer, shows "Omnipus could not confirm what happened to this upload…": check the Team before importing again.
 - Reload, Back or Forward while the answer to an import is still awaited or unknown: no cancel is sent and Import is not sent again; the page reads the import's state once (see [When the connection drops](#when-the-connection-drops)).
-- Reload on the **Result** while this tab still remembers that import: the page reads the saved result, including the agents, workspaces and exact note counts. If Undo is still available, the button shows the original deadline. Reloading never imports or undoes anything. If the read fails, select **Retry** to load the details again. Older imports may not have saved item details.
-- A Result address without a matching note (for example opened in another tab, or after the tab's note expires after two hours): the export and import page shows "This link shows an import result only in the tab where the import ran." **Earlier imports** still offers Undo until the seven-day deadline.
+- Reload on the **Result** while this tab still remembers that import: the page checks it once. It does not import, undo or cancel anything. If the saved result is available, the page shows it in full, including the agents, workspaces and exact note counts. If Undo is still available, the page shows the original deadline. Older imports may not have saved item details.
+  - While the check is running or if it fails, the page shows the saved short summary and says "Omnipus could not read whether this import can still be undone." **Check again** is shown but is disabled while a check is running. It only reads the result again. Until the answer is confirmed, there is no Undo button.
+  - If the answer says the Undo period expired, the page shows the saved short summary and says Undo is no longer available. If the import was already undone, it says "This import was undone." instead of showing the old result. A partial undo says that some items were kept. Neither offers Undo again.
+- A Result address without a matching note (for example opened in another tab, or after the tab's note expires after two hours): the export and import page does not read the result. It shows "This link shows an import result only in the tab where the import ran." **Earlier imports** still offers Undo until the seven-day deadline for imports that can still be undone.
 - Reload on the **Export** screen: the list is read again from Omnipus. Only the item the export was opened from stays chosen; the rest of your choice is not kept. On the **Back up everything** overview every part is included again.
 
 ## How long an upload is kept

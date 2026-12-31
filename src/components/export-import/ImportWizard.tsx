@@ -32,7 +32,7 @@ import {
 } from '@/lib/api/packages'
 import { mainSessionIdOfMember } from '@/lib/nav/sessionCoreSeam'
 import { Button } from '@/components/ui/button'
-import { QueryErrorState } from '@/components/ui/query-error-state'
+import { Callout, CalloutDescription } from '@/components/ui/callout'
 import { Spinner } from '@/components/ui/spinner'
 import type { ExportImportSearch } from '@/routes/_app/export-import'
 import {
@@ -60,7 +60,8 @@ import { ImportPreviewStep } from './ImportPreviewStep'
 import { ImportConfirmStep } from './ImportConfirmStep'
 import { ImportUndoneResult, ImportUndoOutcome } from './ImportResultStep'
 import { EarlierImportsBox } from './EarlierImportsBox'
-import { ImportResultWithUndo } from './ImportResultUndo'
+import { ImportResultWithUndo, UNDO_READBACK_TEXT } from './ImportResultUndo'
+import { importErrorText } from './importErrors'
 
 export const RELOAD_NOTICE = 'The page was reloaded. Choose the file again.'
 export const RESULT_ADDRESS_NOTICE = 'This link shows an import result only in the tab where the import ran.'
@@ -155,30 +156,36 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
   const readback = useQuery({
     queryKey: ['package-import-readback', reloadId],
     queryFn: reloadId ? () => getPackageImport(reloadId) : skipToken,
+    // Attempt the read now rather than queuing it for reconnect.
+    networkMode: 'always',
     retry: false,
     staleTime: 0,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   })
-  // A cached result cannot authorize Undo on a newly opened Result address.
-  const state = readback.isFetchedAfterMount && readback.isSuccess ? readback.data : undefined
+  // Only a fresh, settled answer can authorize Undo on this Result address.
+  const reading = readback.fetchStatus !== 'idle'
+  const state = !reading && readback.isFetchedAfterMount && readback.isSuccess ? readback.data : undefined
   const restored = state?.state === 'committed' && state.result
     ? { ...state.result, undo_until: state.undo_until }
     : undefined
+  const undone = state?.state === 'undone'
+  const partlyUndone = state?.state === 'partly_undone'
+  const expired = state?.state === 'expired'
+  const needsCheck = !restored && !undone && !partlyUndone && !expired
   const resultView = view.kind === 'result' ? view : reload && restored
     ? { result: restored, stagingId: reload.stagingId, summary: summarizeResult(restored, reload.workspaceId, reload.summary.workspace_name) }
     : undefined
-  const completed = resultView ?? reload
-  const firstWorkspace = resultView ? resultView.result.created[0]?.workspace_id : reload?.workspaceId
-  const lookupId = completed?.summary.workspace_count === 1 && !completed.summary.workspace_name ? firstWorkspace : undefined
+  const firstWorkspace = resultView?.result.created[0]?.workspace_id
+  const lookupId = resultView?.summary.workspace_count === 1 && !resultView.summary.workspace_name ? firstWorkspace : undefined
   const { data: resultWorkspace } = useQuery({
     queryKey: workspacesQueryKeys.detail(lookupId ?? ''),
     queryFn: lookupId ? () => fetchWorkspace(lookupId) : skipToken,
     retry: false,
   })
   const resolvedName = resultWorkspace?.id === lookupId ? resultWorkspace?.name : undefined
-  const workspaceName = completed?.summary.workspace_name || resolvedName || ''
-  const completedId = completed?.stagingId
+  const workspaceName = resultView?.summary.workspace_name || resolvedName || ''
+  const completedId = resultView?.stagingId
   useEffect(() => {
     if (!completedId || !resolvedName) return
     const record = readImportRecord()
@@ -320,9 +327,16 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
 
   if (view.kind === 'landing') return <ExportImportLanding notice={view.notice} />
 
-  const finishedText = view.kind === 'finished'
-    ? addedAgentsText(view.summary.name, view.summary.count ?? (view.summary.name ? 1 : 0), view.summary.workspace_count ?? 1, workspaceName)
+  const finishedText = view.kind === 'finished' && !undone && !partlyUndone
+    ? addedAgentsText(view.summary.name, view.summary.count ?? (view.summary.name ? 1 : 0), view.summary.workspace_count ?? 1, view.summary.workspace_name)
     : ''
+  const reloadNotice = undone
+    ? UNDO_READBACK_TEXT.undone
+    : partlyUndone
+      ? 'This import was partly undone. Some items were kept because they changed after the import.'
+      : expired
+        ? importErrorText.import_not_found
+        : 'Omnipus could not read whether this import can still be undone.'
   const stepIndex =
     view.kind === 'file'
       ? 0
@@ -435,17 +449,21 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
       {view.kind === 'undone' && <ImportUndoneResult details={view.details} onStartOver={startOver} />}
       {view.kind === 'finished' && !resultView && (
         <section className="flex flex-col gap-[var(--space-3)]">
-          <StepHeading>Import finished</StepHeading>
+          <StepHeading>{undone ? 'Import undone' : 'Import finished'}</StepHeading>
           {finishedText && (
             <p className="text-[length:var(--type-body-size)] text-[var(--color-secondary)]">{finishedText}</p>
           )}
-          {readback.isFetching && <BusyNotice>Loading the import result…</BusyNotice>}
-          {!readback.isFetching && readback.isError &&
-            !(isApiError(readback.error) && readback.error.status === 404 && readback.error.code === 'import_not_found') && (
-              <QueryErrorState message="The complete import result could not be loaded." onRetry={() => void readback.refetch()} />
-            )}
+          <Callout variant={needsCheck && !reading ? 'warning' : 'info'}>
+            <CalloutDescription>{reloadNotice}</CalloutDescription>
+          </Callout>
           <div className="flex flex-wrap gap-[var(--space-2)]">
-            {view.workspaceId && (
+            {needsCheck && (
+              // Join a running read even if another click arrives before the button is disabled.
+              <Button variant="outline" disabled={reading} onClick={() => void readback.refetch({ cancelRefetch: false })}>
+                {UNDO_READBACK_TEXT.checkAgain}
+              </Button>
+            )}
+            {view.workspaceId && !undone && !partlyUndone && (
               <Button variant="outline" onClick={() => openTeam(view.workspaceId as string)}>
                 Open Team
               </Button>
