@@ -441,6 +441,7 @@ async function cancelSendAndStop(
   await input.fill(
     [
       'Call the `delegate` tool exactly once, now, with these arguments:',
+      '  agent_id: "researcher"',
       '  label: "cancel cascade test"',
       '  task: "You are a subagent. Do not use any tools. Write a detailed 800-word essay about renewable energy as continuous inline prose, writing without stopping until you reach 800 words."',
       mode.closer,
