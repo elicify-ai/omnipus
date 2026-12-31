@@ -11,7 +11,8 @@
         "tests/e2e/truncation-notice-live.spec.ts",
         "tests/e2e/terminal-outcome.spec.ts",
         "tests/e2e/parent-wake-stream.spec.ts",
-        "tests/e2e/groupchat1449-remote-image.spec.ts"
+        "tests/e2e/groupchat1449-remote-image.spec.ts",
+        "tests/e2e/tool-calls-together-real.spec.ts"
       ]
     },
     {
