@@ -150,7 +150,7 @@ func TestA2CreateImageStopPreservesMediaBeforeStopAcrossGatewayReads(t *testing.
 		turn <- err
 	}()
 	require.NoError(t, imageHistoryAwait(t, flushed, "second answer held one byte short"))
-	preStop := pagingDrain(t, view)
+	preStop := awaitImageHistoryMedia(t, ctx, view)
 	assertImageHistoryMedia(t, f.sid, preStop, imageHistoryShownCall)
 	out, err := f.loop.RequestCancel(ctx, agent.CancelScope{SessionID: f.sid, TurnOnly: true},
 		agent.CancelCanceller{UserID: "fixture-person", Channel: "webchat"}, agent.CancelHooks{})
@@ -159,11 +159,11 @@ func TestA2CreateImageStopPreservesMediaBeforeStopAcrossGatewayReads(t *testing.
 	finishReply()
 	require.False(t, imageHistoryAwait(t, exited, "last answer byte released in grace"))
 	require.NoError(t, imageHistoryAwait(t, turn, "picture turn completion"))
-	requests := server.Requests()
-	require.Len(t, requests, 2, "real caller and server executed both picture requests")
-	require.Equal(t, imageHistoryShownCall, requests[0].Fields["prompt"])
-	require.Equal(t, imageHistorySavedCall, requests[1].Fields["prompt"])
-	live := append(preStop, pagingDrain(t, view)...)
+	assertImageHistoryRequests(t, server.Requests(), imageHistoryShownCall, imageHistorySavedCall)
+	assertImageReviewFiles(t, picture)
+	postStop := pagingDrain(t, view)
+	assertImageReloadMedia(t, f.sid, postStop) // No new picture frame after Stop.
+	live := append(preStop, postStop...)
 	assertImageHistoryFrames(t, f.sid, live)
 
 	resume := f.newConn("picture-reconnect-view")
@@ -204,6 +204,37 @@ func imageHistoryAwait[T any](t *testing.T, ch <-chan T, what string) T {
 		var zero T
 		return zero
 	}
+}
+
+// awaitImageHistoryMedia reads the live tab without touching the held provider
+// reply. Keep the frames for the exact media check and the later live history check.
+func awaitImageHistoryMedia(t *testing.T, ctx context.Context, view *wsConn) []wireFrame {
+	t.Helper()
+	var frames []wireFrame
+	for {
+		select {
+		case raw := <-view.sendCh:
+			frame := decodeWire(t, raw)
+			frames = append(frames, frame)
+			if frame.Type == "media" {
+				return frames
+			}
+		case <-ctx.Done():
+			t.Fatalf("first picture did not reach the live tab while the second reply was held: %v (frames: %v)", ctx.Err(), typesOf(frames))
+			return nil
+		}
+	}
+}
+
+func assertImageHistoryRequests(t *testing.T, requests []imagefixture.Request, want ...string) {
+	t.Helper()
+	prompts := make([]string, 0, len(requests))
+	for _, req := range requests {
+		prompt, ok := req.Fields["prompt"].(string)
+		require.True(t, ok, "picture request must carry a string prompt")
+		prompts = append(prompts, prompt)
+	}
+	require.ElementsMatch(t, want, prompts, "exactly one provider request per picture, in either arrival order")
 }
 
 func assertImageHistoryMedia(t *testing.T, sid string, frames []wireFrame, only string) {
