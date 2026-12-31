@@ -206,7 +206,10 @@ func (rc *agentLoopRequestCancel) interruptCancelTargets(hard bool) ([]string, e
 		ts.cancelling.Store(true)
 		interrupted = append(interrupted, ts.turnID)
 		if hard {
-			ts.requestHardAbort()
+			// liveCancelTargets matched a carried selection to this exact
+			// turn. Legacy controls without one keep the generic hard cut.
+			_, selected := stopSelectionFromContext(rc.ctx)
+			ts.requestHardAbortWithStop(selected)
 			rc.al.emitEvent(EventKindInterruptReceived,
 				ts.eventMeta("InterruptSessionHard", "turn.interrupt.received"),
 				InterruptReceivedPayload{Kind: InterruptKindHard})
