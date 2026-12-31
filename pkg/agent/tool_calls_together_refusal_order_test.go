@@ -95,7 +95,7 @@ func (tap *refusalOrderTap) snapshot() []refusalOrderEvent {
 }
 
 func refusalOrderEventsString(events []refusalOrderEvent) string {
-	var parts []string
+	parts := make([]string, 0, len(events))
 	for _, ev := range events {
 		parts = append(parts, string(ev.kind)+" tool="+ev.tool+" call="+ev.callID+" reason="+ev.reason)
 	}
@@ -241,7 +241,7 @@ func refusalOrderAssertFileKept(t *testing.T, home *refusalOrderHome) {
 	assert.Equal(t, refusalOrderInitial, string(content), "the refused write changed no file")
 	entries, err := os.ReadDir(home.skillDir)
 	require.NoError(t, err)
-	var names []string
+	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		names = append(names, entry.Name())
 	}

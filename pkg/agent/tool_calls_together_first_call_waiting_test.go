@@ -88,9 +88,9 @@ func TestToolCallsTogether_FirstCallRunsWithWaitingMessageUnlessStopped(t *testi
 					require.Equal(t, 1, al.pendingSteeringCountForScope(sid), "fixture: the new user message is waiting before dispatch")
 					queued = true
 					if row.stop {
-						out, err := al.RequestCancel(t.Context(), CancelScope{SessionID: sid, TurnOnly: true},
+						out, stopErr := al.RequestCancel(t.Context(), CancelScope{SessionID: sid, TurnOnly: true},
 							CancelCanceller{UserID: "fixture-person", Channel: "web"}, CancelHooks{})
-						require.NoError(t, err)
+						require.NoError(t, stopErr)
 						require.True(t, out.Fired, "fixture: Stop was accepted before the first call")
 					}
 				}

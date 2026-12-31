@@ -58,7 +58,7 @@ func admitResultWindow(ts *turnState, adm toolResultAdmission, archived provider
 		if err != nil {
 			// The archive returns ctx.Err() verbatim when it refuses the
 			// append before acceptance. Do not mask a concurrent write error.
-			if errors.Is(err, context.Canceled) && context.Cause(appendCtx) == errToolResultAppendStopped {
+			if errors.Is(err, context.Canceled) && errors.Is(context.Cause(appendCtx), errToolResultAppendStopped) {
 				err = errToolResultAppendStopped
 			}
 			return providers.Message{}, -1, "", fmt.Errorf("context admission: append tool result: %w", err)
