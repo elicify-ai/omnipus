@@ -153,7 +153,7 @@ test('XSS F3 tool result: the actual expanded saved tool output retains exact ho
     .toEqual([{ tool: 'grep', status: 'success', result }]);
   // #2313 AC-1: disclose the Step, then check the named row and its exact output.
   const row = assistantRow(page, entryId);
-  const step = row.getByRole('button', { name: /^Step\b/ });
+  const step = row.getByRole('button', { name: /^Step\b(?! failed)/ });
   await expect(step).toHaveCount(1);
   await expect(step).toHaveAttribute('aria-expanded', 'false');
   const compact = row.getByTestId('tool-call-compact-line');

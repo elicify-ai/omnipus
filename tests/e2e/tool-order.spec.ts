@@ -267,7 +267,7 @@ async function expectDomOrder(page: Page, a: Locator, b: Locator, message: strin
  */
 async function discloseSteps(root: Locator, stepCount: number): Promise<void> {
   // #2313 AC-1: generic rows stay behind the collapsed Step until disclosed.
-  const steps = root.getByRole('button', { name: /^Step\b/ })
+  const steps = root.getByRole('button', { name: /^Step\b(?! failed)/ })
   await expect(steps).toHaveCount(stepCount)
   for (let i = 0; i < stepCount; i++) {
     await expect(steps.nth(i)).toHaveAttribute('aria-expanded', 'false')

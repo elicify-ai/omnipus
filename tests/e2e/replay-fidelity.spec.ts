@@ -325,7 +325,7 @@ test(
     // SC-I-004(i): badge count — two tool calls must produce two tool-call-badge elements.
     // SC-I-004(i): badge count — two tool calls must produce two tool-call-badge elements.
     // #2313 AC-1: disclose the Step, then check both named rows in order.
-    const step = asstMsgs.getByRole('button', { name: /^Step\b/ })
+    const step = asstMsgs.getByRole('button', { name: /^Step\b(?! failed)/ })
     await expect(step).toHaveCount(1)
     await expect(step).toHaveAttribute('aria-expanded', 'false')
     const compact = asstMsgs.getByTestId('tool-call-compact-line')
@@ -495,7 +495,7 @@ async function closeActivityPanel(page: Page): Promise<void> {
 async function expectParentDelegationSurface(page: Page, taskLabel: string, verbose = false): Promise<void> {
   // #2313 AC-1: a generic spawn row is inside the collapsed Step at Normal.
   if (!verbose) {
-    const step = page.getByRole('button', { name: /^Step\b/ })
+    const step = page.getByRole('button', { name: /^Step\b(?! failed)/ })
     await expect(step).toHaveCount(1)
     await expect(step).toHaveAttribute('aria-expanded', 'false')
     await expect(page.getByTestId('tool-call-compact-line')).toHaveCount(0)
