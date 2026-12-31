@@ -152,7 +152,6 @@ func (ex *agentLoopRunTurnToolsExecute) denySkillLoad(tc providers.ToolCall, tex
 	if used, exhausted := rt.ts.recordToolDenial(ex.ledgerToolName, skillLoadDeniedReason, false, denyMsg); exhausted {
 		ex.rx.rr.rq.ri.turnStatus = TurnEndStatusAborted
 		ex.rx.ret0, ex.rx.ret1 = rt.al.abortTurnForToolDenialBudget(rt.ts, ex.ledgerToolName, skillLoadDeniedReason, used)
-		ex.ret0 = agentLoopRunTurnToolsReturn
 		return agentLoopRunTurnToolsExecuteReturn
 	}
 	return agentLoopRunTurnToolsExecuteContinue

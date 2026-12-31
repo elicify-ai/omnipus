@@ -301,40 +301,67 @@ func loopImageStopWithSaveAfterHardCut(t *testing.T, answerBeforeStop bool) {
 	assert.NotContains(t, saved.Result, "media", "a late save must not create replayable media")
 }
 
-func TestA2CreateImageStopKeepsFirstPictureAndDoesNotStartThird(t *testing.T) {
+func TestA2CreateImageStopHandsOverOnlyTheFirstPicture(t *testing.T) {
 	picture := imagefixture.Picture(t, color.NRGBA{R: 210, B: 36, A: 255})
 	a := newLoopImageHeldAnswer()
 	defer a.gate.unblock()
+	wantPrompts := []any{"first", "second", "third"}
+	arrived := make(chan struct{}, len(wantPrompts))
 	server := loopImageProvider(t, func(req imagefixture.Request) imagefixture.Reply {
+		// The server records every request before this callback, including extras.
+		select {
+		case arrived <- struct{}{}:
+		default:
+		}
 		if req.Fields["prompt"] == "second" {
 			return a.reply(picture)
 		}
 		return loopImageReply(picture)
 	})
+	assertRequests := func() {
+		t.Helper()
+		got := server.Requests()
+		require.Len(t, got, len(wantPrompts), "request count at the image server")
+		prompts := make([]any, 0, len(got))
+		for _, req := range got {
+			prompt := req.Fields["prompt"]
+			prompts = append(prompts, prompt)
+			assert.Equal(t, "POST", req.Method, "method for prompt %v", prompt)
+			assert.Equal(t, "/api/v1/images", req.Path, "path for prompt %v", prompt)
+			assert.Equal(t, imagefixture.Model, req.Fields["model"], "model for prompt %v", prompt)
+		}
+		require.ElementsMatch(t, wantPrompts, prompts, "exactly one request per picture prompt")
+	}
 	f := newLoopImageFixture(t,
 		loopImageStep(loopImageCall("first", "first", "first.png"),
 			loopImageCall("second", "second", "second.png"), loopImageCall("third", "third", "third.png")),
 		loopImageTerminal())
 	sid, turn := f.start(t, loopImageChat)
 	require.NoError(t, loopImageAwait(t, a.flushed, "second picture request in progress"))
+	for range wantPrompts {
+		loopImageAwait(t, arrived, "all three picture requests at the server before Stop")
+	}
+	assertRequests()
 	first := loopImageAwait(t, f.bus.OutboundMediaChan(), "first picture handed over before Stop")
 	f.assertHandedOver(t, first, "first", "first.png", picture)
-	assertLoopImageRequests(t, server, "first", "second")
 	f.stop(t, sid)
 	a.gate.unblock()
 	require.False(t, loopImageAwait(t, a.exited, "second response delivered in grace"))
 	require.NoError(t, loopImageAwait(t, turn, "three-call turn after Stop"))
-	assert.Equal(t, []string{"first", "second"}, f.started(sid), "third call never starts")
-	assertLoopImageRequests(t, server, "first", "second")
+	assert.Equal(t, []string{"first", "second", "third"}, f.started(sid), "all three had started before Stop")
+	assertRequests()
 	assert.Empty(t, f.mediaFor(t, sid), "nothing new handed over after Stop")
 	f.assertDisk(t, "first.png", picture)
 	f.assertDisk(t, "second.png", picture)
-	f.assertDisk(t, "third.png", nil)
-	f.assertCount(t, sid, 2)
+	f.assertDisk(t, "third.png", picture)
+	f.assertCount(t, sid, 3)
 	require.Contains(t, f.savedCall(t, sid, "first").Result, "media", "already shown media survives Stop in the chat record")
 	second := f.savedCall(t, sid, "second")
 	assert.Equal(t, "success", second.Status)
 	assert.NotContains(t, second.Result, "media", "active picture saves without handing over")
+	third := f.savedCall(t, sid, "third")
+	assert.Equal(t, "success", third.Status, "third picture saves successfully")
+	assert.NotContains(t, third.Result, "media", "third picture saves without handing over")
 }
 
 func TestA2CreateImageStopDoesNotStartWaitingShellCall(t *testing.T) {
