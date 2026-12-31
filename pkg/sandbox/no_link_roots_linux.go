@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -62,6 +63,7 @@ type rulePathOpener struct {
 	roots                      []noLinkRoot
 	rootPaths                  []string // every root, in the form anchor returns
 	missingRoots               []string // the roots that did not exist when the opener was made
+	callPaths                  []string // opened for this command by name
 	logged                     map[string]struct{}
 }
 
@@ -69,7 +71,7 @@ type rulePathOpener struct {
 // exist is remembered: nothing at or below it is opened, even if the folder is
 // back a moment later. Close the opener after the last rule was added.
 func newRulePathOpener(policy SandboxPolicy) (*rulePathOpener, error) {
-	o := &rulePathOpener{dataFolder: policy.DataFolder, dataFolderReal: policy.DataFolderReal}
+	o := &rulePathOpener{dataFolder: policy.DataFolder, dataFolderReal: policy.DataFolderReal, callPaths: policy.CallPaths}
 	for _, path := range policy.NoLinkRoots {
 		anchored, err := o.anchor(path)
 		if err != nil {
@@ -99,13 +101,15 @@ func newRulePathOpener(policy SandboxPolicy) (*rulePathOpener, error) {
 
 // skipped reports whether err only means that path gets no rule, and records
 // the reason. A link is always recorded, a missing path only at or below a
-// no-link root: ordinary system paths are missing on many machines.
+// no-link root or if it was opened for this command by name: ordinary system
+// paths are missing on many machines.
 func (o *rulePathOpener) skipped(path string, err error) bool {
 	switch {
 	case errors.Is(err, errRulePathIsLink):
 		o.logOnce(path, errRulePathIsLink.Error())
 	case errors.Is(err, unix.ENOENT):
-		if anchored, anchorErr := o.anchor(path); anchorErr == nil && underAny(anchored, o.rootPaths) {
+		anchored, anchorErr := o.anchor(path)
+		if (anchorErr == nil && underAny(anchored, o.rootPaths)) || slices.Contains(o.callPaths, filepath.Clean(path)) {
 			o.logOnce(path, "the path does not exist")
 		}
 	default:

@@ -21,6 +21,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/media"
+	"github.com/elicify-ai/omnipus/pkg/skills"
 )
 
 // TestFileToolOrder_LinkWriteKeepsLinkAndBothChanges makes one change through
@@ -151,14 +152,12 @@ func TestFileToolOrder_LinkToProtectedReadOnlyOutsideRefused(t *testing.T) {
 	}
 }
 
-// TestFileToolOrder_HarmlessLinkNameAsksSameAndCardNamesRealFile checks CA
-// ruling point 2. A real file inside the installed skill folder causes an Auto
-// question; a harmless link name in the workspace to that same file must cause
-// the same question (same class and reason as the real path), and the card's
-// prepared display arguments must name the real file. The agent record makes
-// the turn's skill authority real, so the skill path is authorized for
-// inspection rather than refused as a carved-out path.
-func TestFileToolOrder_HarmlessLinkNameAsksSameAndCardNamesRealFile(t *testing.T) {
+// TestFileToolOrder_HarmlessLinkNameIsTheSameSkillWriteAndCardNamesRealFile
+// checks that write, edit, and append identify the same installed skill
+// through either the real path or its harmless workspace link, and do not
+// classify an ordinary workspace path as a skill write. The card's prepared
+// display arguments name the real file.
+func TestFileToolOrder_HarmlessLinkNameIsTheSameSkillWriteAndCardNamesRealFile(t *testing.T) {
 	w := newFileOrderWorld(t)
 	_, err := agentstore.New(w.home).CreateState("fo-agent", &config.AgentConfig{
 		ID: "fo-agent", Name: "File Order Agent 2486", Type: "Main",
@@ -173,20 +172,41 @@ func TestFileToolOrder_HarmlessLinkNameAsksSameAndCardNamesRealFile(t *testing.T
 	require.NoError(t, os.Symlink(rel, link))
 	wantReal := fileOrderRealPath(t, realTarget)
 
-	// Control: an ordinary workspace file runs under Auto, so a constant
-	// "asks" implementation cannot pass this test.
-	inside := filepath.Join(w.work, "ordinary-2486.txt")
-	insideVerdict := w.write.AutoApproveVerdict(w.ctx, map[string]any{"path": inside, "content": "x"})
-	require.Truef(t, insideVerdict.Run, "control: an ordinary workspace file runs under Auto; got %+v", insideVerdict)
-
-	direct := w.write.AutoApproveVerdict(w.ctx, map[string]any{"path": realTarget, "content": "x"})
-	linked := w.write.AutoApproveVerdict(w.ctx, map[string]any{"path": link, "content": "x"})
-	assert.Falsef(t, direct.Run, "the real skill file must cause an Auto question; got %+v", direct)
-	assert.Falsef(t, linked.Run, "a harmless link name to the real skill file must not skip the question the real file causes; got %+v", linked)
-	assert.Equal(t, AutoVerdictClassAsks, linked.Class, "the link verdict is an asks question")
-	assert.Equal(t, direct.Class, linked.Class, "the link causes the same class of question as the real path")
-	assert.NotEmpty(t, linked.Reason, "the link question carries its reason")
-	assert.Equal(t, direct.Reason, linked.Reason, "the link causes the same question reason as the real path")
+	wantSkill := skills.SkillKey("demo-2486")
+	cases := []struct {
+		name    string
+		path    string
+		wantKey string
+		wantOK  bool
+	}{
+		{"ordinary", filepath.Join(w.work, "ordinary-2486.txt"), "", false},
+		{"direct", realTarget, wantSkill, true},
+		{"alias", link, wantSkill, true},
+	}
+	ops := []struct {
+		name     string
+		targeter SkillWriteTargeter
+		args     func(path string) map[string]any
+	}{
+		{"write_file", w.write, func(path string) map[string]any {
+			return map[string]any{"path": path, "content": "changed-2486\n", "overwrite": true}
+		}},
+		{"edit_file", w.edit, func(path string) map[string]any {
+			return map[string]any{"path": path, "old_text": "original", "new_text": "changed"}
+		}},
+		{"append_file", w.append, func(path string) map[string]any {
+			return map[string]any{"path": path, "content": "appended-2486\n"}
+		}},
+	}
+	for _, op := range ops {
+		for _, tc := range cases {
+			t.Run(op.name+"/"+tc.name, func(t *testing.T) {
+				key, ok := op.targeter.SkillWriteTarget(w.ctx, op.args(tc.path))
+				assert.Equal(t, tc.wantKey, key, "skill key for %q", tc.path)
+				assert.Equal(t, tc.wantOK, ok, "skill write classification for %q", tc.path)
+			})
+		}
+	}
 
 	prep, ok := any(w.write).(ApprovalPreparer)
 	if !ok {

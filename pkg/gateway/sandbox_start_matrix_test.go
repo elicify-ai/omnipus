@@ -306,7 +306,8 @@ func runStartMatrixChild() {
 // filter and no-new-privileges state and the expected filter count. An empty
 // string means every thread holds; otherwise the reason names the thread.
 // A thread can end between the directory listing and the read of its status
-// file: such a vanished thread is skipped (it says nothing about the
+// file. The kernel reports that as a missing file or as ESRCH ("no such
+// process"). Such a vanished thread is skipped (it says nothing about the
 // others), any other read error stays a failure, and a sweep that saw no
 // thread at all fails — an empty sweep can never judge the state.
 func omni2357SweepThreads(wantFilters string) string {
@@ -325,7 +326,7 @@ func omni2357SweepThreads(wantFilters string) string {
 		} {
 			got, err := omni2357ReadStatusField(status, check.field)
 			if err != nil {
-				if errors.Is(err, fs.ErrNotExist) {
+				if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ESRCH) {
 					vanished = true
 					break
 				}
