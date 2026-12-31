@@ -6,6 +6,7 @@ import (
 	"context"
 	"image/color"
 	"net/http"
+	"sync"
 	"testing"
 	"testing/synctest"
 
@@ -30,7 +31,12 @@ func TestCreateImageStopWithAFullQueueAgreesLiveAndOnReload(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			picture := imagefixture.Picture(t, color.NRGBA{B: 176, A: 255})
-			peer := imagefixture.NewServer(t, func(imagefixture.Request) imagefixture.Reply {
+			secondRequested := make(chan struct{})
+			markSecondRequested := sync.OnceFunc(func() { close(secondRequested) })
+			peer := imagefixture.NewServer(t, func(req imagefixture.Request) imagefixture.Reply {
+				if !tc.holdToHard && req.Fields["prompt"] == imageHistorySavedCall {
+					markSecondRequested()
+				}
 				return imagefixture.Reply{Status: http.StatusOK, Body: imagefixture.Answer(picture, `{}`)}
 			})
 			imagefixture.WithAddress(t, func(_, _ string) string { return peer.URL })
@@ -61,7 +67,12 @@ func TestCreateImageStopWithAFullQueueAgreesLiveAndOnReload(t *testing.T) {
 				work, err := workspace.SafeWorkDir(config.OmnipusHomeDir(), testHarnessWorkspaceMembershipID)
 				require.NoError(t, err)
 				assertImageSocketFile(t, work, imageHistoryShownCall+".png", picture)
+				if !tc.holdToHard {
+					imageHistoryAwait(t, secondRequested, "second picture request at the provider before Stop")
+				}
 				require.Empty(t, queuedPictureMedia(t, pagingDrain(t, view), f.sid), "no picture while the queue is full")
+				synctest.Wait()
+				require.Len(t, peer.Requests(), 2, "both pictures were requested before Stop")
 
 				stages := make(chan string, 3)
 				out, err := f.loop.RequestCancel(ctx, agent.CancelScope{SessionID: f.sid, TurnOnly: true},
@@ -88,7 +99,11 @@ func TestCreateImageStopWithAFullQueueAgreesLiveAndOnReload(t *testing.T) {
 				} else {
 					require.NoError(t, turnErr)
 				}
-				require.Len(t, peer.Requests(), 1, "Stop allows no second picture request")
+				if tc.holdToHard {
+					require.Len(t, peer.Requests(), 2, "Stop allows no further picture request")
+				} else {
+					assertImageHistoryRequests(t, peer.Requests(), imageHistoryShownCall, imageHistorySavedCall)
+				}
 
 				live := queuedPictureMedia(t, pagingDrain(t, view), f.sid)
 				reopen := f.newConn(reopened)
@@ -99,6 +114,7 @@ func TestCreateImageStopWithAFullQueueAgreesLiveAndOnReload(t *testing.T) {
 				if tc.holdToHard {
 					assert.Empty(t, live, "a picture queued through hard Stop is absent live")
 					assert.Empty(t, reloaded, "a picture queued through hard Stop is absent after reload")
+					assertImageSocketFile(t, work, imageHistorySavedCall+".png", picture)
 					assertQueuedPictureSavedAsStopped(t, f)
 				} else {
 					require.Len(t, live, 1, "the picture reaches the live chat during grace")

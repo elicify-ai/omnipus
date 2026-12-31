@@ -88,19 +88,6 @@ func (t *EditFileTool) Execute(ctx context.Context, args map[string]any) *ToolRe
 		return ErrorResult("path is required")
 	}
 
-	policy, err := ResolveTurnFSPolicy(ctx, t.agentHome, t.restrict)
-	if err != nil {
-		return ErrorResult(fmt.Sprintf("failed to resolve filesystem policy: %v", err))
-	}
-
-	// Metadata guard: reject edits to agents/<id>/(SOUL|HEARTBEAT|MEMORY|AGENT).md
-	// via generic file tools — callers must use update_agent instead.
-	if policy.WorkDir != "" {
-		if denied := guardMetadataPath(policy.WorkDir, path, "write"); denied != nil {
-			return denied
-		}
-	}
-
 	oldText, ok := args["old_text"].(string)
 	if !ok {
 		return ErrorResult("old_text is required")
@@ -111,14 +98,14 @@ func (t *EditFileTool) Execute(ctx context.Context, args map[string]any) *ToolRe
 		return ErrorResult("new_text is required")
 	}
 
-	handle, err := resolveAutoCheckedPath(ctx, policy, t.Name(), FSOpWrite, path, t.patterns,
-		fspolicy.PathGrantAccessRead|fspolicy.PathGrantAccessWrite)
-	if err != nil {
-		return PermissionDeniedResult(t.Name(), err, err.Error())
+	handle, unlock, refusal := t.changePath(path).lock(ctx)
+	if refusal != nil {
+		return refusal
 	}
+	defer unlock()
 	defer handle.Close()
 
-	if err := editFile(handle, oldText, newText); err != nil {
+	if err := editFile(ctx, handle, oldText, newText); err != nil {
 		return ErrorResult(err.Error())
 	}
 	return SilentResult(withLinkLine(fmt.Sprintf("File edited: %s", path)+handle.SkillChangeNote(), handleLinkLine(ctx, handle)))
@@ -192,32 +179,19 @@ func (t *AppendFileTool) Execute(ctx context.Context, args map[string]any) *Tool
 		return ErrorResult("path is required")
 	}
 
-	policy, err := ResolveTurnFSPolicy(ctx, t.agentHome, t.restrict)
-	if err != nil {
-		return ErrorResult(fmt.Sprintf("failed to resolve filesystem policy: %v", err))
-	}
-
-	// Metadata guard: reject appends to agents/<id>/(SOUL|HEARTBEAT|MEMORY|AGENT).md
-	// via generic file tools — callers must use update_agent instead.
-	if policy.WorkDir != "" {
-		if denied := guardMetadataPath(policy.WorkDir, path, "write"); denied != nil {
-			return denied
-		}
-	}
-
 	content, ok := args["content"].(string)
 	if !ok {
 		return ErrorResult("content is required")
 	}
 
-	handle, err := resolveAutoCheckedPath(ctx, policy, t.Name(), FSOpWrite, path, t.patterns,
-		fspolicy.PathGrantAccessRead|fspolicy.PathGrantAccessWrite)
-	if err != nil {
-		return PermissionDeniedResult(t.Name(), err, err.Error())
+	handle, unlock, refusal := t.changePath(path).lock(ctx)
+	if refusal != nil {
+		return refusal
 	}
+	defer unlock()
 	defer handle.Close()
 
-	if err := appendFile(handle, content); err != nil {
+	if err := appendFile(ctx, handle, content); err != nil {
 		return ErrorResult(err.Error())
 	}
 	return SilentResult(withLinkLine(fmt.Sprintf("Appended to %s", path)+handle.SkillChangeNote(), handleLinkLine(ctx, handle)))
@@ -235,7 +209,7 @@ func handleLinkLine(ctx context.Context, handle *PathHandle) string {
 
 // editFile reads the file via handle, performs the replacement, and writes
 // back through the same handle.
-func editFile(handle *PathHandle, oldText, newText string) error {
+func editFile(ctx context.Context, handle *PathHandle, oldText, newText string) error {
 	content, err := handle.ReadFile()
 	if err != nil {
 		return err
@@ -246,19 +220,19 @@ func editFile(handle *PathHandle, oldText, newText string) error {
 		return err
 	}
 
-	return handle.WriteFile(newContent)
+	return writeFileChange(ctx, handle, newContent)
 }
 
 // appendFile reads the existing content (if any) via handle, appends new
 // content, and writes back through the same handle.
-func appendFile(handle *PathHandle, appendContent string) error {
+func appendFile(ctx context.Context, handle *PathHandle, appendContent string) error {
 	content, err := handle.ReadFile()
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 
 	newContent := append(content, []byte(appendContent)...)
-	return handle.WriteFile(newContent)
+	return writeFileChange(ctx, handle, newContent)
 }
 
 // replaceEditContent handles the core logic of finding and replacing a single occurrence of oldText.
