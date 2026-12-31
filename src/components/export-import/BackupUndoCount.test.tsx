@@ -29,7 +29,7 @@ it('confirms the count of changed items from the same server list as Earlier imp
   expect(screen.getByText('Shared memory', { exact: true })).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: 'Undo this import' }))
   const dialog = await screen.findByRole('alertdialog', { name: 'Undo this import?' })
-  expect(within(dialog).getByRole('button', { name: 'Undo 1 item', exact: true })).toBeEnabled()
+  expect(within(dialog).getByRole('button', { name: 'Undo 1 item' })).toBeEnabled()
   expect(within(dialog).queryByRole('button', { name: 'Undo 2 items' })).not.toBeInTheDocument()
   expect(edge.listImports).toHaveBeenCalledTimes(1)
 })

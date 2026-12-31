@@ -737,25 +737,28 @@ func rollbackRecovered(wsID, agentID string, ops RecoveryOps, discard func(strin
 	return errors.Join(leaveErr, discard(agentID))
 }
 
-// finishJournal writes the terminal journal state, deletes the staging folder
-// (spec "Start-up recovery": staging folder deleted) and writes the recovery
-// audit entry. The terminal state is written first so that a folder the
-// delete leaves behind is skipped by the next run and removed by the next
-// upload's Sweep.
+// finishJournal writes the terminal journal state, retires the staging folder,
+// and writes the recovery audit entry. The terminal state is written first so
+// the next run skips it and the upload's Sweep can retry the cleanup.
 func finishJournal(dir, stagingID string, j JournalFile, state JournalState, message string, ops RecoveryOps, rep *RecoveryReport) {
 	j.State = state
-	if err := WriteJournal(dir, j); err != nil {
-		rep.Errors = append(rep.Errors, err)
+	writeErr := WriteJournal(dir, j)
+	if writeErr != nil {
+		rep.Errors = append(rep.Errors, writeErr)
 	}
-	// A committed import closed as done keeps its journal and private/ for
-	// the undo window (spec B8 D8-14, B8R-30), as FinishApply does; a
-	// rolled-back import is removed whole.
-	if state == JournalDone {
+	personUndo := state == JournalRolledBack && j.UndoPolicy == UndoPerson
+	// Applied imports keep the journal and private/ within the Undo window;
+	// completed person Undo keeps only the journal for readback. If its
+	// terminal write failed, leave staging in place rather than retire it.
+	switch {
+	case state == JournalDone || (personUndo && writeErr == nil):
 		if _, err := RetireFinishedStaging(dir, time.Now()); err != nil {
 			rep.Errors = append(rep.Errors, fmt.Errorf("omnpkg: recovery: retire staging %s: %w", stagingID, err))
 		}
-	} else if err := os.RemoveAll(dir); err != nil {
-		rep.Errors = append(rep.Errors, fmt.Errorf("omnpkg: recovery: delete staging %s: %w", stagingID, err))
+	case !personUndo:
+		if err := os.RemoveAll(dir); err != nil {
+			rep.Errors = append(rep.Errors, fmt.Errorf("omnpkg: recovery: delete staging %s: %w", stagingID, err))
+		}
 	}
 	ops.Audit(string(state), strings.Join(j.IDs(), ","), stagingID, message, RecoveryLeftovers(j.Items))
 }

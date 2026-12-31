@@ -682,7 +682,7 @@ describe('Backup included names and item count (#1094 hands-on point 6)', () => 
     mount(EVERYTHING)
     const overview = await screen.findByText(/Everything of your own/)
     expect(overview).toHaveTextContent('Everything of your own: 4 items. That is 2 workspaces and 2 agents, with the parts below.')
-    expect(screen.getByRole('button', { name: 'Export 4 items', exact: true })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Export 4 items' })).toBeEnabled()
   })
 
   it('reports the same four-item count as the held filename at Download', async () => {

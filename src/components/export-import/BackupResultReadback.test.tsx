@@ -80,7 +80,7 @@ afterEach(() => {
 it('reloads the confirmed server result with its names, note count and Undo, without resending a write', async () => {
   getImport.mockResolvedValue(committed())
   mount()
-  expect(await screen.findByRole('heading', { name: 'Result', exact: true })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: 'Result' })).toBeVisible()
   expect(screen.getByText('Birch Writer', { exact: true })).toBeVisible()
   expect(screen.getByText('Birch Deck', { exact: true })).toBeVisible()
   expect(screen.getByText('Added: 2 notes.', { exact: true })).toBeVisible()
@@ -109,10 +109,24 @@ it('keeps the local summary but does not offer Undo when the server says it expi
 })
 
 it('retries the read without inventing item rows or resending a write', async () => {
-  getImport.mockRejectedValueOnce(new ApiError(500, 'unavailable')).mockResolvedValueOnce(committed())
+  const { act } = await import('@testing-library/react')
+  let rejectFirstRead!: (error: ApiError) => void
+  const firstRead = new Promise<PackageImportState>((_resolve, reject) => {
+    rejectFirstRead = reject
+  })
+  getImport.mockReturnValueOnce(firstRead).mockResolvedValueOnce(committed())
   mount()
-  const retry = await screen.findByRole('button', { name: 'Retry' })
-  expect(retry).toBeEnabled()
+  const retry = await screen.findByRole('button', { name: 'Check again' })
+  expect(retry).toBeDisabled()
+  expect(screen.getByText('Birch Writer was added to Birch Deck.')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Undo this import' })).not.toBeInTheDocument()
+  expect(screen.queryByText('Added: 2 notes.')).not.toBeInTheDocument()
+  expect(getImport.mock.calls).toEqual([[STAGING]])
+
+  await act(async () => {
+    rejectFirstRead(new ApiError(500, 'unavailable'))
+  })
+  await waitFor(() => expect(retry).toBeEnabled())
   expect(screen.getByText('Birch Writer was added to Birch Deck.')).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Undo this import' })).not.toBeInTheDocument()
   expect(screen.queryByText('Added: 2 notes.')).not.toBeInTheDocument()

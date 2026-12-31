@@ -254,6 +254,6 @@ func bootLegacyWorkspaceUndo(t *testing.T, home, dir string) {
 	}
 	require.ErrorContains(t, err, "bind shared HTTP server")
 	t.Cleanup(gatewayMailSessionsFor(home).Close)
-	require.NoDirExists(t, dir, "the restarted gateway's second pass ran and settled the Undo before binding")
+	requireBackupPersonUndoJournalOnly1094(t, dir)
 	t.Log("legacy Undo recovery completed")
 }

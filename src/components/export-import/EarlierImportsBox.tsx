@@ -46,6 +46,9 @@ function undoFailureText(err: unknown): string {
 
 function rowLine(row: PackageImportSummary, now: Date): string {
   if (row.state === 'undone') return 'This import was undone.'
+  if (row.state === 'partly_undone') {
+    return 'This import was partly undone. Some items were kept because they changed after the import.'
+  }
   if (row.state === 'applying') return 'An undo of this import is running.'
   if (new Date(row.undo_until).getTime() <= now.getTime()) return `Undo was offered until ${dayText(row.undo_until)}.`
   return `You can undo it until ${dayText(row.undo_until)}.`

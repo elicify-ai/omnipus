@@ -1774,7 +1774,8 @@ func memoryGuardedRemove(room *os.Root, g *UndoGuard, rels map[string]string, li
 		names = append(names, p)
 	}
 	sort.Strings(names)
-	now, allScope := UndoParts{}, append([]string(nil), names...)
+	// Keep an empty recheck scoped to no files: nil would compare the whole owner footprint.
+	now, allScope := UndoParts{}, append([]string{}, names...)
 	for _, p := range names {
 		v, ok, err := memoryPartAt(room, rels[p])
 		if err != nil {
