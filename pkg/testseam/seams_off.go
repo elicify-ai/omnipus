@@ -38,6 +38,9 @@ func NewFileFailure(string) error { return nil }
 // BeforeToolStart does nothing in a normal build.
 func BeforeToolStart(string) {}
 
+// AfterToolStart does nothing in a normal build.
+func AfterToolStart(string) {}
+
 // ImageCallWriteBegun does nothing in a normal build.
 func ImageCallWriteBegun(string) {}
 
