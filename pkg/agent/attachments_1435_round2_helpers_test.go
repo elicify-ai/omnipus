@@ -154,6 +154,9 @@ func issue1435R2AdmitScreenshot(t *testing.T, h *wu22Harness, cat *catalog.Catal
 		toolResult: &tools.ToolResult{ForLLM: "Screenshot captured for requested page.", Media: []string{ref}},
 	}
 	require.NoError(t, ex.recordToolResult(issuer.ToolCalls[0]), "real tool admission must succeed before image assertions")
+	projection, err := ex.persistToolResult()
+	require.NoError(t, err)
+	ex.emitCompletedToolResult(projection)
 	require.Equal(t, agentLoopRunTurnToolsExecuteNext, ex.finishCall(0), "real result must checkpoint and reach live/transcript sinks")
 	return rr, ex
 }

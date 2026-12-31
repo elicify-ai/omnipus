@@ -120,7 +120,8 @@ type wsHandlerHandleChatMessage struct {
 // "working" tick is published through the session hub to every bound tab,
 // so nothing here keeps a dead connection alive in memory.
 type pendingMessageStatus struct {
-	clientMessageID string
+	clientMessageID   string
+	transcriptEntryID string
 }
 
 // handleChatMessage mints a new session when frame.SessionID is empty, records
@@ -350,7 +351,7 @@ func (hcm *wsHandlerHandleChatMessage) queueWorkingStatus() {
 	}
 	hcm.h.pendingMessageStatuses[hcm.sessionID] = append(
 		hcm.h.pendingMessageStatuses[hcm.sessionID],
-		pendingMessageStatus{clientMessageID: hcm.clientMessageID},
+		pendingMessageStatus{clientMessageID: hcm.clientMessageID, transcriptEntryID: hcm.transcriptEntryID},
 	)
 	hcm.h.mu.Unlock()
 }
@@ -364,16 +365,22 @@ func (hcm *wsHandlerHandleChatMessage) removeQueuedWorkingStatus() bool {
 // removeQueuedWorkingStatusLocked is removeQueuedWorkingStatus with h.mu
 // already held.
 func (hcm *wsHandlerHandleChatMessage) removeQueuedWorkingStatusLocked() bool {
-	queue := hcm.h.pendingMessageStatuses[hcm.sessionID]
+	return hcm.h.removePendingWorkingStatusLocked(hcm.sessionID, func(p pendingMessageStatus) bool {
+		return p.clientMessageID == hcm.clientMessageID
+	})
+}
+
+func (h *WSHandler) removePendingWorkingStatusLocked(sessionID string, matches func(pendingMessageStatus) bool) bool {
+	queue := h.pendingMessageStatuses[sessionID]
 	for index, pending := range queue {
-		if pending.clientMessageID != hcm.clientMessageID {
+		if !matches(pending) {
 			continue
 		}
 		queue = append(queue[:index], queue[index+1:]...)
 		if len(queue) == 0 {
-			delete(hcm.h.pendingMessageStatuses, hcm.sessionID)
+			delete(h.pendingMessageStatuses, sessionID)
 		} else {
-			hcm.h.pendingMessageStatuses[hcm.sessionID] = queue
+			h.pendingMessageStatuses[sessionID] = queue
 		}
 		return true
 	}
