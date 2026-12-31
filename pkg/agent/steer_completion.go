@@ -68,10 +68,16 @@ func (al *AgentLoop) completeSteeredTurnDurably(ctx context.Context, snapshot *s
 	// sessions have no lifetime limit) a normal completion with that result:
 	// the helper has finished and reported, so it must not be failed (and its
 	// parent sent a second notice). A goal-bearing session is excluded: the claim/
-	// Judge loop owns how it ends.
-	if activeGoal == nil && errors.Is(runErr, context.DeadlineExceeded) {
+	// Judge loop owns how it ends. The same holds when a cut of its last tool
+	// calls ran out of time after the handback.
+	if activeGoal == nil && (errors.Is(runErr, context.DeadlineExceeded) || errors.Is(runErr, errToolCutTimeLimit)) {
 		if handedBack, ok := rec.FinalHandbackThisExecution(); ok {
 			runErr = nil
+			// The turn returned a failed status along with that error. A stopped
+			// or aborted turn keeps its own status.
+			if result.status == TurnEndStatusError {
+				result.status, result.turnFailed = TurnEndStatusCompleted, false
+			}
 			answer = strings.TrimSpace(handedBack)
 			result.finalContent = answer
 		}
