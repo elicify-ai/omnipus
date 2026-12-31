@@ -519,7 +519,7 @@ func u19ClassifyRoutingSessionIDRead(t *testing.T, r u19RoutingSessionIDRead) u1
 		// ts.routingSessionID copied into a WS frame payload, like every
 		// loop-family sibling. A second funcName reading the field here falls
 		// through and fails closed below.
-		if r.funcName == "reportSessionSaveFailure" {
+		if r.funcName == "emitSessionSaveFailure" {
 			return u19BucketWSStamping
 		}
 	case "provider_retry_plan.go":

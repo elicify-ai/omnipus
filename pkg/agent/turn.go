@@ -104,8 +104,13 @@ type turnState struct {
 	// toolLimitLines names the tools whose limit line this turn has saved;
 	// guarded by mu (saveToolCallLimitLine).
 	toolLimitLines map[string]struct{}
-	// startedTool is installed only at actual dispatch; guarded by mu.
-	startedTool *startedToolOutcome
+	// Actual dispatch reservations, in reply order; guarded by mu.
+	startedTools           []*startedToolOutcome
+	toolCut                *startedToolCut
+	toolSaveTerminal       *ordinaryToolSaveTerminal // immutable after turn registration
+	toolEndFailureShown    bool
+	toolCheckpointFailure  *toolCheckpointFailure
+	toolResultAppendCancel context.CancelCauseFunc // only the current ordered settlement
 
 	// userInputInWindow is set by assembleMessages when this turn's re-read
 	// instruction is already the newest line of the model window.

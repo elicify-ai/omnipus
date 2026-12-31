@@ -196,50 +196,76 @@ func (t *CreateImageTool) chatStore(ctx context.Context) media.MediaStore {
 // saves the picture.
 func (t *CreateImageTool) Execute(ctx context.Context, args map[string]any) *ToolResult {
 	store := t.chatStore(ctx)
+	picture, refusal := t.requestPicture(ctx, args)
+	if refusal != nil {
+		return refusal
+	}
+	defer picture.folder.Close()
+	return t.finish(ctx, store, picture, true)
+}
+
+// A returned picture owns its folder until the one finisher has saved it.
+// The provider body does not allocate a name, record usage or publish media.
+type requestedPicture struct {
+	folder          *PathHandle
+	checked         *pictureInfo
+	limit           time.Time
+	receivedAt      time.Time
+	asked           imageArgs
+	provider, model string
+	answer          images.Result
+}
+
+func (t *CreateImageTool) requestPicture(ctx context.Context, args map[string]any) (*requestedPicture, *ToolResult) {
 	asked, err := parseImageArgs(args)
 	if err != nil {
-		return ErrorResult(err.Error())
+		return nil, ErrorResult(err.Error())
 	}
 
 	choice := t.deps.Setting()
 	if choice.IsZero() {
-		return imageFailure(images.KindNotSetUp, "I can't make pictures yet: no image model is chosen.", messageNotSet)
+		return nil, imageFailure(images.KindNotSetUp, "I can't make pictures yet: no image model is chosen.", messageNotSet)
 	}
 	provider, model := choice.Provider, choice.Model
 	if refusal := t.refuseUnsupported(provider); refusal != nil {
-		return refusal
+		return nil, refusal
 	}
 	if ferr := t.checkFacts(provider); ferr != nil {
-		return callerFailure(provider, ferr)
+		return nil, callerFailure(provider, ferr)
 	}
 	if len(asked.paths) > 0 {
 		if can := t.deps.CanChange(provider, model); can != nil && !*can {
-			return imageFailure(images.KindNotSetUp,
+			return nil, imageFailure(images.KindNotSetUp,
 				model+" can only create pictures, not change them. Choose another image model.", messageNotSet)
 		}
 	}
 
 	checked, refusal := t.checkStartingPictures(ctx, asked.paths)
 	if refusal != nil {
-		return refusal
+		return nil, refusal
 	}
 	if refusal = t.checkStartingSizes(provider, checked); refusal != nil {
-		return refusal
+		return nil, refusal
 	}
 	inputs, refusal := t.readStartingPictures(ctx, checked)
 	if refusal != nil {
-		return refusal
+		return nil, refusal
 	}
 
 	folder, err := t.openFolder(ctx)
 	if err != nil {
 		logger.WarnCF(createImageLog, "the folder for pictures can't be used",
 			map[string]any{"call_id": ToolCallID(ctx), "error": err.Error()})
-		return imageFailure(images.KindOther,
+		return nil, imageFailure(images.KindOther,
 			"I can't save files in this folder, so I didn't ask for a picture. Check that the folder can be written to.",
 			messageNotSent)
 	}
-	defer folder.Close()
+	transferred := false
+	defer func() {
+		if !transferred {
+			folder.Close()
+		}
+	}()
 
 	// The connection runs the full check of the picture before it logs the
 	// end of the call, and finish takes over what the check found. The one
@@ -259,9 +285,13 @@ func (t *CreateImageTool) Execute(ctx context.Context, args map[string]any) *Too
 		Model: model, CallID: ToolCallID(ctx),
 	})
 	if refusal != nil {
-		return refusal
+		return nil, refusal
 	}
-	return t.finish(ctx, folder, store, made, limit, asked, provider, model, answer)
+	transferred = true
+	return &requestedPicture{
+		folder: folder, checked: made, limit: limit, receivedAt: time.Now(),
+		asked: asked, provider: provider, model: model, answer: answer,
+	}, nil
 }
 
 // refuseUnsupported refuses a stored connection whose provider has no picture
@@ -364,9 +394,10 @@ func checkCreatedPicture(data []byte) (pictureInfo, error) {
 // the limit. After the limit the picture is not counted, and it is still
 // saved. Stop no longer counts here: the picture is paid for (FR-37).
 func (t *CreateImageTool) finish(
-	ctx context.Context, folder *PathHandle, store media.MediaStore, checked *pictureInfo, limit time.Time,
-	asked imageArgs, provider, model string, answer images.Result,
+	ctx context.Context, store media.MediaStore, response *requestedPicture, show bool,
 ) *ToolResult {
+	folder, checked, limit := response.folder, response.checked, response.limit
+	asked, provider, model, answer := response.asked, response.provider, response.model, response.answer
 	if limit.IsZero() {
 		limit = time.Now().Add(t.deps.FinishLimit)
 	}
@@ -406,11 +437,15 @@ func (t *CreateImageTool) finish(
 	}
 	fileName, savedAs := asked.name.forFormat(picture.Format)
 	testseam.BeforePictureSave(callID)
-	fileName, err = folder.WriteNew(fileName, answer.Data)
+	fileName, err = t.savePictureFile(ctx, folder, fileName, answer.Data)
 	if err != nil {
 		logPictureNotSaved(callID, asked.name.fromPrompt, err)
 		return imageFailure(images.KindOther,
 			"The picture was made and may be charged, but I couldn't save it.", messageSent)
+	}
+
+	if !show {
+		return nil // accounting and the file survive; no media is registered
 	}
 
 	created := &generated.CreateImageResult{Path: createImageFolder + "/" + fileName, SavedAs: savedAs}
