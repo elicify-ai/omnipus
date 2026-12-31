@@ -8,8 +8,12 @@
 // `download` attribute, no scripted fetch, no copy of the file in the page.
 // The server streams the file and answers 409 plan_stale before any byte when
 // the plan is unknown, expired or changed. A plan that is gone, stale or past
-// its expiry time, and the Change choice button, all lead back to the pick
-// screen through onStale (the parent keeps the ticks).
+// its expiry time leads back to the pick screen through onStale (the parent
+// keeps the ticks and shows the stale notice). The Change choice buttons (the
+// ready page's and the read-error page's) go back through onChangeChoice
+// instead (#2257): a press is the person's own way back, never a stale
+// detection — on the read-error page the plan was not confirmed good at all —
+// so the parent keeps the ticks and shows no notice.
 import { useEffect, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { isApiError } from '@/lib/api'
@@ -30,8 +34,10 @@ const bodyText = 'text-[length:var(--type-body-compact-size)]'
 interface ExportDownloadStepProps { // not-wire-format: React props
   /** The plan the pick screen made with createPackageExportPlan. */
   planId: string
-  /** Back to the pick screen: the plan is stale, expired or gone, or the person pressed Change choice. */
+  /** Back to the pick screen because the plan is stale, expired or gone (#2257: the parent shows the stale notice on this path only). */
   onStale: () => void
+  /** Back to the pick screen because the person pressed Change choice (#2257): a press is the person's own way back, never a stale detection, so the parent keeps the choice and shows no notice. */
+  onChangeChoice: () => void
   onExportAnother: () => void
   onDone: () => void
 }
@@ -97,7 +103,7 @@ function LeftOutBox({ rows }: { rows: PackageExportPlan['left_out'] }) {
   )
 }
 
-export function ExportDownloadStep({ planId, onStale, onExportAnother, onDone }: ExportDownloadStepProps) {
+export function ExportDownloadStep({ planId, onStale, onChangeChoice, onExportAnother, onDone }: ExportDownloadStepProps) {
   const query = useQuery({
     queryKey: ['package-export-plan', planId],
     queryFn: () => getPackageExportPlan(planId),
@@ -142,7 +148,7 @@ export function ExportDownloadStep({ planId, onStale, onExportAnother, onDone }:
           testId="export-download-error"
         />
         <div className="flex flex-wrap gap-[var(--space-2)]">
-          <Button variant="outline" onClick={onStale}>
+          <Button variant="outline" onClick={onChangeChoice}>
             Change choice
           </Button>
         </div>
@@ -173,7 +179,7 @@ export function ExportDownloadStep({ planId, onStale, onExportAnother, onDone }:
             Download file
           </a>
         </Button>
-        <Button variant="outline" onClick={onStale}>
+        <Button variant="outline" onClick={onChangeChoice}>
           Change choice
         </Button>
       </div>

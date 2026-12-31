@@ -107,6 +107,10 @@ export function ExportWizard({ search }: { search: ExportImportSearch }) {
           // A stale or gone plan goes back to the screen it came from with the notice
           // and the same choice (D1 = A); after a reload only the notice remains.
           onStale={() => goStep({ ...choice, step: 'choose', notice: EXPORT_STALE_NOTICE })}
+          // #2257: Change choice is the person's own way back (on the ready
+          // page or the read-error page) — choice kept, no stale notice; only
+          // a genuinely stale read may show it.
+          onChangeChoice={() => goStep({ ...choice, step: 'choose' })}
           onExportAnother={() => goStep({ step: 'choose' }, false)}
           onDone={() => go({ step: 'choose' }, {})}
         />
