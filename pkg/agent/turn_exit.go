@@ -198,17 +198,18 @@ func (ts *turnState) requestHardAbortWithStop(selectedStop bool) bool {
 	if providerCancel != nil {
 		providerCancel()
 	}
-	if stopAccepted && appendCancel != nil {
-		// Identify only this append's cancellation, before the general turn
-		// cancel. If its parent cancelled first, its earlier cause stays.
-		appendCancel(errToolResultAppendStopped)
+	if appendCancel != nil {
+		if stopAccepted {
+			appendCancel(errToolResultAppendStopped)
+		} else {
+			appendCancel(context.Canceled)
+		}
 	}
 	if turnCancel != nil {
 		turnCancel()
 	}
 	if cut != nil {
 		go cut.writeEnds(ts, slots)
-		ts.cancelStartedTool()
 	}
 	return true
 }

@@ -2,11 +2,14 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/knowledge"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/pkg/vaultprops"
 )
 
 // toolReply owns admission and settlement for one model answer. A slot is
@@ -69,7 +72,7 @@ func validToolReplyIDs(calls []providers.ToolCall) bool {
 func (b *toolReply) execute() agentLoopRunTurnToolsFlow {
 	rt := b.rx.rr.rq.ri.rf.rt
 	for i, call := range b.calls {
-		if rt.turnCtx.Err() == nil && !rt.ts.cancelFired.Load() && rt.al.toolSteeringWaiting(rt.ts.sessionKey) {
+		if i > 0 && rt.turnCtx.Err() == nil && !rt.ts.cancelFired.Load() && rt.al.toolSteeringWaiting(rt.ts.sessionKey) {
 			if flow := b.drain(i); flow != agentLoopRunTurnToolsExecuteNext {
 				return flow.toolRoundFlow()
 			}
@@ -180,11 +183,8 @@ func (b *toolReply) mayOverlap(i int, call providers.ToolCall) bool {
 		}
 	}
 	name := ts.agent.Tools.UnsanitizeToolName(call.Name)
-	if tools.ToolExecutionOrderFor(name, call.Arguments) == tools.ToolOrdered {
-		return false
-	}
 	tool, _ := ts.agent.Tools.Get(name)
-	if !isTogetherBody(tool) || rt.al.resolveToolPolicyAtExec(ts, name, rq.filterTimePolicyMap) != "allow" {
+	if !canOverlapToolCall(tool, name, call.Arguments) || rt.al.resolveToolPolicyAtExec(ts, name, rq.filterTimePolicyMap) != "allow" {
 		return false
 	}
 	if i < len(b.rx.rr.argumentRefusals) && b.rx.rr.argumentRefusals[i] != nil {
@@ -209,15 +209,37 @@ func (b *toolReply) mayOverlap(i int, call providers.ToolCall) bool {
 }
 
 func isTogetherBody(tool tools.Tool) bool {
-	switch tool.(type) {
+	switch t := tool.(type) {
 	case *tools.WebFetchTool, *tools.WebSearchTool,
 		*tools.WriteFileTool, *tools.EditFileTool, *tools.AppendFileTool,
 		*tools.ReadFileTool, *tools.LibraryReadTool, *tools.GrepTool, *tools.ListDirTool, *tools.LibraryListTool,
-		*tools.CreateImageTool, *knowledge.ReadTool, *knowledge.EditTool:
+		*tools.CreateImageTool, *knowledge.ReadTool, *knowledge.EditTool,
+		*tools.FindSkillsTool, *tools.GoalGetTool, *tools.PlanGetTool, *tools.TaskGetTool,
+		*tools.InspectSessionTool, *tools.AgentListTool, *tools.ListJobsTool, *tools.ListMountsTool, *tools.TaskListTool,
+		*tools.ListEmailAttachmentsTool, *tools.ReadEmailAttachmentTool, *tools.ReadInboxTool, *tools.SearchEmailTool,
+		*tools.RecallMemoryTool, *tools.RememberTool,
+		*knowledge.DescribeTool, *knowledge.ListTool, *vaultprops.FindTool,
+		*systools.AgentGetTool, *systools.ConfigGetTool, *systools.UsageQueryTool, *systools.DoctorRunTool,
+		*systools.ChannelListTool, *systools.MCPListTool, *systools.ProviderListTool,
+		*systools.WorkspaceGetTool, *systools.WorkspaceListTool:
 		return true
+	case *tools.MCPTool:
+		return t.ReadOnlyHint()
 	default:
 		return false
 	}
+}
+
+func canOverlapToolCall(tool tools.Tool, name string, args map[string]any) bool {
+	if !isTogetherBody(tool) {
+		return false
+	}
+	// Connected tool names are dynamic and have no built-in table entry. The
+	// concrete wrapper's read-only hint is a scheduling decision, not policy.
+	if _, connected := tool.(*tools.MCPTool); connected {
+		return true
+	}
+	return tools.ToolExecutionOrderFor(name, args) != tools.ToolOrdered
 }
 
 func (b *toolReply) launch(i int, call providers.ToolCall, frame *agentLoopRunTurnToolsExecute) agentLoopRunTurnToolsExecuteFlow {
@@ -233,12 +255,11 @@ func (b *toolReply) launch(i int, call providers.ToolCall, frame *agentLoopRunTu
 	if refusal == nil {
 		body, refusal = ts.agent.Tools.PrepareExecution(ctx, frame.toolName, frame.toolArgs, ts.channel, ts.chatID)
 	}
-	// Use the selected implementation, not just the advertised name. A
-	// replacement installed between admission and preparation runs alone.
+	// Recheck the selected implementation: an ineligible replacement installed
+	// between admission and preparation must run alone.
 	var access toolReplyAccess
 	independent := false
-	if refusal == nil && frame.settleEarlierCalls != nil && isTogetherBody(body.Tool()) &&
-		tools.ToolExecutionOrderFor(frame.toolName, frame.toolArgs) != tools.ToolOrdered {
+	if refusal == nil && frame.settleEarlierCalls != nil && canOverlapToolCall(body.Tool(), frame.toolName, frame.toolArgs) {
 		access, independent = b.independentAccess(i, frame.toolName, body)
 	}
 	if !independent {
@@ -338,6 +359,60 @@ func (b *toolReply) settleSlot(i int, slot *toolReplySlot) agentLoopRunTurnTools
 	case <-rt.turnCtx.Done():
 		if rt.ts.hardAbortRequested() {
 			return frame.abortToolDispatch("tool_result")
+		}
+		var pictures []func()
+		defer func() { finishPicturesPrivately(pictures) }()
+		for j := i; j < len(b.slots); j++ {
+			pending := &b.slots[j]
+			if pending.frame == nil {
+				continue
+			}
+			var result tools.ToolBodyResult
+			var entered bool
+			var finished *tools.ToolResult
+			select {
+			case result, entered = <-pending.result:
+				if rt.ts.hardAbortRequested() {
+					return frame.abortToolDispatch("tool_result")
+				}
+				if entered {
+					finished = pending.body.Finish(result)
+				}
+			default:
+			}
+			if finished != nil && !errors.Is(finished.Err, context.Canceled) && !errors.Is(finished.Err, context.DeadlineExceeded) {
+				pending.frame.toolResult = finished
+				pending.frame.toolDuration = result.Duration()
+				if flow := pending.frame.finishToolDispatch(b.calls[j]); flow != agentLoopRunTurnToolsExecuteNext {
+					return flow
+				}
+				if flow := b.settle(j, pending.frame); flow != agentLoopRunTurnToolsExecuteNext {
+					return flow
+				}
+				pending.cancel()
+			} else {
+				// Close this start before a later slot can publish its end.
+				pending.cancel()
+				if started := pending.frame.started; started != nil {
+					owned, _ := started.claimEnd()
+					if owned {
+						pending.frame.endClaimed = true
+						if started.picture != nil {
+							if finish := started.picture.TakePictureCleanup(); finish != nil {
+								pictures = append(pictures, finish)
+							}
+						}
+						if err := pending.frame.settleClaimedReceipt("cancelled", ""); err != nil {
+							return pending.frame.startedWriteFailure(err)
+						}
+					}
+				}
+			}
+			*pending = toolReplySlot{}
+			if j == i {
+				// drain still calls the current slot's cancel before clearing it.
+				pending.cancel = func() {}
+			}
 		}
 		return frame.contextWindowExit(rt.turnCtx.Err())
 	}

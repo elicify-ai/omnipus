@@ -28,12 +28,13 @@ func (al *AgentLoop) toolSteeringWaiting(scope string) bool {
 }
 
 // admitBeforeToolSteering makes a memory-only reservation or body entry atomic
-// with accepting a new message. It does not dequeue the message.
-func (al *AgentLoop) admitBeforeToolSteering(scope string, admit func()) bool {
+// with accepting a new message. The first reply call can proceed without
+// dequeuing the message; its Stop check still runs inside admit.
+func (al *AgentLoop) admitBeforeToolSteering(scope string, firstReplyCall bool, admit func()) bool {
 	if sq := al.steering; sq != nil {
 		sq.mu.Lock()
 		defer sq.mu.Unlock()
-		if sq.toolInputWaitingLocked(scope) {
+		if !firstReplyCall && sq.toolInputWaitingLocked(scope) {
 			return false
 		}
 	}
@@ -77,7 +78,7 @@ func (ex *agentLoopRunTurnToolsExecute) claimToolResultEnd() (func(), bool, erro
 		owned, err := o.claimEnd()
 		return nil, owned, err
 	}
-	ctx, cancel := context.WithCancelCause(parent)
+	ctx, cancel := context.WithCancelCause(context.WithoutCancel(parent))
 	owned, err := o.claimEndWithResultAppend(cancel)
 	if !owned {
 		cancel(nil)
@@ -127,6 +128,9 @@ func (ex *agentLoopRunTurnToolsExecute) exitToolCheckpoint(cause error) agentLoo
 func (ex *agentLoopRunTurnToolsExecute) exitAfterFailedCheckpoint(cause, closeErr error) agentLoopRunTurnToolsExecuteFlow {
 	rt := ex.rx.rr.rq.ri.rf.rt
 	if rt.ts.hardAbortRequested() {
+		if errors.Is(cause, errToolResultAppendStopped) && rt.ts.settleCancelledTool() == nil {
+			return ex.contextWindowExit(context.Canceled)
+		}
 		return ex.abortToolDispatch("tool_result")
 	}
 	if closeErr != nil {

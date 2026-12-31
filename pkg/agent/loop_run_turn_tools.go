@@ -2036,9 +2036,6 @@ func (ex *agentLoopRunTurnToolsExecute) recordToolResult(tc providers.ToolCall) 
 	}
 	rt := ex.rx.rr.rq.ri.rf.rt
 	appendCtx := ex.modelAppendCtx
-	if appendCtx == nil {
-		appendCtx = rt.turnCtx
-	}
 	ex.admitted = rt.al.admitToolResult(rt.ts, toolResultAdmission{
 		modelAppendCtx: appendCtx,
 		Tool:           tc.Name,

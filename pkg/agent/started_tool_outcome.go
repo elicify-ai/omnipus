@@ -33,10 +33,12 @@ type startedToolOutcome struct {
 	endErr    error
 	cutOwned  bool
 	picture   *tools.PreparedToolExecution
+
+	firstReplyCall bool
 }
 
 func (ex *agentLoopRunTurnToolsExecute) beginStartedTool(tc providers.ToolCall, at time.Time) bool {
-	o := ex.reserveStartedTool(tc, at)
+	o := ex.reserveStartedTool(tc, at, false)
 	if o == nil {
 		return false
 	}
@@ -44,11 +46,11 @@ func (ex *agentLoopRunTurnToolsExecute) beginStartedTool(tc providers.ToolCall, 
 	return true
 }
 
-func (ex *agentLoopRunTurnToolsExecute) reserveStartedTool(tc providers.ToolCall, at time.Time) *startedToolOutcome {
+func (ex *agentLoopRunTurnToolsExecute) reserveStartedTool(tc providers.ToolCall, at time.Time, firstReplyCall bool) *startedToolOutcome {
 	rt := ex.rx.rr.rq.ri.rf.rt
 	ts := rt.ts
 	o := &startedToolOutcome{
-		ts: ts, al: rt.al, startedAt: at,
+		ts: ts, al: rt.al, startedAt: at, firstReplyCall: firstReplyCall,
 		call: session.ToolCall{
 			ID: session.ToolCallID(tc.ID), Tool: ex.toolName,
 			Parameters:       cloneEventArguments(ex.recordArgs),
@@ -83,7 +85,7 @@ func (o *startedToolOutcome) writeStartedReceipt() {
 // tool is invoked by the caller after the admission locks are released.
 func (o *startedToolOutcome) enter(ctx context.Context) bool {
 	entered := false
-	o.al.admitBeforeToolSteering(o.ts.sessionKey, func() {
+	o.al.admitBeforeToolSteering(o.ts.sessionKey, o.firstReplyCall, func() {
 		o.ts.admitUnlessStopped(func() {
 			o.ts.mu.Lock()
 			defer o.ts.mu.Unlock()

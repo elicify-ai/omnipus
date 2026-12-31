@@ -266,13 +266,15 @@ func (ex *agentLoopRunTurnToolsExecute) startCall(tc providers.ToolCall, at time
 	if ex.step != nil {
 		return !ts.hardAbortRequested() && !ts.abandoned.Load(), false
 	}
-	// New input and Stop fence the memory reservation. Show and save the
-	// admitted start only after both fences have been released.
+	// The first reply call is fenced by Stop, not by new input. A zero
+	// index alone is not enough: a standalone frame also defaults to zero.
+	calls := ex.rx.rr.normalizedToolCalls
+	firstReplyCall := ex.replyIndex == 0 && len(calls) > 0 && calls[0].ID == tc.ID
 	testseam.BeforeToolStart(tc.ID)
 	var o *startedToolOutcome
 	var allowedByStop bool
-	if !rt.al.admitBeforeToolSteering(ts.sessionKey, func() {
-		allowedByStop = ts.admitUnlessStopped(func() { o = ex.reserveStartedTool(tc, at) })
+	if !rt.al.admitBeforeToolSteering(ts.sessionKey, firstReplyCall, func() {
+		allowedByStop = ts.admitUnlessStopped(func() { o = ex.reserveStartedTool(tc, at, firstReplyCall) })
 	}) {
 		ex.startDeferredForSteering = true
 		return false, false

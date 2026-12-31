@@ -228,7 +228,7 @@ Only changes take the shared `pkg/task/lock.go::StripedLock.Get` lock, keyed by 
 |---|---|---|
 | Polite Stop: `pkg/agent/turn_exit.go::requestGracefulInterrupt`; `pkg/agent/cancel.go::scheduleEscalation` | Entered calls may settle during the grace period. Reserved-only calls get a cancelled end, no body. | Fence starts; keep approval-wait cleanup. |
 | Hard cut/abandon: `pkg/agent/turn_exit.go::requestHardAbort`, `MarkAbandoned` | Claim and cancel as above. Only the accepted Stop with a still-blocked, already-admitted end save takes the B7 live expiry path above. | Never start. |
-| New message: `pkg/agent/loop_run_turn_steering.go::dequeueSteeringForContinuation`; `pkg/agent/loop_run_turn_tools.go::finishCall` | Finish entered calls in reply order; close reserved-only slots as skipped. | Skip once, then continue with the message. Do not take a parked turn's resume message. |
+| New message: `pkg/agent/loop_run_turn_steering.go::dequeueSteeringForContinuation`; `pkg/agent/loop_run_turn_tools.go::finishCall` | Finish entered calls in reply order; close reserved-only slots as skipped. | Skip once, then continue with the message. Do not take a parked turn's resume message. The first call of an answer (reply index 0) starts even when a message is waiting. A Stop still prevents it. From the second call on, a waiting message skips the call as it does today. |
 | Park/ordinary end: `pkg/agent/loop_run_turn_tools.go::finishCall`, `finishToolIteration` | Known park/end calls are barriers; an end found at settlement drains entered calls. | No starts or further model request on the ended turn. |
 | Before-hook abort: `pkg/agent/loop_run_turn_tools.go::applyQuarantineAndHooks`, `applyApprovalHook` | Drain before an ordinary abort publishes. A hard abort cancels unresolved starts. | Refused position and suffix do not run. |
 | After-hook abort: `pkg/agent/loop_run_turn_tools.go::guardAndDispatch` | Close the trigger as failed/aborted; cancel unresolved siblings, without their later hooks. | Never start. |
@@ -307,6 +307,7 @@ Run scripted rows on each relevant change. At the cut, run CI, independent test-
 | Same file `reads several notes in one answer` | Correct note IDs/content and overlap; serial control red. |
 | Same file `two helpers change the same file` | Both real edits survive with intended file and authority. If claiming simultaneous helper entries, record both at the server; same-file critical sections must not overlap. |
 | Same file `creates several images in one answer` | Provider-body overlap, unique files, stable result order, complete usage records; serial control red. Report spend in separate landing evidence. |
+| Same file `write a file and list its folder in one answer` | The new file is in the list. |
 
 No numeric speed target. Record body, approval, write and disk-confirmation time for single and grouped calls. If #2486 lands first, measure again after #2487. Independent holdout: note readback, mail attachment display, Stop during two overlapping calls and steering before a serial write. Record what the model and person see.
 
