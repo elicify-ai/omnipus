@@ -77,9 +77,11 @@ function openAll(container: HTMLElement): void {
   }
 }
 
-function resultPane(): HTMLElement {
+// A tool card draws an arguments pane and a Result pane; the expanded badge
+// labels its Result pane only. The caller states which it expects.
+function resultPane(expectedPanes = 2): HTMLElement {
   const panes = screen.getAllByRole('region', { name: 'Tool output' })
-  if (panes.length === 1) return panes[0]
+  expect(panes, 'the number of output panes this card draws').toHaveLength(expectedPanes)
   const results = panes.filter((pane) => pane.previousElementSibling?.textContent?.trim() === 'Result')
   expect(results, 'exactly one pane sits under the Result label').toHaveLength(1)
   return results[0]
@@ -153,7 +155,7 @@ describe('preview_document reload result', () => {
     }
     const { container } = render(<ToolCallBadge toolCall={tc} />)
     openAll(container)
-    const text = resultPane().textContent
+    const text = resultPane(1).textContent
     expect(text, 'the expanded badge shows the same readable result as live').toBe(resultText)
     expect(text, 'the saved record is not printed as raw JSON').not.toContain('"presentation"')
     expect(text).not.toContain('"media"')
