@@ -175,6 +175,7 @@ A provider can also report an error after it has already started streaming a rep
 | A temporary fault (server error, overloaded, timeout) | The connection-failure message | Yes, when nothing of the reply was shown yet — see the next section |
 | The model's reply did not match a required format (Anthropic's `schema_enforcement_failed`) | The generic unknown-failure message; **Verbose chat** adds Anthropic's stop reason and that none of the reply's tool calls ran and that the reply is not added to the agent's conversation history | Yes, when nothing of the reply was shown yet |
 | Rate limit (429) | The rate-limit message | Yes — see the next section |
+| The plan's usage limit is used up (429 with a code or text that says so) | The plan-used-up message | No — see the next section |
 | Billing or credit (402) | The billing message | No |
 | Bad or missing key (401, 403) | The provider-rejected-your-key message | No |
 | The request itself was rejected (400, 422) | The provider-rejected message, when no Fallback model could answer instead | No — the next Fallback model is tried instead |
@@ -283,13 +284,14 @@ Failures outside this connection-retry plan:
 
 | Failure | What happens |
 |---|---|
+| The usage limit of your plan is used up, for example a 5-hour or weekly limit | The model is asked once per message and not again. The next eligible configured fallback answers. If there is none, the chat says so and quotes the provider, for example: Z.AI says your plan's usage limit is used up: "Usage limit reached for 5 hour. Your limit will reset at 2027-01-02 18:00:00". Wait until the limit resets, or switch model. When the provider gives a reset time, it is in the quoted text, in the provider's own time zone. An answer that asks for a wait of up to 120 seconds (`Retry-After`) counts as an ordinary rate limit and is tried again |
 | A wrong or missing key, or no credit (401, 402, 403), without recognised content-policy evidence | The same model is not retried by this connection-retry plan. The next eligible configured fallback is tried; if none can answer, the failure is shown |
 | The provider says the model was not found or is not offered | The next eligible configured fallback is tried. If no model can answer, the chat shows the applicable final error. When that error is that the model was not found, the notice asks you to choose a model offered by the provider in the agent's settings |
 | The conversation is too long for the model | Omnipus tries shortening the conversation rather than switching models. If it cannot shorten it further, or the context-retry limit is reached, the request fails |
 | The provider is slow or silent rather than unreachable | Handled by the per-request time limit and the 5-minute silence limit instead, because each such attempt can already take minutes |
 | Part of the reply was already shown when the failure happened | Not retried, so you never see half an answer followed by a second copy |
 
-When the agent has a fallback model, the first model hands over to the fallback at once on a dropped connection or an overload (a rate limit is retried up to 3 times first). The automatic retries above apply to the last model Omnipus can still try.
+When the agent has a fallback model, the first model hands over to the fallback at once on a dropped connection or an overload (a rate limit is tried up to 3 times first; a used-up plan hands over after one call). The automatic retries above apply to the last model Omnipus can still try.
 
 ## The model has gone quiet
 
