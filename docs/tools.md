@@ -34,7 +34,7 @@ An agent sees common tools directly and searches the rest when a task calls for 
 
 **Long skill instructions.** When `Skill` returns only part of the instructions, it gives the next character offset at the top and bottom of the result. The agent calls `Skill` again with the same `name` and the indicated `offset`, and reads through the end before starting the work. Offsets start at zero and count Unicode characters in the instruction text, not bytes or the skill’s metadata.
 
-When older messages leave the model's live window, **Earlier in this conversation** can carry the beginning of a skill the agent already loaded. It uses the saved instructions, not a new copy of the skill file. Skills no longer available to the agent, skills set to Full, and loads before the conversation was cleared are not restored. Recovery is limited to recent evictions and to the room available in the model's request.
+When older messages leave the model's live window, **Earlier in this conversation** can carry the beginning of a skill the agent already loaded. It uses the saved instructions, not a new copy of the skill file. A beginning that was cut says at which offset to read on. Skills no longer available to the agent, skills set to Full, and loads before the conversation was cleared are not restored. Recovery is limited to recent evictions and to the room available in the model's request.
 
 The block names missing later parts and their offsets instead of replaying them. If the same part was loaded twice in the current turn and left the window again, the advice changes: work with what is available and say the instructions are incomplete. A new turn resets this advice. The agent can still choose whether to load a part; Omnipus neither loads nor blocks it automatically.
 

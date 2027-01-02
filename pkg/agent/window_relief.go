@@ -269,7 +269,7 @@ func (p *windowCheckpoint) rebuildBreadcrumb(ctx context.Context, al *AgentLoop,
 		p.breadcrumbBase, p.breadcrumbSkip = next, p.state.Skip
 	}
 	if moved || refreshSkills {
-		next, err := al.restoreWindowSkills(ctx, p.ts, p.snapshot, p.state.Skip, p.evicted, p.skillRecovery.dropped)
+		next, err := al.restoreWindowSkills(ctx, p.ts, p.snapshot, p.state.Skip, p.evicted, p.skillRecovery.dropped, agentContextBudget(p.ts.agent))
 		if err != nil {
 			return err
 		}

@@ -99,7 +99,7 @@ func (al *AgentLoop) assembleMessages(
 			ts.setContextWindowError(err)
 			return history
 		}
-		restored, err := al.restoreWindowSkills(ctx, ts, snap, snap.State.Skip, archiveProjection{src: slots}, ts.skillRecovery.dropped)
+		restored, err := al.restoreWindowSkills(ctx, ts, snap, snap.State.Skip, archiveProjection{src: slots}, ts.skillRecovery.dropped, agentContextBudget(ts.agent))
 		if err != nil {
 			ts.setContextWindowError(err)
 			return history
@@ -176,8 +176,8 @@ func (al *AgentLoop) assembleMessages(
 // The manifest block is MEASURED via the same builder the turn uses, not
 // approximated by a per-entry constant, so the two cannot drift.
 //
-// When the compressed manifest is off every tool really is sent, so the whole
-// registry is the correct answer and we fall back to it.
+// It starts from offeredTools, as the request does: a tool the policy denies is
+// not sent and costs nothing, also when it was loaded before.
 //
 // transcriptID/sessionKey are the same two inputs manifestBucketKey takes
 // everywhere else (ADR-071 D3 §4.6) — callers that have a *turnState in
@@ -190,20 +190,20 @@ func (al *AgentLoop) sentToolSurfaceTokens(agent *AgentInstance, transcriptID, s
 	if agent == nil || agent.Tools == nil {
 		return 0
 	}
-	all := agent.Tools.GetAll()
+	offered, _ := offeredTools(agent)
 
 	cfg := al.GetConfig()
 	surface := al.readTurnToolSurface()
 	if cfg == nil {
-		// No loaded config: every tool is sent as a full def.
-		return estimateToolDefsTokens(agent.Tools.ToProviderDefs())
+		// No loaded config: every offered tool is charged as a full def.
+		return estimateToolDefsTokens(tools.ToolsToProviderDefs(offered))
 	}
 
 	bucket := manifestBucketKey(agent.ID, transcriptID, sessionKey)
 	loaded := al.bucketLoadedTools(surface, bucket)
 
-	sent := make([]tools.Tool, 0, len(all))
-	for _, t := range all {
+	sent := make([]tools.Tool, 0, len(offered))
+	for _, t := range offered {
 		switch surface.TierOf(t.Name()) {
 		case tools.ManifestFull, tools.ManifestInfra:
 			sent = append(sent, t)
@@ -217,7 +217,7 @@ func (al *AgentLoop) sentToolSurfaceTokens(agent *AgentInstance, transcriptID, s
 	total := estimateToolDefsTokens(tools.ToolsToProviderDefs(sent))
 	// The compact block for the lazy tools that are NOT loaded. Measured with
 	// the real builder: same input shape the turn passes, same filtering.
-	if note := surface.BuildManifest(all, loaded); note != "" {
+	if note := surface.BuildManifest(offered, loaded); note != "" {
 		total += estimateMessageTokens(providers.Message{Role: "system", Content: note})
 	}
 
@@ -230,7 +230,7 @@ func (al *AgentLoop) sentToolSurfaceTokens(agent *AgentInstance, transcriptID, s
 			"agent_id":          agent.ID,
 			"tool_surface_toks": total,
 			"context_window":    window,
-			"tools_registered":  len(all),
+			"tools_registered":  len(agent.Tools.GetAll()),
 			"tools_sent":        len(sent),
 		})
 	}

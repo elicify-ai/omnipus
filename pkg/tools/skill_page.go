@@ -35,6 +35,12 @@ type SkillPart struct {
 	Offset int
 }
 
+// Continuation is the line that says where to read on when only the
+// characters before next are present.
+func (p SkillPart) Continuation(next, total int) string {
+	return skillContinuation(p.Name, p.Offset, next, total)
+}
+
 // skillPage frames one contiguous slice of the resolved, filtered text. Offsets
 // count Unicode code points and are independent of the current result limit.
 func skillPage(name, prefix, text, suffix string, offset int, limits TextLimits) *ToolResult {

@@ -46,7 +46,7 @@ func savedSkillPageOf(part *session.SkillPart, text string) savedSkillPage {
 
 func (p *savedSkillPage) clip() {
 	if p.text != "" {
-		p.text, p.tokens = clipSavedSkill(p.text)
+		p.text, p.tokens = clipSavedSkill(p.part, p.text)
 	}
 }
 
@@ -54,12 +54,16 @@ func skillKey(part *session.SkillPart) skillPartKey {
 	return skillPartKey{name: strings.ToLower(part.Name), offset: part.Offset}
 }
 
-// clipSavedSkill preserves the saved framing and continuation, but applies
-// the existing character-based estimate to instruction text alone. The field
-// on the envelope proves eligibility; framing is used only to make the cut.
-func clipSavedSkill(text string) (string, int) {
+// clipSavedSkill preserves the saved framing, but applies the existing
+// character-based estimate to instruction text alone. A text cut here gets the
+// Skill tool's continuation line for the characters it still holds, at both
+// ends like the tool's own parts. The field on the envelope proves
+// eligibility; framing is used only to make the cut.
+func clipSavedSkill(part *session.SkillPart, text string) (string, int) {
 	const runes = skillRestorePerSkill * 5 / 2
-	start, end := 0, len(text)
+	// The banner is not part of the tool's text, so offsets must not count it.
+	banner := savedSkillBanner(text)
+	start, end, total := len(banner), len(text), 0
 	if at := strings.LastIndexByte(text, '\n'); at >= 0 {
 		notice := text[at+1:]
 		if strings.HasPrefix(notice, "Part of this skill: characters ") {
@@ -67,10 +71,17 @@ func clipSavedSkill(text string) (string, int) {
 			if len(notice) < at && strings.HasPrefix(text, notice+"\n") {
 				start, end = len(notice)+1, at
 			} else if opening := strings.Index(text[:at], "\n"+notice+"\n"); opening >= 0 {
-				start, end = opening+len(notice)+2, at
+				banner, start, end = text[:opening+1], opening+len(notice)+2, at
+			}
+			if end == at {
+				var from, last int
+				if _, err := fmt.Sscanf(notice, "Part of this skill: characters %d to %d of %d.", &from, &last, &total); err != nil {
+					total = 0 // not the tool's line; count the saved text instead
+				}
 			}
 		}
 	}
+	pageStart, pageEnd := start, end
 	const frame = "</skill>\n<instructions>\n"
 	body := text[start:end]
 	if strings.HasPrefix(body, "<skill ") || strings.Contains(body, "\n<skill ") {
@@ -84,11 +95,25 @@ func clipSavedSkill(text string) (string, int) {
 	n := 0
 	for at := range text[start:end] {
 		if n == runes {
-			return text[:start+at] + text[end:], skillRestorePerSkill
+			if total == 0 {
+				total = utf8.RuneCountInString(text[start:end])
+			}
+			notice := tools.SkillPart(*part).Continuation(part.Offset+runes, total)
+			return banner + notice + "\n" + text[pageStart:start+at] + text[end:pageEnd] + "\n" + notice, skillRestorePerSkill
 		}
 		n++
 	}
 	return text, (n*2 + 4) / 5
+}
+
+// savedSkillBanner returns the line admission put before the tool's own text.
+func savedSkillBanner(text string) string {
+	for _, sig := range injectionSignatures {
+		if banner := injectionBanner(sig.name) + "\n"; strings.HasPrefix(text, banner) {
+			return banner
+		}
+	}
+	return ""
 }
 
 type restoredSkillPart struct {
@@ -141,8 +166,8 @@ func skillRestoreBodyBudget(inputBudget int) int {
 
 // restoreWindowSkills considers live placement before evicted results, so an
 // evicted copy can never compete with a newer retained load of the same part.
-func (al *AgentLoop) restoreWindowSkills(ctx context.Context, ts *turnState, snap session.WindowView, skip int, archive archiveProjection, dropped map[int]bool) (skillRestoration, error) {
-	out := skillRestoration{attempts: make(map[skillPartKey]int), dropped: dropped, bodyBudget: skillRestoreBodyBudget(agentContextBudget(ts.agent))}
+func (al *AgentLoop) restoreWindowSkills(ctx context.Context, ts *turnState, snap session.WindowView, skip int, archive archiveProjection, dropped map[int]bool, budget int) (skillRestoration, error) {
+	out := skillRestoration{attempts: make(map[skillPartKey]int), dropped: dropped, bodyBudget: skillRestoreBodyBudget(budget)}
 	floor := max(snap.State.ClearFloor, skip-skillRestorePositions)
 	if skip <= floor {
 		return out, nil
@@ -162,7 +187,7 @@ func (al *AgentLoop) restoreWindowSkills(ctx context.Context, ts *turnState, sna
 		}
 	}
 	allowed := make(map[string]bool)
-	used := 0
+	used, gaveUp := 0, false
 	var pages [breadcrumbReadChunk]savedSkillPage
 	for hi := skip - 1; hi >= floor && used < skillRestoreTotal; {
 		lo := max(floor, hi-breadcrumbReadChunk+1)
@@ -200,7 +225,10 @@ func (al *AgentLoop) restoreWindowSkills(ctx context.Context, ts *turnState, sna
 				continue
 			}
 			part := restoredSkillPart{key: key, ordinal: line}
-			if !dropped[line] && page.tokens <= out.bodyBudget-used {
+			// Bodies leave oldest first, so the room one gave up must not go
+			// to a load that is older still.
+			gaveUp = gaveUp || dropped[line]
+			if !gaveUp && page.tokens <= out.bodyBudget-used {
 				part.body = page.text
 				used += page.tokens
 			}
