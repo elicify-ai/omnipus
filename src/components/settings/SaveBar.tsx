@@ -30,6 +30,7 @@ import {
   useSaveBar,
   type FieldMessage,
   type SaveBarField,
+  LOAD_FIRST_TEXT,
   type SaveBarPanelProps,
   type SaveBarState,
   type UseSaveBarOptions,
@@ -158,6 +159,7 @@ export function SaveBarPanel({
   count,
   restartCount,
   passwordCount,
+  loadFirst,
   invalidCount,
   failedCount,
   unknownCount,
@@ -183,19 +185,22 @@ export function SaveBarPanel({
   }
   let headline = count > 0 ? plural(count, 'unsaved change', 'unsaved changes') : 'A saved value is out of range'
   let detail: string
+  const loadFirstText = loadFirst ? ` ${LOAD_FIRST_TEXT}` : ''
   if (unknownCount > 0) {
     headline = `${plural(unknownCount, 'change', 'changes')} may not have been saved`
-    detail = 'The gateway did not confirm the save. Check that it is running, then retry.'
+    // With a second Retry above, "here" names the bar's own.
+    detail = `The gateway did not confirm the save. Retry ${loadFirst ? 'here ' : ''}checks again.${loadFirstText}`
   } else if (failedCount > 0) {
     headline = `${plural(failedCount, 'change', 'changes')} could not be saved`
-    detail = 'The reason is shown under each setting.'
+    detail = `The reason is shown under each setting.${loadFirstText}`
   } else if (invalidCount > 0) {
-    detail = `Fix ${plural(invalidCount, 'value', 'values')} before saving`
+    detail = `Fix ${plural(invalidCount, 'value', 'values')} before saving${loadFirst ? `.${loadFirstText}` : ''}`
   } else {
     detail =
       [
         restartCount ? `${restartCount} ${restartCount === 1 ? 'needs' : 'need'} a gateway restart` : '',
         passwordCount ? `${passwordCount} ${passwordCount === 1 ? 'needs' : 'need'} your password` : '',
+        loadFirst ? LOAD_FIRST_TEXT : '',
       ]
         .filter(Boolean)
         .join(' · ') || 'Nothing here needs a restart.'
@@ -219,7 +224,7 @@ export function SaveBarPanel({
       </div>
       <div className="flex items-center gap-[var(--space-2)]">
         {unknownCount > 0 && (
-          <Button variant="outline" onClick={() => void onRetry()}>
+          <Button variant="outline" onClick={() => void onRetry()} aria-disabled={saving ? true : undefined}>
             Retry
           </Button>
         )}

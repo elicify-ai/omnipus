@@ -25,6 +25,9 @@ export interface ReadErrorCalloutProps { // not-wire-format: React props
   retryTestId?: string
 }
 
+/** The action when only a refresh failed: the loaded form stays below the error (FR-066). */
+export const CHANGES_KEPT_ACTION = 'Your changes are kept. Press Retry to load the settings again, then save.'
+
 export function ReadErrorCallout({
   title,
   error,

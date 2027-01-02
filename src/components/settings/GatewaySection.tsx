@@ -37,7 +37,8 @@ import { useSaveBar, type SaveBarField, type SaveBarValue } from './useSaveBar'
 import { GatewayRestartModal } from './GatewayRestartModal'
 import { settingsRow } from './settingsSections'
 import { SectionLoading } from './SectionLoading'
-import { ReadErrorCallout } from './ReadErrorCallout'
+import { setByEnvironmentText } from './environmentLock'
+import { CHANGES_KEPT_ACTION, ReadErrorCallout } from './ReadErrorCallout'
 
 // ── Risky-control copy bundles (US-B2) ────────────────────────────────────────
 
@@ -171,7 +172,7 @@ export function GatewaySection() {
         ...(g?.log_level_env_override === true
           ? {
               disabled: true,
-              description: `Set by the ${LOG_LEVEL_ENV_VAR} environment variable, which outranks this setting. To change it, change or remove ${LOG_LEVEL_ENV_VAR} and restart Omnipus.`,
+              description: setByEnvironmentText(LOG_LEVEL_ENV_VAR),
             }
           : { description: 'How much detail the gateway writes to its log.' }),
       },
@@ -197,9 +198,13 @@ export function GatewaySection() {
     r?.(ok)
   }
 
+  const readFailed = useRef(false)
+  readFailed.current = isConfigError
   const state = useSaveBar({
     section: 'gateway',
     fields,
+    // FR-066: after a failed refresh the form stays, but nothing is sent.
+    blocked: () => readFailed.current,
     onSave: (body) =>
       toWriteResponse(() => updateConfig({ gateway: gatewayBody(body) as unknown as Config['gateway'] })),
     readBack: async (key) => {
@@ -237,7 +242,7 @@ export function GatewaySection() {
     return <SectionLoading label="Gateway" data-testid="gateway-loading" />
   }
 
-  if (isConfigError || !config) {
+  if (!config) {
     return (
       <ReadErrorCallout
         title="The gateway settings could not be loaded"
@@ -260,6 +265,17 @@ export function GatewaySection() {
     <div className="space-y-[var(--space-4)]">
       {/* FR-107b: persistent unauthenticated-access banner (dev_mode_bypass only) */}
       <UnauthenticatedBanner devModeBypass={devModeBypass} />
+
+      {isConfigError && (
+        <ReadErrorCallout
+          title="The gateway settings could not be loaded"
+          error={configError}
+          onRetry={() => void refetchConfig()}
+          retrying={configFetching}
+          data-testid="gateway-error"
+          action={CHANGES_KEPT_ACTION}
+        />
+      )}
 
       <div className="flex items-center gap-[var(--space-2)] text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
         {isOnline ? (

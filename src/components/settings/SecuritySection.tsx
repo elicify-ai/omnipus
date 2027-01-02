@@ -12,7 +12,7 @@
  * #330) stay as they were.
  */
 
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useRef } from 'react'
 import { cn } from '@/lib/utils'
 import { AuditLogViewer } from './AuditLogViewer'
 import { PromptGuardSection, type PromptGuardDraft } from './PromptGuardSection'
@@ -25,7 +25,7 @@ import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { PasswordBadge, SaveBarPanel, SettingRow } from './SaveBar'
 import { toWriteResponse } from './saveOutcome'
-import { ReadErrorCallout } from './ReadErrorCallout'
+import { CHANGES_KEPT_ACTION, ReadErrorCallout } from './ReadErrorCallout'
 import { fieldDomId, useSaveBar, type FieldMessage, type SaveBarField, type SaveBarValue } from './useSaveBar'
 import { Switch } from '@/components/ui/switch'
 import {
@@ -106,7 +106,7 @@ export interface AutoApproveDraft { // not-wire-format: React props from Protect
  * password once for the whole Save.
  */
 export function AutoApproveControl({ draft }: { draft: AutoApproveDraft }) {
-  const { isLoading, isError, error, refetch, isFetching } = useQuery({
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ['sandbox-config'],
     queryFn: fetchSandboxConfig,
     // The section already sent this read; a failed one is read again only
@@ -133,6 +133,7 @@ export function AutoApproveControl({ draft }: { draft: AutoApproveDraft }) {
     return (
       <ReadErrorCallout
         title="The Approvals settings could not be loaded"
+        action={data ? CHANGES_KEPT_ACTION : undefined}
         error={error}
         onRetry={() => void refetch()}
         retrying={isFetching}
@@ -273,7 +274,7 @@ export function SecuritySection({ view, godMode }: SecuritySectionProps = {}) {
 
   // Auto-approve is a draft on the same Save bar (FR-010, FR-025): Save sends
   // it with PUT /security/sandbox-config after the Save's one password prompt.
-  const { data: sandboxConfig, isLoading: sandboxConfigLoading, errorUpdateCount: sandboxConfigFailures } = useQuery({
+  const { data: sandboxConfig, isLoading: sandboxConfigLoading, isError: sandboxConfigError, errorUpdateCount: sandboxConfigFailures } = useQuery({
     queryKey: ['sandbox-config'],
     queryFn: fetchSandboxConfig,
     // Read here only on Protection; elsewhere the control's own read fills
@@ -282,7 +283,7 @@ export function SecuritySection({ view, godMode }: SecuritySectionProps = {}) {
   })
   // Defense level is a draft on the same Save bar too (FR-010): Save sends it
   // with PUT /security/prompt-guard, which needs no password.
-  const { data: promptGuard } = useQuery({
+  const { data: promptGuard, isError: promptGuardError } = useQuery({
     queryKey: ['prompt-guard-k'],
     queryFn: fetchPromptGuardLevel,
     // Read here only on Protection; elsewhere the control's own read fills
@@ -340,9 +341,15 @@ export function SecuritySection({ view, godMode }: SecuritySectionProps = {}) {
       },
     ]
   }, [rateLimits, sandboxConfig, promptGuard])
+  // FR-066: each part has its own read; while one failed, its change is kept
+  // and not sent, and the other parts still save.
+  const readsFailed = useRef<Record<string, boolean>>({})
+  readsFailed.current = { auto_approve: sandboxConfigError, [PROMPT_GUARD_KEY]: promptGuardError, limits: rateLimitsError }
   const rateLimitState = useSaveBar({
     section: 'protection',
     fields: rateLimitFields,
+    blocked: (key) => readsFailed.current[key] ?? readsFailed.current.limits,
+    severalReads: true,
     onSave: (body, ctx) =>
       ctx.target === 'sandbox-config'
         ? toWriteResponse(() => updateSandboxConfig({ auto_approve: body.auto_approve === true }, ctx.reauthToken))
@@ -494,7 +501,7 @@ export function SecuritySection({ view, godMode }: SecuritySectionProps = {}) {
       <div className="pt-[var(--space-2)]">
       <ReadErrorCallout
         title="The current limits could not be loaded"
-        action="Press Retry, or reload the page if it keeps failing."
+        action={rateLimits ? CHANGES_KEPT_ACTION : 'Press Retry, or reload the page if it keeps failing.'}
         error={rateLimitsReadError}
         onRetry={() => void refetchRateLimits()}
         retrying={rateLimitsFetching}

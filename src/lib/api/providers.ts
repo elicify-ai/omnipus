@@ -74,7 +74,7 @@ import type {
   ExecutorSmokeTestResponse,
 } from '@/lib/api/generated/openapi-types'
 import { REAUTH_HEADER } from './auth'
-import { ApiSchemaError, BASE_URL, _recordApiSchemaError, answerCutOffByLeaving, buildHeaders, currentUnloadGeneration, isAbortedBodyRead, request } from './http'
+import { ApiSchemaError, BASE_URL, _recordApiSchemaError, answerCutOffByLeaving, buildHeaders, currentUnloadGeneration, isAbortedBodyRead, request, SAVE_BAR_WRITE } from './http'
 
 // ── Providers ─────────────────────────────────────────────────────────────────
 
@@ -269,6 +269,8 @@ export function putDefaultModel(pair: DefaultModelUpdateRequest): Promise<Defaul
     '/providers/default-model',
     { method: 'PUT', body: JSON.stringify(pair) },
     DefaultModelSchema as ZodType<DefaultModel>,
+    undefined,
+    SAVE_BAR_WRITE,
   )
 }
 
@@ -285,11 +287,13 @@ export function putImageModel(pair: ImageModelUpdateRequest): Promise<ImageModel
     '/providers/image-model',
     { method: 'PUT', body: JSON.stringify(pair) },
     ImageModelSchema as ZodType<ImageModel>,
+    undefined,
+    SAVE_BAR_WRITE,
   )
 }
 
 export function deleteImageModel(): Promise<void> {
-  return request<void>('/providers/image-model', { method: 'DELETE' })
+  return request<void>('/providers/image-model', { method: 'DELETE' }, undefined, undefined, SAVE_BAR_WRITE)
 }
 
 /** The models that can be chosen, per provider; a failed live list is marked in its group. */
@@ -483,10 +487,12 @@ export function checkSearchProviderConnection(
 // REQUIRES a valid re-auth consent token (from reAuth) or the server rejects
 // with 403, while platform mode's ConfirmDialog flow calls this with no token
 // at all. The token, when present, is replayed in the X-Reauth-Token header.
+// fromSaveBar: the write of Active transcriber (see SAVE_BAR_WRITE).
 export function configureIntegrationProvider(
   id: string,
   body: IntegrationProviderUpdateRequest,
   reAuthToken?: string,
+  opts?: { fromSaveBar?: boolean },
 ): Promise<IntegrationProvidersResponse> {
   return request<IntegrationProvidersResponse>(
     `/integrations/providers/${encodeURIComponent(id)}`,
@@ -496,5 +502,7 @@ export function configureIntegrationProvider(
       body: JSON.stringify(body),
     },
     IntegrationProvidersResponseSchema as ZodType<IntegrationProvidersResponse>,
+    undefined,
+    opts?.fromSaveBar ? SAVE_BAR_WRITE : undefined,
   )
 }

@@ -305,12 +305,20 @@ export interface RequestOptions { // not-wire-format: in-browser transport switc
   /**
    * false: a planted-cookie 403 raises no toast and stores no retry closure;
    * the error is returned to the caller (B1: the four package calls own their
-   * recovery — epic #1094 spec "No automatic resend"). Default true, so every
-   * other caller keeps today's one-retry toast.
+   * recovery — epic #1094 spec "No automatic resend"; the Settings Save bar
+   * shows the refusal itself, SAVE_BAR_WRITE). Default true, so every other
+   * caller keeps today's one-retry toast.
    *
    */
   plantedCookieToast?: boolean
 }
+
+/**
+ * A write of the Settings Save bar. The bar shows the refusal and Save changes
+ * sends the current value; a toast's own Retry could store an older value
+ * after a newer one, and the bar would not learn of it.
+ */
+export const SAVE_BAR_WRITE: RequestOptions = { plantedCookieToast: false }
 
 // ── Planted-cookie recovery (ADR-094 FR-015(4) / S-4.2, order 27) ────────────
 //
