@@ -215,7 +215,9 @@ export function CalendarScreen({ workspaceId, focus }: CalendarScreenProps) {
   // overwrites a newer answer, and shows the task's dates if it did turn up.
   const [confirmedMissingIds, setConfirmedMissingIds] = useState<ReadonlySet<string>>(NO_TASK_IDS)
   // Task ids the second load was already started for: one load per missing
-  // task, so a task that stays missing can't cause a refetch loop.
+  // task, so a task that stays missing can't cause a refetch loop. The set is
+  // also the running check's identity: once it's replaced (other workspace,
+  // other missing tasks), a late answer no longer counts.
   const recheckedIdsRef = useRef<ReadonlySet<string>>(NO_TASK_IDS)
   const bothLoaded =
     tasksSuccess &&
@@ -223,14 +225,15 @@ export function CalendarScreen({ workspaceId, focus }: CalendarScreenProps) {
     tasksFetchStatus === 'idle' &&
     occurrencesFetchStatus === 'idle'
   useEffect(() => {
-    if (!bothLoaded) return
+    if (missingTaskIds.length > 0 && missingTaskIds.every((id) => recheckedIdsRef.current.has(id))) return
+    recheckedIdsRef.current = NO_TASK_IDS
     if (missingTaskIds.length === 0) {
-      recheckedIdsRef.current = NO_TASK_IDS
       setConfirmedMissingIds(NO_TASK_IDS)
       return
     }
-    if (missingTaskIds.every((id) => recheckedIdsRef.current.has(id))) return
-    recheckedIdsRef.current = new Set(missingTaskIds)
+    if (!bothLoaded) return
+    const checkedIds: ReadonlySet<string> = new Set(missingTaskIds)
+    recheckedIdsRef.current = checkedIds
     queryClient
       .fetchQuery({
         queryKey: tasksQueryKeys.list({ workspace_id: workspaceId }),
@@ -238,13 +241,14 @@ export function CalendarScreen({ workspaceId, focus }: CalendarScreenProps) {
         staleTime: 0,
       })
       .then((loaded) => {
+        if (recheckedIdsRef.current !== checkedIds) return
         const loadedIds = new Set(loaded.map((t) => t.id))
         setConfirmedMissingIds(new Set(missingTaskIds.filter((id) => !loadedIds.has(id))))
       })
       .catch(() => {
         // Nothing is confirmed. The failure shows through the task query itself
         // (tasksError above); the next successful load starts a new check.
-        recheckedIdsRef.current = NO_TASK_IDS
+        if (recheckedIdsRef.current === checkedIds) recheckedIdsRef.current = NO_TASK_IDS
       })
   }, [bothLoaded, missingTaskIds, queryClient, workspaceId])
   const showMissingTasksNotice =
