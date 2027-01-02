@@ -5,6 +5,10 @@
 // not-found banner and keeps listing `projects`: nothing from inside `notes`
 // appears. An ordinary visible row in `projects` is the control that the
 // listing really rendered.
+//
+// The same holds with three trailing slashes. Only one is trimmed when the
+// address is read (#1157, CA Q-C8), so two are left on it, and the folder shown
+// must still be `projects`, the one that would contain it.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -124,7 +128,10 @@ beforeEach(() => {
 })
 
 describe('LibraryExplorer — double-slash folder address', () => {
-  it('moving from open projects to projects/notes// shows the notice, keeps projects rows, and lists nothing from notes', async () => {
+  it.each([
+    'projects/notes//',
+    'projects/notes///',
+  ])('moving from open projects to %s shows the notice, keeps projects rows, and lists nothing from notes', async (address) => {
     serve()
     const { onAddressChange, navigateTo } = renderAddressed({ workspaceId: 'ws-1', folder: 'projects' })
     await waitFor(() => expect(screen.getByTestId('library-row-projects/readme.md')).toBeInTheDocument())
@@ -133,11 +140,11 @@ describe('LibraryExplorer — double-slash folder address', () => {
     expect(screen.getByTestId('library-row-projects/notes')).toBeInTheDocument()
     expect(screen.queryByTestId('library-row-projects/notes/plan.md')).not.toBeInTheDocument()
 
-    navigateTo({ workspaceId: 'ws-1', path: 'projects/notes//' })
+    navigateTo({ workspaceId: 'ws-1', path: address })
 
     const banner = await screen.findByTestId('library-deeplink-unresolved')
     expect(banner).toBeInTheDocument()
-    // The trimmed path `projects/notes/` matches no entry in `projects`, so
+    // The trimmed path keeps a trailing slash and matches no entry in `projects`, so
     // `notes` is not opened and its contents must not sit under the banner.
     expect(screen.queryByTestId('library-row-projects/notes/plan.md'), 'notes contents must not be listed').not.toBeInTheDocument()
     expect(screen.queryByTestId('library-row-projects/notes/.secret.md')).not.toBeInTheDocument()
