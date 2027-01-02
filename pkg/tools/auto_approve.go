@@ -36,6 +36,12 @@ const (
 	AutoAsks AutoApproveClass = iota
 	// AutoRuns: runs under Auto whatever the arguments.
 	AutoRuns
+	// AutoAsksInChats: asks in a chat, runs in the run of a task whose Auto
+	// is on (send_email, reply; the founder's table, #2305). Whether the call
+	// is in a task run is known only at the call site, so the class alone
+	// asks and the chat-or-task decision is made where the session is known
+	// (pkg/agent's autoApproveFor).
+	AutoAsksInChats
 	// AutoShellMode: bash only. Decided by bash's own ADR-092 shell mode
 	// (D3 rules, D7 filesystem, D8 network), never by this classifier. It
 	// is a distinct class so the table can list bash explicitly without
@@ -48,6 +54,8 @@ func (c AutoApproveClass) String() string {
 	switch c {
 	case AutoRuns:
 		return "runs"
+	case AutoAsksInChats:
+		return "asks_in_chats"
 	case AutoShellMode:
 		return "shell_mode"
 	default:
@@ -67,6 +75,7 @@ type AutoVerdictClass string
 const (
 	AutoVerdictClassRuns              AutoVerdictClass = "runs"
 	AutoVerdictClassMCPNotDestructive AutoVerdictClass = "mcp_not_destructive"
+	AutoVerdictClassAsksInChats       AutoVerdictClass = "asks_in_chats"
 	AutoVerdictClassAsks              AutoVerdictClass = "asks"
 )
 
@@ -300,6 +309,8 @@ func ClassifyAutoApprove(ctx context.Context, toolName string, tool Tool, args m
 	switch class {
 	case AutoRuns:
 		return AutoVerdict{Run: true, Class: AutoVerdictClassRuns, Reason: toolName + " runs under Auto"}
+	case AutoAsksInChats:
+		return autoAsks(toolName + " asks in a chat; only the run of a task whose Auto is on runs it")
 	case AutoShellMode:
 		return autoAsks("bash is decided by its own shell permission mode, not the Auto-approve classifier")
 	default:

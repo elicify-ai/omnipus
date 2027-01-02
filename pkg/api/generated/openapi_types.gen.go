@@ -14644,14 +14644,17 @@ func (e ToolPolicyChangesSet) Valid() bool {
 
 // Defines values for ToolRegistryEntryAutoApprove.
 const (
-	ToolRegistryEntryAutoApproveAsks ToolRegistryEntryAutoApprove = "asks"
-	ToolRegistryEntryAutoApproveRuns ToolRegistryEntryAutoApprove = "runs"
+	ToolRegistryEntryAutoApproveAsks        ToolRegistryEntryAutoApprove = "asks"
+	ToolRegistryEntryAutoApproveAsksInChats ToolRegistryEntryAutoApprove = "asks_in_chats"
+	ToolRegistryEntryAutoApproveRuns        ToolRegistryEntryAutoApprove = "runs"
 )
 
 // Valid indicates whether the value is a known member of the ToolRegistryEntryAutoApprove enum.
 func (e ToolRegistryEntryAutoApprove) Valid() bool {
 	switch e {
 	case ToolRegistryEntryAutoApproveAsks:
+		return true
+	case ToolRegistryEntryAutoApproveAsksInChats:
 		return true
 	case ToolRegistryEntryAutoApproveRuns:
 		return true
@@ -31982,7 +31985,10 @@ type ToolPolicyChangesSet string
 
 // ToolRegistryEntry A single entry in the central tool registry snapshot returned by GET /api/v1/tools (FR-027).
 type ToolRegistryEntry struct {
-	// AutoApprove ADR-092 D9: this tool's verdict when Auto-approve is active and the tool's effective policy is "ask". "runs" = runs with no prompt, whatever its arguments; the tool still refuses a path it may not use. "asks" = asks under Auto too, because the tool destroys something; the run of a task then waits for an answer, and a turn nobody can be asked in is refused. For source="builtin" this is read from the static classifier table (tools.AutoApproveClassOf); "bash" is excluded (it decides per command) and never appears with this field set. For source="mcp" this reflects the server's tool annotations: "asks" when the server marks the tool destructive and not also read-only, "runs" otherwise (including tools with no annotations at all).
+	// AsksInGodMode True for a tool God Mode does not lift: its stored settings count as without God Mode, so Ask asks, Deny refuses and a person's own Allow runs. Absent or false: God Mode lifts this tool's Ask as usual. The screen and the agent page read this flag; it changes no stored policy.
+	AsksInGodMode *bool `json:"asks_in_god_mode,omitempty"`
+
+	// AutoApprove ADR-092 D9: this tool's verdict when Auto-approve is active and the tool's effective policy is "ask". "runs" = runs with no prompt, whatever its arguments; the tool still refuses a path it may not use. "asks" = asks under Auto too, in a chat and in the run of a task, because the tool changes the setup or destroys something; a task then waits for an answer, and a turn nobody can be asked in is refused. "asks_in_chats" = asks in a chat, runs in the run of a task whose own Auto is on (the two email tools). For source="builtin" this is read from the static classifier table (tools.AutoApproveClassOf); "bash" is excluded (it decides per command) and never appears with this field set. For source="mcp" this reflects the server's tool annotations: "asks" when the server marks the tool destructive and not also read-only, "runs" otherwise (including tools with no annotations at all).
 	AutoApprove *ToolRegistryEntryAutoApprove `json:"auto_approve,omitempty"`
 
 	// Category Tool domain category (e.g. "filesystem", "shell", "web", "browser", "communication", "delegation", "memory", "tasks", "skills", "tool_discovery", "agents", "workspaces", "channels", "providers", "platform", "mcp"). Legacy values "core" and "system" may appear for un-recategorized tools.
@@ -32013,7 +32019,7 @@ type ToolRegistryEntry struct {
 	VisibilityLocked bool `json:"visibility_locked"`
 }
 
-// ToolRegistryEntryAutoApprove ADR-092 D9: this tool's verdict when Auto-approve is active and the tool's effective policy is "ask". "runs" = runs with no prompt, whatever its arguments; the tool still refuses a path it may not use. "asks" = asks under Auto too, because the tool destroys something; the run of a task then waits for an answer, and a turn nobody can be asked in is refused. For source="builtin" this is read from the static classifier table (tools.AutoApproveClassOf); "bash" is excluded (it decides per command) and never appears with this field set. For source="mcp" this reflects the server's tool annotations: "asks" when the server marks the tool destructive and not also read-only, "runs" otherwise (including tools with no annotations at all).
+// ToolRegistryEntryAutoApprove ADR-092 D9: this tool's verdict when Auto-approve is active and the tool's effective policy is "ask". "runs" = runs with no prompt, whatever its arguments; the tool still refuses a path it may not use. "asks" = asks under Auto too, in a chat and in the run of a task, because the tool changes the setup or destroys something; a task then waits for an answer, and a turn nobody can be asked in is refused. "asks_in_chats" = asks in a chat, runs in the run of a task whose own Auto is on (the two email tools). For source="builtin" this is read from the static classifier table (tools.AutoApproveClassOf); "bash" is excluded (it decides per command) and never appears with this field set. For source="mcp" this reflects the server's tool annotations: "asks" when the server marks the tool destructive and not also read-only, "runs" otherwise (including tools with no annotations at all).
 type ToolRegistryEntryAutoApprove string
 
 // ToolRegistryEntryScope Tool visibility scope.

@@ -187,7 +187,9 @@ function resolvesExecutePlanAllow(toolId: string, p: ToolPolicy, globalPolicies?
 // A tool's `auto_approve` field (ToolRegistryEntry, ADR-092 D9) reports what
 // Auto-approve does for THIS tool once its policy resolves to "ask":
 //   "runs"  — always runs with no prompt under Auto.
-//   "asks"  — always asks under Auto too.
+//   "asks"  — always asks under Auto too, in a chat and in a task.
+//   "asks_in_chats" — asks in a chat, runs in the run of a task whose Auto
+//   is on (the two email tools; founder's table, #2305).
 // The field is absent for `bash` (its own per-command D3/D7/D8 mechanism)
 // and for any tool the registry hasn't classified — both cases render no
 // marker, not a fabricated "asks". Shown only on rows whose EFFECTIVE
@@ -196,6 +198,7 @@ function resolvesExecutePlanAllow(toolId: string, p: ToolPolicy, globalPolicies?
 const AUTO_APPROVE_MARKER_LABEL: Record<NonNullable<RegistryTool['auto_approve']>, string> = {
   runs: 'Auto: runs',
   asks: 'Auto: asks',
+  asks_in_chats: 'Auto: asks in chats',
 }
 
 /** The rolled-up policy shown in a category's summary pill. */

@@ -496,11 +496,13 @@ func (al *AgentLoop) abortOnSessionStop(ctx context.Context, approved bool, deni
 // requestAskApproval's pre-placeholder check, and this function's own
 // interactive fallback) now shares that one rule via this function.
 //
-// An exact-action tool (tools.IsExactActionTool) is never settled by a
-// standing grant: this one guard covers every grant-lookup call site, so each
-// of its calls that asks gets a fresh approval.
+// An always-ask tool (tools.AlwaysAskTools; channels-spec-r8 FR-038(a), T-10
+// row 14) is never settled by a standing grant: this one guard covers every
+// grant-lookup call site, so each of its calls gets a fresh approval.
 func (al *AgentLoop) checkStandingGrant(sessionID, agentID, toolName string, args map[string]any) bool {
-	if tools.IsExactActionTool(toolName) {
+	// Always-ask and exact-action tools (C-26 point 9) are never settled by
+	// an allowance: every call shows its card.
+	if tools.IsAlwaysAsk(toolName) || tools.IsExactActionTool(toolName) {
 		return false
 	}
 	if al.ApprovalGrants().IsAllowed(sessionID, agentID, toolName, args) {

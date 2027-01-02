@@ -170,6 +170,12 @@ func resolveEffectivePolicyWith(
 ) config.ToolPolicy {
 	g := resolveFromMap(toolName, cfg.GlobalPolicies, globalWildcards)
 	a := resolveFromMap(toolName, cfg.Policies, agentWildcards)
+	// Always-ask exception (channels FR-036, T-10, founder Q22 B): a tool in
+	// AlwaysAskTools never receives the God Mode floor. Its stored layers are
+	// merged deny-first exactly as below, and an allow verdict then becomes
+	// ask, so the verdict is always ask or deny and a stored deny survives
+	// God Mode.
+	alwaysAsk := IsAlwaysAsk(toolName)
 	// God Mode in force lifts every permission except the agent's own Deny,
 	// written by name or as a wildcard: the global value (Ask and Deny) and
 	// the agent's own Ask no longer count. An agent's deliberately narrow
@@ -178,13 +184,17 @@ func resolveEffectivePolicyWith(
 	// ResolveEffectivePolicy and FilterToolsByPolicy honor it identically. The
 	// stored maps are never changed, so clearing cfg.GodMode restores the
 	// earlier decision exactly.
-	if cfg.GodMode {
+	if cfg.GodMode && !alwaysAsk {
 		if a == config.ToolPolicyDeny {
 			return config.ToolPolicyDeny
 		}
 		return config.ToolPolicyAllow
 	}
-	return mergeStoredPolicyLayers(toolName, g, a)
+	verdict := mergeStoredPolicyLayers(toolName, g, a)
+	if alwaysAsk && verdict == config.ToolPolicyAllow {
+		return config.ToolPolicyAsk
+	}
+	return verdict
 }
 
 // mergeStoredPolicyLayers is the strictest-wins global x agent merge
@@ -254,8 +264,9 @@ func ResolveEffectivePolicyIfCovered(cfg *ToolPolicyCfg, toolName string) (strin
 	if cfg == nil {
 		return "", false
 	}
-	// God Mode covers every tool.
-	if !cfg.GodMode &&
+	// God Mode covers every tool except an always-ask one, which never
+	// receives the floor (FR-036) and so is covered only by a stored layer.
+	if (!cfg.GodMode || IsAlwaysAsk(toolName)) &&
 		resolveFromMap(toolName, cfg.GlobalPolicies, buildWildcardIndex(cfg.GlobalPolicies)) == "" &&
 		resolveFromMap(toolName, cfg.Policies, buildWildcardIndex(cfg.Policies)) == "" &&
 		policyDefault(toolName) == "" {

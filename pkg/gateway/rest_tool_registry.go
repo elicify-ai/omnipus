@@ -83,6 +83,9 @@ func toolRegistryAutoApprove(ctx context.Context, t tools.Tool, name, source str
 	case tools.AutoAsks:
 		v := gen.ToolRegistryEntryAutoApproveAsks
 		return &v
+	case tools.AutoAsksInChats:
+		v := gen.ToolRegistryEntryAutoApproveAsksInChats
+		return &v
 	default: // tools.AutoShellMode (bash) — no entry on the wire.
 		return nil
 	}
@@ -577,6 +580,12 @@ func (a *restAPI) HandleToolApprovals(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// An always-ask tool keeps today's 400 for a remembering answer, checked
+	// before the offered-actions rule (C-26); the card stays usable.
+	if timed && tools.IsAlwaysAsk(entry.ToolName) {
+		jsonErr(w, http.StatusBadRequest, tools.AlwaysAskAllowRefusal(entry.ToolName))
+		return
+	}
 	// The server accepts only the answers the card offers (C-24): an
 	// exact-action tool's time choice and any skill action on a tool card
 	// are refused, nothing stored.
@@ -702,12 +711,12 @@ func toolsCfgToPolicy(cfg *config.AgentToolsCfg) *tools.ToolPolicyCfg {
 // always from the immutable approval entry — and the scope it records. A
 // "prefix" request on a bash call records an ADR-092 D4 prefix grant when
 // tools.BashPrefixGrantFor finds a safe one; every other case records the
-// exact-fingerprint grant. An exact-action tool gets a recorder that records
-// nothing in any session and reports false.
+// exact-fingerprint grant. An always-ask tool (channels-spec-r8 FR-038(b))
+// gets a recorder that records nothing in any session and reports false.
 func (a *restAPI) approvalGrantRecorder(
 	entry *approvalEntry, requested gen.ToolApprovalActionRequestScope,
 ) (func(sessionID string) bool, gen.ToolApprovalResponseScope) {
-	if tools.IsExactActionTool(entry.ToolName) {
+	if tools.IsAlwaysAsk(entry.ToolName) {
 		return func(string) bool { return false }, gen.ToolApprovalResponseScopeExact
 	}
 	grants := a.agentLoop.ApprovalGrants()
