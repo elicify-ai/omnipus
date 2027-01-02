@@ -18,9 +18,3 @@ func EffectivePolicyForAgentLayer(base ToolPolicyCfg) func(agentPolicies map[str
 		return string(resolveEffectivePolicyWith(&cfg, tool, buildWildcardIndex(agentPolicies), globalWildcards))
 	}
 }
-
-// HasOwnPolicy reports whether the agent's policy layer has an exact or
-// wildcard match for tool, without consulting other layers.
-func (cfg *ToolPolicyCfg) HasOwnPolicy(tool string) bool {
-	return cfg != nil && resolveFromMap(tool, cfg.Policies, buildWildcardIndex(cfg.Policies)) != ""
-}
