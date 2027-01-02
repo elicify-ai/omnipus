@@ -154,18 +154,13 @@ type WebServeTool struct {
 	minDuration time.Duration
 	maxDuration time.Duration
 
-	// devStartChild starts the dev-server program; nil means
-	// sandbox.StartDevServerChild. devBeforePublish runs after the port has
-	// answered and before the last look that hands out the link. Both are nil
-	// unless a test build sets them.
-	devStartChild    devChildStarter
-	devBeforePublish func()
+	// devPostStartFault runs at the step that sets the limits after the
+	// dev-server program has started (launchDevChild). devBeforePublish runs
+	// after the port has answered and before the last look that hands out the
+	// link. Both are nil unless a test build sets them.
+	devPostStartFault func() error
+	devBeforePublish  func()
 }
-
-// devChildStarter is the signature of sandbox.StartDevServerChild.
-type devChildStarter func(
-	parts []string, workspaceDir, logRoot string, env []string, port int32, limits sandbox.Limits,
-) (*sandbox.DevServerChild, *sandbox.BackgroundLog, error)
 
 // NewWebServeTool constructs the unified web_serve tool for a given agent.
 //
@@ -918,11 +913,7 @@ func (t *WebServeTool) startDevChild(
 	if len(parts) == 0 {
 		return nil, nil, fmt.Errorf("empty command")
 	}
-	start := t.devStartChild
-	if start == nil {
-		start = sandbox.StartDevServerChild
-	}
-	return start(parts, workDir, logRoot, env, port, t.devLimits(workDir, kernelPolicy))
+	return t.launchDevChild(parts, workDir, logRoot, env, port, t.devLimits(workDir, kernelPolicy))
 }
 
 // devLimits are the sandbox limits of a dev-server program.
