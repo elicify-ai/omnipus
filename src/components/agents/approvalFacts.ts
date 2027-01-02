@@ -1,6 +1,7 @@
 // What an approval card says about the request itself: the warning of a shell
 // command, and how far an approval reaches. Shared by ToolApprovalPanel and
 // ToolApprovalModal, so both read the same facts.
+import { ONE_REQUEST_APPROVAL_NOTICE } from '@/lib/alwaysAskTools'
 import type { ApprovalAction } from './ApprovalCard'
 
 // A shell card carries its reason in the call's own args: `adr092_kind` and
@@ -29,7 +30,6 @@ export function commandWarning(args: Record<string, unknown>): CommandWarning | 
   return { kind, headline: WARNING_HEADLINES[kind] ?? 'This command needs your approval.', detail: note }
 }
 
-const ONE_REQUEST_NOTICE = 'This approval applies to this one request.'
 const TASK_LOGIN_NOTICE = 'If you approve, this task may use this website login now and in later runs of this task.'
 
 // A browser_type form can fill a field from the saved username or password.
@@ -67,5 +67,5 @@ export function approvalReachNotice(card: {
     typeof args.saved_login === 'string'
     || (Array.isArray(args.fields) && args.fields.some(isSavedLoginField))
   )) return { kind: 'task-login', text: TASK_LOGIN_NOTICE }
-  return { kind: 'one-request', text: ONE_REQUEST_NOTICE }
+  return { kind: 'one-request', text: ONE_REQUEST_APPROVAL_NOTICE }
 }

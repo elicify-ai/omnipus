@@ -41,7 +41,10 @@ export function AskBeforeStepsField({
         ref={switchRef}
         id={id}
         checked={checked}
-        onCheckedChange={onCheckedChange}
+        onCheckedChange={(next) => {
+          hadFocus.current = document.activeElement === switchRef.current
+          onCheckedChange(next)
+        }}
         disabled={disabled}
         aria-describedby={helpId}
         // On a touch screen the area to tap is larger than the switch and its
