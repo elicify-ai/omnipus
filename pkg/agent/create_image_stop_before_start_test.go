@@ -71,6 +71,7 @@ func TestAcceptedStopSkipsImageCallWaitingForItsStart(t *testing.T) {
 	require.Empty(t, records, "waiting call has no started-tool record")
 	require.Equal(t, "success", f.savedCall(t, sid, first).Status, "the started call did leave a tool record")
 
+	require.NoError(t, f.store.Close(), "the first store on this folder must close before the chat is reopened")
 	reopened, err := session.NewUnifiedStore(f.store.BaseDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })

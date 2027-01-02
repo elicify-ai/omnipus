@@ -40,7 +40,7 @@ func (ts *turnState) persistResultTranscriptAddr(store session.ContextWindowStor
 	after := snap.State.Clone()
 	key := memory.ProjectionKey{ToolCallID: string(tc.ID), ArchiveLine: archiveLine}
 	after.Projection.TranscriptAddr[key] = transcriptAddr
-	if err := store.CommitWindow(context.Background(), ts.sessionKey, snap.State, after); err != nil {
+	if err := store.CommitWindow(ts.modelChatWriteContext(context.Background(), store), ts.sessionKey, snap.State, after); err != nil {
 		return fmt.Errorf("context transcript: persist exact result identity: %w", err)
 	}
 	return nil
@@ -59,11 +59,10 @@ func (ex *agentLoopRunTurnToolsExecute) writeAdmittedTranscript() error {
 	if !ts.opts.NoHistory && ex.admitted.ArchiveLine >= 0 {
 		line = append(line, ex.admitted.ArchiveLine)
 	}
-	err := ts.appendToolCallTranscript(ex.tcRecord, line...)
 	if ex.started != nil {
-		return ex.started.endSaved(err)
+		return ex.started.writeEndTranscript(context.Background(), ex.tcRecord, line...)
 	}
-	return err
+	return ts.appendToolCallTranscript(ex.tcRecord, line...)
 }
 
 func (ex *agentLoopRunTurnToolsExecute) recordedProjection() (*windowProjectionChange, error) {

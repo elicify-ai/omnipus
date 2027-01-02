@@ -78,6 +78,7 @@ func newTestStore(t *testing.T) *session.UnifiedStore {
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	closeStoreAtCleanup(t, store)
 	return store
 }
 

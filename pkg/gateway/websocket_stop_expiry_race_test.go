@@ -76,18 +76,22 @@ const wsStopRaceProviderText = "model provider"
 // planned release.
 func TestWSStopExpiryRace_ReleaseAtTheDeadline_EndsTheOldTurnExactlyOnce(t *testing.T) {
 	total := wsStopRaceRepetitions(t)
-	wins := make(map[string]int, 4)
+	wins := make(map[string]int, 3)
+	witnessed := make(map[string]int, 3)
 	for first := 0; first < total; first += wsStopRaceLanes {
 		last := min(first+wsStopRaceLanes, total)
 		t.Run(fmt.Sprintf("repetitions_%d_to_%d", first+1, last), func(t *testing.T) {
-			runWSStopRaceRound(t, first, last, total, wins)
+			runWSStopRaceRound(t, first, last, total, wins, witnessed)
 		})
 	}
-	t.Logf("B7_RACE repetitions=%d expiry=%d release=%d nobody=%d unclear=%d", total,
-		wins[wsStopRaceExpiry], wins[wsStopRaceRelease], wins[wsStopRaceNobody], wins[wsStopRaceUnclear])
-	if wins[wsStopRaceExpiry] == 0 || wins[wsStopRaceRelease] == 0 {
-		t.Errorf("B7 race: did not witness both orders in %d repetitions: expiry won %d, release won %d; all outcomes: %v",
-			total, wins[wsStopRaceExpiry], wins[wsStopRaceRelease], wins)
+	t.Logf("B7_RACE repetitions=%d expiry=%d release=%d nobody=%d unclear=%d measured_expiry=%d measured_release=%d", total,
+		wins[wsStopRaceExpiry], wins[wsStopRaceRelease], wins[wsStopRaceNobody], witnessed[wsStopRaceUnclear],
+		witnessed[wsStopRaceExpiry], witnessed[wsStopRaceRelease])
+	for _, order := range []string{wsStopRaceExpiry, wsStopRaceRelease} {
+		if wins[order] == 0 || witnessed[order] == 0 {
+			t.Errorf("B7 race: need both a wire outcome and a save-timing witness for %s in %d repetitions; wire=%v measured=%v",
+				order, total, wins, witnessed)
+		}
 	}
 }
 
@@ -137,34 +141,56 @@ type wsStopRaceChat struct {
 	saves       map[string]wsStopRaceSave // by call id
 }
 
-// wsStopRaceSave is what one end save really did, seen from both sides: the
-// store could not have finished it before notBefore, and it was finished when
-// its live event came, which is sent only after the save returned.
+// wsStopRaceSave bounds one addressed end: settlement cannot finish before
+// notBefore; savedBy requires confirmation of a prefix containing that end.
 type wsStopRaceSave struct {
+	address   session.ArchiveAddress
 	status    string
 	notBefore time.Time
-	savedBy   time.Time // zero without a live event
+	savedBy   time.Time
+	observing bool
 }
 
 // wsStopRaceFact is the answer for one end: saved before the deadline or not,
 // and with which status.
 type wsStopRaceFact struct{ inTime, status string }
 
-func (c *wsStopRaceChat) noteSave(callID, status string) {
+func (c *wsStopRaceChat) noteSave(callID string, addr session.ArchiveAddress, status string) {
 	c.savesMu.Lock()
 	defer c.savesMu.Unlock()
 	if _, known := c.saves[callID]; !known {
-		c.saves[callID] = wsStopRaceSave{status: status, notBefore: time.Now()}
+		c.saves[callID] = wsStopRaceSave{address: addr, status: status, notBefore: time.Now()}
 	}
 }
 
-func (c *wsStopRaceChat) noteEnd(callID string, at time.Time) {
+func (c *wsStopRaceChat) beginSaveObservation(callID string) (wsStopRaceSave, bool) {
 	c.savesMu.Lock()
 	defer c.savesMu.Unlock()
-	if save, known := c.saves[callID]; known && save.savedBy.IsZero() {
-		save.savedBy = at
-		c.saves[callID] = save
+	save, known := c.saves[callID]
+	if !known || save.observing {
+		return wsStopRaceSave{}, false
 	}
+	save.observing = true
+	c.saves[callID] = save
+	return save, true
+}
+
+func (c *wsStopRaceChat) observeSave(ctx context.Context, store *session.UnifiedStore, id session.ToolCallID, want wsStopRaceSave) {
+	// The live event prompts an observation; it is not evidence that the disk
+	// is done. First identify the admitted end at its original address, so the
+	// fixed prefix taken afterwards cannot accidentally cover just the start.
+	addr, call, found, err := store.LocateChatToolCall(c.sid, id)
+	if err != nil || !found || addr != want.address || call.Status != want.status {
+		return
+	}
+	if err := store.WaitSaved(ctx, c.sid); err != nil {
+		return // a refusal or a missed observation is not a confirmed save
+	}
+	confirmedBy := time.Now()
+	c.savesMu.Lock()
+	defer c.savesMu.Unlock()
+	want.savedBy = confirmedBy
+	c.saves[string(id)] = want
 }
 
 // facts compares each save with the deadline. The real deadline lies between
@@ -211,7 +237,7 @@ func (c *wsStopRaceChat) releaseAll() {
 	}
 }
 
-func runWSStopRaceRound(t *testing.T, first, last, total int, wins map[string]int) {
+func runWSStopRaceRound(t *testing.T, first, last, total int, wins, witnessed map[string]int) {
 	t.Helper()
 	r := startWSStopRace(t, first, last, total)
 	for _, c := range r.chats {
@@ -223,9 +249,11 @@ func runWSStopRaceRound(t *testing.T, first, last, total int, wins map[string]in
 	awaitWSStopRaceContenders(t, r)
 	for _, c := range r.chats {
 		wins[c.judge(t, r.provider)]++
-		if requiredWSStopRaceWinner(c.facts()) == "" {
-			wins[wsStopRaceUnclear]++
+		measured := requiredWSStopRaceWinner(c.facts())
+		if measured == "" {
+			measured = wsStopRaceUnclear
 		}
+		witnessed[measured]++
 	}
 }
 
@@ -236,19 +264,65 @@ type wsStopRaceRound struct {
 	finish   func()
 	provider *wsStopRaceProvider
 	chats    []*wsStopRaceChat
+
+	observeCtx       context.Context
+	observeMu        sync.Mutex
+	observeClosed    bool
+	observers        sync.WaitGroup
+	firstWaitEntered chan struct{} // only set by the single-chat held-sync control
 }
 
-// forward is the gateway's own event tap, plus a note of each saved end.
+// forward never waits for the save on the goroutine publishing the card.
 func (r *wsStopRaceRound) forward(event agent.Event) {
 	if p, ok := event.Payload.(agent.ToolExecEndPayload); ok {
-		at := time.Now()
 		for _, c := range r.chats {
 			if c.sid == p.SessionID {
-				c.noteEnd(string(p.ToolCallID), at)
+				r.observeEnd(c, p.ToolCallID)
+				break
 			}
 		}
 	}
 	r.h.hubSyncTap(event)
+}
+
+func (r *wsStopRaceRound) observeEnd(c *wsStopRaceChat, id session.ToolCallID) {
+	r.observeMu.Lock()
+	defer r.observeMu.Unlock()
+	if r.observeClosed {
+		return
+	}
+	save, ok := c.beginSaveObservation(string(id))
+	if !ok {
+		return
+	}
+	waitEntered := r.firstWaitEntered
+	r.observers.Go(func() {
+		ctx, cancel := context.WithTimeout(r.observeCtx, wsStopRaceDoneBound)
+		defer cancel()
+		if id == wsStopExpiryA && waitEntered != nil {
+			ctx = wsStopRaceWaitContext{Context: ctx, entered: sync.OnceFunc(func() { close(waitEntered) })}
+		}
+		c.observeSave(ctx, r.h.agentLoop.GetSessionStore(), id, save)
+	})
+}
+
+// Signal when the real saver selects on cancellation of the unconfirmed
+// prefix. The control can then release sync without guessing at scheduling.
+type wsStopRaceWaitContext struct {
+	context.Context
+	entered func()
+}
+
+func (c wsStopRaceWaitContext) Done() <-chan struct{} {
+	c.entered()
+	return c.Context.Done()
+}
+
+func (r *wsStopRaceRound) joinSaveObservers() {
+	r.observeMu.Lock()
+	r.observeClosed = true
+	r.observeMu.Unlock()
+	r.observers.Wait()
 }
 
 func startWSStopRace(t *testing.T, first, last, total int) *wsStopRaceRound {
@@ -289,9 +363,14 @@ func startWSStopRace(t *testing.T, first, last, total int) *wsStopRaceRound {
 		c.startOldTurn(t, browser)
 	}
 	armWSStopRaceHolds(t, store, chats)
-	r := &wsStopRaceRound{h: h, finish: finish, provider: provider, chats: chats}
+	observeCtx, stopObserving := context.WithCancel(context.Background())
+	r := &wsStopRaceRound{h: h, finish: finish, provider: provider, chats: chats, observeCtx: observeCtx}
 	h.agentLoop.SetEventSyncTap(r.forward)
-	t.Cleanup(func() { h.agentLoop.SetEventSyncTap(h.hubSyncTap) })
+	t.Cleanup(func() {
+		h.agentLoop.SetEventSyncTap(h.hubSyncTap)
+		stopObserving()
+		r.joinSaveObservers()
+	})
 	// Release everything before socket/runtime cleanup even after a failure.
 	t.Cleanup(releaseAll)
 	return r
@@ -367,8 +446,8 @@ func armWSStopRaceHolds(t *testing.T, store *session.UnifiedStore, chats []*wsSt
 		if id == wsStopExpiryB {
 			c.secondSaves.Add(1)
 		}
-		// The append follows this callback, so it cannot return before now.
-		defer func() { c.noteSave(string(id), status) }()
+		// This defer runs as the hold ends, before the addressed append.
+		defer func() { c.noteSave(string(id), addr, status) }()
 		h := c.hold
 		if id != h.want.callID {
 			return
@@ -462,6 +541,7 @@ func (r *wsStopRaceRound) drain(t *testing.T) {
 	}
 	require.Empty(t, r.h.agentLoop.AwaitStoppedTurns(context.Background(), sids), "B7 race: a stopped turn still runs after its save was released")
 	r.finish()
+	r.joinSaveObservers()
 	for _, c := range r.chats {
 		require.NoError(t, c.conn.WriteJSON(generated.PingFrame{Type: "ping"}), "repetition %d: socket must stay open", c.number)
 		c.read.mustWait(time.Now().Add(busDeliveryTimeout), fmt.Sprintf("repetition %d: drain queued frames through a Pong", c.number), wsStopExpiryKind("pong"))
@@ -794,9 +874,10 @@ func TestWSStopExpiryRace_FactsComeFromTheSaves(t *testing.T) {
 	}{
 		{"never begun", wsStopRaceUnsaved, nil},
 		{"still held at the deadline", wsStopRaceUnsaved, &wsStopRaceSave{notBefore: at(10), savedBy: at(12)}},
-		{"shown before the deadline", wsStopRaceSaved, &wsStopRaceSave{notBefore: at(-205), savedBy: at(-200)}},
-		{"shown at the earliest deadline", wsStopRaceUnclear, &wsStopRaceSave{notBefore: at(-2), savedBy: at(0)}},
-		{"begun in time and never shown", wsStopRaceUnclear, &wsStopRaceSave{notBefore: at(-2)}},
+		{"confirmed before the deadline", wsStopRaceSaved, &wsStopRaceSave{notBefore: at(-205), savedBy: at(-200)}},
+		{"confirmed at the earliest deadline", wsStopRaceUnclear, &wsStopRaceSave{notBefore: at(-2), savedBy: at(0)}},
+		{"begun in time without a live card", wsStopRaceUnclear, &wsStopRaceSave{notBefore: at(-2)}},
+		{"live card with confirmation pending", wsStopRaceUnclear, &wsStopRaceSave{notBefore: at(-2), observing: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := &wsStopRaceChat{stopSent: stop, deadline: limit.Add(late), saves: make(map[string]wsStopRaceSave, 1)}

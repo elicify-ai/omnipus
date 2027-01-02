@@ -28,6 +28,9 @@ type executionDisposition struct {
 	// ordinary root's lifecycle from it (settleOrdinaryRoot).
 	turnRan bool
 	turnErr error
+	// turn is the latest turn this execution admitted; guarded by entryMu.
+	// endSent reads its end claim.
+	turn *turnState
 }
 
 // recordTurnOutcome notes how the admitted ordinary turn ended. The last
@@ -129,6 +132,9 @@ func (al *AgentLoop) finishExecutionDisposition(d *executionDisposition) error {
 		for _, notify := range binding.notify {
 			notify(binding.selected.SessionID, err)
 		}
+	}
+	if !d.steered {
+		al.dropWaitingInputsIfNotLanded(d.claim)
 	}
 	d.mu.Lock()
 	d.result = err

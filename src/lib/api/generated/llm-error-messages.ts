@@ -276,6 +276,7 @@ export const llmErrorMessageVariants: Partial<Record<LLMErrorCode, Record<string
   },
   transcript_save_failed: {
     no_final_reply: "I couldn't save the record of this turn, which ended without a final reply. Check what already ran before deciding to repeat anything.",
+    storage_refused: "Sorry, I couldn't save this chat. Repair the storage and restart Omnipus, then send your message again.",
   },
   reply_not_saved: {
     not_sent: "I couldn't save your message, so it wasn't sent. Try sending it again.",

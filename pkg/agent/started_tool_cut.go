@@ -75,6 +75,7 @@ func (ts *turnState) claimToolCheckpointNotice() bool {
 // claimToolCutLocked runs at the same decision as the hard abort. Reserved
 // bodies can no longer enter, even if their start I/O returns during the cut.
 func (ts *turnState) claimToolCutLocked(ordinaryStop bool) *startedToolCut {
+	ts.pruneSavedToolEndsLocked()
 	var al *AgentLoop
 	if len(ts.startedTools) != 0 {
 		al = ts.startedTools[0].al
@@ -128,7 +129,24 @@ func (c *startedToolCut) writeEnds(ts *turnState) {
 			break
 		}
 	}
+	if !c.timeIsUp() && c.hasPendingEndConfirmation() && ts.transcriptStore != nil {
+		// The worker timestamps each exact end, even if this prefix wait
+		// wakes after the deadline. The finalizer separately saves the answer
+		// and Stop note; neither is part of the tool cut.
+		if err := ts.transcriptStore.WaitSaved(c.ctx, ts.transcriptSessionID); firstErr == nil {
+			firstErr = err
+		}
+	}
 	c.finish(ts, firstErr)
+}
+
+func (c *startedToolCut) hasPendingEndConfirmation() bool {
+	for _, slot := range c.slots {
+		if slot.outcome.savedEnd().at.IsZero() {
+			return true
+		}
+	}
+	return false
 }
 
 // cancel starts the shared cut when a running call requests a hard abort.
@@ -138,7 +156,29 @@ func (o *startedToolOutcome) cancel() {
 }
 
 // writeCutEnd is used only by the cut that already owns this receipt.
-func (o *startedToolOutcome) writeCutEnd(ctx context.Context) error {
+func (o *startedToolOutcome) writeCutEnd(ctx context.Context) (err error) {
+	defer func() { o.finishEnd(err) }()
+	select {
+	case <-o.startShown:
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	}
+	call := o.terminalRecord("cancelled", "")
+	var startInFlight bool
+	select {
+	case <-o.startDone:
+	default:
+		startInFlight = true
+	}
+	// A live cancellation is not a storage acknowledgement. If dispatch is
+	// still admitting the start, the matching live end need not wait for it.
+	// With an established start, preserve receipt order: admit the end before
+	// showing it. For native chats that admission still does not wait for sync.
+	shown := false
+	if startInFlight && o.allowEndPublication() {
+		o.emitTerminal(call, "")
+		shown = true
+	}
 	select {
 	case <-o.startDone:
 	case <-ctx.Done():
@@ -147,15 +187,18 @@ func (o *startedToolOutcome) writeCutEnd(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return context.Cause(ctx)
 	}
-	call := o.terminalRecord("cancelled", "")
-	err := o.endSaved(o.ts.appendToolCallTranscript(call))
+	if o.ts.transcriptStore != nil {
+		if rec, ok := o.ts.callRecordFor(call.ID); !ok || rec.tc.Status != toolCallStatusRunning {
+			return o.endSaved(nil) // no start to settle, and no new end record
+		}
+	}
+	err = o.writeEndTranscript(ctx, call)
 	if err == nil {
 		err = context.Cause(ctx)
 	}
-	if err == nil && o.allowEndPublication() {
+	if err == nil && !shown && o.allowEndPublication() {
 		o.emitTerminal(call, "")
 	}
-	o.finishEnd(err)
 	return err
 }
 
@@ -174,11 +217,12 @@ func (c *startedToolCut) timeIsUp() bool {
 func (c *startedToolCut) savesAtDeadline() (unsaved bool, firstErr error) {
 	deadline, _ := c.ctx.Deadline()
 	for _, slot := range c.slots {
-		save := slot.outcome.endSave.Load()
-		if save == nil || save.at.After(deadline) {
+		save := slot.outcome.savedEnd()
+		if save.at.IsZero() || save.at.After(deadline) {
 			unsaved = true
+			continue
 		}
-		if save != nil && firstErr == nil {
+		if firstErr == nil {
 			firstErr = save.err
 		}
 	}

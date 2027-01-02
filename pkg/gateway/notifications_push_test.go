@@ -62,6 +62,7 @@ func newPushRig(t *testing.T) (*scheduledRunner, *notifications.Store, chan []by
 	cfg.Gateway.Users = []config.UserConfig{{Username: "dana"}}
 	sessions, err := session.NewUnifiedStore(t.TempDir())
 	require.NoError(t, err, "setup: the session store must open")
+	closeStoreAtCleanup(t, sessions)
 	meta, err := sessions.NewSession(session.SessionTypeChat, "webchat", "mia")
 	require.NoError(t, err, "setup: the chat session must be created")
 	owner := "dana"

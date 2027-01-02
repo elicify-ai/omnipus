@@ -161,7 +161,30 @@ func mustNewAgentLoop(
 	if al.fallback != nil {
 		al.fallback = al.fallback.WithRetryWait(func(ctx context.Context, _ time.Duration) error { return ctx.Err() })
 	}
+	closeSharedStoresAtCleanup(t, al)
 	return al
+}
+
+// closeSharedStoresAtCleanup closes the loop's chat store when the test ends,
+// before the test's temporary folder is removed: the store still writes its
+// page index in the background. A test may have swapped in a store of its own,
+// so the first and the current one are both closed. The loop itself is left
+// alone. A close error is reported in the test log and does not fail the test.
+func closeSharedStoresAtCleanup(t *testing.T, al *AgentLoop) {
+	t.Helper()
+	first := al.sharedSessionStore
+	t.Cleanup(func() {
+		if first != nil {
+			if err := releaseSharedSessionStore(first); err != nil {
+				t.Logf("close the chat store: %v", err)
+			}
+		}
+		if current := al.sharedSessionStore; current != nil && current != first {
+			if err := current.Close(); err != nil {
+				t.Logf("close the swapped chat store: %v", err)
+			}
+		}
+	})
 }
 
 // installTestSessionLauncher wires the SAME task start path production wires at

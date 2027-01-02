@@ -22,12 +22,17 @@ func (ts *turnState) ClaimCancel() bool {
 // turn goroutine that ignored hard abort. Callers include the gateway cancel
 // watchdog and the delegated-turn timeout detach path.
 func (ts *turnState) MarkAbandoned() {
-	// Close receipt ownership before abandoning the turn. A failed cut
-	// must not block detachment on another write to the same store.
+	// The cut owns every unclaimed end before the turn can be abandoned.
 	ts.requestHardAbort()
-	if ts.settleCancelledTool() == nil {
-		ts.persistCancelOutcome("hard")
+	if ts.nativeChatWrites.Load() {
+		if !ts.abandoned.Swap(true) {
+			// An uncooperative execution must not make the controller wait
+			// for a separate marker. The marker still follows the tool cut.
+			go ts.persistCancelOutcome("hard")
+		}
+		return
 	}
+	ts.persistCancelOutcome("hard")
 	ts.abandoned.Store(true)
 }
 
@@ -59,15 +64,26 @@ func (ts *turnState) markTurnFailed() {
 // store error in *messageNotSavedError and ends the turn through its own
 // existing exit; nothing here ends the turn.
 func (al *AgentLoop) reportSessionSaveFailure(ts *turnState, wrapped error) LLMError {
-	llm := al.emitSessionSaveFailure(ts, wrapped)
-	// Persist the save failure for replay when this is not a bounded cut.
-	ts.appendClassifiedError(EventKindError.String(), "runTurn", llm)
+	llm, shown := al.emitSessionSaveFailure(ts, wrapped)
+	// A refused or expired cut must not trigger a write to the same drive.
+	if shown && !session.IsChatSaveRefused(wrapped) {
+		ts.appendClassifiedError(EventKindError.String(), "runTurn", llm)
+	}
 	return llm
 }
 
-func (al *AgentLoop) emitSessionSaveFailure(ts *turnState, wrapped error) LLMError {
+func (al *AgentLoop) emitSessionSaveFailure(ts *turnState, wrapped error) (LLMError, bool) {
 	ts.markTurnFailed()
 	llm := TranslateTurnError(wrapped)
+	if terminal := ts.toolSaveTerminal; terminal != nil && terminal.owner.Load() == toolSaveTerminalExpired {
+		logger.WarnCF("agent", "could not confirm chat save after tool cut", map[string]any{
+			"session_id": ts.transcriptSessionID, "error": wrapped.Error(),
+		})
+		return llm, false
+	}
+	if session.IsChatSaveRefused(wrapped) && !ts.saveRefusalReported.CompareAndSwap(false, true) {
+		return llm, false
+	}
 	al.emitEvent(
 		EventKindError,
 		ts.eventMeta("runTurn", "turn.error"),
@@ -77,7 +93,7 @@ func (al *AgentLoop) emitSessionSaveFailure(ts *turnState, wrapped error) LLMErr
 			SessionID: string(ts.routingSessionID),
 		},
 	)
-	return llm
+	return llm, true
 }
 
 func (ts *turnState) clearProviderCancel(_ context.CancelFunc) {
@@ -193,7 +209,7 @@ func (ts *turnState) requestHardAbortWithStop(selectedStop bool) bool {
 	appendCancel := ts.toolResultAppendCancel
 	ts.mu.Unlock()
 
-	// End the contexts before any receipt write. The cut already owns the
+	// End compute before any receipt write. The cut already owns the
 	// unclaimed ends and cannot wait for an uncooperative body.
 	if providerCancel != nil {
 		providerCancel()
@@ -313,6 +329,9 @@ func (ts *turnState) Finish(isHardAbort bool) {
 		ts.finishedByHardAbort.Store(true)
 	}
 	ts.isFinished.Store(true)
+	if ts.transcriptStore != nil && ts.transcriptSessionID != "" {
+		ts.transcriptStore.DropKeptWindow(ts.transcriptSessionID)
+	}
 
 	// Ensure finishedChan exists before entering closeOnce.Do.
 	// Finished() is the single point of lazy creation; calling it here

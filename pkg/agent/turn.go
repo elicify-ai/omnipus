@@ -91,9 +91,15 @@ type turnResult struct {
 	// continuation cannot erase it (SFH-1). The chat was already told
 	// (announceExternalSaveFailure); completionDisposition tells the parent.
 	saveFailure error
+	// steeredDescendants keeps the producing turn's completion decision across
+	// the save wait. Nil for paths that don't take a pre-save snapshot.
+	steeredDescendants *steeredDescendantWait
 }
 
 type turnState struct {
+	// captureSteeredDescendants is set by the steered turn body for goal-less
+	// helpers; the goal loop owns goal-bearing helpers' successful completion.
+	captureSteeredDescendants bool
 	// approvalOrigin is the origin approvals raised by this turn carry: the
 	// starter input's, raised by inputs consumed later (spec §6.18; guarded
 	// by approvalOriginMu — a joined input is noted from the steering poll).
@@ -524,6 +530,12 @@ type turnState struct {
 	// Transcript recording fields (nil transcriptStore disables recording)
 	transcriptSessionID string
 	transcriptStore     *session.UnifiedStore
+	nativeChatWrites    atomic.Bool // explicit opt-in belongs to the native turn
+	saveBoundaryPassed  atomic.Bool // closes opt-in for later terminal writes
+	liveSaveWaiting     atomic.Bool // the live stream is waiting on its final save cut
+	saveBoundaryErr     error       // owned by the turn finalizer
+	lateSaveRefusal     atomic.Pointer[messageNotSavedError]
+	saveRefusalReported atomic.Bool
 
 	// pendingFallbackNotes holds this turn's queued fallback-note transcript
 	// entries (provider-messages §7.4): queued by

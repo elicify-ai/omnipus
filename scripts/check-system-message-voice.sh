@@ -24,6 +24,10 @@
 # The approved server-connection sentence (spec §11.1 LK-8, FR-034) names
 # Omnipus as the thing to check, not as an actor; it is an exception too,
 # in both apostrophe forms, matched as the exact whole sentence.
+# The two approved sentences of transcript_save_failed for a chat save the
+# storage refused (variant storage_refused, chat and neutral; #2487) name
+# Omnipus as the thing to restart, and the chat one opens with "Sorry". They
+# are exceptions too, each matched as the exact whole sentence.
 #
 # Sentence length, sentence case and units are self-check items of the
 # omnipus-voice skill, not guard checks (VS-6).
@@ -62,6 +66,10 @@ my %lk8 = map { $_ => 1 } (
   "Can\x{2019}t reach the server, and this page has stopped trying. Check that Omnipus is running, then try again.",
   "Can'"'"'t reach the server, and this page has stopped trying. Check that Omnipus is running, then try again.",
 );
+my %refused_save = map { $_ => 1 } (
+  "Sorry, I couldn'"'"'t save this chat. Repair the storage and restart Omnipus, then send your message again.",
+  "This chat couldn'"'"'t be saved. Repair the storage and restart Omnipus, then try again.",
+);
 my $emoji = qr/[\x{1F000}-\x{1FAFF}\x{2600}-\x{27BF}\x{2B00}-\x{2BFF}\x{FE0F}\x{200D}]/;
 
 my ($in_block, $code, $map, $lineno, $scanned, $bad) = (0, "", "", 0, 0, 0);
@@ -92,6 +100,7 @@ while (my $line = <$fh>) {
   $scanned++;
   next if $w21{$value};
   next if $lk8{$value};
+  next if $refused_save{$value};
 
   my $text = $value;
   $text =~ s/\Q$d48\E//g;

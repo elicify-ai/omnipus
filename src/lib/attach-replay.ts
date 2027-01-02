@@ -1,6 +1,6 @@
-import type { ServerFrame } from '@/lib/api/generated/asyncapi-types'
+import type { CatchUpCompleteFrame, ErrorFrame, ServerFrame } from '@/lib/api/generated/asyncapi-types'
 
-type AttachRequest = { sessionId: string; generation: number; started: boolean } // not-wire-format: ordered socket request ownership
+type AttachRequest = { sessionId: string; generation: number; phase: 'awaiting' | 'state' | 'snapshot'; snapshotRefusal?: ErrorFrame } // not-wire-format: ordered socket request ownership
 type PendingAttach = { frames: ServerFrame[]; outstanding: number; latestGeneration: number; bytes: number; progressive: boolean } // not-wire-format: private replay retention
 
 type ReplayBufferOptions = { maxBytes?: number; maxFrames?: number; onLimit?: (sessionId: string) => void; onAnswer?: () => void } // not-wire-format: local allocation policy
@@ -11,6 +11,12 @@ const MAX_REPLAY_BUFFER_FRAMES = 4096
 const supersededAttachFrames = new WeakSet<object>()
 const progressiveAttachFrames = new WeakSet<object>()
 const refusedAttachFrames = new WeakSet<object>()
+const snapshotRefusals = new WeakMap<CatchUpCompleteFrame, string>()
+
+/** An opening-socket notice rides the completion locally, never the turn-error path. */
+export function snapshotRefusalMessage(frame: CatchUpCompleteFrame): string | undefined {
+  return snapshotRefusals.get(frame)
+}
 
 /** Local delivery provenance, not a serialized field or a successful page claim. */
 export function isProgressiveAttachFrame(frame: unknown): boolean {
@@ -28,10 +34,10 @@ export function isRefusedAttachFrame(frame: unknown): boolean {
 }
 
 function markSuperseded(frame: ServerFrame): void {
-  if (frame.type === 'session_snapshot' || frame.type === 'session_state' || frame.type === 'catch_up_complete') supersededAttachFrames.add(frame)
+  if (frame.type === 'session_snapshot' || frame.type === 'session_state' || frame.type === 'catch_up_complete' || refusedAttachFrames.has(frame)) supersededAttachFrames.add(frame)
 }
 
-function isAttachRefusal(frame: ServerFrame): boolean {
+function isAttachRefusal(frame: ServerFrame): frame is ErrorFrame {
   return frame.type === 'error' && frame.seq === undefined && frame.client_message_id === undefined && frame.payload === undefined && frame.first_message_error === undefined
 }
 
@@ -58,7 +64,7 @@ export class AttachReplayBuffer {
       if ('session_id' in frame && frame.session_id === sessionId) markSuperseded(frame)
     }
     const generation = ++this.generation
-    this.requests.push({ sessionId, generation, started: false })
+    this.requests.push({ sessionId, generation, phase: 'awaiting' })
     const replay = this.pending.get(sessionId)
     if (replay) {
       replay.outstanding++
@@ -116,7 +122,7 @@ export class AttachReplayBuffer {
       : frame.type === 'ask_user_question' ? frame.card.session_id : undefined
     const request = this.requests[0]
     const refusal = isAttachRefusal(frame)
-    const sessionId = explicitSessionId ?? (refusal && !request?.started ? request?.sessionId : undefined)
+    const sessionId = explicitSessionId ?? (refusal && request?.phase === 'awaiting' ? request.sessionId : undefined)
     const replay = sessionId ? this.pending.get(sessionId) : undefined
     const failed = frame.type === 'done' && frame.stats?.replay_error === true
     if (failed && sessionId && this.endedOnError?.sessionId === sessionId) {
@@ -128,19 +134,34 @@ export class AttachReplayBuffer {
 
     const ownsGeneration = request?.sessionId === sessionId
     if (ownsGeneration && (frame.type === 'session_snapshot' || frame.type === 'session_state')) {
-      request.started = true
+      if (frame.type === 'session_snapshot') request.phase = 'snapshot'
+      else if (request.phase === 'awaiting') request.phase = 'state'
       this.endedOnError = null
     }
     // A held live error released after A1's boundary is not A2's refusal.
     // Only the serialized head can end; sequenced/message/provider errors cannot.
-    const refused = ownsGeneration && !request.started && refusal
+    const refused = ownsGeneration && request.phase === 'awaiting' && refusal
+    const superseded = ownsGeneration && request.generation !== replay.latestGeneration
     const delivered = refused && !explicitSessionId ? { ...frame, session_id: sessionId } : frame
     // From here on the server has decided what this answer tells.
-    if (ownsGeneration && (request.started || frame.type === 'catch_up_complete' || refused || failed)) this.options.onAnswer?.()
-    if (ownsGeneration && request.generation !== replay.latestGeneration) markSuperseded(delivered)
-    else if (refused) refusedAttachFrames.add(delivered)
-    if (ownsGeneration && failed) this.discardFailedHistory(replay)
-    const ready = this.retain(sessionId, replay, delivered)
+    if (ownsGeneration && (request.phase !== 'awaiting' || frame.type === 'catch_up_complete' || refused || failed)) this.options.onAnswer?.()
+    if (ownsGeneration && request.phase === 'snapshot' && refusal) {
+      if (!superseded) request.snapshotRefusal = frame
+      return []
+    }
+    if (refused) refusedAttachFrames.add(delivered)
+    if (superseded) markSuperseded(delivered)
+    const ready: ServerFrame[] = []
+    if (ownsGeneration && failed) {
+      this.discardFailedHistory(replay)
+      // A replay failure uses the same bare error shape, but ends with a
+      // failed done instead of a snapshot completion. Preserve that path.
+      if (!superseded && request.snapshotRefusal) ready.push(...this.retain(sessionId, replay, request.snapshotRefusal))
+    }
+    if (ownsGeneration && !superseded && frame.type === 'catch_up_complete' && frame.mode === 'snapshot' && request.snapshotRefusal) {
+      snapshotRefusals.set(frame, request.snapshotRefusal.message)
+    }
+    ready.push(...this.retain(sessionId, replay, delivered))
     if (!ownsGeneration || (frame.type !== 'catch_up_complete' && !refused && !failed)) return ready
 
     this.requests.shift()

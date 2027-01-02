@@ -46,12 +46,24 @@ func Test6cUAT_F1_DispatchWriteFailurePublishesSessionSaveError(t *testing.T) {
 	ex := f.execution()
 	al := ex.rx.rr.rq.ri.rf.rt.al
 	al.eventBus = NewEventBus()
+	var mu sync.Mutex
 	var visible []ErrorPayload
+	saveFailureSeen := make(chan ErrorPayload, 1)
+	notifySaveFailure := false
 	al.SetEventSyncTap(func(event Event) {
 		if event.Kind == EventKindError {
 			payload, ok := event.Payload.(ErrorPayload)
 			require.True(t, ok, "instrument: gateway error event has its real typed payload")
+			mu.Lock()
 			visible = append(visible, payload)
+			notify := notifySaveFailure
+			mu.Unlock()
+			if notify {
+				select {
+				case saveFailureSeen <- payload:
+				default:
+				}
+			}
 		}
 	})
 	t.Cleanup(func() { al.SetEventSyncTap(nil) })
@@ -73,15 +85,62 @@ func Test6cUAT_F1_DispatchWriteFailurePublishesSessionSaveError(t *testing.T) {
 	assert.Equal(t, want, visible, "F1: a failed dispatch receipt must publish the visible session-save error, not merely WARN/count it")
 	assert.True(t, f.ts.turnFailed, "F1: the session-save path marks the turn failed immediately")
 
-	// Positive instrument control: the SAME real bus and broken store observe
-	// cancel()'s established save-failure path. No synthetic error is published.
+	// A cancel whose start was refused saves nothing and publishes no
+	// session-save error: no end may be written without its start.
+	mu.Lock()
 	visible = nil
+	notifySaveFailure = true
+	mu.Unlock()
 	require.NotNil(t, ex.started, "instrument: real dispatch installed its outcome")
 	ex.started.cancel()
-	_ = f.ts.settleCancelledTool()
-	require.Equal(t, want, visible, "instrument: cancel's genuine save failure reaches this exact observer")
+	require.NoError(t, f.ts.settleCancelledTool(), "a refused start does not owe a saved end")
+	mu.Lock()
+	got := append([]ErrorPayload(nil), visible...)
+	mu.Unlock()
+	assert.Empty(t, got, "a cancel whose start was refused must not publish a second session-save error")
 	restore()
 	assert.Equal(t, []string{uat6cA}, uat6cIDs(f.entries(t)), "a refused write did not fabricate a durable tool receipt")
+	assert.Empty(t, toolCallsFor(t, f.store, f.sid, uat6cCall),
+		"no end is written without its start: the refused call has no durable tool record at all")
+	assert.Equal(t, 0, f.rawCallCount(t), "no raw tool_call record exists for a refused start, cancelled end included")
+
+	// Positive instrument control: a call whose start IS saved, then whose end
+	// is refused, must publish the session-save error on the SAME real bus.
+	// No synthetic error is published.
+	f2 := newUAT6cTranscriptFixture(t)
+	f2.ts.routingSessionID = session.RoutingSessionID(f2.sid)
+	f2.ts.opts.ChatID = "6c-save-failure-viewer"
+	ex2 := f2.execution()
+	al2 := ex2.rx.rr.rq.ri.rf.rt.al
+	al2.eventBus = al.eventBus
+	require.True(t, ex2.beginStartedTool(providers.ToolCall{ID: string(uat6cCall), Name: "bash"}, time.Now()),
+		"instrument: the positive control's dispatch was accepted")
+	rec, ok := f2.ts.callRecordFor(uat6cCall)
+	require.True(t, ok, "instrument: the positive control's start record was saved")
+	require.Equal(t, toolCallStatusRunning, rec.tc.Status, "instrument: the positive control's saved start is running")
+	require.NotNil(t, ex2.started, "instrument: the positive control installed its outcome")
+	mu.Lock()
+	visible = nil
+	mu.Unlock()
+	_, restorePositive := uat6cBlockTranscript(t, f2)
+	ex2.started.cancel()
+	select {
+	case <-saveFailureSeen:
+	case <-time.After(10 * time.Second):
+		t.Fatal("instrument: the refused end's genuine save failure never reached the synchronized observer")
+	}
+	require.Error(t, f2.ts.settleCancelledTool(), "instrument: the positive control's cancellation returned the save failure")
+	mu.Lock()
+	got = append([]ErrorPayload(nil), visible...)
+	mu.Unlock()
+	wantPositive := []ErrorPayload{{Stage: "session_save", Code: "unknown", Message: wu22NotSavedNotice,
+		ChatID: "6c-save-failure-viewer", SessionID: f2.sid}}
+	require.Equal(t, wantPositive, got, "instrument: a refused end after a saved start publishes the exact session-save error")
+	restorePositive()
+	calls := toolCallsFor(t, f2.store, f2.sid, uat6cCall)
+	require.Len(t, calls, 1, "the saved start stands and the refused end did not write a second record")
+	assert.Equal(t, toolCallStatusRunning, calls[0].Status, "the refused cancellation end never replaced the saved running start")
+	assert.Equal(t, 1, f2.rawCallCount(t), "the refused end left exactly one raw record: the saved start")
 }
 
 // Persist the prior-boot execution and (for a child) its real parent edge, then

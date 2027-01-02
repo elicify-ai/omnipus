@@ -24,6 +24,7 @@ type preparedHistoryPage struct {
 	Page               session.ChatHistoryPage
 	Response           generated.SessionHistoryResponse
 	ReplayFrames       [][]byte
+	saveRefusal        error // selected and validated history is still readable
 	encodedResponse    []byte
 	emitted            map[string]bool
 	terminalAskEmitted bool
@@ -167,23 +168,41 @@ func (r *historyPageRequest) Read(ctx context.Context, store *session.UnifiedSto
 	if store == nil {
 		return preparedHistoryPage{}, historyProjectionError(errors.New("history store unavailable"))
 	}
-	// At most historyPreparationLimit page preparations run at once in this
-	// process; others wait for a slot until their request ends, and are
-	// never refused (A2.8, founder decision 2026-10-30). A free slot is taken
-	// first: select picks at random among ready cases, so an already
-	// cancelled request would otherwise skip the read at random, and with it
-	// a pending cleanup's storage failure, which outranks the cancellation
-	// (#1452 B69).
-	select {
-	case historyPreparationSlots <- struct{}{}:
-	default:
+	held := false
+	acquire := func() error {
 		select {
 		case historyPreparationSlots <- struct{}{}:
-		case <-ctx.Done():
-			return preparedHistoryPage{}, ctx.Err()
+		default:
+			select {
+			case historyPreparationSlots <- struct{}{}:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		held = true
+		return nil
+	}
+	release := func() {
+		if held {
+			<-historyPreparationSlots
+			held = false
 		}
 	}
-	defer func() { <-historyPreparationSlots }()
+	if err := acquire(); err != nil {
+		return preparedHistoryPage{}, err
+	}
+	defer release()
+	ctx = session.WithChatHistoryReadPreparation(ctx, func(wait func() error) error {
+		release()
+		err := wait()
+		if err != nil && !session.IsChatSaveRefused(err) {
+			return err
+		}
+		if acquireErr := acquire(); acquireErr != nil {
+			return acquireErr
+		}
+		return err
+	}, func() { r.reset("") })
 	defer func() { r.memo = nil; r.media = nil; r.lifecycle = nil }()
 	r.reset("")
 	r.sessionTokensTotal = store.ReadSessionTokensTotal(r.sessionID)
@@ -194,8 +213,14 @@ func (r *historyPageRequest) Read(ctx context.Context, store *session.UnifiedSto
 	opts := r.opts
 	opts.Weigh = r.weigh
 	page, err := store.ReadChatHistoryPage(ctx, r.sessionID, opts)
+	var saveRefusal error
 	if err != nil {
-		return preparedHistoryPage{}, err
+		// The store returns an addressed page (even if empty) only if
+		// selection succeeded. A refusal without a page is still an error.
+		if page.SessionID != r.sessionID || historyStorageFailure(err) || !session.IsChatSaveRefused(err) {
+			return preparedHistoryPage{}, err
+		}
+		saveRefusal = err
 	}
 	prepared, err := r.prepare(ctx, page, true)
 	if err != nil {
@@ -227,6 +252,7 @@ func (r *historyPageRequest) Read(ctx context.Context, store *session.UnifiedSto
 	r.memo = nil
 	r.media = nil
 	r.lifecycle = nil
+	prepared.saveRefusal = saveRefusal
 	return prepared, nil
 }
 func (r *historyPageRequest) prepare(ctx context.Context, p session.ChatHistoryPage, final bool) (preparedHistoryPage, error) {
