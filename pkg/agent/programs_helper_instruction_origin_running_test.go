@@ -127,6 +127,14 @@ func TestProgramProvenance_ActualStoppedHelperResumedWithoutTextKeepsLaunchOrigi
 				"action": "resume", "session_id": child,
 			})
 			require.NotContains(t, resume, "delegate: resume:", "instrument: the real bare resume action was accepted: %s", resume)
+			leadOrigin := joborigin.Connector("telegram")
+			if row.leadWeb {
+				leadOrigin = joborigin.Web
+			}
+			assert.NotEqual(t, row.launchOrigin, leadOrigin, "the lead's job has the other origin, so copying it would change the helper")
+			leadSeen := x.provider.observed(x.parent)
+			require.NotEmpty(t, leadSeen)
+			assert.Equal(t, leadOrigin, leadSeen[len(leadSeen)-1], "instrument: the lead's actual resume job ran under the other origin")
 			x.f.waitForCalls(child, 2, "barely resumed helper ran its count command")
 			joinGoalFixtureRuns(t, x.f.al)
 

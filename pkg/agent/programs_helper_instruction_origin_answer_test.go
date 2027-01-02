@@ -97,6 +97,14 @@ func TestProgramProvenance_ActualRefusedInstructionKeepsOrigin(t *testing.T) {
 			require.Contains(t, refusal, `"error":"tool_arguments_too_large"`, "instrument: the oversized instruction was refused before the delegate tool ran: %s", refusal)
 			require.Contains(t, refusal, "The tool did not run", "instrument: the refusal reports the delegate tool did not run: %s", refusal)
 			require.NotContains(t, refusal, "Steering message queued", "a refused instruction must not be reported as queued")
+			leadOrigin := joborigin.Connector("telegram")
+			if row.leadWeb {
+				leadOrigin = joborigin.Web
+			}
+			assert.NotEqual(t, row.launchOrigin, leadOrigin, "the lead's job has the other origin, so copying it would change the helper")
+			leadSeen := x.provider.observed(x.parent)
+			require.NotEmpty(t, leadSeen)
+			assert.Equal(t, leadOrigin, leadSeen[len(leadSeen)-1], "instrument: the lead's actual refused-instruction job ran under the other origin")
 			assert.Equal(t, row.launchOrigin, x.record(t, child).Provenance, "a refused instruction must not replace the helper's origin copy")
 
 			count, result := programsCountInput(t, x.f, child, "r3-refusal-after-"+row.name, programsWebInput())
