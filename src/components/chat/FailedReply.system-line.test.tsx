@@ -92,6 +92,7 @@ type Action = 'Switch model' | 'Open provider settings' | null
 const ACTION: Record<Exclude<LLMErrorCode, 'turn_canceled'>, Action> = {
   provider_rejected: 'Switch model',
   rate_limited: 'Switch model',
+  plan_used_up: 'Switch model',
   model_retired: 'Switch model',
   bad_model: 'Switch model',
   media_unsupported: 'Switch model',

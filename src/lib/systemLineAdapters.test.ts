@@ -91,7 +91,7 @@ const mainLine = (line: Line) => `${line.text} ${line.provider_says ?? ''}`
 
 describe('a turn that ended in a failure (the failed reply)', () => {
   const SWITCH_MODEL = [
-    'provider_rejected', 'rate_limited', 'model_retired', 'bad_model', 'media_unsupported', 'request_too_large',
+    'provider_rejected', 'rate_limited', 'plan_used_up', 'model_retired', 'bad_model', 'media_unsupported', 'request_too_large',
     'context_too_long', 'content_policy', 'network', 'provider_error', 'unknown',
   ]
   const PROVIDER_SETTINGS = [
