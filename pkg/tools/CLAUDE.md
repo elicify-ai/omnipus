@@ -29,24 +29,30 @@ fail-closed per-agent deny backfill (`RepairIncompleteToolPolicyCoverage`,
 `compositor.go::EffectiveToolPolicy` precisely so the two verdicts cannot
 drift.
 
-## In God Mode, only the agent's own Deny still counts
+## In God Mode, an agent's own Deny and the twelve listed tools still count
 
 `ToolPolicyCfg.GodMode` makes `resolveEffectivePolicyWith` return Deny for
 an exact or wildcard per-agent Deny and Allow otherwise. Global Ask and
-Deny and per-agent Ask are lifted. The source-tool default layer is never
-consulted in this mode. `agentToolsCfgToPolicy` (`pkg/agent/instance.go`)
-must still supply the agent's policy map so its Deny can be enforced.
+Deny and per-agent Ask are lifted. `agentToolsCfgToPolicy`
+(`pkg/agent/instance.go`) must still supply the agent's policy map so its
+Deny can be enforced.
 
-Two tool lists never receive the God Mode floor. `always_ask.go::
-AlwaysAskTools` (`set_channel_outbound`) keeps ask/deny and an Allow
-verdict is floored to ask — approvals of it are never remembered. The
-God-Mode list `always_ask.go::GodModeAskToolList` (12 setup/connection/
-email/secret tools) also keeps its stored settings — Ask asks, Deny
-refuses, a person's own Allow runs, with no allow-to-ask floor — and the
-tool registry reports it per entry as `asks_in_god_mode` (contract
-`ToolRegistryEntry.asks_in_god_mode`). Both lists are read by
-`ResolveEffectivePolicyIfCovered` too: without a stored layer a listed
-tool is uncovered, never God-Mode-covered.
+The tools on `always_ask.go::GodModeAskToolList` are the exception: God
+Mode does not lift their settings. Both stored layers are merged as without
+God Mode, so Ask asks, a Deny of either layer refuses, and a person's own
+Allow runs. The tool registry reports them as `asks_in_god_mode`. One of
+them, `set_channel_outbound`, is also on `AlwaysAskTools`: there an Allow
+becomes Ask, with and without God Mode, no policy writer stores an Allow,
+and no approval of it is remembered.
+
+A listed tool without a stored entry is not covered by God Mode
+(`ResolveEffectivePolicyIfCovered`). Only for such a tool is the
+source-tool default layer consulted in this mode.
+
+The verdict Ask is not yet a card. `send_email` and `reply` ask in a chat
+and run in a task whose own Auto setting is on, in God Mode too
+(`pkg/agent/auto_approve_gate.go::autoApproveFor`). For every other tool
+God Mode switches Auto off, so an Ask that is left asks.
 
 The stored maps are unchanged, so turning God Mode off restores the prior
 permissions. Second, independent site: `ExecToolDeps.GodMode` in

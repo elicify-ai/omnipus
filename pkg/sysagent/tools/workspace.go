@@ -1501,7 +1501,8 @@ func NewWorkspaceDeleteTool(d *Deps) *WorkspaceDeleteTool { return &WorkspaceDel
 func (t *WorkspaceDeleteTool) Name() string               { return "delete_workspace" }
 func (t *WorkspaceDeleteTool) Scope() tools.ToolScope     { return tools.ScopeCore }
 func (t *WorkspaceDeleteTool) Description() string {
-	return "Delete a workspace. This is IRREVERSIBLE and destroys more than the workspace record: its GTD tasks, mount grants, delegation graph, and workspace directory are permanently removed; workflow-status tasks that still reference it become orphans. Read it with get_workspace first. Parameters: id, revision from that read, and confirm:true are all required."
+	return "Delete a workspace. This is IRREVERSIBLE and destroys more than the workspace record: its GTD tasks, mount grants, delegation graph, and workspace directory are permanently removed; workflow-status tasks that still reference it become orphans. Read it with get_workspace first. Parameters: id, revision from that read, and confirm:true are all required." +
+		tools.GodModeSettingNote
 }
 
 func (t *WorkspaceDeleteTool) Parameters() map[string]any {

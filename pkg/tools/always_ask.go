@@ -40,6 +40,10 @@ var GodModeAskToolList = []string{
 	"set_channel_outbound",
 }
 
+// GodModeSettingNote is the sentence in the description of every tool on the
+// God Mode list. set_channel_outbound has a stricter sentence of its own.
+const GodModeSettingNote = " Its stored setting counts in God Mode too."
+
 // AlwaysAskAllowRefusal is the refusal every policy writer and the approval
 // endpoint return when asked to store or grant a lasting allow for a listed
 // tool (FR-037, FR-038, T-10 rows 15 and 16).

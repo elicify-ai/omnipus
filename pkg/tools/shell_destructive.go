@@ -578,11 +578,13 @@ func dataFolderRefusal(d deleteTarget) *ToolResult {
 }
 
 // writesOutside reports whether command writes to a path outside that nothing
-// opens for writing. Deleting with rm is not meant.
+// opens for writing. Deleting with rm is not meant. Omnipus's data folder has
+// rules of its own and is left to them.
 func writesOutside(policy fspolicy.FSPolicy, command string, readConfined bool, opened func(string) bool) bool {
+	home := resolvePreflightPath(config.OmnipusHomeDir())
 	return slices.ContainsFunc(writingPathOperations(command), func(op PathOperation) bool {
 		path := resolvePreflightPath(op.Path)
-		return !safePaths[filepath.Clean(op.Path)] &&
+		return !safePaths[filepath.Clean(op.Path)] && !isWithinWorkspace(path, home) &&
 			!EvaluateFSPreflight(policy, path, fspolicy.PathGrantAccessWrite, readConfined).Contained &&
 			!opened(path)
 	})
