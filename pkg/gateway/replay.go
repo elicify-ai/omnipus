@@ -24,6 +24,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/media"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/task"
+	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 // replayMaxResultBytes is the maximum JSON-encoded size of a tool_call_result
@@ -368,7 +369,9 @@ func (sr *streamReplayState) emitFlatToolCall(
 	if err2 := emitFrame(buildStart(tc, sr.effectiveAgentID, parentForFlat)); err2 != nil {
 		return streamReplayStateReturn, err2
 	}
-	if sr.stillActive || tc.Status == "pending" || tc.Status == "running" {
+	parked := tc.Status == "parked"
+	parkedCardRequest := parked && (tc.Tool == tools.AskUserQuestionToolName || tc.Tool == "request_secret")
+	if sr.stillActive || tc.Status == "pending" || tc.Status == "running" || (parked && !parkedCardRequest) {
 		// A spawn/delegate call whose real sub-turn is still running but
 		// has made no (recorded) nested tool calls yet — e.g. a background
 		// delegate reloaded before its first step landed (symptom:
@@ -378,10 +381,11 @@ func (sr *streamReplayState) emitFlatToolCall(
 		// D4 likewise: any ordinary call still recorded "pending" or "running" has no
 		// completion yet. A result frame would invent one, and
 		// toolCallResultStatus would even present it as a terminal error.
+		// A parked non-card call likewise has no result to replay.
 		return streamReplayStateContinue, nil
 	}
 	result := buildResult(tc, sr.effectiveAgentID, parentForFlat)
-	if tc.Status == "parked" {
+	if parkedCardRequest {
 		// The call sent its request. The card tracks the response separately.
 		result.Status = "success"
 		if tc.DurationMS == 0 {

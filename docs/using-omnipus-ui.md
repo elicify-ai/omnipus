@@ -279,7 +279,7 @@ When an agent asks you questions, a card docks above the message box with one ta
 - Each question except the last shows **Next**; the last is confirmed with **Answer**, which sends every answer at once and is available only when every question is answered. **Cancel** sends no answers: the agent is told that you cancelled, that it must not do what it asked about or choose an option for you, and that it should ask what you want instead.
 - No option is chosen for you in advance — the recommended one is only listed first and marked.
 
-When you reopen a chat, a completed request in the history means the agent sent the request, not that anyone answered it. The question or secret card shows whether it still needs your response.
+When you reopen a chat, a completed request in the history means the agent sent the request, not that anyone answered it. A question card is shown only while it needs an answer and disappears when the question is answered or cancelled; a secret card shows the latest request status.
 
 ### Providing a secret
 
