@@ -21,6 +21,19 @@ export function savedResultText(result: unknown): unknown {
 }
 
 /**
+ * Preview metadata feeds the thumbnail group, not the tool row's result text.
+ * A record without `text` had an empty result: pkg/agent/document_preview_display.go::
+ * previewToolRecord leaves the key out then. Live, that result is ''.
+ */
+export function savedDocumentPreviewText(toolName: string, result: unknown): string | undefined {
+  if (toolName !== 'preview_document' || !result || typeof result !== 'object' || Array.isArray(result)) return undefined
+  const record = result as Record<string, unknown>
+  if (record.presentation !== 'page_thumbnails') return undefined
+  if (record.text === undefined) return ''
+  return typeof record.text === 'string' ? record.text : undefined
+}
+
+/**
  * The structured payload inside a saved FAILURE envelope, for readers that
  * match a result object (the refusal sentinels). Live, a structured refusal
  * arrives as the object, and the gateway builds that object only for a failed

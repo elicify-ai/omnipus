@@ -75,7 +75,7 @@ func TestReplay_TruncatedEmptyAssistantEntry_IsEmitted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, n, "exactly one content frame (the annotated empty entry) must be emitted")
 
-	frames := sink.all()
+	frames := sink.all(t)
 	require.Equal(t, []string{"replay_message", "done"}, frameTypes(frames))
 
 	msg := findFrame(frames, "replay_message")

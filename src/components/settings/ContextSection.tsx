@@ -29,6 +29,7 @@ import { Plus, X } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import { getContextSettings, putContextSettings } from '@/lib/api'
 import type { ContextSettings, ContextSettingsUpdate, ContextModelOverride, ContextWindowSource } from '@/lib/api'
@@ -298,41 +299,48 @@ function overridesCard({ rows, errors, setRow, removeRow, addRow }: OverridesCar
           {rows.map((row, i) => {
             const keys = (['provider', 'model', 'context_window'] as const).map((k) => `model_overrides.${i}.${k}`)
             const rowErrors = keys.map((k) => errors[k]).filter(Boolean)
+            const rowId = `settings-limits-model_overrides-${i}`
             return (
               <li key={i} data-testid="context-override-row" className="space-y-[var(--space-1)]">
-                <div className="flex flex-wrap items-center gap-[var(--space-2)]">
-                  <Input
-                    aria-label={`Override ${i + 1} provider`}
-                    data-settings-field={`settings-limits-model_overrides-${i}-provider`}
-                    data-testid="context-override-provider"
-                    placeholder="Provider"
-                    value={row.provider}
-                    aria-invalid={errors[keys[0]] ? true : undefined}
-                    onChange={(e) => setRow(i, { provider: e.target.value })}
-                    className="max-w-[10rem]"
-                  />
-                  <Input
-                    aria-label={`Override ${i + 1} model`}
-                    data-settings-field={`settings-limits-model_overrides-${i}-model`}
-                    data-testid="context-override-model"
-                    placeholder="Model"
-                    value={row.model}
-                    aria-invalid={errors[keys[1]] ? true : undefined}
-                    onChange={(e) => setRow(i, { model: e.target.value })}
-                    className="max-w-[14rem]"
-                  />
-                  <Input
-                    aria-label={`Override ${i + 1} context length, tokens`}
-                    data-settings-field={`settings-limits-model_overrides-${i}-context_window`}
-                    data-testid="context-override-window"
-                    type="text"
-                    inputMode="numeric"
-                    placeholder="Tokens"
-                    value={row.context_window}
-                    aria-invalid={errors[keys[2]] ? true : undefined}
-                    onChange={(e) => setRow(i, { context_window: e.target.value })}
-                    className="max-w-[8rem]"
-                  />
+                <div className="flex flex-wrap items-end gap-[var(--space-2)]">
+                  <div className="flex w-full max-w-[10rem] flex-col gap-[var(--space-1)]">
+                    <Label htmlFor={`${rowId}-provider`}>Provider</Label>
+                    <Input
+                      id={`${rowId}-provider`}
+                      aria-label={`Override ${i + 1} provider`}
+                      data-settings-field={`${rowId}-provider`}
+                      data-testid="context-override-provider"
+                      value={row.provider}
+                      aria-invalid={errors[keys[0]] ? true : undefined}
+                      onChange={(e) => setRow(i, { provider: e.target.value })}
+                    />
+                  </div>
+                  <div className="flex w-full max-w-[14rem] flex-col gap-[var(--space-1)]">
+                    <Label htmlFor={`${rowId}-model`}>Model</Label>
+                    <Input
+                      id={`${rowId}-model`}
+                      aria-label={`Override ${i + 1} model`}
+                      data-settings-field={`${rowId}-model`}
+                      data-testid="context-override-model"
+                      value={row.model}
+                      aria-invalid={errors[keys[1]] ? true : undefined}
+                      onChange={(e) => setRow(i, { model: e.target.value })}
+                    />
+                  </div>
+                  <div className="flex w-full max-w-[14rem] flex-col gap-[var(--space-1)]">
+                    <Label htmlFor={`${rowId}-context_window`}>Context length (tokens)</Label>
+                    <Input
+                      id={`${rowId}-context_window`}
+                      aria-label={`Override ${i + 1} context length, tokens`}
+                      data-settings-field={`${rowId}-context_window`}
+                      data-testid="context-override-window"
+                      type="text"
+                      inputMode="numeric"
+                      value={row.context_window}
+                      aria-invalid={errors[keys[2]] ? true : undefined}
+                      onChange={(e) => setRow(i, { context_window: e.target.value })}
+                    />
+                  </div>
                   <Button type="button" variant="ghost" size="sm" aria-label={`Remove override ${i + 1}`} data-testid="context-override-remove" onClick={() => removeRow(i)}>
                     <X size={14} aria-hidden="true" />
                   </Button>
