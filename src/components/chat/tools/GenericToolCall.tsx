@@ -20,7 +20,7 @@ import {
 } from '@/lib/toolStatusConfig'
 import { detectToolResultSentinels, isHistoryResultPreview, isProtectedFileRefusal, isProtectedInternalFileDenial } from './toolResultSentinels'
 import { humanByteSize } from '@/lib/historyPreview'
-import { savedResultText } from '@/lib/savedToolResult'
+import { savedDocumentPreviewText, savedResultText } from '@/lib/savedToolResult'
 import { displayShortenedToolText, visibleResultValue, withoutOmnipusNote } from '@/lib/untrustedToolContent'
 import {
   ClientTruncatedDisplay,
@@ -278,7 +278,7 @@ export function GenericToolCall({
     !fileExistsRefusal &&
     !permissionDenied
       ? // A reloaded result is the saved { text } envelope; show its text, as live (#2059).
-        visibleResultValue(savedResultText(withoutOmnipusNote(toolName, result)))
+        visibleResultValue(savedDocumentPreviewText(toolName, result) ?? savedResultText(withoutOmnipusNote(toolName, result)))
       : undefined
 
   return (
