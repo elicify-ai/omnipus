@@ -103,7 +103,7 @@ func TestIsolationAdmission2486_RevivedStoppedHelperRefusesInline(t *testing.T) 
 	}
 	// The stopped-never-ran shape: a fence-less landed stop carries a landed
 	// stop transition but no accepted Stop effect.
-	if err := f.al.landSteeredStopReport(context.Background(), res.SessionID, res.Generation, ""); err != nil {
+	if err = f.al.landSteeredStopReport(context.Background(), res.SessionID, res.Generation, ""); err != nil {
 		t.Fatalf("setup: land the never-ran stop: %v", err)
 	}
 	lifecycle := f.al.GetSessionLifecycleStore()
@@ -111,7 +111,7 @@ func TestIsolationAdmission2486_RevivedStoppedHelperRefusesInline(t *testing.T) 
 	if stopped.State != session.LifecycleStopped || stopped.Isolation == nil || stopped.Isolation.Bound() {
 		t.Fatalf("setup: want a stopped helper with an unbound copy, got state %s, isolation %+v", stopped.State, stopped.Isolation)
 	}
-	if _, err := NewSteerCanceller(lifecycle).Revive(context.Background(), res.SessionID, w1hOwner("audit-2486-f9")); err != nil {
+	if _, err = NewSteerCanceller(lifecycle).Revive(context.Background(), res.SessionID, w1hOwner("audit-2486-f9")); err != nil {
 		t.Fatalf("setup: revive: %v", err)
 	}
 	revived := f.record(t, res.SessionID)
@@ -122,12 +122,12 @@ func TestIsolationAdmission2486_RevivedStoppedHelperRefusesInline(t *testing.T) 
 	copyDir := isolationCopyDir(f.home, "ws-1", res.SessionID)
 	create := isolationCreateCopy
 	isolationCreateCopy = func(ctx context.Context, repoDir, copyDir, branch, base string) error {
-		if err := create(ctx, repoDir, copyDir, branch, base); err != nil {
-			return err
+		if copyErr := create(ctx, repoDir, copyDir, branch, base); copyErr != nil {
+			return copyErr
 		}
 		info := filepath.Join(copyDir, ".git", "objects", "info")
-		if err := os.MkdirAll(info, 0o700); err != nil {
-			return err
+		if mkdirErr := os.MkdirAll(info, 0o700); mkdirErr != nil {
+			return mkdirErr
 		}
 		return os.WriteFile(filepath.Join(info, "alternates"), []byte(filepath.Join(repoDir+"-other", ".git", "objects")+"\n"), 0o600)
 	}
