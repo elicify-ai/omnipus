@@ -1046,7 +1046,11 @@ func TranslateLLMError(pe *ProviderError, message string) LLMError {
 // (applyErrorFacts), for the codes whose line names them.
 func TranslateTurnError(err error) LLMError {
 	if session.IsChatSaveRefused(err) {
-		return LLMError{Code: CodeTranscriptSaveFailed, Message: session.ChatSaveRefusedReply}
+		return LLMError{
+			Code:           CodeTranscriptSaveFailed,
+			Message:        session.ChatSaveRefusedReply,
+			NeutralMessage: chatSaveRefusedNeutralSentence(),
+		}
 	}
 	failed, fromChain := lastCalledFailure(err)
 	llm := translateTurnFailure(err, failed)

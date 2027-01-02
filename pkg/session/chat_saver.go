@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
 )
 
@@ -26,7 +27,9 @@ func WithTurnWaitsLater(ctx context.Context) context.Context {
 }
 
 // ChatSaveRefusedReply is the chat message for a confirmation refusal, not an ordinary write failure.
-const ChatSaveRefusedReply = "Sorry, I couldn't save this chat. Repair the storage and restart Omnipus, then send your message again."
+// The sentence is the contract catalogue's storage_refused variant of transcript_save_failed
+// (contracts/components/schemas/LLMError.yaml); the generated catalogues hold the only copy.
+var ChatSaveRefusedReply = generated.LLMErrorMessageVariants["transcript_save_failed"]["storage_refused"]
 
 type chatSaveRefusedError struct {
 	cause        error

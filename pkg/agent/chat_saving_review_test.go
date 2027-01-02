@@ -330,7 +330,7 @@ func TestTaskRunWithRefusedSaveStopsWithAgreedSentenceAndOneAttempt(t *testing.T
 	assert.Equal(t, task.StatusFailed, final.Status, "a task run whose chat save is refused must end Failed")
 	assert.Equal(t, 0, final.AttemptCount, "a refused save is terminal until restart: no attempt may be spent on a retry")
 	assert.Equal(t, 1, worker.turnsStarted(), "a refused save is not retried: the worker runs one attempt only")
-	assert.Contains(t, final.Result, session.ChatSaveRefusedReply,
+	assert.Contains(t, final.Result, "This chat couldn't be saved. Repair the storage and restart Omnipus, then try again.",
 		"the task result must carry the agreed sentence telling the person to repair the storage and restart Omnipus")
 	assert.NotContains(t, final.Result, "The run finished, but its final state could not be saved",
 		"a refused save must not be reported as the neutral recent-messages-may-be-missing sentence")

@@ -931,7 +931,7 @@ func (te *TaskExecutor) saveRunTurnAnswer(t *task.Task, taskSessionID, resp stri
 func (te *TaskExecutor) endTaskOnSaveFailure(t *task.Task, taskSessionID string, err error, run *activeRun) {
 	reason := neutralCatalogueSentence(CodeTranscriptSaveFailed, "")
 	if session.IsChatSaveRefused(err) {
-		reason = session.ChatSaveRefusedReply
+		reason = chatSaveRefusedNeutralSentence()
 	}
 	logger.ErrorCF("task_executor", "task run: conversation save failed; not restarting",
 		map[string]any{"task_id": t.ID, "session_id": taskSessionID, "error": err.Error()})

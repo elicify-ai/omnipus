@@ -4360,8 +4360,13 @@ components:
           # Notifications spec §13.8.5 row B21: variant no_final_reply for a failed save of a turn that ended without a final reply (the iteration-limit notice could not be saved).
           variants:
             no_final_reply: "I couldn't save the record of this turn, which ended without a final reply. Check what already ran before deciding to repeat anything."
+            # Issue #2487: variant storage_refused — the storage refused to CONFIRM the chat's writes,
+            # which is terminal until the storage is repaired and Omnipus restarts. Distinct from an
+            # ordinary save failure; that sentence and its neutral twin above stay unchanged.
+            storage_refused: "Sorry, I couldn't save this chat. Repair the storage and restart Omnipus, then send your message again."
           neutral_variants:
             no_final_reply: "The record of this turn, which ended without a final reply, could not be saved. Check what already ran before deciding to repeat anything."
+            storage_refused: "This chat couldn't be saved. Repair the storage and restart Omnipus, then try again."
         reply_not_saved:
           # Notifications spec §13.8.5 row B7: the sender's message could not be saved. Main sentence: the mid-turn steering admission (claims only the save failure, never that nothing ran). Variant not_sent (W9): the root admission, before any work ran in the turn.
           message: "I couldn't save your message, so I stopped without acting on it. Earlier steps may already have run. Try sending it again."
@@ -4937,8 +4942,13 @@ components:
           # Notifications spec §13.8.5 row B21: variant no_final_reply for a failed save of a turn that ended without a final reply (the iteration-limit notice could not be saved).
           variants:
             no_final_reply: "I couldn't save the record of this turn, which ended without a final reply. Check what already ran before deciding to repeat anything."
+            # Issue #2487: variant storage_refused — the storage refused to CONFIRM the chat's writes,
+            # which is terminal until the storage is repaired and Omnipus restarts. Distinct from an
+            # ordinary save failure; that sentence and its neutral twin above stay unchanged.
+            storage_refused: "Sorry, I couldn't save this chat. Repair the storage and restart Omnipus, then send your message again."
           neutral_variants:
             no_final_reply: "The record of this turn, which ended without a final reply, could not be saved. Check what already ran before deciding to repeat anything."
+            storage_refused: "This chat couldn't be saved. Repair the storage and restart Omnipus, then try again."
         reply_not_saved:
           # Notifications spec §13.8.5 row B7: the sender's message could not be saved. Main sentence: the mid-turn steering admission (claims only the save failure, never that nothing ran). Variant not_sent (W9): the root admission, before any work ran in the turn.
           message: "I couldn't save your message, so I stopped without acting on it. Earlier steps may already have run. Try sending it again."

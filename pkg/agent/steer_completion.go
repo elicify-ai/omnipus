@@ -813,7 +813,7 @@ func completionDisposition(result turnResult, runErr error, answer string) (stee
 	// its real cause below, never "exceeded its lifetime limit".
 	switch {
 	case session.IsChatSaveRefused(runErr):
-		return steer.OutcomeFailed, session.LifecycleFailed, "failed: " + session.ChatSaveRefusedReply
+		return steer.OutcomeFailed, session.LifecycleFailed, "failed: " + chatSaveRefusedNeutralSentence()
 	case errors.Is(runErr, context.Canceled), result.status == TurnEndStatusAborted:
 		return steer.OutcomeInterrupted, session.LifecycleStopped, "interrupted: the session was cancelled"
 	case errors.As(runErr, new(*externalCLIRunError)):
