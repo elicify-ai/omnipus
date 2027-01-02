@@ -240,6 +240,7 @@ func (o *startedToolOutcome) emitTerminal(call session.ToolCall, result string) 
 	o.al.emitEvent(EventKindToolExecEnd, o.ts.eventMeta("runTurn", "turn.tool.end"), ToolExecEndPayload{
 		ToolCallID: call.ID, Tool: call.Tool, ChatID: o.ts.chatID,
 		SessionID: u9ToolExecSessionIDs(o.ts), Duration: time.Duration(call.DurationMS) * time.Millisecond,
+		DurationMeasured: false, // cancellation default, never the tool's own return
 		IsError: true, Cancelled: call.Status == "cancelled", ParentSpawnCallID: call.ParentToolCallID,
 		AgentID: o.ts.resolveActiveAgentID(), Result: result,
 		StartedAt:           call.StartedAt,
