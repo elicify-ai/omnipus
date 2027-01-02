@@ -108,7 +108,7 @@ func TestSync_IndexFromPreviousSchemaVersionRewritesWrongLink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PropertiesIndexPath: %v", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(idxPath), 0o700); err != nil {
+	if err = os.MkdirAll(filepath.Dir(idxPath), 0o700); err != nil {
 		t.Fatalf("mkdir index dir: %v", err)
 	}
 
@@ -119,17 +119,17 @@ func TestSync_IndexFromPreviousSchemaVersionRewritesWrongLink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	if _, err := db.Exec(version4DDL); err != nil {
+	if _, err = db.Exec(version4DDL); err != nil {
 		t.Fatalf("creating version-4 tables: %v", err)
 	}
 	assertNoHeaderNestedColumn(t, db)
-	if _, err := db.Exec(
+	if _, err = db.Exec(
 		`INSERT INTO notes (note_id, path, kind, record_type, record_id, source_hash, indexed_at) VALUES (1, ?, 'note', '', ?, ?, 1)`,
 		notePath, []byte{}, propindex.SourceHash([]byte(noteSrc)),
 	); err != nil {
 		t.Fatalf("inserting legacy note row: %v", err)
 	}
-	if _, err := db.Exec(
+	if _, err = db.Exec(
 		`INSERT INTO note_links (note_id, elem, target, heading, display, raw, embed) VALUES (1, 0, ?, ?, ?, ?, 0)`,
 		[]byte("Garden Lantern\\"), []byte(""), []byte("the lantern"), []byte("[[Garden Lantern\\|the lantern]]"),
 	); err != nil {
@@ -137,14 +137,14 @@ func TestSync_IndexFromPreviousSchemaVersionRewritesWrongLink(t *testing.T) {
 	}
 
 	const previousSchemaVersion = 4
-	if _, err := db.Exec("PRAGMA user_version = 4"); err != nil {
+	if _, err = db.Exec("PRAGMA user_version = 4"); err != nil {
 		t.Fatalf("stamping user_version %d: %v", previousSchemaVersion, err)
 	}
-	if err := db.Close(); err != nil {
+	if err = db.Close(); err != nil {
 		t.Fatalf("closing the legacy index connection: %v", err)
 	}
 
-	if _, err := Sync(ctx, home, root, SyncOptions{}); err != nil {
+	if _, err = Sync(ctx, home, root, SyncOptions{}); err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
 
@@ -159,7 +159,7 @@ func TestSync_IndexFromPreviousSchemaVersionRewritesWrongLink(t *testing.T) {
 	}()
 
 	var got []propindex.LinkRow
-	if err := after.Links(ctx, propindex.Selector{}, func(h propindex.LinkHit) error {
+	if err = after.Links(ctx, propindex.Selector{}, func(h propindex.LinkHit) error {
 		if h.Path == notePath {
 			got = append(got, h.Link)
 		}

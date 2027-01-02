@@ -11,6 +11,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -71,7 +72,7 @@ func assertRenameDoorMoved(t *testing.T, vault string) {
 	_, err := os.Stat(filepath.Join(vault, "Folder", "New.md"))
 	require.NoError(t, err, "the note must exist at the new name")
 	_, err = os.Stat(filepath.Join(vault, "Folder", "Name.md"))
-	require.True(t, os.IsNotExist(err), "the old name must be gone")
+	require.True(t, errors.Is(err, os.ErrNotExist), "the old name must be gone")
 }
 
 func findAuthoringTool(t *testing.T, deps knowledge.AuthoringDeps, name string) tools.Tool {

@@ -15,6 +15,7 @@ package knowledge
 // place, and the answer names the note that may still use the old name.
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -252,7 +253,7 @@ func TestRename_MarkdownLinkWhoseLabelEqualsTheFileNameRewritesOnlyTheTarget(t *
 	assert.Equal(t, want, a2Read(t, dir, "links.md"))
 	assert.FileExists(t, filepath.Join(dir, "New.md"))
 	_, statErr := os.Stat(filepath.Join(dir, "Seed.md"))
-	assert.True(t, os.IsNotExist(statErr), "the old name must be gone")
+	assert.True(t, errors.Is(statErr, os.ErrNotExist), "the old name must be gone")
 }
 
 // TestRename_ThereAndBackRestoresTheLinkingNotes renames a note forward and
@@ -317,7 +318,7 @@ func TestRename_ThereAndBackRestoresTheLinkingNotes(t *testing.T) {
 	assert.Equal(t, windowsLinks, a2Read(t, dir, "Windows.md"))
 	assert.Equal(t, subject, a2Read(t, dir, "Folder/Name.md"))
 	_, statErr := os.Stat(filepath.Join(dir, "Folder", "New.md"))
-	assert.True(t, os.IsNotExist(statErr), "the intermediate name must be gone after the reverse rename")
+	assert.True(t, errors.Is(statErr, os.ErrNotExist), "the intermediate name must be gone after the reverse rename")
 }
 
 // TestRename_CRLFCitingNoteIsRewrittenForwardAndBack compares the whole citing
@@ -645,5 +646,5 @@ func TestRename_SameNameInTwoFoldersWhenRenamedNoteIsResolversPick(t *testing.T)
 	assert.Equal(t, []string{"links.md"}, res.NotesWithUncertainLinks)
 	assert.FileExists(t, filepath.Join(dir, "A", "New.md"))
 	_, statErr := os.Stat(filepath.Join(dir, "A", "Seed.md"))
-	assert.True(t, os.IsNotExist(statErr), "the old name must be gone")
+	assert.True(t, errors.Is(statErr, os.ErrNotExist), "the old name must be gone")
 }
