@@ -1696,6 +1696,9 @@ type TaskUpdateTool struct {
 	// see SetInitiatorFn.
 	initiatorFn func(ctx context.Context) *task.Initiator
 	onComplete  func(*task.Task)
+	// onDatesChange is called after a write that carried a trigger or a due
+	// date; see SetOnDatesChange.
+	onDatesChange func(*task.Task)
 	// goalMaxRoundsFn mirrors TaskCreateTool.goalMaxRoundsFn (wired by
 	// pkg/agent/loop.go alongside it). It is consulted only when update_task must CREATE a goal
 	// record that did not exist before (a legacy task getting criteria/dod
@@ -1744,6 +1747,12 @@ func (t *TaskUpdateTool) SetGoalMaxRoundsFn(fn func() int) {
 // SetOnComplete sets the callback invoked when a task reaches a terminal status.
 func (t *TaskUpdateTool) SetOnComplete(fn func(*task.Task)) {
 	t.onComplete = fn
+}
+
+// SetOnDatesChange sets the callback invoked after a saved update that carried
+// a trigger or a due date, so open calendars can load the new dates.
+func (t *TaskUpdateTool) SetOnDatesChange(fn func(*task.Task)) {
+	t.onDatesChange = fn
 }
 
 // SetInitiatorFn installs the producer of the calling agent's task.Initiator,
@@ -2554,6 +2563,9 @@ func (tu *taskUpdateToolExecute) respond() *ToolResult {
 
 	if task.IsTerminal(tu.newStatus) && tu.t.onComplete != nil {
 		tu.t.onComplete(tu.updated)
+	}
+	if (tu.patch.Trigger != nil || tu.patch.Due != nil) && tu.t.onDatesChange != nil {
+		tu.t.onDatesChange(tu.updated)
 	}
 
 	// Marshal cannot fail on a []string (updatedFields is always a concrete
