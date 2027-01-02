@@ -366,16 +366,7 @@ func renderList(key string, style listStyle, indent string, values []string, eol
 // generalised from one line to N.
 func spliceListSpan(src []byte, span listSpan, rendered string) ([]byte, error) {
 	if !span.block.present {
-		eol := authorDominantEOL(src)
-		var out bytes.Buffer
-		out.WriteString("---" + eol)
-		out.WriteString(rendered)
-		out.WriteString("---" + eol)
-		if len(src) > 0 {
-			out.WriteString(eol)
-		}
-		out.Write(src)
-		return out.Bytes(), nil
+		return fmPrepend(src, rendered, authorDominantEOL(src)), nil
 	}
 	if !span.found {
 		var out bytes.Buffer

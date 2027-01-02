@@ -930,18 +930,7 @@ func setPropertyWith(key, value string, plain bool) NoteEdit {
 		}
 		if !block.present {
 			eol := authorDominantEOL(src)
-			var out bytes.Buffer
-			out.WriteString("---" + eol)
-			out.WriteString(key + ": " + encoded + eol)
-			out.WriteString("---" + eol)
-			if len(src) > 0 {
-				// One blank line between the new block and the note's
-				// existing first line, so the note still reads as prose
-				// rather than as a run-on with the fence.
-				out.WriteString(eol)
-			}
-			out.Write(src)
-			return out.Bytes(), nil
+			return fmPrepend(src, key+": "+encoded+eol, eol), nil
 		}
 		return fmSpliceKey(src, block, key, encoded)
 	}
@@ -1085,8 +1074,11 @@ type fmBlock struct {
 // whitespace tolerated). A "---" further down is a horizontal rule, and
 // treating it as frontmatter would move a slab of the operator's prose into
 // metadata.
+//
+// A byte order mark before the first line is skipped; the offsets returned
+// still count it.
 func fmParse(src []byte) (fmBlock, error) {
-	first, firstEnd, ok := authorLineAt(src, 0)
+	first, firstEnd, ok := authorLineAt(src, len(src)-len(bytes.TrimPrefix(src, utf8BOM)))
 	if !ok {
 		return fmBlock{}, nil
 	}
@@ -1109,6 +1101,23 @@ func fmParse(src []byte) (fmBlock, error) {
 		pos = end
 	}
 	return fmBlock{}, fmt.Errorf("%w: opening fence has no closing fence", ErrFrontmatterUnterminated)
+}
+
+// fmPrepend gives a note that has no frontmatter its first block. properties
+// is complete lines. A byte order mark stays the first thing in the file.
+func fmPrepend(src []byte, properties, eol string) []byte {
+	body := bytes.TrimPrefix(src, utf8BOM)
+	var out bytes.Buffer
+	out.Write(src[:len(src)-len(body)])
+	out.WriteString("---" + eol + properties + "---" + eol)
+	if len(body) > 0 {
+		// One blank line between the new block and the note's existing first
+		// line, so the note still reads as prose rather than as a run-on with
+		// the fence.
+		out.WriteString(eol)
+	}
+	out.Write(body)
+	return out.Bytes()
 }
 
 // fmSpliceKey replaces or inserts one property inside an existing block.
