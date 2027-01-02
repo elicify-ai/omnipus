@@ -309,9 +309,8 @@ a copy yourself.
     no approval card appears, so neither **Add folder** nor **Always Allow**
     is offered: the agent gets this reason as the tool's result straight
     away. Only these program-folder refusals skip the card. A folder that the
-    earlier Omnipus-data-folder or system-folder check refuses keeps that
-    check's own reason, and with Auto-approve off the usual approval card may
-    appear before the request is refused.
+    earlier Omnipus-data-folder or system-folder check refuses is refused
+    straight away as well, with no approval card.
   - **A new or changed entry** in `tools.allow_write_paths` or
     `sandbox.allowed_paths`, on a settings save or a reload. Nothing is written
     and the current settings stay in force. The text is
