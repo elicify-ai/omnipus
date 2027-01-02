@@ -30,6 +30,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -55,6 +56,20 @@ const (
 	// stop2509ShortCommandBound: an ordinary short command must not wait at
 	// all — an accidentally added 5 s WaitDelay would trip this bound.
 	stop2509ShortCommandBound = 5 * time.Second
+	// stop2509AfterShellEndBound bounds a Stop or time limit that lands after
+	// the shell has already ended while a started program holds output open.
+	// Strictly below the 5 s WaitDelay floor (by 1 s) and well above the 1 s
+	// SIGTERM->SIGKILL grace so "returns well before the 5 s are over" is
+	// proven deterministically without CI-load flakiness.
+	stop2509AfterShellEndBound = 4 * time.Second
+	// stop2509TimeoutDuringWaitSeconds is the timeout_seconds value used when
+	// testing the time limit in the post-shell-exit wait window: large enough
+	// for shell startup+exit (~0.05 s) to finish cleanly beforehand, small
+	// enough that a group kill returns well before the ~5 s WaitDelay expires.
+	stop2509TimeoutDuringWaitSeconds = 2
+	// stop2509ShellExitSetupBound caps how long shell startup+exit may take
+	// before the timeout test enters the post-shell-exit wait window.
+	stop2509ShellExitSetupBound = 1500 * time.Millisecond
 	// stop2509ResultGuard caps a test's own wait for a call that should
 	// return on its own; above the child's own 25 s lifetime so a red run
 	// observes the real (late) return instead of a test-side timeout.
@@ -63,6 +78,13 @@ const (
 	// == the test workspace, t.TempDir()) where the command records the
 	// started program's PID.
 	stop2509PIDFile = "child.pid"
+	// stop2509ShellPIDFile is where the command atomically records the shell's
+	// own PID right before exiting so tests can prove from the OS kernel
+	// (kill(pid, 0) == ESRCH) that the shell has ended before cancelling.
+	stop2509ShellPIDFile = "shell.pid"
+	// stop2509OutputCutOffNotice is the exact line SPEC-2 §2 requires after a
+	// normal end whose output wait limit cut off a still-running program.
+	stop2509OutputCutOffNotice = "A program started by this command is still running. Its output is no longer captured, and it may stop when it next writes. Use run_in_background=true for servers."
 )
 
 // stop2509HoldCommand starts a program that holds the shell's stdout open
@@ -201,6 +223,11 @@ func TestShellGodMode2509_StopEndsProcessGroup(t *testing.T) {
 	res, elapsed := stop2509AwaitResult(t, done, stoppedAt, "Stop")
 	require.NotNil(t, res)
 
+	assert.True(t, res.IsError, "a stopped command must be an error, got ForLLM=%q", res.ForLLM)
+	assert.False(t, res.TimedOut, "a stopped command must not be reported as timed out, got ForLLM=%q", res.ForLLM)
+	if res.ExitCode != nil {
+		assert.NotEqual(t, 0, *res.ExitCode, "a stopped command must not report exit code 0, got ForLLM=%q", res.ForLLM)
+	}
 	if elapsed >= stop2509WithinSecondsBound {
 		t.Errorf("Stop returned after %v; want within %v (pid %d kept the output open until it exited)",
 			elapsed, stop2509WithinSecondsBound, pid)
@@ -339,6 +366,11 @@ func TestShellSandbox2509_StopEndsProcessGroup(t *testing.T) {
 	res, elapsed := stop2509AwaitResult(t, done, stoppedAt, "normal-mode Stop")
 	require.NotNil(t, res)
 
+	assert.True(t, res.IsError, "a stopped command must be an error, got ForLLM=%q", res.ForLLM)
+	assert.False(t, res.TimedOut, "a stopped command must not be reported as timed out, got ForLLM=%q", res.ForLLM)
+	if res.ExitCode != nil {
+		assert.NotEqual(t, 0, *res.ExitCode, "a stopped command must not report exit code 0, got ForLLM=%q", res.ForLLM)
+	}
 	if elapsed >= stop2509WithinSecondsBound {
 		t.Errorf("normal-mode Stop returned after %v; want within %v (pid %d kept the output open until it exited)",
 			elapsed, stop2509WithinSecondsBound, pid)
@@ -423,4 +455,508 @@ func TestShellSandbox2509_NormalExitWithStartedChildKeepsFailureCode(t *testing.
 	assert.Contains(t, res.ForLLM, "started", "the output produced before exit must be kept")
 	assert.True(t, stop2509ProcessAlive(pid),
 		"the started program (pid %d) must still be alive after the shell exits with its own code", pid)
+}
+
+// ---------------------------------------------------------------------------
+// #2509 part A round 2 (SPEC-2) — post-shell-exit Stop/timeout, Wait-returns-nil
+// trap, own exit code 7, exact OutputCutOff notice line, and preservation cases
+// ---------------------------------------------------------------------------
+
+// stop2509HoldWithOutputCommand starts a pipe-holding program, publishes both
+// PIDs atomically, writes "started" to stdout, and keeps the shell alive in
+// `wait` until Stop or the time limit arrives.
+func stop2509HoldWithOutputCommand() string {
+	return fmt.Sprintf(
+		"sleep %d & echo $! > %s.tmp && mv %s.tmp %s; echo started; echo $$ > %s.tmp && mv %s.tmp %s; wait",
+		stop2509ChildLifetimeSeconds,
+		stop2509PIDFile, stop2509PIDFile, stop2509PIDFile,
+		stop2509ShellPIDFile, stop2509ShellPIDFile, stop2509ShellPIDFile,
+	)
+}
+
+// stop2509AwaitingOutputCommand starts a pipe-holding program, publishes both
+// PIDs atomically, writes "started" to stdout, and ends the shell immediately
+// with exitCode while the started program still holds stdout/stderr open.
+func stop2509AwaitingOutputCommand(exitCode int) string {
+	cmd := fmt.Sprintf(
+		"sleep %d & echo $! > %s.tmp && mv %s.tmp %s; echo started; echo $$ > %s.tmp && mv %s.tmp %s",
+		stop2509ChildLifetimeSeconds,
+		stop2509PIDFile, stop2509PIDFile, stop2509PIDFile,
+		stop2509ShellPIDFile, stop2509ShellPIDFile, stop2509ShellPIDFile,
+	)
+	if exitCode != 0 {
+		cmd += fmt.Sprintf("; exit %d", exitCode)
+	}
+	return cmd
+}
+
+// stop2509RequireShellExited proves directly from the OS kernel (without
+// guessing with a sleep) that shellPID has exited and been reaped by
+// cmd.Wait: POSIX kill(pid, 0) returns ESRCH only once the zombie is reaped.
+func stop2509RequireShellExited(t *testing.T, shellPID int, within time.Duration) {
+	t.Helper()
+	require.True(t, shellPID > 0 && shellPID != os.Getpid(), "SETUP: invalid shell PID %d", shellPID)
+	deadline := time.Now().Add(within)
+	for {
+		err := syscall.Kill(shellPID, 0)
+		if errors.Is(err, syscall.ESRCH) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("SETUP: shell (pid %d) did not exit within %v (last kill(0) err: %v)", shellPID, within, err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// stop2509RequireNotDone verifies that the in-flight tool call has not
+// returned yet (it is still waiting on the open output pipe).
+func stop2509RequireNotDone(t *testing.T, done <-chan *ToolResult, label string) {
+	t.Helper()
+	select {
+	case res := <-done:
+		t.Fatalf("SETUP: %s returned before cancel/timeout while child still holds output (isError=%v exitCode=%s ForLLM=%q)",
+			label, res.IsError, stop2509ExitCodeText(res), res.ForLLM)
+	default:
+	}
+}
+
+// stop2509RequireHasExactLine asserts that text contains wantLine as an exact
+// whole line (not merely a substring).
+func stop2509RequireHasExactLine(t *testing.T, text, wantLine, label string) {
+	t.Helper()
+	for _, line := range strings.Split(text, "\n") {
+		if line == wantLine {
+			return
+		}
+	}
+	t.Errorf("%s: expected exact line %q in ForLLM; got %q", label, wantLine, text)
+}
+
+// stop2509RequireNoCutOffNotice asserts that the SPEC-2 §2 cut-off notice line
+// does not appear in text.
+func stop2509RequireNoCutOffNotice(t *testing.T, text, label string) {
+	t.Helper()
+	if strings.Contains(text, stop2509OutputCutOffNotice) {
+		t.Errorf("%s: unexpected cut-off notice line in ForLLM; got %q", label, text)
+	}
+}
+
+// stop2509ContainsStopIndicator reports whether text carries any wording
+// identifying a stopped, canceled, interrupted, signal-killed or failed run.
+func stop2509ContainsStopIndicator(text string) bool {
+	lower := strings.ToLower(text)
+	for _, marker := range []string{
+		"stopped",
+		"canceled",
+		"cancelled",
+		"interrupted",
+		"killed by signal",
+		"command failed",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func stop2509RunStopWhileShellRunning(t *testing.T, godMode bool) {
+	t.Helper()
+	mode := "Sandbox"
+	if godMode {
+		mode = "GodMode"
+	}
+	workspace := t.TempDir()
+	tool := stop2509NewTool(t, workspace, godMode)
+
+	ctx, cancel := context.WithCancel(bashCtx(t))
+	defer cancel()
+
+	done := stop2509Launch(tool, ctx, map[string]any{"command": stop2509HoldWithOutputCommand()})
+	childPID := stop2509WaitPIDFile(t, filepath.Join(workspace, stop2509PIDFile))
+	stop2509CleanupPID(t, childPID)
+	shellPID := stop2509WaitPIDFile(t, filepath.Join(workspace, stop2509ShellPIDFile))
+
+	require.True(t, stop2509ProcessAlive(shellPID), "SETUP: shell (pid %d) must still be alive before Stop", shellPID)
+	require.True(t, stop2509ProcessAlive(childPID), "SETUP: child (pid %d) must still be alive before Stop", childPID)
+	stop2509RequireNotDone(t, done, mode+" Stop while shell running")
+
+	cancel()
+	stoppedAt := time.Now()
+	res, elapsed := stop2509AwaitResult(t, done, stoppedAt, mode+" Stop while shell running")
+	require.NotNil(t, res)
+
+	assert.Less(t, elapsed, stop2509AfterShellEndBound,
+		"%s Stop while shell running took %v; want < %v", mode, elapsed, stop2509AfterShellEndBound)
+	stop2509RequireGone(t, childPID, 2*time.Second)
+	assert.True(t, res.IsError, "%s Stop while shell running must be an error, got ForLLM=%q", mode, res.ForLLM)
+	assert.False(t, res.TimedOut, "%s Stop while shell running must not report TimedOut, got ForLLM=%q", mode, res.ForLLM)
+	if res.ExitCode != nil {
+		assert.NotEqual(t, 0, *res.ExitCode, "%s Stop while shell running must not report exit code 0, got ForLLM=%q", mode, res.ForLLM)
+	}
+	assert.Contains(t, res.ForLLM, "started", "%s Stop while shell running must keep output captured so far", mode)
+	stop2509RequireNoCutOffNotice(t, res.ForLLM, mode+" Stop while shell running")
+}
+
+func stop2509RunStopWhileAwaitingOutput(t *testing.T, godMode bool, shellExitCode int) {
+	t.Helper()
+	mode := "Sandbox"
+	if godMode {
+		mode = "GodMode"
+	}
+	workspace := t.TempDir()
+	tool := stop2509NewTool(t, workspace, godMode)
+
+	ctx, cancel := context.WithCancel(bashCtx(t))
+	defer cancel()
+
+	done := stop2509Launch(tool, ctx, map[string]any{
+		"command": stop2509AwaitingOutputCommand(shellExitCode),
+	})
+	childPID := stop2509WaitPIDFile(t, filepath.Join(workspace, stop2509PIDFile))
+	stop2509CleanupPID(t, childPID)
+	shellPID := stop2509WaitPIDFile(t, filepath.Join(workspace, stop2509ShellPIDFile))
+
+	// Prove directly from the kernel that the shell has exited and been reaped
+	// while its started program still holds the output pipe open.
+	stop2509RequireShellExited(t, shellPID, 5*time.Second)
+	require.True(t, stop2509ProcessAlive(childPID),
+		"SETUP: child (pid %d) must still be alive after shell (pid %d) ended", childPID, shellPID)
+	stop2509RequireNotDone(t, done, mode+" Stop while awaiting output")
+
+	cancel()
+	stoppedAt := time.Now()
+	label := fmt.Sprintf("%s Stop while awaiting output (shell exit %d)", mode, shellExitCode)
+	res, elapsed := stop2509AwaitResult(t, done, stoppedAt, label)
+	require.NotNil(t, res)
+
+	assert.Less(t, elapsed, stop2509AfterShellEndBound,
+		"%s returned after %v; want well before the 5 s wait limit (< %v)", label, elapsed, stop2509AfterShellEndBound)
+	stop2509RequireGone(t, childPID, 2*time.Second)
+	assert.True(t, res.IsError, "%s must be an error (Wait returning nil/ExitError must not hide Stop), got ForLLM=%q", label, res.ForLLM)
+	assert.False(t, res.TimedOut, "%s must not report TimedOut, got ForLLM=%q", label, res.ForLLM)
+	if res.ExitCode != nil {
+		assert.NotEqual(t, 0, *res.ExitCode, "%s must not report exit code 0, got ForLLM=%q", label, res.ForLLM)
+	}
+	assert.Contains(t, res.ForLLM, "started", "%s must keep output captured so far", label)
+	stop2509RequireNoCutOffNotice(t, res.ForLLM, label)
+
+	if shellExitCode != 0 {
+		hiddenByExitCode := !stop2509ContainsStopIndicator(res.ForLLM) &&
+			((res.ExitCode != nil && *res.ExitCode == shellExitCode) || strings.Contains(res.ForLLM, fmt.Sprintf("[Command exited with code %d]", shellExitCode)))
+		assert.False(t, hiddenByExitCode,
+			"%s: the shell's own exit code %d must not hide the Stop (ExitCode=%s ForLLM=%q)",
+			label, shellExitCode, stop2509ExitCodeText(res), res.ForLLM)
+	}
+}
+
+func stop2509RunTimeoutWhileShellRunning(t *testing.T, godMode bool) {
+	t.Helper()
+	mode := "Sandbox"
+	if godMode {
+		mode = "GodMode"
+	}
+	workspace := t.TempDir()
+	tool := stop2509NewTool(t, workspace, godMode)
+
+	startedAt := time.Now()
+	done := stop2509Launch(tool, bashCtx(t), map[string]any{
+		"command":         stop2509HoldWithOutputCommand(),
+		"timeout_seconds": stop2509TimeoutDuringWaitSeconds,
+	})
+	childPID := stop2509WaitPIDFile(t, filepath.Join(workspace, stop2509PIDFile))
+	stop2509CleanupPID(t, childPID)
+	shellPID := stop2509WaitPIDFile(t, filepath.Join(workspace, stop2509ShellPIDFile))
+
+	require.True(t, stop2509ProcessAlive(shellPID), "SETUP: shell (pid %d) must still be alive before timeout", shellPID)
+	require.True(t, stop2509ProcessAlive(childPID), "SETUP: child (pid %d) must still be alive before timeout", childPID)
+	stop2509RequireNotDone(t, done, mode+" timeout while shell running")
+
+	res, elapsed := stop2509AwaitResult(t, done, startedAt, mode+" timeout while shell running")
+	require.NotNil(t, res)
+
+	assert.Less(t, elapsed, 6*time.Second,
+		"%s timeout=%ds while shell running returned after %v; want well under WaitDelay+timeout",
+		mode, stop2509TimeoutDuringWaitSeconds, elapsed)
+	stop2509RequireGone(t, childPID, 2*time.Second)
+	assert.True(t, res.TimedOut, "%s timeout while shell running must report TimedOut, got ForLLM=%q", mode, res.ForLLM)
+	assert.True(t, res.IsError, "%s timeout while shell running must be an error, got ForLLM=%q", mode, res.ForLLM)
+	if res.ExitCode != nil {
+		assert.NotEqual(t, 0, *res.ExitCode, "%s timeout while shell running must not report exit code 0, got ForLLM=%q", mode, res.ForLLM)
+	}
+	assert.Contains(t, res.ForLLM, "timed out", "%s timeout while shell running must report timeout", mode)
+	assert.Contains(t, res.ForLLM, "started", "%s timeout while shell running must keep output captured so far", mode)
+	stop2509RequireNoCutOffNotice(t, res.ForLLM, mode+" timeout while shell running")
+}
+
+func stop2509RunTimeoutWhileAwaitingOutput(t *testing.T, godMode bool, shellExitCode int) {
+	t.Helper()
+	mode := "Sandbox"
+	if godMode {
+		mode = "GodMode"
+	}
+	workspace := t.TempDir()
+	tool := stop2509NewTool(t, workspace, godMode)
+
+	startedAt := time.Now()
+	done := stop2509Launch(tool, bashCtx(t), map[string]any{
+		"command":         stop2509AwaitingOutputCommand(shellExitCode),
+		"timeout_seconds": stop2509TimeoutDuringWaitSeconds,
+	})
+	childPID := stop2509WaitPIDFile(t, filepath.Join(workspace, stop2509PIDFile))
+	stop2509CleanupPID(t, childPID)
+	shellPID := stop2509WaitPIDFile(t, filepath.Join(workspace, stop2509ShellPIDFile))
+
+	stop2509RequireShellExited(t, shellPID, 5*time.Second)
+	setupElapsed := time.Since(startedAt)
+	require.Less(t, setupElapsed, stop2509ShellExitSetupBound,
+		"SETUP: shell must exit well before the %ds timeout so timeout lands while awaiting output (took %v)",
+		stop2509TimeoutDuringWaitSeconds, setupElapsed)
+	require.True(t, stop2509ProcessAlive(childPID),
+		"SETUP: child (pid %d) must still be alive when awaiting output", childPID)
+	stop2509RequireNotDone(t, done, mode+" timeout while awaiting output")
+
+	label := fmt.Sprintf("%s timeout while awaiting output (shell exit %d)", mode, shellExitCode)
+	res, elapsed := stop2509AwaitResult(t, done, startedAt, label)
+	require.NotNil(t, res)
+
+	assert.Less(t, elapsed, stop2509AfterShellEndBound,
+		"%s returned after %v; want soon after the %ds timeout and well before the 5 s wait limit (< %v)",
+		label, elapsed, stop2509TimeoutDuringWaitSeconds, stop2509AfterShellEndBound)
+	stop2509RequireGone(t, childPID, 2*time.Second)
+	assert.True(t, res.TimedOut, "%s must report TimedOut (Wait returning nil/ExitError must not hide timeout), got ForLLM=%q", label, res.ForLLM)
+	assert.True(t, res.IsError, "%s must be an error, got ForLLM=%q", label, res.ForLLM)
+	if res.ExitCode != nil {
+		assert.NotEqual(t, 0, *res.ExitCode, "%s must not report exit code 0, got ForLLM=%q", label, res.ForLLM)
+	}
+	assert.Contains(t, res.ForLLM, "timed out", "%s must report timed out", label)
+	assert.Contains(t, res.ForLLM, "started", "%s must keep output captured so far", label)
+	stop2509RequireNoCutOffNotice(t, res.ForLLM, label)
+	if shellExitCode != 0 {
+		assert.NotContains(t, res.ForLLM, fmt.Sprintf("[Command exited with code %d]", shellExitCode),
+			"%s must report timed out, not a plain exit %d; got ForLLM=%q", label, shellExitCode, res.ForLLM)
+	}
+}
+
+func stop2509RunNormalExitCutOffExactNotice(t *testing.T, godMode bool, shellExitCode int) {
+	t.Helper()
+	mode := "Sandbox"
+	if godMode {
+		mode = "GodMode"
+	}
+	workspace := t.TempDir()
+	tool := stop2509NewTool(t, workspace, godMode)
+
+	startedAt := time.Now()
+	done := stop2509Launch(tool, bashCtx(t), map[string]any{
+		"command": stop2509AwaitingOutputCommand(shellExitCode),
+	})
+	childPID := stop2509WaitPIDFile(t, filepath.Join(workspace, stop2509PIDFile))
+	stop2509CleanupPID(t, childPID)
+
+	label := fmt.Sprintf("%s normal exit %d with cut-off output", mode, shellExitCode)
+	res, elapsed := stop2509AwaitResult(t, done, startedAt, label)
+	require.NotNil(t, res)
+
+	assert.Less(t, elapsed, stop2509WithinSecondsBound, "%s returned after %v; want ~5 s (< %v)", label, elapsed, stop2509WithinSecondsBound)
+	assert.False(t, res.TimedOut, "%s must not report TimedOut, got ForLLM=%q", label, res.ForLLM)
+	require.NotNil(t, res.ExitCode, "%s must record exit code", label)
+	assert.Equal(t, shellExitCode, *res.ExitCode, "%s must preserve exit code %d, got ForLLM=%q", label, shellExitCode, res.ForLLM)
+	if shellExitCode == 0 {
+		assert.False(t, res.IsError, "%s must not be an error, got ForLLM=%q", label, res.ForLLM)
+	} else {
+		assert.True(t, res.IsError, "%s must be an error for exit %d, got ForLLM=%q", label, shellExitCode, res.ForLLM)
+	}
+	assert.Contains(t, res.ForLLM, "started", "%s must keep output captured before cut-off", label)
+	stop2509RequireHasExactLine(t, res.ForLLM, stop2509OutputCutOffNotice, label)
+	assert.True(t, stop2509ProcessAlive(childPID),
+		"%s: the started program (pid %d) must still be alive after a normal exit", label, childPID)
+}
+
+func stop2509RunOutputEndsByItselfNoNotice(t *testing.T, godMode bool) {
+	t.Helper()
+	mode := "Sandbox"
+	if godMode {
+		mode = "GodMode"
+	}
+	t.Run("redirected_child_output_closes_itself", func(t *testing.T) {
+		workspace := t.TempDir()
+		tool := stop2509NewTool(t, workspace, godMode)
+
+		ctx, cancel := context.WithCancel(bashCtx(t))
+		defer cancel()
+
+		// Background program redirects stdout/stderr so the pipe closes by
+		// itself immediately while the program stays alive.
+		cmd := fmt.Sprintf("sleep 10 >/dev/null 2>&1 & echo $! > %s.tmp && mv %s.tmp %s; echo started",
+			stop2509PIDFile, stop2509PIDFile, stop2509PIDFile)
+		startedAt := time.Now()
+		res := tool.Execute(ctx, map[string]any{"command": cmd})
+		elapsed := time.Since(startedAt)
+		require.NotNil(t, res)
+
+		childPID := stop2509WaitPIDFile(t, filepath.Join(workspace, stop2509PIDFile))
+		stop2509CleanupPID(t, childPID)
+
+		assert.Less(t, elapsed, 3*time.Second, "%s: output ended by itself and must not wait 5 s (got %v)", mode, elapsed)
+		assert.False(t, res.IsError, "%s: normal exit with closed output must succeed, got ForLLM=%q", mode, res.ForLLM)
+		assert.False(t, res.TimedOut, "%s: must not time out, got ForLLM=%q", mode, res.ForLLM)
+		require.NotNil(t, res.ExitCode, "%s: exit code must be recorded", mode)
+		assert.Equal(t, 0, *res.ExitCode, "%s: exit code must be 0, got ForLLM=%q", mode, res.ForLLM)
+		assert.Contains(t, res.ForLLM, "started", "%s: stdout must be kept", mode)
+		stop2509RequireNoCutOffNotice(t, res.ForLLM, mode+" output ended by itself")
+		require.True(t, stop2509ProcessAlive(childPID), "%s: child (pid %d) must still be alive after Wait returned", mode, childPID)
+
+		// Canceling the caller's context after Wait returned must not fire a
+		// leaked watch against the finished command's process group (SPEC-2 §1).
+		cancel()
+		time.Sleep(250 * time.Millisecond)
+		assert.True(t, stop2509ProcessAlive(childPID),
+			"%s: child (pid %d) was killed by a late signal after Wait returned and ctx was canceled", mode, childPID)
+	})
+
+	t.Run("nonzero_exit_without_cutoff_has_no_notice", func(t *testing.T) {
+		workspace := t.TempDir()
+		tool := stop2509NewTool(t, workspace, godMode)
+
+		res := tool.Execute(bashCtx(t), map[string]any{"command": "echo fail-normal; exit 7"})
+		require.NotNil(t, res)
+		assert.True(t, res.IsError)
+		assert.False(t, res.TimedOut)
+		require.NotNil(t, res.ExitCode)
+		assert.Equal(t, 7, *res.ExitCode)
+		assert.Contains(t, res.ForLLM, "fail-normal")
+		stop2509RequireNoCutOffNotice(t, res.ForLLM, mode+" exit 7 without cut-off")
+	})
+}
+
+func stop2509RunEndedCompletelyBeforeCancel(t *testing.T, godMode bool) {
+	t.Helper()
+	mode := "Sandbox"
+	if godMode {
+		mode = "GodMode"
+	}
+	workspace := t.TempDir()
+	tool := stop2509NewTool(t, workspace, godMode)
+
+	ctx, cancel := context.WithCancel(bashCtx(t))
+	defer cancel()
+
+	startedAt := time.Now()
+	done := stop2509Launch(tool, ctx, map[string]any{
+		"command": fmt.Sprintf("echo done-before-cancel; echo $$ > %s.tmp && mv %s.tmp %s; exit 0",
+			stop2509ShellPIDFile, stop2509ShellPIDFile, stop2509ShellPIDFile),
+	})
+	res, elapsed := stop2509AwaitResult(t, done, startedAt, mode+" command ended completely before cancel")
+	require.NotNil(t, res)
+
+	// Cancel only after the command and its output have ended completely.
+	cancel()
+
+	assert.Less(t, elapsed, 3*time.Second, "%s: ordinary command must return promptly (got %v)", mode, elapsed)
+	assert.False(t, res.IsError, "%s: command that ended completely before cancel must stay a success, got ForLLM=%q", mode, res.ForLLM)
+	assert.False(t, res.TimedOut, "%s: must not report TimedOut, got ForLLM=%q", mode, res.ForLLM)
+	require.NotNil(t, res.ExitCode, "%s: exit code must be recorded", mode)
+	assert.Equal(t, 0, *res.ExitCode, "%s: exit code must stay 0, got ForLLM=%q", mode, res.ForLLM)
+	assert.Contains(t, res.ForLLM, "done-before-cancel", "%s: output must be kept", mode)
+	stop2509RequireNoCutOffNotice(t, res.ForLLM, mode+" ended completely before cancel")
+}
+
+// --- Stop while the shell is still running (both modes) ---
+
+func TestShellGodMode2509_StopWhileShellRunningKeepsOutputAndEndsGroup(t *testing.T) {
+	stop2509RunStopWhileShellRunning(t, true)
+}
+
+func TestShellSandbox2509_StopWhileShellRunningKeepsOutputAndEndsGroup(t *testing.T) {
+	stop2509RunStopWhileShellRunning(t, false)
+}
+
+// --- Stop while only the output is awaited (shell ended, kernel-proved; Wait-returns-nil trap) ---
+
+func TestShellGodMode2509_StopWhileAwaitingOutputEndsGroupAndIsError(t *testing.T) {
+	stop2509RunStopWhileAwaitingOutput(t, true, 0)
+}
+
+func TestShellSandbox2509_StopWhileAwaitingOutputEndsGroupAndIsError(t *testing.T) {
+	stop2509RunStopWhileAwaitingOutput(t, false, 0)
+}
+
+// --- Stop while awaiting output with shell's own exit code 7 ---
+
+func TestShellGodMode2509_StopWhileAwaitingOutputExit7DoesNotHideStop(t *testing.T) {
+	stop2509RunStopWhileAwaitingOutput(t, true, 7)
+}
+
+func TestShellSandbox2509_StopWhileAwaitingOutputExit7DoesNotHideStop(t *testing.T) {
+	stop2509RunStopWhileAwaitingOutput(t, false, 7)
+}
+
+// --- Time limit while the shell is still running (both modes) ---
+
+func TestShellGodMode2509_TimeoutWhileShellRunningKeepsOutputAndEndsGroup(t *testing.T) {
+	stop2509RunTimeoutWhileShellRunning(t, true)
+}
+
+func TestShellSandbox2509_TimeoutWhileShellRunningKeepsOutputAndEndsGroup(t *testing.T) {
+	stop2509RunTimeoutWhileShellRunning(t, false)
+}
+
+// --- Time limit while only the output is awaited (shell ended, kernel-proved; Wait-returns-nil trap) ---
+
+func TestShellGodMode2509_TimeoutWhileAwaitingOutputEndsGroupAndReportsTimedOut(t *testing.T) {
+	stop2509RunTimeoutWhileAwaitingOutput(t, true, 0)
+}
+
+func TestShellSandbox2509_TimeoutWhileAwaitingOutputEndsGroupAndReportsTimedOut(t *testing.T) {
+	stop2509RunTimeoutWhileAwaitingOutput(t, false, 0)
+}
+
+// --- Time limit while awaiting output with shell's own exit code 7 ---
+
+func TestShellGodMode2509_TimeoutWhileAwaitingOutputExit7ReportsTimedOut(t *testing.T) {
+	stop2509RunTimeoutWhileAwaitingOutput(t, true, 7)
+}
+
+func TestShellSandbox2509_TimeoutWhileAwaitingOutputExit7ReportsTimedOut(t *testing.T) {
+	stop2509RunTimeoutWhileAwaitingOutput(t, false, 7)
+}
+
+// --- Exact one-line cut-off notice after normal end (exit 0 and exit 7, both modes) ---
+
+func TestShellGodMode2509_NormalExitCutOffOutputExactNotice_Exit0(t *testing.T) {
+	stop2509RunNormalExitCutOffExactNotice(t, true, 0)
+}
+
+func TestShellGodMode2509_NormalExitCutOffOutputExactNotice_Exit7(t *testing.T) {
+	stop2509RunNormalExitCutOffExactNotice(t, true, 7)
+}
+
+func TestShellSandbox2509_NormalExitCutOffOutputExactNotice_Exit0(t *testing.T) {
+	stop2509RunNormalExitCutOffExactNotice(t, false, 0)
+}
+
+func TestShellSandbox2509_NormalExitCutOffOutputExactNotice_Exit7(t *testing.T) {
+	stop2509RunNormalExitCutOffExactNotice(t, false, 7)
+}
+
+// --- Cut-off notice absent when output ends by itself (both modes) ---
+
+func TestShellGodMode2509_OutputEndsByItselfNoCutOffNotice(t *testing.T) {
+	stop2509RunOutputEndsByItselfNoNotice(t, true)
+}
+
+func TestShellSandbox2509_OutputEndsByItselfNoCutOffNotice(t *testing.T) {
+	stop2509RunOutputEndsByItselfNoNotice(t, false)
+}
+
+// --- Command that ended completely before the cancel stays a success (both modes) ---
+
+func TestShellGodMode2509_CommandEndedCompletelyBeforeCancelStaysSuccess(t *testing.T) {
+	stop2509RunEndedCompletelyBeforeCancel(t, true)
+}
+
+func TestShellSandbox2509_CommandEndedCompletelyBeforeCancelStaysSuccess(t *testing.T) {
+	stop2509RunEndedCompletelyBeforeCancel(t, false)
 }
