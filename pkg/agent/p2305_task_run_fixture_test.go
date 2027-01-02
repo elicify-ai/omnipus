@@ -15,6 +15,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agent/testutil"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/task"
+	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
 
@@ -30,6 +31,24 @@ func p2305RunTaskOnce(t *testing.T, al *AgentLoop, taskID string, askBeforeAppro
 	_, err := workspace.EnsureWorkDir(home, testHarnessWorkspaceMembershipID)
 	require.NoError(t, err, "fixture: the task's workspace has a work folder")
 	bindMetSoftTierJudge(t, al)
+	// A task can only report itself done through goal_claim; the plain auto
+	// test loop has no config file, so give mia that policy in the fixture
+	// when the caller left none. Never overwrite a policy the test set.
+	inst, ok := al.GetRegistry().GetAgent("mia")
+	require.True(t, ok, "fixture: agent mia is registered")
+	policy := inst.LoadToolPolicy()
+	if policy == nil {
+		inst.StoreToolPolicy(&tools.ToolPolicyCfg{Policies: map[string]config.ToolPolicy{"goal_claim": config.ToolPolicyAllow}})
+	} else if _, hasGlobal := policy.GlobalPolicies["goal_claim"]; !hasGlobal {
+		if _, hasOwn := policy.Policies["goal_claim"]; !hasOwn {
+			policies := map[string]config.ToolPolicy{}
+			for name, v := range policy.Policies {
+				policies[name] = v
+			}
+			policies["goal_claim"] = config.ToolPolicyAllow
+			inst.StoreToolPolicy(&tools.ToolPolicyCfg{GlobalPolicies: policy.GlobalPolicies, Policies: policies})
+		}
+	}
 	one := 1
 	tk := &task.Task{
 		ID: taskID, Title: "p2305 task " + taskID, Prompt: prompt, AgentID: "mia",

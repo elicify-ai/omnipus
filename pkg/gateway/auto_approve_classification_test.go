@@ -31,6 +31,7 @@ import (
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools/browser"
+	"github.com/stretchr/testify/assert"
 )
 
 // #2305 part one §2: exactly these builtin tools ask under Auto (21 names),
