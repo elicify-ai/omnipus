@@ -58,7 +58,7 @@ func (t *UploadFileTool) Execute(ctx context.Context, args map[string]any) *tool
 	}
 	drop, _ := args["drop"].(bool)
 
-	mgr, key, _, owner, sid, failure := resolveTurn(ctx, t.res, &t.browserAudit, t.Name())
+	mgr, key, home, owner, sid, failure := resolveTurn(ctx, t.res, &t.browserAudit, t.Name())
 	if failure != nil {
 		return failure
 	}
@@ -93,13 +93,14 @@ func (t *UploadFileTool) Execute(ctx context.Context, args map[string]any) *tool
 		want = lookToAct
 	}
 	sent, field, unsure := false, "", ""
+	handed := handOvers{mgr: mgr, chat: home, tool: t.Name()}
 	err = onElement(c, t.Name(), loc, want, drop, func(el *foundElement) (err error) {
 		el.addPlace(result)
 		if drop {
-			err = dropFiles(el, files, taken, c.change.act)
+			err = dropFiles(el, files, handed, taken, c.change.act)
 			unsure = "Whether the page took all of the dropped files can't be checked."
 		} else {
-			field, unsure, err = putFiles(el, t.Name(), files, taken, c.change.act)
+			field, unsure, err = putFiles(el, t.Name(), files, handed, taken, c.change.act)
 		}
 		sent = el.sent
 		return err
@@ -107,8 +108,12 @@ func (t *UploadFileTool) Execute(ctx context.Context, args map[string]any) *tool
 	if err != nil {
 		decision, reason := audit.DecisionDeny, "attach_failed"
 		var notHeld *notInFieldError
-		if errors.As(err, &notHeld) {
+		var again *uploadRefusedError
+		switch {
+		case errors.As(err, &notHeld):
 			decision, reason = audit.DecisionAllow, "not_in_field" // the page was given all of them
+		case errors.As(err, &again):
+			reason = again.code // handed over before: nothing was attached this time
 		}
 		for _, f := range files {
 			t.recordUploadDecision(ctx, key, owner, f.resolved, pageOrigin, decision, reason, err.Error())

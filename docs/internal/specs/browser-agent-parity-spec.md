@@ -211,6 +211,7 @@ No new setting.
 - Several files into a field that takes one: M-04, nothing attached.
 - The result names each file with its size and the field, and says: "Handed to the page; the site may already have received it." [some sites send at once, and the tool can't know]
 - Afterwards the tool asks the field which files it holds. If one is missing, that is an error: M-146 names it. If this can't be known, because the page has already emptied the field, the field doesn't answer or the files were dropped, it is no error, and the result says so: M-147.
+- **Repeat uploads (M-150):** In one chat, while Chrome is open, a second hand-over of the same file (path, size and modification time) to the same named field or drop place at the same site (scheme, host and port) attaches nothing, across turns and tabs. It names only the repeated file, even in a batch; the next equal call goes through and starts the rule again. Remember a hand-over even if the field check fails, not a click that opens no picker. Chrome closing or crashing forgets the in-memory record; closing the chat’s tabs does not. Calls without a chat are not checked. No new setting, argument or description text.
 - `browser_click` on a button that opens a file picker MUST report M-05 instead of plain success, and MUST NOT leave a picker open.
 
 **FR-002 (row 2) Download.** Every file a page hands out in the agent's tabs MUST land in `downloads/` inside the working folder, and the agent MUST be told.
@@ -875,6 +876,7 @@ Fixed parts are exact; `<…>` is filled in. All start with the tool's name and 
 | M-147 | `The page has already taken the files over and emptied the field, so whether all of them arrived can't be checked.`, `The field did not answer afterwards, so whether all of them arrived can't be checked.` or `Whether the page took all of the dropped files can't be checked.` (field `note`, behind "Handed to the page; …") |
 | M-148 | `The turn was stopped.` (behind the number of steps done) |
 | M-149 | `Omnipus could not tick "<name>", so the website may ask for a code again next time.`; if it could not look for the box: `Omnipus could not check whether the page offers to remember this device.` (field `note`; for an approval behind M-109, M-111 or M-145) |
+| M-150 | `browser_upload_file: "cat.png" was already handed to https://example.com <n> minutes ago, and the site may have received it. No file was attached now. Call again only if the person asked for it again or the page shows that it rejected the file. Otherwise tell the person that the site did not confirm it.` A repeated hand-over (FR-001), in chat or in a scheduled run. Use `less than a minute ago` below one minute, `1 minute ago` for one minute, and whole minutes after that, including above 60. |
 | M-151 | `element "<element>" is switched off (disabled). Nothing was done to it. Read the page to see what it still needs. If it only needs time, try again.` |
 | M-152 | `The page may have changed, but it could not be read. Look at it before you repeat anything.` (field `page_change`) |
 | M-153 | `The field was filled, but what it shows now could not be read. Look at the page.`; in a form `Field <n> was filled, but …` (field `note`, there behind M-96) |
@@ -1208,6 +1210,26 @@ Served by the test itself. **Main site** is `localhost`, **second site** is `127
 | S-001.11 | alternate | permission "ask", a person in the chat, Auto-approve off | upload `cat.png` | The usual approval card with the path; after "yes" attached; after "no" nothing reached the page |
 | S-001.12 | error | a page that keeps only the first of two files | upload both into its field | M-146 names the second file and says that the field holds the first |
 | S-001.13 | alternate | a page that empties its field at once; a drop area (two) | upload two files; drop one | No error; M-147 for the emptied field, and the page has both files; M-147 for the drop, and the page saw it |
+| S-001.14 | alternate | A page sends the file at once, clears its field and shows no confirmation | Upload the same file twice in one turn | One receipt; the second call refuses with M-150 naming file, site and time |
+| S-001.15 | alternate | The same page after the first upload and its refused repeat | Make the third and fourth equal calls | Two receipts total; the third call attaches the file and the fourth refuses with M-150 |
+| S-001.16 | alternate | The page sends the file, shows “File rejected” and clears its field | Upload, then repeat twice | M-150 on the second call; the third attaches the file and the page has two receipts |
+| S-001.17 | alternate | The page sent the file and the first turn has ended | In turn 2 of the same chat, repeat the call twice | M-150 once, then the page receives its second file |
+| S-001.18 | alternate | The file reached the page; the upload is requested again on a question card, and the person answers yes | Upload twice after the answer | M-150 once, then the page receives its second file |
+| S-001.19 | happy | After an upload: another file, changed content at the same path, the same file at another port, or the same file in a different field on the same page | Upload in each case | Each attaches immediately; none is stopped as a repeat |
+| S-001.20 | error | `a` has already been handed over | Upload `a` and `b` together, then once more | Nothing is attached on the first repeat and M-150 names only `a`; the next call attaches both |
+| S-001.21 | alternate | `a` went directly into a field whose picker a button opens | Upload `a` twice using the button | M-150 on the first button call; no picker remains open and the next call attaches `a` |
+| S-001.22 | alternate | The page was reloaded after the first upload | Repeat the upload | M-150; the page still has only one receipt |
+| S-001.23 | alternate | A drop area counts drops | Drop the same file twice | The page sees one drop; the second call refuses with M-150 |
+| S-001.24 | error | A button counts clicks and opens no picker | Try the same upload twice through that button | Two clicks and M-06 both times, not M-150; no file reaches the page |
+| S-001.25 | error | A page receives two files but keeps only the first; the tool returns M-146 | Repeat the upload | M-150, not another hand-over: the website may already have both files |
+| S-001.26 | happy | Two chats in one workspace, and a helper with its own chat | Upload `a` to the same field from each chat | Each call attaches immediately and the page has all three receipts |
+| S-001.27 | alternate | Upload audit is on for S-001.14 | Read the upload entries | Two entries: the allowed hand-over, then the refusal with its own reason |
+| S-001.28 | alternate | The chat's tabs were closed as idle after an upload; Chrome stayed open | Open the page again in that chat and repeat the upload | M-150; the page still has only one receipt |
+| S-001.29 | happy | Chrome closes after an upload, or Chrome crashes after an upload (two) | Reopen the page and repeat in the same chat | The call attaches immediately in both cases |
+| S-001.30 | alternate | A file was handed over in a shared tab; the person selects that tab and the chat then opens another with a different ID | Repeat the upload in the chat's new tab | M-150; the page still has only one receipt |
+| S-001.31 | edge | A file was handed over 30 seconds, 1 minute, 12 minutes or more than 60 minutes ago | Repeat the upload (each case) | M-150 says `less than a minute ago`, `1 minute ago`, or the exact number of whole minutes |
+| S-001.32 | alternate | A scheduled run has permission to upload | Upload the same file twice | One receipt, the same M-150 word for word, no question card and the run ends normally |
+| S-001.33 | alternate | Two chats use the same shared tab and field | Each chat uploads the same file once, then repeats once | Both first uploads attach; each repeat refuses with M-150 for its own chat; the page has exactly two receipts |
 
 **FR-002 Download**
 
@@ -2081,7 +2103,7 @@ A step in which ours is slower on purpose is listed with its reason (today: the 
 | No. | Page | Change | Step |
 |---|---|---|---|
 | DOC-1 | `docs/browser.md` | "How to take over from the agent", steps 3 and 4 and the diagram: the agent goes on in a tab of its own; your message gives the wheel back, also while it works | 2 |
-| DOC-2 | `docs/browser.md` | New part "What the agent can do": files, forms, embedded pages, captcha, what stays impossible, and what to do when downloads don't work in this browser. While the browser is switched off, every agent is told so from its next turn on. On downloads also: they land in `downloads` in the agent's working folder, and "An agent that may run commands can move it to another folder it has access to." | 3 |
+| DOC-2 | `docs/browser.md` | New part "What the agent can do": files, forms, embedded pages, captcha, what stays impossible, and what to do when downloads don't work in this browser. While the browser is switched off, every agent is told so from its next turn on. On downloads also: they land in `downloads` in the agent's working folder, and "An agent that may run commands can move it to another folder it has access to." Under “Upload a file”, explain that the agent is told to report an unconfirmed upload rather than resend the same file. | 3 |
 | DOC-3 | `docs/browser.md` | New part "Test a website": messages, requests, phone screen, imitated answers, recording; video not on Windows. What a page writes and loads while you drive isn't listed; when a video ends early | 4, 5 |
 | DOC-4 | `docs/browser.md`, `docs/security.md` | New part "Logins": the card first, exact site, shared browser of a workspace, saved login, how to remove. The sentence of FR-041, and: once signed in, a website stays signed in for every agent of that workspace. In `docs/browser.md` also: "Only the task's own agent can use an approved login. A helper it starts can't; the agent has to sign in itself." And: a saved login also works when you write to the agent through a chat channel. And: a kept sign-in belongs to one page; if the page changes while it is saved, nothing is saved; the same name replaces only the copy of the same website | 4 |
 | DOC-5 | `docs/security.md` | Permissions: `browser_login`, `browser_steps`, upload offered. The list "Always asks when set to Ask" loses "Browser scripts and uploads". Uploads can be any file the agent can read. New audit entries | 3, 4 |
@@ -2102,7 +2124,7 @@ Row "A1" is row 1 of table A in the coverage list. Tests are named after the sce
 
 | Requirement | Ability | Row or source | Story | Scenarios | Count | Step | UAT | DOC |
 |---|---|---|---|---|---|---|---|---|
-| FR-001 | Upload | A1 | US-1 | S-001.1 to .13 | 13 | 3 | 07, 09 | 2, 5 |
+| FR-001 | Upload | A1 | US-1 | S-001.1 to .33 | 33 | 3 | 07, 09 | 2, 5 |
 | FR-002 | Download | A2 | US-1 | S-002.1 to .17 | 17 | 3 | 08 | 2, 5 |
 | FR-003 | Back and forward | A3 | US-2 | S-003.1 to .5 | 5 | 3 | 27 | 7 |
 | FR-004 | Click options | A4 | US-2 | S-004.1 to .14 | 14 | 3 | 27 | 7 |
@@ -2154,7 +2176,7 @@ Row "A1" is row 1 of table A in the coverage list. Tests are named after the sce
 | FR-051 | Login in a scheduled task | B2 | US-5 | S-051.1 to .27 | 27 | 4 | 28, 29 | 10, 8, 14 |
 | FR-052 | Second step of a sign-in | B9 | US-5 | S-052.1 to .122 | 122 | 4 | 31, 32 | 7, 8, 13, 14 |
 
-**536 scenarios**, 291 of them for the 27 rows and the 7 additions. No requirement is without a scenario and a step. Table-driven scenarios run many cases under one number.
+**556 scenarios**, 311 of them for the 27 rows and the 7 additions. No requirement is without a scenario and a step. Table-driven scenarios run many cases under one number.
 
 **Changed on purpose:** S-021.3 no longer has "within 1 s", and S-038.1 allows twice Playwright's time, because the requirement FR-038 changed (reason there). The tests are not loosened to turn green: S-021.3 keeps its whole content check.
 

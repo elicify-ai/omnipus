@@ -681,6 +681,10 @@ type BrowserManager struct {
 	// in production, where the calls go to runTab.
 	abandonCDPFn func(ctx context.Context, actions ...tabAction) error
 
+	// uploads remembers which files each chat has handed to which website, so
+	// that a repeat is refused once (upload_history.go). It has its own lock.
+	uploads uploadHistory
+
 	// nowFn overrides the clock for idle/TTL logic (ReapIdleSessions), so
 	// tests can age a session deterministically instead of sleeping. nil in
 	// production, where m.now() falls through to time.Now().
@@ -1731,6 +1735,7 @@ func (m *BrowserManager) Shutdown() {
 	allocCancel := m.allocCancel
 	m.allocCancel = nil
 	m.started = false
+	m.uploads.forget()
 	m.mu.Unlock()
 
 	for _, cancel := range pending {
@@ -1820,6 +1825,7 @@ func (m *BrowserManager) invalidateConnection() {
 	m.allocCancel = nil
 	m.allocCtx = nil
 	m.started = false
+	m.uploads.forget()
 	m.mu.Unlock()
 
 	for _, cancel := range pending {
