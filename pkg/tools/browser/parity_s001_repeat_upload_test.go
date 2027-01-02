@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -129,6 +130,26 @@ func assertRepeatUploadRefused(t *testing.T, res *tools.ToolResult, file, site, 
 	want := repeatUploadRefusal(file, site, age)
 	assert.True(t, res.IsError, "repeat upload must refuse with M-150; got: %s", res.ForLLM)
 	assert.Equal(t, want, res.ForLLM, "the complete refusal is M-150")
+}
+
+// repeatUploadRefusalMany is the plural M-150 for two or more repeated files
+// of one call: every repeated file, and only those, in the order of the
+// call's list, and the age of the most recent of their hand-overs (FR-001,
+// M-150's second form, S-001.34).
+func repeatUploadRefusalMany(files []string, site, age string) string {
+	quoted := make([]string, len(files))
+	for i, file := range files {
+		quoted[i] = fmt.Sprintf("%q", file)
+	}
+	names := strings.Join(quoted[:len(quoted)-1], ", ") + " and " + quoted[len(quoted)-1]
+	return fmt.Sprintf(`browser_upload_file: %s were already handed to %s, most recently %s, and the site may have received them. No file was attached now. Call again only if the person asked for them again or the page shows that it rejected the files. Otherwise tell the person that the site did not confirm them.`, names, site, age)
+}
+
+func assertRepeatUploadRefusedMany(t *testing.T, res *tools.ToolResult, files []string, site, age string) {
+	t.Helper()
+	want := repeatUploadRefusalMany(files, site, age)
+	assert.True(t, res.IsError, "repeat upload must refuse with M-150; got: %s", res.ForLLM)
+	assert.Equal(t, want, res.ForLLM, "the complete refusal is M-150 for every repeated file")
 }
 
 // uploadAttempt runs the tool's lookup and hand-over for this chat with a
@@ -264,7 +285,7 @@ func TestParity_S001_20_OneRepeatedFileRefusesTheBatch(t *testing.T) {
 func TestParity_S001_21_FieldThenPickerStopsOnce(t *testing.T) {
 	_, c, site, a := repeatUploadSetup(t, "")
 	requireUploadHandOver(t, c.field(t, a))
-	args := map[string]any{"role": "button", "name": "Choose files", "path": a}
+	args := map[string]any{"role": "button", "name": "Pick photos", "path": a}
 	assertRepeatUploadRefused(t, c.call(t, repeatUploadTool, args), "cat.png", site.URL, repeatUploadFresh)
 	assert.Equal(t, []browserpages.UploadReceipt{repeatCatReceipt}, site.Receipts(), "the first picker attached no file")
 	require.Equal(t, "1", c.eval(t, "document.querySelector('#pickerCount').textContent"), "the button was clicked to discover the field")
@@ -317,7 +338,7 @@ func TestParity_S001_25_RemembersFilesNotHeldByThePage(t *testing.T) {
 	both := browserpages.UploadReceipt{Field: "photo", Files: []string{"cat.png 3", "dog.png 4"}}
 	require.Equal(t, []browserpages.UploadReceipt{both}, site.Receipts(), "the website received both before keeping just one")
 	res = c.field(t, batch)
-	assertRepeatUploadRefused(t, res, "cat.png", site.URL, repeatUploadFresh)
+	assertRepeatUploadRefusedMany(t, res, []string{"cat.png", "dog.png"}, site.URL, repeatUploadFresh)
 	require.Equal(t, []browserpages.UploadReceipt{both}, site.Receipts(), "the field check error must not cause a second hand-over")
 	res = c.field(t, batch)
 	require.True(t, res.IsError, "the page keeps only the first file again: M-146")
@@ -509,6 +530,58 @@ func TestParity_S001_33_TwoChatsOnOneSharedTabKeepSeparateHistory(t *testing.T) 
 	require.Equal(t, []browserpages.UploadReceipt{repeatCatReceipt, repeatCatReceipt}, site.Receipts(), "the first chat's repeat was stopped")
 	assertRepeatUploadRefused(t, second.field(t, a), "cat.png", site.URL, repeatUploadFresh)
 	require.Equal(t, []browserpages.UploadReceipt{repeatCatReceipt, repeatCatReceipt}, site.Receipts(), "the second chat's repeat was stopped on its own; the site has exactly two receipts")
+}
+
+// S-001.34: two files handed to the same field at different times. The
+// refusal names both repeats in the order of the call and says the age of
+// the most recent of their hand-overs, whichever side of the list the older
+// file stands in.
+func TestParity_S001_34_NamesEveryRepeatWithTheMostRecentAge(t *testing.T) {
+	t.Run("older file first", func(t *testing.T) {
+		b, c, site, _ := repeatUploadSetup(t, "")
+		repeatUploadFile(t, b.home, "dog.png", "dogs")
+		requireUploadHandOver(t, c.field(t, "cat.png"))
+		b.elapsed.Store(int64(9 * time.Minute))
+		requireUploadHandOver(t, c.field(t, "dog.png"))
+		b.elapsed.Store(int64(12 * time.Minute))
+		res := c.field(t, []string{"cat.png", "dog.png"})
+		assertRepeatUploadRefusedMany(t, res, []string{"cat.png", "dog.png"}, site.URL, "3 minutes ago")
+		require.Len(t, site.Receipts(), 2, "the refused batch attached nothing")
+	})
+	t.Run("older file last", func(t *testing.T) {
+		b, c, site, _ := repeatUploadSetup(t, "")
+		repeatUploadFile(t, b.home, "dog.png", "dogs")
+		requireUploadHandOver(t, c.field(t, "cat.png"))
+		b.elapsed.Store(int64(9 * time.Minute))
+		requireUploadHandOver(t, c.field(t, "dog.png"))
+		b.elapsed.Store(int64(12 * time.Minute))
+		res := c.field(t, []string{"dog.png", "cat.png"})
+		assertRepeatUploadRefusedMany(t, res, []string{"dog.png", "cat.png"}, site.URL, "3 minutes ago")
+		require.Len(t, site.Receipts(), 2, "the refused batch attached nothing")
+	})
+	// Of three files only the first and the last are repeats: they are named,
+	// in the order of the call, and the new file is not. The refusal forgets
+	// the two repeats, so the next equal call attaches all three files.
+	t.Run("only the first and last of three are repeats", func(t *testing.T) {
+		b, c, site, _ := repeatUploadSetup(t, "")
+		repeatUploadFile(t, b.home, "dog.png", "dogs")
+		repeatUploadFile(t, b.home, "bird.png", "birds")
+		requireUploadHandOver(t, c.field(t, "dog.png"))
+		b.elapsed.Store(int64(3 * time.Minute))
+		requireUploadHandOver(t, c.field(t, "cat.png"))
+		b.elapsed.Store(int64(5 * time.Minute))
+		batch := []string{"dog.png", "bird.png", "cat.png"}
+		res := c.field(t, batch)
+		assertRepeatUploadRefusedMany(t, res, []string{"dog.png", "cat.png"}, site.URL, "2 minutes ago")
+		require.Len(t, site.Receipts(), 2, "the refused batch attached nothing")
+		requireUploadHandOver(t, c.field(t, batch))
+		want := []browserpages.UploadReceipt{
+			{Field: "photo", Files: []string{"dog.png 4"}},
+			{Field: "photo", Files: []string{"cat.png 3"}},
+			{Field: "photo", Files: []string{"dog.png 4", "bird.png 5", "cat.png 3"}},
+		}
+		require.Equal(t, want, site.Receipts(), "the next equal call attaches all three files")
+	})
 }
 
 // Two unlabelled fields share the name "attachment". A file sent to one is

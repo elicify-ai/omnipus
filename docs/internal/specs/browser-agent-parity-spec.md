@@ -211,7 +211,7 @@ No new setting.
 - Several files into a field that takes one: M-04, nothing attached.
 - The result names each file with its size and the field, and says: "Handed to the page; the site may already have received it." [some sites send at once, and the tool can't know]
 - Afterwards the tool asks the field which files it holds. If one is missing, that is an error: M-146 names it. If this can't be known, because the page has already emptied the field, the field doesn't answer or the files were dropped, it is no error, and the result says so: M-147.
-- **Repeat uploads (M-150):** In one chat, while Chrome is open, a second hand-over of the same file (path, size and modification time) to the same named field or drop place at the same site (scheme, host and port) attaches nothing, across turns and tabs. It names only the repeated file, even in a batch; the next equal call goes through and starts the rule again. Remember a hand-over even if the field check fails, not a click that opens no picker. Chrome closing or crashing forgets the in-memory record; closing the chat’s tabs does not. Calls without a chat are not checked. No new setting, argument or description text.
+- **Repeat uploads (M-150):** In one chat, while Chrome is open, a second hand-over of the same file (path, size and modification time) to the same named field or drop place at the same site (scheme, host and port) attaches nothing, across turns and tabs. It names every repeated file, and only those, in the order of the agent’s list; the next equal call goes through and starts the rule again. Remember a hand-over even if the field check fails, not a click that opens no picker. Chrome closing or crashing forgets the in-memory record; closing the chat’s tabs does not. Calls without a chat are not checked. No new setting, argument or description text.
 - `browser_click` on a button that opens a file picker MUST report M-05 instead of plain success, and MUST NOT leave a picker open.
 
 **FR-002 (row 2) Download.** Every file a page hands out in the agent's tabs MUST land in `downloads/` inside the working folder, and the agent MUST be told.
@@ -876,7 +876,7 @@ Fixed parts are exact; `<…>` is filled in. All start with the tool's name and 
 | M-147 | `The page has already taken the files over and emptied the field, so whether all of them arrived can't be checked.`, `The field did not answer afterwards, so whether all of them arrived can't be checked.` or `Whether the page took all of the dropped files can't be checked.` (field `note`, behind "Handed to the page; …") |
 | M-148 | `The turn was stopped.` (behind the number of steps done) |
 | M-149 | `Omnipus could not tick "<name>", so the website may ask for a code again next time.`; if it could not look for the box: `Omnipus could not check whether the page offers to remember this device.` (field `note`; for an approval behind M-109, M-111 or M-145) |
-| M-150 | `browser_upload_file: "cat.png" was already handed to https://example.com <n> minutes ago, and the site may have received it. No file was attached now. Call again only if the person asked for it again or the page shows that it rejected the file. Otherwise tell the person that the site did not confirm it.` A repeated hand-over (FR-001), in chat or in a scheduled run. Use `less than a minute ago` below one minute, `1 minute ago` for one minute, and whole minutes after that, including above 60. |
+| M-150 | One repeated file: `browser_upload_file: "cat.png" was already handed to https://example.com <n> minutes ago, and the site may have received it. No file was attached now. Call again only if the person asked for it again or the page shows that it rejected the file. Otherwise tell the person that the site did not confirm it.` Several: `browser_upload_file: "a.png" and "b.png" were already handed to https://example.com, most recently <n> minutes ago, and the site may have received them. No file was attached now. Call again only if the person asked for them again or the page shows that it rejected the files. Otherwise tell the person that the site did not confirm them.` — the names are every repeated file, and only those, in the order of the call's list; three or more: `"a.png", "b.png" and "c.png"`; the age is the most recent of their hand-overs. A repeated hand-over (FR-001), in chat or in a scheduled run. Use `less than a minute ago` below one minute, `1 minute ago` for one minute, and whole minutes after that, including above 60. |
 | M-151 | `element "<element>" is switched off (disabled). Nothing was done to it. Read the page to see what it still needs. If it only needs time, try again.` |
 | M-152 | `The page may have changed, but it could not be read. Look at it before you repeat anything.` (field `page_change`) |
 | M-153 | `The field was filled, but what it shows now could not be read. Look at the page.`; in a form `Field <n> was filled, but …` (field `note`, there behind M-96) |
@@ -1221,7 +1221,7 @@ Served by the test itself. **Main site** is `localhost`, **second site** is `127
 | S-001.22 | alternate | The page was reloaded after the first upload | Repeat the upload | M-150; the page still has only one receipt |
 | S-001.23 | alternate | A drop area counts drops | Drop the same file twice | The page sees one drop; the second call refuses with M-150 |
 | S-001.24 | error | A button counts clicks and opens no picker | Try the same upload twice through that button | Two clicks and M-06 both times, not M-150; no file reaches the page |
-| S-001.25 | error | A page receives two files but keeps only the first; the tool returns M-146 | Repeat the upload | M-150, not another hand-over: the website may already have both files |
+| S-001.25 | error | A page receives two files but keeps only the first; the tool returns M-146 | Repeat the upload | M-150 names both files, not another hand-over: the website may already have both files |
 | S-001.26 | happy | Two chats in one workspace, and a helper with its own chat | Upload `a` to the same field from each chat | Each call attaches immediately and the page has all three receipts |
 | S-001.27 | alternate | Upload audit is on for S-001.14 | Read the upload entries | Two entries: the allowed hand-over, then the refusal with its own reason |
 | S-001.28 | alternate | The chat's tabs were closed as idle after an upload; Chrome stayed open | Open the page again in that chat and repeat the upload | M-150; the page still has only one receipt |
@@ -1230,6 +1230,7 @@ Served by the test itself. **Main site** is `localhost`, **second site** is `127
 | S-001.31 | edge | A file was handed over 30 seconds, 1 minute, 12 minutes or more than 60 minutes ago | Repeat the upload (each case) | M-150 says `less than a minute ago`, `1 minute ago`, or the exact number of whole minutes |
 | S-001.32 | alternate | A scheduled run has permission to upload | Upload the same file twice | One receipt, the same M-150 word for word, no question card and the run ends normally |
 | S-001.33 | alternate | Two chats use the same shared tab and field | Each chat uploads the same file once, then repeats once | Both first uploads attach; each repeat refuses with M-150 for its own chat; the page has exactly two receipts |
+| S-001.34 | alternate | Two files were handed to the same field 12 and 3 minutes ago | Repeat the call with both files | M-150 names both files in the order of the call, with the plural text, and says `3 minutes ago`, the most recent of their ages |
 
 **FR-002 Download**
 
@@ -2124,7 +2125,7 @@ Row "A1" is row 1 of table A in the coverage list. Tests are named after the sce
 
 | Requirement | Ability | Row or source | Story | Scenarios | Count | Step | UAT | DOC |
 |---|---|---|---|---|---|---|---|---|
-| FR-001 | Upload | A1 | US-1 | S-001.1 to .33 | 33 | 3 | 07, 09 | 2, 5 |
+| FR-001 | Upload | A1 | US-1 | S-001.1 to .34 | 34 | 3 | 07, 09 | 2, 5 |
 | FR-002 | Download | A2 | US-1 | S-002.1 to .17 | 17 | 3 | 08 | 2, 5 |
 | FR-003 | Back and forward | A3 | US-2 | S-003.1 to .5 | 5 | 3 | 27 | 7 |
 | FR-004 | Click options | A4 | US-2 | S-004.1 to .14 | 14 | 3 | 27 | 7 |

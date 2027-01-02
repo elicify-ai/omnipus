@@ -118,7 +118,7 @@ const repeatUploadPage = `<!doctype html><title>Upload</title>
 <input id="resume-%d" name="resume" type="file" multiple>
 <input type="file" multiple data-unnamed="one">
 <input type="file" multiple data-unnamed="two">
-<button id="picker" onclick="pickerCount.textContent = Number(pickerCount.textContent) + 1; photo.click()">Choose files</button>
+<button id="picker" onclick="pickerCount.textContent = Number(pickerCount.textContent) + 1; photo.click()">Pick photos</button>
 <output id="pickerCount">0</output>
 <button id="pickFront" onclick="frontPickerCount.textContent = Number(frontPickerCount.textContent) + 1; document.getElementById('front').click()">Pick front</button>
 <output id="frontPickerCount">0</output>
