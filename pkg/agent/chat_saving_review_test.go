@@ -249,6 +249,9 @@ func TestHardAbortAndAbandonReturnWhileToolRecordWriteHangs(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newUAT6cTranscriptFixture(t)
+			// Every real turn is marked like this before it is registered and
+			// can be stopped; without it the cut waits for the write.
+			f.ts.nativeChatWrites.Store(true)
 			ledger := newSavALedger()
 			ledger.install(f.store)
 			gate := make(chan struct{})

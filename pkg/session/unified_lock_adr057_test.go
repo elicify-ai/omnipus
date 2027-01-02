@@ -418,11 +418,11 @@ func TestLockAllSessionShards_AcquiresInStrictAscendingIndexOrder(t *testing.T) 
 	}
 }
 
-// TestRetentionSweep_HoldsOnlyOneChatLockAtATime proves the approved retention
+// TestRetentionSweep_AcquiresAllShardsInIndexOrder proves the approved retention
 // contract: RetentionSweep must never hold all shards. It drains each chat
 // without locks and retakes only the relevant chats' own session shards to
 // recheck identity and expiry.
-func TestRetentionSweep_HoldsOnlyOneChatLockAtATime(t *testing.T) {
+func TestRetentionSweep_AcquiresAllShardsInIndexOrder(t *testing.T) {
 	store := newTestStoreForLockTests(t)
 	metaA, err := store.NewSession(SessionTypeChat, "", "agent-1")
 	require.NoError(t, err)

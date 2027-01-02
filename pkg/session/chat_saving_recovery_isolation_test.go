@@ -199,7 +199,9 @@ func (g *savingHealthyGate) coreChatFor(name string) (string, bool) {
 	clean := filepath.Clean(name)
 	for sid, dir := range g.dirs {
 		if clean == dir || filepath.Dir(clean) == dir {
-			if clean != dir && filepath.Base(clean) == ordinalOffsetsFile {
+			// Neither the offsets file nor the rebuildable page index is part
+			// of a chat confirmation.
+			if base := filepath.Base(clean); clean != dir && (base == ordinalOffsetsFile || base == ChatHistoryIndexDirectory) {
 				return "", false
 			}
 			return sid, true

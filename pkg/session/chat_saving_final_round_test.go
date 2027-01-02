@@ -466,7 +466,18 @@ func TestRepairAtFirstOpenLogsCountsWithoutContent(t *testing.T) {
 	wantBytesCut := transcriptCut + rowsCut
 	const wantLinesCut = 2
 
-	records := savingRound4RecordsForSession(t, logs, sid)
+	// The page index may report the damaged chat file in a line of its own.
+	// Nothing else may be logged for the chat besides the repair line.
+	var records []map[string]any
+	for _, line := range savingRound4RecordsForSession(t, logs, sid) {
+		encodedLine, err := json.Marshal(line)
+		require.NoError(t, err)
+		require.NotContains(t, string(encodedLine), cutSecret, "no log line may include cut chat content")
+		require.NotContains(t, string(encodedLine), earlierSecret, "no log line may include retained chat content")
+		if line["msg"] != healFixUnavailableLog {
+			records = append(records, line)
+		}
+	}
 	require.Len(t, records, 1, "first-open repair must log exactly one line for the chat")
 	record := records[0]
 	require.True(t, savingRound4HasNumber(record, wantBytesCut),
