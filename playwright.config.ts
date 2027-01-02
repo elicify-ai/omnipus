@@ -55,9 +55,13 @@ export const ISOLATION_SPEC_FILES = [
   // list is edited.
   'tests/e2e/preview-svg.spec.ts',
   // ADR-094 preview-isolation (web_serve dual-URL / #798): orders 24, 30-32.
-  // Runs on all three engines like the ADR-067 files above (Mode 1 rows skip
-  // on webkit citing holdout H-2 inside the spec). Wired under BOTH lists by
-  // tests/e2e/preview-isolation-wiring.test.ts (order 29).
+  // Runs on all three engines like the ADR-067 files above. The engine-specific
+  // order-24 rows are selected per project by their Playwright tags and the
+  // isolation projects' grepInvert below (not by an inline skip): on Linux,
+  // WebKit resolves *.localhost through the system resolver, so a Mode 1 pass
+  // there says nothing about Safari, and FR-024 gives WebKit the fallback link.
+  // Wired under BOTH lists by tests/e2e/preview-isolation-wiring.test.ts
+  // (order 29).
   'tests/e2e/preview-isolation-webserve.spec.ts',
 ] as const;
 
@@ -217,21 +221,29 @@ export default defineConfig({
     // The measured policy (spec §10.3) was verified on Chromium 151, Firefox 153
     // and WebKit 26.5; 24 of 25 compared rows were identical across engines. The
     // matrix exists to keep that true, so all three run the same files.
+    // Engine-specific rows in preview-isolation-webserve.spec.ts are filtered by
+    // tag: Chromium and Firefox leave out the @webkit-only row, and WebKit leaves
+    // out the @chromium-firefox rows. Untagged rows run in all three. On Linux, WebKit
+    // resolves *.localhost through the system resolver, so a Mode 1 pass there
+    // says nothing about Safari; FR-024 gives WebKit the fallback link.
     {
       name: 'isolation-chromium',
       testMatch: [...ISOLATION_SPEC_GLOBS],
+      grepInvert: /@webkit-only/,
       retries: 0,
       use: { browserName: 'chromium', launchOptions: { args: [] } },
     },
     {
       name: 'isolation-firefox',
       testMatch: [...ISOLATION_SPEC_GLOBS],
+      grepInvert: /@webkit-only/,
       retries: 0,
       use: { browserName: 'firefox', launchOptions: { args: [] } },
     },
     {
       name: 'isolation-webkit',
       testMatch: [...ISOLATION_SPEC_GLOBS],
+      grepInvert: /@chromium-firefox/,
       retries: 0,
       use: { browserName: 'webkit', launchOptions: { args: [] } },
     },
