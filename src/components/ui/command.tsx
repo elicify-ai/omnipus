@@ -20,13 +20,13 @@ const CommandInput = React.forwardRef<
   React.ComponentRef<typeof CommandPrimitive.Input>,
   React.ComponentPropsWithoutRef<typeof CommandPrimitive.Input>
 >(({ className, ...props }, ref) => (
-  // Leave room for the global focus outline inside the clipped command surface.
+  // The padding keeps the focus outline inside the clipped surface; h-8 offsets it, so a mouse row stays about as high.
   <div className="flex shrink-0 items-center border-b px-[var(--space-2-5)] py-[var(--space-1)]" style={{ borderColor: 'var(--color-border)' }}>
     <CommandPrimitive.Input
       ref={ref}
       // U7-4 / FR-070: on a coarse pointer the search field keeps the touch
       // minimum width too, so a flex row can never shrink it below it.
-      className={clsx("flex h-10 w-full rounded-md bg-transparent py-[var(--space-2-5)] text-[length:var(--type-body-compact-size)] outline-none [@media(pointer:coarse)]:min-h-[44px] pointer-coarse:min-w-[var(--target-touch-minimum)] disabled:cursor-not-allowed disabled:opacity-50", className)}
+      className={clsx("flex h-8 w-full rounded-md bg-transparent text-[length:var(--type-body-compact-size)] outline-none [@media(pointer:coarse)]:min-h-[44px] pointer-coarse:min-w-[var(--target-touch-minimum)] disabled:cursor-not-allowed disabled:opacity-50", className)}
       style={{ color: 'var(--color-secondary)' }}
       {...props}
     />
