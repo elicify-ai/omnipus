@@ -152,6 +152,9 @@ func officeRecordResult(t *testing.T, result *tools.ToolResult, name string) (*c
 	rr.normalizedToolCalls = []providers.ToolCall{call}
 	ex := &agentLoopRunTurnToolsExecute{rx: &agentLoopRunTurnTools{ctx: context.Background(), rr: rr}, toolName: name, toolCallID: call.ID, toolResult: result, toolArgs: call.Arguments}
 	require.NoError(t, ex.recordToolResult(call))
+	projection, err := ex.persistToolResult()
+	require.NoError(t, err)
+	ex.emitCompletedToolResult(projection)
 	require.Equal(t, agentLoopRunTurnToolsExecuteNext, ex.finishCall(0))
 	return h, rr, ex
 }
