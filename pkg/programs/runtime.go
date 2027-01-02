@@ -217,7 +217,10 @@ func originEligibility(cfg *config.Config, origin joborigin.Value) (bool, string
 		}
 		return false, msgWithheldMissingConnection
 	}
-	return false, "" // No origin supplied outside an admitted job; do not attach logins.
+	// No origin supplied outside an admitted job; do not attach logins. The
+	// command's note names the same cause as a damaged origin, so nobody is
+	// left guessing why the logins were withheld.
+	return false, "Omnipus couldn't read who started this job, so this command ran without your logins. Start it again with a new message."
 }
 
 // switchedOn returns the agent's switched-on entries in catalog order.
