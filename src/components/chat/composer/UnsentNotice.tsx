@@ -118,31 +118,43 @@ function pageFiles(item: UnsentItem): DraftFile[] {
 }
 
 /**
+ * A file rebuilt from a sent message (first-send.ts::uploadedFilesOf): the message kept only its
+ * ref, so nothing tells an upload from a Library pick.
+ */
+function isRebuiltFromMessage(file: DraftFile): boolean {
+  return file.kind === 'uploaded' && file.workspaceId === null && file.id === file.ref
+}
+
+/**
  * #1832: how many files a "Deleted chat" row holds, and what happens to those
- * that are already on the server. The ref tells where a file is; its
- * `workspaceId` is null for a rescued first message.
+ * that are already on the server. The ref tells where a file is.
  */
 function fileLines(item: UnsentItem, workspaceName: (id: string) => string): string[] {
   const total = item.files.length + item.libraryPicks.length
   if (total === 0) return []
   const staying = new Map<string, number>()
   let gone = 0
-  const count = (ref: string, picked: boolean) => {
+  let unknown = 0
+  const count = (ref: string, picked: boolean, rebuilt = false) => {
     const workspaceId = workspaceOfMediaRef(ref)
     if (workspaceId === null && !picked) {
-      gone += 1
+      if (rebuilt) unknown += 1
+      else gone += 1
       return
     }
     // A created picture that was attached again is in the Library, but its ref can lack the workspace.
     const place = workspaceId === null ? 'the Library' : `workspace ${workspaceName(workspaceId)}`
     staying.set(place, (staying.get(place) ?? 0) + 1)
   }
-  for (const file of item.files) if (file.kind === 'uploaded') count(file.ref, false)
+  for (const file of item.files) if (file.kind === 'uploaded') count(file.ref, false, isRebuiltFromMessage(file))
   for (const pick of item.libraryPicks) count(pick.ref, true)
   return [
     total === 1 ? '1 file attached' : `${total} files attached`,
     ...[...staying].map(([place, n]) => (n === 1 ? `1 file stays in ${place}` : `${n} files stay in ${place}`)),
     ...(gone === 0 ? [] : [gone === 1 ? '1 file was deleted with the chat' : `${gone} files were deleted with the chat`]),
+    ...(unknown === 0 ? [] : [unknown === 1
+      ? "1 file can't be moved. Check the Library or attach it again."
+      : `${unknown} files can't be moved. Check the Library or attach them again.`]),
   ]
 }
 
