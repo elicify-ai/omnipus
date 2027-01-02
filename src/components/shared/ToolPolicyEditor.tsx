@@ -349,8 +349,8 @@ function CategoryToolRow({
     // flex-wrap: at phone width the controls take their own line instead of
     // pushing the link out of the row (V-5, 390 px).
     <div className="flex flex-wrap items-center justify-between py-[var(--space-1)] gap-[var(--space-2)]" data-testid={`tool-row-${tool.name}`}>
-      <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)] font-mono truncate flex-1 min-w-[8rem] flex items-center gap-[var(--space-1)]" title={tool.name}>
-        <span className="truncate">{tool.name}</span>
+      <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)] font-mono truncate flex-1 min-w-[8rem] flex flex-wrap items-center gap-[var(--space-1)]" title={tool.name}>
+        <span className="truncate max-w-full">{tool.name}</span>
         {effective === undefined && !isDiscovery && (
           <span
             title="This tool has no explicit policy entry — needs attention."
