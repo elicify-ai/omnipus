@@ -12,7 +12,7 @@
 // plan and the selection up, as ExportPickScreen does.
 //
 // The rules live in exportChosen.ts and exportSelection.ts; this file only draws them.
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { CaretDown, CaretRight, Plus, X } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
@@ -35,6 +35,7 @@ import {
   MAX_CHOSEN,
   addBack,
   addChosen,
+  blockedHits,
   chosenParts,
   leaveOut,
   removeChosen,
@@ -68,6 +69,10 @@ export const EXPORT_CHOSEN_TEXT = {
   removeItem: (name: string) => `Remove ${name} from export`,
   removePart: (part: string, owner: string) => `Remove ${part} of ${owner} from export`,
   partOf: (part: string, owner: string) => `${part} of ${owner}`,
+  /** A row that cannot be exported, with the server's reason. */
+  notInFile: (name: string, reason: string) => `Not in the file: ${name}.${reason ? ` ${reason}` : ''}`,
+  /** The same in the search: the item cannot be added. */
+  cannotAdd: (reason: string) => `Can't be exported.${reason ? ` ${reason}` : ''}`,
   show: (name: string) => `Show what comes with ${name}`,
   hide: (name: string) => `Hide what comes with ${name}`,
   pickOne: 'Add at least one item.',
@@ -105,11 +110,17 @@ const PAGE = 25
 /** Kinds that are items in their own right; a part's row (memory, knowledge, work files) shows no kind word. */
 const ROOT_KINDS: ReadonlySet<string> = new Set(['workspace', 'agent', 'skill', 'connector'])
 
-const muted = 'text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]'
-const caption = 'text-[length:var(--type-caption-size)] text-[var(--color-muted)]'
-const rowText = 'text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]'
-const row = 'flex min-h-[var(--target-touch-minimum)] items-center gap-[var(--space-2)]'
-const removeButton = 'shrink-0 max-sm:h-[var(--target-touch-minimum)] max-sm:w-[var(--target-touch-minimum)]'
+export const muted = 'text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]'
+export const caption = 'text-[length:var(--type-caption-size)] text-[var(--color-muted)]'
+export const rowText = 'text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]'
+export const row = 'flex min-h-[var(--target-touch-minimum)] items-center gap-[var(--space-2)]'
+/** A row of the search list. The list is a scrolling column: without shrink-0 a row of two lines is squeezed and runs into the next one. */
+const hitRowClass = cn(row, 'shrink-0 list-none px-[var(--space-1)]')
+/** Around IconText: the icon at the top, the wrapping text beside it. */
+const iconRow = 'flex min-w-0 flex-1 items-start gap-[var(--space-2)]'
+/** The label of a switched-off box is faded by default; this one holds the reason, which must stay readable. */
+const readableOff = 'peer-disabled:opacity-100'
+export const removeButton = 'shrink-0 max-sm:h-[var(--target-touch-minimum)] max-sm:w-[var(--target-touch-minimum)]'
 
 const noMatch = (query: string) => `Nothing matches “${query}”`
 
@@ -121,8 +132,8 @@ export interface ExportChosenScreenProps {
   /** The choice the person made before Download sent them back. */
   initialSelection?: ExportSelection
   onPlan: (planId: string, selection: ExportSelection) => void
-  /** Opens Back up everything; the button is not shown without it. */
-  onBackupEverything?: () => void
+  /** Opens Back up everything, with the choice made here so that it can be kept; the button is not shown without it. */
+  onBackupEverything?: (selection: ExportSelection) => void
 }
 
 /** The kind's word as a caption ("Agent", "MCP server"), from the catalog. */
@@ -145,9 +156,55 @@ function preselectNotice(problem: PreselectProblem | undefined, agents: Agent[] 
   return agent && isBuiltInAgent(agent) ? packageErrorText.core_agent_not_exportable : packageErrorText.agent_not_found
 }
 
-function TypeIcon({ kind }: { kind: string }) {
+export function TypeIcon({ kind }: { kind: string }) {
   const I = itemTypeIcon(kind)
   return I ? <I size={16} className="shrink-0 text-[var(--color-muted)]" aria-hidden="true" /> : null
+}
+
+/**
+ * The icon of an item with its name and captions. The icon stays beside the
+ * first line; a long name and the captions wrap next to it.
+ */
+function IconText({ kind, children }: { kind: string; children: ReactNode }) {
+  return (
+    <>
+      <span className="flex h-[1lh] shrink-0 items-center">
+        <TypeIcon kind={kind} />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-[var(--space-2)]">{children}</span>
+    </>
+  )
+}
+
+/**
+ * The refusal text; an answer that names one agent (details.agent_id) is
+ * prefixed with that agent's name (B2A-03, B2-S-007), as on the old Choose step.
+ */
+export function exportRefusalText(catalog: PackageCatalog, error: unknown): string {
+  const base = packageErrorMessage(error, 'export', undefined, catalog)
+  const refusedId = packageErrorAgentId(error)
+  const refused = refusedId ? catalog.items.find((i) => i.kind === 'agent' && i.id === refusedId) : undefined
+  return refused ? `${refused.name}: ${base}` : base
+}
+
+interface LeftOutRowProps {
+  /** What was left out, as the line names it ("Work files of Research"). */
+  label: string
+  addBackLabel: string
+  busy: boolean
+  onAddBack: () => void
+}
+
+/** "Left out: Work files" with Add back. */
+export function LeftOutRow({ label, addBackLabel, busy, onAddBack }: LeftOutRowProps) {
+  return (
+    <div className={cn(row, 'flex-wrap')}>
+      <span className={caption}>{EXPORT_CHOSEN_TEXT.leftOut(label)}</span>
+      <Button variant="ghost" size="sm" disabled={busy} aria-label={addBackLabel} onClick={onAddBack}>
+        {EXPORT_CHOSEN_TEXT.addBack}
+      </Button>
+    </div>
+  )
 }
 
 interface Removed {
@@ -165,16 +222,18 @@ interface PartsProps {
 
 function PartRows({ catalog, parts, busy, onRemove, onAddBack }: PartsProps) {
   const kept = parts.filter((p) => p.inFile)
-  const left = parts.filter((p) => !p.inFile)
+  const left = parts.filter((p) => !p.inFile && p.blocked === undefined)
+  const blocked = parts.filter((p) => p.blocked !== undefined)
   return (
     <>
       <ul className="m-0 flex flex-col p-0">
         {kept.map((p) => (
           <li key={`${p.ownerName}/${p.ref}/${p.depth}`} className={cn(row, 'list-none', p.depth > 0 ? 'pl-[var(--space-5)]' : '')}>
-            <span className={cn('flex min-w-0 flex-1 flex-wrap items-center gap-x-[var(--space-2)]', rowText)}>
-              <TypeIcon kind={p.kind} />
-              <span>{p.name}</span>{' '}
-              {ROOT_KINDS.has(p.kind) && <span className={caption}>{kindWord(catalog, p.kind)}</span>}
+            <span className={cn(iconRow, rowText)}>
+              <IconText kind={p.kind}>
+                <span>{p.name}</span>{' '}
+                {ROOT_KINDS.has(p.kind) && <span className={caption}>{kindWord(catalog, p.kind)}</span>}
+              </IconText>
             </span>
             <IconButton size="sm" className={removeButton} aria-label={EXPORT_CHOSEN_TEXT.removePart(p.name, p.ownerName)} disabled={busy} onClick={() => onRemove(p)}>
               <X size={14} aria-hidden="true" />
@@ -183,14 +242,18 @@ function PartRows({ catalog, parts, busy, onRemove, onAddBack }: PartsProps) {
         ))}
       </ul>
       {left.map((p) => (
-        <div key={`${p.ownerName}/${p.ref}`} className={cn(row, 'flex-wrap')}>
-          <span className={caption}>
-            {EXPORT_CHOSEN_TEXT.leftOut(EXPORT_CHOSEN_TEXT.partOf(p.name, p.ownerName))}
-          </span>
-          <Button variant="ghost" size="sm" disabled={busy} aria-label={EXPORT_CHOSEN_TEXT.addBackLabel(p.name, p.ownerName)} onClick={() => onAddBack(p)}>
-            {EXPORT_CHOSEN_TEXT.addBack}
-          </Button>
-        </div>
+        <LeftOutRow
+          key={`${p.ownerName}/${p.ref}`}
+          label={EXPORT_CHOSEN_TEXT.partOf(p.name, p.ownerName)}
+          addBackLabel={EXPORT_CHOSEN_TEXT.addBackLabel(p.name, p.ownerName)}
+          busy={busy}
+          onAddBack={() => onAddBack(p)}
+        />
+      ))}
+      {blocked.map((p) => (
+        <p key={`${p.ownerName}/${p.ref}`} className={cn('m-0 py-[var(--space-1)]', caption)}>
+          {EXPORT_CHOSEN_TEXT.notInFile(ROOT_KINDS.has(p.kind) ? p.name : EXPORT_CHOSEN_TEXT.partOf(p.name, p.ownerName), p.blocked ?? '')}
+        </p>
       ))}
     </>
   )
@@ -211,6 +274,7 @@ function AddDialog({ catalog, sel, open, onOpenChange, onAdd }: AddDialogProps) 
   const [limit, setLimit] = useState(PAGE)
 
   const hits = useMemo(() => searchHits(catalog, sel, query, kind), [catalog, sel, query, kind])
+  const blocked = useMemo(() => blockedHits(catalog, query, kind), [catalog, query, kind])
   const free = hits.filter((h) => h.status.state === 'free')
   const room = roomLeft(sel)
   const shown = hits.slice(0, limit)
@@ -236,27 +300,29 @@ function AddDialog({ catalog, sel, open, onOpenChange, onAdd }: AddDialogProps) 
     const where = `${kindWord(catalog, h.kind)}${h.where ? ` in ${h.where}` : ''}`
     if (h.status.state !== 'free') {
       return (
-        <li key={h.ref} className={cn(row, 'list-none px-[var(--space-1)]')}>
+        <li key={h.ref} className={hitRowClass}>
           <span className="w-4 shrink-0" aria-hidden="true" />
-          <span className={cn('flex flex-1 flex-wrap items-center gap-x-[var(--space-2)]', muted)}>
-            <TypeIcon kind={h.kind} />
-            <span>{h.idPrefix ? EXPORT_CHOSEN_TEXT.nameWithId(h.name, h.idPrefix) : h.name}</span>{' '}
-            <span className={caption}>{where}</span>{' '}
-            <span className="rounded-[var(--radius-small)] border border-[var(--color-border)] px-[var(--space-1)] text-[length:var(--type-caption-size)]">
-              {h.status.state === 'chosen' ? EXPORT_CHOSEN_TEXT.alreadyChosen : EXPORT_CHOSEN_TEXT.comesWithItem(h.status.with)}
-            </span>
+          <span className={cn(iconRow, muted)}>
+            <IconText kind={h.kind}>
+              <span>{h.idPrefix ? EXPORT_CHOSEN_TEXT.nameWithId(h.name, h.idPrefix) : h.name}</span>{' '}
+              <span className={caption}>{where}</span>{' '}
+              <span className="rounded-[var(--radius-small)] border border-[var(--color-border)] px-[var(--space-1)] text-[length:var(--type-caption-size)]">
+                {h.status.state === 'chosen' ? EXPORT_CHOSEN_TEXT.alreadyChosen : EXPORT_CHOSEN_TEXT.comesWithItem(h.status.with)}
+              </span>
+            </IconText>
           </span>
         </li>
       )
     }
     const id = `export-add-${h.ref}`
     return (
-      <li key={h.ref} className={cn(row, 'list-none px-[var(--space-1)]')}>
+      <li key={h.ref} className={hitRowClass}>
         <Checkbox id={id} checked={picked.includes(h.ref)} onCheckedChange={(c) => toggle(h.ref, c === true)} />
-        <Label htmlFor={id} className={cn('flex flex-1 flex-wrap items-center gap-x-[var(--space-2)]', rowText)}>
-          <TypeIcon kind={h.kind} />
-          <span>{h.idPrefix ? EXPORT_CHOSEN_TEXT.nameWithId(h.name, h.idPrefix) : h.name}</span>{' '}
-          <span className={caption}>{where}</span>
+        <Label htmlFor={id} className={cn(iconRow, rowText)}>
+          <IconText kind={h.kind}>
+            <span>{h.idPrefix ? EXPORT_CHOSEN_TEXT.nameWithId(h.name, h.idPrefix) : h.name}</span>{' '}
+            <span className={caption}>{where}</span>
+          </IconText>
         </Label>
       </li>
     )
@@ -300,7 +366,7 @@ function AddDialog({ catalog, sel, open, onOpenChange, onAdd }: AddDialogProps) 
               </SegmentedControlItem>
             ))}
           </SegmentedControl>
-          {hits.length === 0 ? (
+          {hits.length === 0 && blocked.length === 0 ? (
             <div className="flex flex-col items-start gap-[var(--space-2)] py-[var(--space-3)]">
               <p className={cn('m-0 font-semibold', rowText)}>{noMatch(query.trim())}</p>
               <p className={cn('m-0', muted)}>{EXPORT_CHOSEN_TEXT.noMatchHint}</p>
@@ -332,6 +398,22 @@ function AddDialog({ catalog, sel, open, onOpenChange, onAdd }: AddDialogProps) 
                     </Button>
                   </li>
                 )}
+                {hits.length <= limit &&
+                  blocked.map((i) => {
+                    const id = `export-add-${i.ref}`
+                    return (
+                      <li key={i.ref} className={hitRowClass}>
+                        <Checkbox id={id} checked={false} disabled />
+                        <Label htmlFor={id} className={cn(iconRow, muted, readableOff)}>
+                          <IconText kind={i.kind}>
+                            <span>{i.name}</span>{' '}
+                            <span className={caption}>{kindWord(catalog, i.kind)}</span>{' '}
+                            <span className={caption}>{EXPORT_CHOSEN_TEXT.cannotAdd(i.reason ?? '')}</span>
+                          </IconText>
+                        </Label>
+                      </li>
+                    )
+                  })}
               </ul>
             </>
           )}
@@ -418,15 +500,7 @@ export function ExportChosenScreen({ preselect, notice, initialSelection, onPlan
 
   const preselectText = preselectNotice(start.preselectProblem, agentsQuery.data, agentsQuery.isError)
 
-  // The refusal text; an answer that names one agent (details.agent_id) is
-  // prefixed with that agent's name (B2A-03, B2-S-007), as on the old Choose step.
-  let refusalText: string | null = null
-  if (plan.isError) {
-    const base = packageErrorMessage(plan.error, 'export')
-    const refusedId = packageErrorAgentId(plan.error)
-    const refused = refusedId ? cat.items.find((i) => i.kind === 'agent' && i.id === refusedId) : undefined
-    refusalText = refused ? `${refused.name}: ${base}` : base
-  }
+  const refusalText = plan.isError ? exportRefusalText(cat, plan.error) : null
 
   function change(next: ExportSelection, undoLabel?: string) {
     plan.reset()
@@ -501,11 +575,12 @@ export function ExportChosenScreen({ preselect, notice, initialSelection, onPlan
                     >
                       {isOpen ? <CaretDown size={14} aria-hidden="true" /> : <CaretRight size={14} aria-hidden="true" />}
                     </IconButton>
-                    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-[var(--space-2)]">
-                      <TypeIcon kind={root.kind} />
-                      <span className={cn('font-semibold', rowText)}>{root.name}</span>{' '}
-                      <span className={caption}>{kindWord(cat, root.kind)}</span>{' '}
-                      {comes > 0 && <span className={caption}>{EXPORT_CHOSEN_TEXT.comesCount(comes)}</span>}
+                    <span className={cn(iconRow, rowText)}>
+                      <IconText kind={root.kind}>
+                        <span className="font-semibold">{root.name}</span>{' '}
+                        <span className={caption}>{kindWord(cat, root.kind)}</span>{' '}
+                        {comes > 0 && <span className={caption}>{EXPORT_CHOSEN_TEXT.comesCount(comes)}</span>}
+                      </IconText>
                     </span>
                     <IconButton
                       size="sm"
@@ -544,7 +619,7 @@ export function ExportChosenScreen({ preselect, notice, initialSelection, onPlan
         </Button>
         {!exportable && <span className={caption}>{EXPORT_CHOSEN_TEXT.pickOne}</span>}
         {onBackupEverything && (
-          <Button variant="ghost" size="sm" disabled={busy} onClick={onBackupEverything}>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => onBackupEverything(sel)}>
             {EXPORT_CHOSEN_TEXT.backupInstead}
           </Button>
         )}

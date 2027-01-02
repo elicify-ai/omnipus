@@ -867,6 +867,15 @@ func (workspaceKind) Present(_ context.Context, h Host, it JournalItem) (bool, e
 // Publish is a no-op: Write publishes (B6 kind table).
 func (workspaceKind) Publish(context.Context, Host, *JournalItem) error { return nil }
 
+// AfterCommit prepares a new workspace once its final team is in place.
+// This puts its initial main chats in the Undo baseline, before any user read.
+func (workspaceKind) AfterCommit(ctx context.Context, h Host, it JournalItem) error {
+	if it.Action != ItemActionAdd || it.Phase != PhaseLast {
+		return nil
+	}
+	return h.Workspaces().WorkspaceCreated(ctx, it.Target)
+}
+
 // workspaceWarningMessage is the plain text of a workspace member warning
 // (CA rulings 191 item 1 and 196 item 2; texts of spec-b6 "Warnings"): it
 // names the team members by display name (memberName); the warning's items

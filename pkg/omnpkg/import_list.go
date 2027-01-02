@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
@@ -150,14 +151,24 @@ func importListState(j JournalFile) (string, bool) {
 // per element type (planned, refused and unchanged items are left out).
 func importCounts(j JournalFile) map[string]int {
 	counts := map[string]int{}
-	if n := len(j.IDs()); n > 0 {
-		counts[ElementTypeAgent] = n
+	newAgents := j.IDs()
+	if len(newAgents) > 0 {
+		counts[ElementTypeAgent] = len(newAgents)
 	}
+	seen := make(map[string]bool)
 	for _, it := range j.Items {
+		if seen[it.Ref] {
+			continue
+		}
+		// A kept new agent is also listed in IDs. In-place changes aren't.
+		if it.Kind == ElementTypeAgent && it.Action == ItemActionAdd && slices.Contains(newAgents, it.Target) {
+			continue
+		}
 		switch it.State {
 		case ItemStatePlanned, ItemStateRefused, ItemStateUnchanged:
 			continue
 		}
+		seen[it.Ref] = true
 		counts[it.Kind]++
 	}
 	return counts

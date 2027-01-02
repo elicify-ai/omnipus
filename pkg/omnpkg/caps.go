@@ -22,6 +22,13 @@ const (
 // KindInfo.MaxFileBytes.
 const CapMemoryFileBytes int64 = 1 << 20
 
+// CapMemorySummaryBytes is the cap of one end-of-chat summary on import. The
+// app writes a summary without a byte limit of its own; the longest answer it
+// can ask a model for is 16384 tokens (the top of recap_max_output_tokens),
+// at 4 characters a token. A summary goes into the prompt whole, so a file
+// may not bring a larger one.
+const CapMemorySummaryBytes int64 = 64 << 10
+
 // Values of details.limit used by the per-type rows (requested of the base
 // contract: package_too_large gains limit "file" with details.type).
 const (

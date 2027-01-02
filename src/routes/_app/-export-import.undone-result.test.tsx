@@ -466,8 +466,17 @@ describe('F-1 (gate round 3): the landing that answers a Result address without 
         written_at: new Date().toISOString(),
       }),
     )
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
-      throw new Error(`unexpected fetch in test: ${String(url)}`)
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      const u = String(url)
+      const method = (init as RequestInit | undefined)?.method
+      const write = method !== undefined && String(method).toUpperCase() !== 'GET'
+      if (u.includes(`/packages/import/${STAGING_ID}`) && !write) {
+        return new Response(JSON.stringify({ state: 'applying' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      throw new Error(`unexpected fetch in test: ${String(method ?? 'GET')} ${u}`)
     })
     publishSearch(validateExportImportSearch({ wizard: 'import', step: 'result', staging_id: STAGING_ID }))
     renderPage()
@@ -480,7 +489,23 @@ describe('F-1 (gate round 3): the landing that answers a Result address without 
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
     const packageCalls = fetchSpy.mock.calls.filter(([url]) => String(url).includes('/packages/'))
-    expect(packageCalls, 'the finished view sends no package request').toEqual([])
+    expect(packageCalls, 'the reloaded done record makes exactly one package read').toHaveLength(1)
+    const [packageUrl, packageInit] = packageCalls[0]
+    expect(
+      new URL(String(packageUrl), 'http://localhost').pathname,
+      'the one read is the import state address',
+    ).toBe(`/api/v1/packages/import/${STAGING_ID}`)
+    const packageMethod = (packageInit as RequestInit | undefined)?.method
+    expect(
+      packageMethod === undefined || String(packageMethod).toUpperCase() === 'GET',
+      'the one package call is a plain read (no method or GET)',
+    ).toBe(true)
+    expect((packageInit as RequestInit | undefined)?.body, 'a read carries no body').toBeUndefined()
+    const writes = fetchSpy.mock.calls.filter(([, init]) => {
+      const m = (init as RequestInit | undefined)?.method
+      return m !== undefined && String(m).toUpperCase() !== 'GET'
+    })
+    expect(writes, 'the reloaded done record sends nothing that writes').toEqual([])
   })
 
   it('[RED] the notice is one-shot: after the landing has shown it once, a normal landing navigation shows no notice', async () => {

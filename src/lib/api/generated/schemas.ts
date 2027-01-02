@@ -7059,6 +7059,7 @@ export const PackageCatalog = z.object({
       requires: z.array(z.string()),
       owner: z.string().optional(),
       exclude_effect: z.string().min(1).max(300).optional(),
+      everything_only: z.boolean().optional(),
       bytes: z.number().int().gte(0).optional(),
     })
   ),

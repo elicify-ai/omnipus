@@ -21,7 +21,8 @@ import (
 // A B2-shaped request (scope agents or empty, agent IDs only) gives B2's set
 // and order. Built-in and core agents named in agent_ids are left to the
 // export's own refusal (core_agent_not_exportable, in selection order, as in
-// B2); Everything never includes them.
+// B2); Everything never includes them, but takes their memories along with
+// the memory part (builtInMemories).
 //
 // Each kind's Dependencies is asked once per frontier ref (a kind answers
 // per ref, so the union is the answer for the whole frontier, I24); this
@@ -58,7 +59,7 @@ func ResolveSelection(h Host, src ExportSource, sel Selection) (*ResolvedSelecti
 	if err != nil {
 		return nil, err
 	}
-	return r.order(kept, owned)
+	return r.order(kept, owned, r.builtInMemories(excluded))
 }
 
 // selectionErr is export_selection_invalid with a word reason (S5 table).
@@ -204,6 +205,11 @@ func (r *resolver) closure(roots []ElementRef, excluded map[ElementRef]bool) (*c
 		for _, from := range frontier {
 			for _, k := range kinds {
 				deps, err := k.Dependencies(r.h, []ElementRef{from})
+				if err != nil && slices.Contains(r.sel.Exclude, from) {
+					// Only the closure without exclusions gets here: an item
+					// left out because it can't be read never blocks the rest.
+					continue
+				}
 				if err != nil {
 					return nil, fmt.Errorf("omnpkg: resolve: %s dependencies of %s: %w", k.Info().Type, refText(from), err)
 				}
@@ -255,6 +261,11 @@ func (r *resolver) isOwnedPartOfSurvivor(e ElementRef, kept *closureResult, excl
 	if !ok || len(k.Info().OwnerTypes) == 0 {
 		return false, nil
 	}
+	for _, owner := range r.builtInOwners() {
+		if e == memoryRef(owner) {
+			return true, nil
+		}
+	}
 	for _, owner := range kept.refs {
 		if excluded[owner] || !slices.Contains(k.Info().OwnerTypes, owner.Type) {
 			continue
@@ -282,9 +293,42 @@ func (r *resolver) effectiveTypes() []string {
 	return nil
 }
 
+// builtInOwners are the built-in agents whose memory this selection can
+// carry without the agent: only Everything has any.
+func (r *resolver) builtInOwners() []ElementRef {
+	if r.scope != ScopeEverything || r.h == nil {
+		return nil
+	}
+	if _, ok := KindOf(ElementTypeAgentMemory); !ok {
+		return nil
+	}
+	return exportableBuiltIns(r.h)
+}
+
+// builtInMemories are the memories of built-in agents Everything takes along
+// with the memory part, minus excluded ones. An agent without a memory adds
+// nothing; one whose memory can't be read stays, so the export names it.
+func (r *resolver) builtInMemories(excluded map[ElementRef]bool) []ElementRef {
+	if !slices.Contains(r.effectiveTypes(), IncludeMemory) {
+		return nil
+	}
+	var out []ElementRef
+	for _, owner := range r.builtInOwners() {
+		ref := memoryRef(owner)
+		if excluded[ref] {
+			continue
+		}
+		if found, _, err := surveyMemory(r.h, owner, nil); found || err != nil {
+			out = append(out, ref)
+		}
+	}
+	return out
+}
+
 // ownedParts applies R4: for each surviving owner, the owned parts of every
 // owned kind whose include option is on, minus excluded refs. Returns the
-// parts per owner. A given option with no matching owner is owner_missing.
+// parts per owner. A given option with no matching owner is owner_missing; a
+// built-in agent whose memory travels counts as one.
 func (r *resolver) ownedParts(kept *closureResult, excluded map[ElementRef]bool) (map[ElementRef][]ElementRef, error) {
 	types := r.effectiveTypes()
 	out := map[ElementRef][]ElementRef{}
@@ -293,7 +337,7 @@ func (r *resolver) ownedParts(kept *closureResult, excluded map[ElementRef]bool)
 	}
 	seen := map[ElementRef]bool{}
 	for _, opt := range types {
-		matched := false
+		matched := opt == IncludeMemory && len(r.builtInOwners()) > 0
 		for _, k := range Kinds() {
 			info := k.Info()
 			if info.IncludeOption != opt || len(info.OwnerTypes) == 0 {
@@ -326,8 +370,9 @@ func (r *resolver) ownedParts(kept *closureResult, excluded map[ElementRef]bool)
 
 // order applies R6: agents in B2 order (name with letter case ignored, then
 // ID), then the other kinds by Order (then type, then ID), each owner
-// followed right away by its owned parts (by Order, type, ID).
-func (r *resolver) order(kept *closureResult, owned map[ElementRef][]ElementRef) (*ResolvedSelection, error) {
+// followed right away by its owned parts (by Order, type, ID). The memories of
+// built-in agents, whose owner is not an item, come right after the agents.
+func (r *resolver) order(kept *closureResult, owned map[ElementRef][]ElementRef, builtIn []ElementRef) (*ResolvedSelection, error) {
 	type agentRow struct{ id, name string }
 	var agents []agentRow
 	var others []ElementRef
@@ -362,6 +407,9 @@ func (r *resolver) order(kept *closureResult, owned map[ElementRef][]ElementRef)
 	for _, a := range agents {
 		res.AgentIDs = append(res.AgentIDs, a.id)
 		add(ElementRef{Type: ElementTypeAgent, ID: a.id})
+	}
+	for _, ref := range builtIn {
+		res.Items = append(res.Items, ResolvedItem{Ref: ref, Owner: ref.ID})
 	}
 	for _, ref := range others {
 		add(ref)

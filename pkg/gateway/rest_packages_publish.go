@@ -123,9 +123,8 @@ func (p *packageApplyRun) afterCommit(w http.ResponseWriter) {
 			Message: "The import is complete, but the audit log could not be written.",
 		})
 	}
-	if err := p.journal(omnpkg.JournalDone); err != nil {
-		slog.Warn("packages: write done journal", "staging_id", p.stagingID, "error", err)
-	}
+	p.fillResult(&res)
+	p.saveCompletedResult(&res)
 	// U2g for the agents, for every import (CA ruling 125): after the main
 	// chats and the done journal, before the answer, into the journal's
 	// agent_baselines (p.journal rebuilds the journal, so this step comes
@@ -136,7 +135,6 @@ func (p *packageApplyRun) afterCommit(w http.ResponseWriter) {
 		slog.Warn("packages: delete finished staging", "staging_id", p.stagingID, "error", err)
 	}
 	p.a.forgetPreview(p.stagingID)
-	p.fillResult(&res)
 	writeJSON(w, http.StatusOK, res)
 }
 
