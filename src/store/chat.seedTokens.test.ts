@@ -16,6 +16,7 @@ vi.mock('@/store/session', () => ({
   registerChatResetForReplay: vi.fn(),
   registerChatClearPendingAutoApprove: vi.fn(),
   registerChatAbandonPendingFirstSend: vi.fn(),
+  registerChatDropQueuedForDeletedChat: vi.fn(),
   // Wave-2's + New chat guard registers this getter when chat.ts loads.
   // Token seeding does not use the guard, but the module must still collect.
   registerReadPendingFirstSend: vi.fn(),

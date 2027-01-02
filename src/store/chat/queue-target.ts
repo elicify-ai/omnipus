@@ -1,4 +1,5 @@
 import type { OutboundQueueItem, QueuedOutboundMessage } from './types'
+import { keyOfOrigin } from './drafts'
 import { submissionIsOpen } from '@/lib/bound-send'
 
 /**
@@ -20,6 +21,46 @@ export function withoutQueuedMessage(
 ): { outboundQueue: OutboundQueueItem[]; pendingDrainQueue: OutboundQueueItem[] } {
   const keep = (item: OutboundQueueItem) => typeof item === 'string' || item.id !== id
   return { outboundQueue: state.outboundQueue.filter(keep), pendingDrainQueue: state.pendingDrainQueue.filter(keep) }
+}
+
+/**
+ * #1832: true when this item waits for chat `sessionId` and goes with it when
+ * the chat is deleted. The frozen submission decides first, because the
+ * composer's ordinary way queues with `submission` and without
+ * `targetSessionId` (bound-send.ts passGate), and a follow-up's new-chat key
+ * resolves to its saved chat through the draft alias (drafts.ts keyOfOrigin).
+ * Without a submission, the stamped chat decides. String items have no chat.
+ */
+export function queuedItemBelongsToChat(item: OutboundQueueItem, sessionId: string): boolean {
+  if (typeof item === 'string') return false
+  if (item.submission) return keyOfOrigin(item.submission.origin) === sessionId
+  return item.targetSessionId === sessionId
+}
+
+/** #1832: how many items of chat `sessionId` wait in BOTH queues — the delete dialog's count. */
+export function countQueuedForChat(
+  state: { outboundQueue: OutboundQueueItem[]; pendingDrainQueue: OutboundQueueItem[] },
+  sessionId: string,
+): number {
+  const belongs = (item: OutboundQueueItem) => queuedItemBelongsToChat(item, sessionId)
+  return state.outboundQueue.filter(belongs).length + state.pendingDrainQueue.filter(belongs).length
+}
+
+/**
+ * #1832: both queues without the items of the deleted chat `sessionId`, and
+ * how many were removed. Legacy string items have no chat and stay.
+ */
+export function withoutQueuedForChat(
+  state: QueueLists,
+  sessionId: string,
+): { kept: QueueLists; removed: number } {
+  const kept = {
+    outboundQueue: state.outboundQueue.filter((item) => !queuedItemBelongsToChat(item, sessionId)),
+    pendingDrainQueue: state.pendingDrainQueue.filter((item) => !queuedItemBelongsToChat(item, sessionId)),
+  }
+  const removed = state.outboundQueue.length + state.pendingDrainQueue.length
+    - kept.outboundQueue.length - kept.pendingDrainQueue.length
+  return { kept, removed }
 }
 
 /**

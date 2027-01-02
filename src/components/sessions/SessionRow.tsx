@@ -14,6 +14,8 @@ import { formatTokens } from '@/lib/formatTokens'
 import { cn } from '@/lib/utils'
 import { isMainSession } from '@/lib/nav/sessionCoreSeam'
 import { sessionDisplayTitle } from '@/lib/nav/sessionDisplayTitle'
+import { useChatStore } from '@/store/chat'
+import { countQueuedForChat } from '@/store/chat/queue-target'
 import { backgroundCommandSentence, sessionKindLabel, sessionStatusLabel, type SessionStatusTone } from './sessionLabels'
 
 const COARSE_TARGET =
@@ -31,6 +33,24 @@ const TONE_VARIANT: Record<SessionStatusTone, 'default' | 'secondary' | 'success
   // #2060: a session that never ran is a normal state, neutral grey.
   no_activity: 'muted',
   unavailable: 'muted',
+}
+
+const deleteUnsentId = (sessionId: string) => `session-delete-unsent-${sessionId}`
+
+/**
+ * #1832: the delete dialog's own line — how many of this chat's messages still
+ * wait to be sent and are deleted with it. Renders nothing when none waits,
+ * which leaves the dialog unchanged.
+ */
+function DeleteUnsentSentence({ sessionId, count }: { sessionId: string; count: number }) {
+  if (count === 0) return null
+  return (
+    <p id={deleteUnsentId(sessionId)} data-testid={`session-delete-unsent-${sessionId}`} className="text-[length:var(--type-caption-size)] text-[var(--color-secondary)]">
+      {count === 1
+        ? 'It has 1 unsent message. It will be deleted too.'
+        : `It has ${count} unsent messages. They will be deleted too.`}
+    </p>
+  )
 }
 
 export function SessionRow({ session, isActive, isHighlighted, onSelect, onRename, onDelete, deleting, onEditingChange, agentName, lifecycleReadFailed = false }: {
@@ -60,6 +80,8 @@ export function SessionRow({ session, isActive, isHighlighted, onSelect, onRenam
   const [editing, setEditing] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [val, setVal] = useState(session.title || '')
+  // #1832: read from the queues while the dialog is open, so the number stays right.
+  const waitingCount = useChatStore((state) => (confirmDelete ? countQueuedForChat(state, session.id) : 0))
   const renameButtonRef = useRef<HTMLButtonElement>(null)
   const commit = () => {
     const title = val.trim()
@@ -111,23 +133,30 @@ export function SessionRow({ session, isActive, isHighlighted, onSelect, onRenam
 
   if (confirmDelete) {
     return (
-      <div className="flex items-center gap-[var(--space-2)] rounded-md px-[var(--space-2-5)] py-[var(--space-2)] bg-[var(--color-surface-2)] mx-[var(--space-2)] text-[length:var(--type-body-compact-size)]">
-        <span className="flex-1 truncate text-[var(--color-secondary)]">Delete "{title}"?</span>
-        <Button
-          variant="ghost"
-          onClick={() => { setConfirmDelete(false); onDelete() }}
-          disabled={deleting}
-          className={cn('h-auto shrink-0 rounded px-[var(--space-2)] py-[var(--space-1)] font-[var(--font-weight-regular)] text-[length:var(--type-utility-xs-size)] text-[var(--color-error)] hover:bg-[var(--color-error)]/10', COARSE_TARGET)}
-        >
-          Delete
-        </Button>
-        <Button
-          variant="ghost"
-          onClick={() => setConfirmDelete(false)}
-          className={cn('h-auto shrink-0 rounded px-[var(--space-2)] py-[var(--space-1)] font-[var(--font-weight-regular)] text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] hover:bg-[var(--color-surface-3)]', COARSE_TARGET)}
-        >
-          Cancel
-        </Button>
+      // #1832: the title stays on its own truncated line; the unsent sentence
+      // sits BELOW it on a line of its own that wraps (inside the truncated
+      // line nobody would read it on a phone).
+      <div className="flex flex-col gap-[var(--space-0-5)] rounded-md px-[var(--space-2-5)] py-[var(--space-2)] bg-[var(--color-surface-2)] mx-[var(--space-2)] text-[length:var(--type-body-compact-size)]">
+        <div className="flex items-center gap-[var(--space-2)]">
+          <span className="flex-1 truncate text-[var(--color-secondary)]">Delete "{title}"?</span>
+          <Button
+            variant="ghost"
+            onClick={() => { setConfirmDelete(false); onDelete() }}
+            disabled={deleting}
+            aria-describedby={waitingCount > 0 ? deleteUnsentId(session.id) : undefined}
+            className={cn('h-auto shrink-0 rounded px-[var(--space-2)] py-[var(--space-1)] font-[var(--font-weight-regular)] text-[length:var(--type-utility-xs-size)] text-[var(--color-error)] hover:bg-[var(--color-error)]/10', COARSE_TARGET)}
+          >
+            Delete
+          </Button>
+          <Button
+            variant="ghost"
+            onClick={() => setConfirmDelete(false)}
+            className={cn('h-auto shrink-0 rounded px-[var(--space-2)] py-[var(--space-1)] font-[var(--font-weight-regular)] text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] hover:bg-[var(--color-surface-3)]', COARSE_TARGET)}
+          >
+            Cancel
+          </Button>
+        </div>
+        <DeleteUnsentSentence sessionId={session.id} count={waitingCount} />
       </div>
     )
   }

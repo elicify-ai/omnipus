@@ -15,6 +15,13 @@ A message queued for a chat that is deleted afterwards is never sent: the queue 
 3. **A failed or cancelled delete removes nothing.** The queues are touched only in `onSuccess`. If the server refuses, the existing "Delete failed" toast shows and the messages stay.
 4. **The dialog tells the person.** `src/components/sessions/SessionRow.tsx` shows `Delete "<title>"?` on one truncated line. When at least one belonging message waits, add one sentence on its OWN line that wraps (not inside the truncated title line, or nobody reads it on a phone): "It has N unsent messages. They will be deleted too." (singular: "It has 1 unsent message. It will be deleted too."). With none waiting the dialog is unchanged. N counts both queues with the helper of rule 1. Checked hands-on at phone width.
 5. **Unsent text of the same chat ("Not sent" rows).** FACT: these rows live in a different store (`src/store/chat/draft-state.ts` `unsent`, shown by `src/components/chat/composer/UnsentNotice.tsx`). They stay (text a person wrote is not deleted silently). But such a row would keep an "Open" button to a chat that is gone. After a successful delete, the deleted chat's unsent items get the existing kind `deleted` ("Deleted chat", "This chat no longer exists", actions Copy / Discard / Move text here; `UnsentKind` in `draft-state.ts`). No new kind.
+   **Text left in the message box (addition, Chief Architect, 2 January 2027 08:41Z).** Text or files still in the message box of the deleted chat are kept the same way, as a "Deleted chat" row. Four conditions:
+   1. The row appears only after the delete has succeeded. If the delete fails, the text stays in the message box.
+   2. An empty message box makes no row.
+   3. Attached files are treated the same way as in the "Not sent" rows.
+   4. Once the row is discarded or its text moved, the browser no longer warns when leaving the page because of it.
+
+   **First message still being checked (addition, review finding D1, 2 January 2027).** A new chat's first message can still be under check (`pendingFirstSend` with status `checking_chat` or `check_failed`) although its chat exists and is listed. When that chat is deleted, the record is cleared and its text becomes one "Deleted chat" row, so no "Open" or "Open and send" leads to the deleted chat. It is not part of the dialog's count, because its text stays. A first message of another chat is untouched.
 6. **Chat deleted in another tab or on another device.** Named limit, no proof run and no build (CA ruling): this tab does not hear about it; the messages stay in the queue until a person discards them. The slot is not blocked for good (see Problem). This goes into the landing text as a known limit.
 
 ## Tests (each has one deliberate break)

@@ -113,6 +113,8 @@ export interface DraftState { // not-wire-format: client-side draft state
   /** #2043 HO-14: chats whose last Stop found nothing to stop (cancel_idle). */
   nothingStopped: Record<string, true>
   commands: Record<string, CommandRecord>
+  /** #1832: saved chats deleted from this page. Ids of deletable chats are never used again. */
+  deletedChats: Record<string, true>
 }
 
 export const initialDraftState = (): DraftState => ({
@@ -124,5 +126,6 @@ export const initialDraftState = (): DraftState => ({
   notStopped: {},
   nothingStopped: {},
   commands: {},
+  deletedChats: {},
 })
 

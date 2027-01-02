@@ -27,12 +27,12 @@ import { checkAddressedAgent, recipientAddressFailedBlockMessage, recipientAddre
 import { armClearRefresh } from '../clear-refetch'
 import { applyMessageArray, bakeOwnedCallsAtSteerClose, bakeToolCallsByOwner, stampToolCallOffset } from '../session'
 import type { ChatMessage, ChatStore, MediaAttachment, PositionedToolCall, SessionChatState } from '../types'
-import { mergeDrainBatch, stampQueuedMessage } from '../queue-target'
-import { getPendingFirstSend, isOrphanedFirstSendMessage, refuseOrphanedFirstSendRetry, startOrdinaryFirstSend } from '../first-send'
+import { mergeDrainBatch, stampQueuedMessage, withoutQueuedForChat } from '../queue-target'
+import { getPendingFirstSend, isOrphanedFirstSendMessage, keepFirstSendOfDeletedChat, refuseOrphanedFirstSendRetry, startOrdinaryFirstSend } from '../first-send'
 import { discardHistoryStaging } from '../history'
 import { settleAllCancelAcks, shownCheckpointFor } from '../stop-checkpoint'
 import { buildMessageFrame, modelChoiceOf, originForTarget, refuseNoChatOpen, sendCommand, submissionForMessage, type ModelChoice, type Submission } from '@/lib/bound-send'
-import { useDraftStore } from '@/store/chat/drafts'
+import { markChatUnsentDeleted, useDraftStore } from '@/store/chat/drafts'
 import { noteAssertedWorkspaceSend } from '@/lib/asserted-workspace-refusal'
 
 /** Accepted sends request a fresh current window; failures never move a reader. */
@@ -416,6 +416,7 @@ function performResendMessage(
 type OutboundLifecycleSlice = Pick<ChatStore,
   | 'enqueueOutboundMessage'
   | 'drainOutboundQueue'
+  | 'dropQueuedForDeletedChat'
   | '_validateOutboundFrame'
   | 'sendMessage'
   | 'resendMessage'
@@ -516,6 +517,17 @@ export function createOutboundLifecycleSlice({ set, get, getActiveSid, withBucke
       }
       set({ outboundQueue: [...current, queuedMessage ?? content] })
       return true
+    },
+
+    // #1832: the chat was deleted and the delete succeeded. Its waiting
+    // messages leave both queues, and its "Not sent" rows and a first message
+    // still being checked become the existing kind 'deleted'. Runs only through pruneSessionDescriptor (delete
+    // onSuccess) — a failed or cancelled delete never gets here.
+    dropQueuedForDeletedChat: (sessionId) => {
+      const { kept, removed } = withoutQueuedForChat(get(), sessionId)
+      if (removed > 0) set(kept)
+      keepFirstSendOfDeletedChat({ get, set }, sessionId)
+      markChatUnsentDeleted(sessionId)
     },
 
     drainOutboundQueue: () => {

@@ -363,6 +363,17 @@ export function readPendingFirstSend(): PendingFirstSendSnapshot {
   return _readPendingFirstSend()
 }
 
+let _chatDropQueuedForDeletedChat: ((sessionId: string) => void) | null = null
+
+/**
+ * Same cycle-break wiring as the registrations above: chat.ts registers the
+ * chat-store side (#1832 dropQueuedForDeletedChat) and pruneSessionDescriptor
+ * calls it, so session.ts never imports the chat store directly.
+ */
+export function registerChatDropQueuedForDeletedChat(fn: (sessionId: string) => void): void {
+  _chatDropQueuedForDeletedChat = fn
+}
+
 function rememberMainPointer(
   get: () => SessionStore,
   set: (partial: Partial<SessionStore> | ((state: SessionStore) => Partial<SessionStore>)) => void,
@@ -700,6 +711,11 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   pruneSessionDescriptor: (sessionId) => {
     // A deleted session can no longer owe a /clear transcript re-read.
     forgetClearRefresh(sessionId)
+    // #1832: the delete has succeeded, so the chat's waiting messages leave
+    // both queues and its "Not sent" rows become the 'deleted' kind. Runs
+    // before the active-chat switch below, so no drain can pick a removed
+    // item up in between. Only the delete mutation's onSuccess calls this.
+    _chatDropQueuedForDeletedChat?.(sessionId)
     const changedWorkspaceIds: string[] = []
     set((state) => {
       const next: Record<string, WorkspaceSessionDescriptor | null> = {}
