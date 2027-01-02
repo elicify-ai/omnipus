@@ -110,7 +110,7 @@ After a correction the plan returns to running. Append and Supersede also give e
 ## Limits and things to watch
 
 - **Restart exists only for plans you stopped.** A plan that failed on its own — rounds exhausted, idle too long, DoD unreachable, supervisor unavailable — is closed for good. Write a new plan.
-- **Restart re-runs only unfinished tasks**, each from scratch. Finished tasks and their evidence are kept.
+- **Restart re-runs only unfinished tasks.** A failed or cancelled task starts from the files last recorded for it. If there are none, or they can't be restored (for example when they hold more than 1 GiB of files, or more than 50,000 files and folders), it starts from the workspace's current files. Finished tasks and their evidence are kept.
 - **Stop is a hard cancel** — in-flight tasks, checks, and shell commands. A stopped plan never resumes on its own.
 - **A settings save that reloads the configuration does not stop or restart a running plan.** Its replies and checks carry on through the reload, and a reload never ends them; only **Stop** does. Restarting the gateway itself (for example after a port change) does stop a running plan's work in progress.
 - **Run slots follow the install-wide active-loop cap**—16 by default—shared by plans, conversation goals and recurring loops. A plan can wait at Approved and stays stoppable there.

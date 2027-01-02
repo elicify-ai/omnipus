@@ -33,17 +33,14 @@ import (
 // unconditionally at boot and degrades PER WORKSPACE, so a valid evidence repo
 // on one workspace is never masked by a nested-repo degrade on another.
 //
-// Work-tree restore (D13/#537): ResetMemberCheckout materializes the member's
-// resume working tree at the resolved commit via the gitevidence isolation
-// ladder (OpenIsolatedCheckoutAtCommit — the D10 rungs), at the deterministic
+// ResetMemberCheckout uses gitevidence.OpenIsolatedCheckoutAtCommit to restore
+// the member's resume working tree from the recorded commit at the deterministic
 // path workspaces/<ws>/resume/<taskID> (OUTSIDE the evidence repo's work/ dir,
 // so the materialized tree never pollutes the repo it was restored from). The
-// path is deterministic by (home, workspace, task) so downstream consumers
-// (worker turn, plan Judge) can locate it without a new persisted field. A
-// materialization failure degrades the member to the shared-tree resume — the
-// resolved hash is still persisted as ResumeFromCommit and the committed work
-// remains present in the shared tree (a boundary commit snapshots, it does not
-// remove files) — so the failure is never fatal to Play.
+// path is deterministic by (home, workspace, task) so the worker turn can
+// locate it without a new persisted field.
+// On error, Play clears ResumeFromCommit and the step runs in the shared work
+// directory.
 type LastMemberCommitResolver struct {
 	taskStore *task.Store
 	home      string
@@ -146,9 +143,8 @@ func (r *LastMemberCommitResolver) memberEvidenceDir(planID, taskID string) (dir
 	return dir, true, nil
 }
 
-// ResetMemberCheckout implements commitResolver (D13/#537): it materializes
-// the member's resume working tree at hash via the gitevidence isolation
-// ladder (gitevidence.OpenIsolatedCheckoutAtCommit — the shipped D10 rungs),
+// ResetMemberCheckout implements commitResolver. It restores the member's
+// resume working tree at hash via gitevidence.OpenIsolatedCheckoutAtCommit,
 // replacing any prior resume tree for the member, and returns the checkout
 // directory (the deterministic workspaces/<ws>/resume/<taskID> path).
 //
@@ -158,9 +154,8 @@ func (r *LastMemberCommitResolver) memberEvidenceDir(planID, taskID string) (dir
 // workspace, unmaterialized work dir) also return ("", nil) after best-effort
 // stale-tree cleanup where the path is still derivable.
 //
-// A materialization failure returns a non-nil error; the caller (Play) treats
-// it as non-fatal and degrades the member to the shared-tree resume with the
-// baseline hash still persisted.
+// On error, Play clears ResumeFromCommit and continues in the shared work
+// directory.
 func (r *LastMemberCommitResolver) ResetMemberCheckout(planID, taskID, hash string) (string, error) {
 	if r == nil || r.taskStore == nil || r.home == "" || taskID == "" {
 		return "", nil
@@ -186,8 +181,7 @@ func (r *LastMemberCommitResolver) ResetMemberCheckout(planID, taskID, hash stri
 	// Replace semantics: tear down any prior resume tree for this member
 	// first, so a re-Play never stacks checkouts and a fresh attempt leaves
 	// no tree behind. For the no-evidence degrade (ok == false) this cleanup
-	// is all we do — the removal needs no repo handle (RemoveIsolatedCheckout
-	// guards on the base repo's .git itself).
+	// is all we do — the removal needs no repo handle.
 	if _, statErr := os.Stat(target); statErr == nil {
 		if rmErr := gitevidence.RemoveIsolatedCheckout(workDir, target); rmErr != nil {
 			return "", fmt.Errorf("plan_engine: member resume checkout: remove stale tree %s: %w", target, rmErr)
@@ -208,7 +202,7 @@ func (r *LastMemberCommitResolver) ResetMemberCheckout(planID, taskID, hash stri
 		return "", fmt.Errorf("plan_engine: member resume checkout at %s: %w", hash, err)
 	}
 	logger.InfoCF("plan_engine", "member resume: checkout materialized at commit",
-		map[string]any{"plan_id": planID, "task_id": taskID, "commit": hash, "dir": ic.Dir, "rung": ic.Rung.String()})
+		map[string]any{"plan_id": planID, "task_id": taskID, "commit": hash, "dir": ic.Dir})
 	return ic.Dir, nil
 }
 

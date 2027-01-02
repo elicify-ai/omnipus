@@ -13,7 +13,7 @@ package gitevidence
 // and at the end the source takes the copy's new commits and branch back,
 // both without a git transfer command between the two (see "Engine git"
 // below). These
-// functions sit beside the plan-engine isolation ladder in isolation.go and
+// functions sit beside the plan-engine restore in isolation.go and
 // never call into it (FR-018).
 //
 //   - InspectRepository / SameRepositoryAt: the named folder must itself be

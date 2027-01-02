@@ -74,7 +74,5 @@ properties:
   commit_ref:
     type: string
     description: >
-      The go-git boundary commit hash this checkpoint corresponds to
-      (rung-1 evidence, R§8.4). Absent when the runtime degraded below the
-      worktree/clone isolation rungs (no boundary commit taken).
+      The go-git boundary commit hash the sender gave for this checkpoint (R§8.4). Absent when the sender gave none.
     example: "8f3a1c2e9b7d4f6a1c0e2b3d4f5a6b7c8d9e0f1a"

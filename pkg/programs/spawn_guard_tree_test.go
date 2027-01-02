@@ -208,14 +208,14 @@ func TestProgramSpawnGuard_TreeWide(t *testing.T) {
 func TestProgramSpawnGuard_TreeWalkInstruments(t *testing.T) {
 	t.Run("the_tree_scan_reaches_known_launches_outside_the_four_roots", func(t *testing.T) {
 		// Read off the source, not off the scanner: each file below constructs
-		// a command and launches it in the same function (gitevidence's
-		// openSystemGitWorktree, daemon's spawnProcess, the launcher TUI's main).
+		// a command and launches it in the same function (sandbox's
+		// runOnCurrentThread, daemon's spawnProcess, the launcher TUI's main).
 		seen := map[string]bool{}
 		for _, s := range spawnTreeScan(t, nil) {
 			seen[s.File] = true
 		}
 		for _, want := range []string{
-			"pkg/gitevidence/isolation.go",
+			"pkg/sandbox/hardened_exec.go",
 			"pkg/daemon/daemon_unix.go",
 			"cmd/omnipus-launcher-tui/main.go",
 		} {

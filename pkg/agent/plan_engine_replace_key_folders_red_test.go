@@ -47,7 +47,7 @@ func TestResetMemberCheckoutReplaceRemovesTheKeyFolders(t *testing.T) {
 		t.Fatalf("boundary commit: err=%v skipped=%v", err, res.Skipped)
 	}
 
-	// Pin the ladder to the subdir rung: the row is independent of system git.
+	// Use an empty PATH to show the test does not depend on a git program.
 	t.Setenv("PATH", t.TempDir())
 
 	ts := task.New(filepath.Join(t.TempDir(), "tasks"))

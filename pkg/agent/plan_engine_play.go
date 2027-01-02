@@ -842,12 +842,11 @@ func (pe *PlanEngine) PlayPlan(ctx context.Context, planID string) (*PlayResult,
 	}, nil
 }
 
-// recordMemberResumePoint resolves the gitevidence checkpoint for a member
-// being resumed via Play (D13: "resume from last git commit"), PERSISTS it
-// on the task record as ResumeFromCommit — the resume baseline the worker turn
-// and plan Judge consume (the next attempt's diff is measured from this hash)
-// — and materializes the member's isolated resume working tree at that commit
-// via the resolver's ResetMemberCheckout (#537: the D10 isolation ladder).
+// recordMemberResumePoint resolves the member's last commit on Play and asks
+// ResetMemberCheckout to restore the isolated working tree at that commit.
+// On success, ResumeFromCommit records the baseline for the worker turn.
+// A checkout error clears the baseline and the step runs in the shared work
+// directory.
 //
 // If no commitResolver is wired, or the resolver returns no commit (unborn
 // repo / nested-repo degrade / member never committed), ResumeFromCommit is
@@ -876,17 +875,14 @@ func (pe *PlanEngine) recordMemberResumePoint(planID, taskID string) {
 		}
 	}
 
-	// D13/#537: materialize the member's resume working tree at the resolved
-	// commit via the isolation ladder (or clear any stale tree on the
-	// fresh-attempt path). A materialization failure degrades the member to
-	// the shared-tree resume — the baseline hash below is still persisted and
-	// the committed work remains in the shared tree — so it is logged, never
-	// fatal to Play.
+	// Restore the resolved commit or clear a stale tree for a fresh attempt.
+	// On error, log the attempted commit before clearing the baseline.
 	if cr != nil {
 		dir, cerr := cr.ResetMemberCheckout(planID, taskID, hash)
 		if cerr != nil {
 			logger.WarnCF("plan_engine", "member resume: could not materialize resume checkout — shared-tree resume",
 				map[string]any{"plan_id": planID, "task_id": taskID, "commit": hash, "error": cerr.Error()})
+			hash = ""
 		} else if dir != "" {
 			logger.InfoCF("plan_engine", "member resume: working tree restored at commit",
 				map[string]any{"plan_id": planID, "task_id": taskID, "commit": hash, "dir": dir})
@@ -894,7 +890,7 @@ func (pe *PlanEngine) recordMemberResumePoint(planID, taskID string) {
 	}
 
 	// Persist the resolved baseline (hash, or "" for fresh attempt) on the
-	// task so the worker turn / Judge start from it. Best-effort: a store
+	// task so the worker turn starts from it. Best-effort: a store
 	// failure is logged, not fatal — the resume still proceeds (as a fresh
 	// attempt if the hash couldn't be recorded).
 	if _, err := pe.taskStore.Update(taskID, task.Patch{ResumeFromCommit: &hash}); err != nil {

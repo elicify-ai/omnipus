@@ -26,6 +26,9 @@ name: Cross-Platform
 #   * This workflow's `windows-filegrep-created-tests` job runs ONLY the
 #     #2205 creation-date test in pkg/filegrep (TestCreatedTime_Windows) on a
 #     windows-latest runner and fails unless it reports PASS.
+#   * This workflow's `windows-plan-restore-tests` job runs two junction tests
+#     and three entry-name cases in pkg/gitevidence and pkg/agent on a
+#     windows-latest runner and fails unless all five report PASS.
 #   * Makefile → `make vet-windows` can type-check the full module and its test
 #     files for windows/amd64, but no workflow calls it today.
 #
@@ -447,3 +450,47 @@ jobs:
             exit 1
           fi
           echo "TestCreatedTime_Windows passed on Windows"
+
+  windows-plan-restore-tests:
+    name: Windows plan folder restore tests
+    # The two junction tests create real Windows directory junctions.
+    # The three entry-name cases are skipped on every other system.
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run the Windows plan folder restore tests
+        shell: bash
+        run: |
+          set -uo pipefail
+          log="$RUNNER_TEMP/plan-restore-windows.log"
+          if go test -tags goolm,stdjson -count=1 -p 1 -v -run '^(TestRestoreCommit_HistoryJunction|TestPlanResumeRestore_ResumeJunction|TestRestoreCommit_EntryNames)$/^(Backslash|Stream|Drive)$' ./pkg/gitevidence/ ./pkg/agent/ > "$log" 2>&1; then
+            status=0
+          else
+            status=$?
+          fi
+          cat "$log"
+          if [ "$status" -ne 0 ]; then
+            echo "::error::go test exited $status" >&2
+            exit 1
+          fi
+          missing=0
+          for name in \
+            TestRestoreCommit_HistoryJunction \
+            TestPlanResumeRestore_ResumeJunction \
+            TestRestoreCommit_EntryNames/Backslash \
+            TestRestoreCommit_EntryNames/Stream \
+            TestRestoreCommit_EntryNames/Drive; do
+            if ! grep -Eq "^ *--- PASS: $name " "$log"; then
+              echo "::error::missing '--- PASS: $name'" >&2
+              missing=1
+            fi
+          done
+          exit "$missing"

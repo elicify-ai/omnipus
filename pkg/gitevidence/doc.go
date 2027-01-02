@@ -26,10 +26,8 @@
 //     shape the Judge consumes (G-3/G-12).
 //   - (*Repo).CheckIntegrity — HEAD-divergence detection ("evidence
 //     integrity lost", D17/G-15).
-//   - OpenIsolatedCheckout / SelectRung — the isolation ladder helper
-//     (system-git worktree → go-git clone → subdir, FR-154/FR-157),
-//     returning which rung is actually active so callers (the planner,
-//     the Judge) know the runtime's capability.
+//   - OpenIsolatedCheckoutAtCommit — restore a commit into a folder by
+//     reading the workspace history in-process.
 //
 // This package explicitly does NOT own: the `.git` deny-by-operation agent
 // tool surface or its Landlock/bash-policy pairing (security-lead,
@@ -43,14 +41,8 @@
 //
 // # The three spike caveats this package's design deliberately honors
 //
-//  1. go-git has no `git worktree add` equivalent (Repository.Worktree()
-//     returns exactly one Worktree, fixed at Init/Open/Clone time). The
-//     isolation ladder therefore treats a go-git "clone" rung as a genuine
-//     full local copy (~1.27s / full independent object store for a 20 MB
-//     repo, zero shared inodes) — never as a cheap linked-worktree
-//     substitute — and prefers a real `git worktree add` (system-git rung)
-//     when the `git` binary is available, since a repo produced purely via
-//     go-git is proven byte-for-byte compatible with the real git CLI.
+//  1. Restoring a commit reads the history in-process and writes its
+//     files into a separate folder.
 //  2. Media blobs bloat `.git` ~1:1 with changed bytes; RepackObjects
 //     (go-git's `git gc` analogue) consolidates loose objects into
 //     packfiles but does NOT shrink total bytes for incompressible
