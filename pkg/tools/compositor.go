@@ -176,15 +176,21 @@ func resolveEffectivePolicyWith(
 	// ask, so the verdict is always ask or deny and a stored deny survives
 	// God Mode.
 	alwaysAsk := IsAlwaysAsk(toolName)
+	// God-Mode-list exception: a tool in GodModeAskToolList also never
+	// receives the God Mode floor — its stored settings count exactly as
+	// without God Mode, so Ask asks, Deny refuses and a person's own Allow
+	// runs (no allow-to-ask floor here, unlike the always-ask list above).
+	godListed := AsksInGodMode(toolName)
 	// God Mode in force lifts every permission except the agent's own Deny,
 	// written by name or as a wildcard: the global value (Ask and Deny) and
 	// the agent's own Ask no longer count. An agent's deliberately narrow
-	// list (the Judge's "mcp_*": deny, and so on) therefore survives. This is
+	// list (the Judge's "mcp_*": deny, and so on) therefore survives, and the
+	// tools on the two lists above keep their stored verdicts. This is
 	// the single place where God Mode enters the tool policy, so
 	// ResolveEffectivePolicy and FilterToolsByPolicy honor it identically. The
 	// stored maps are never changed, so clearing cfg.GodMode restores the
 	// earlier decision exactly.
-	if cfg.GodMode && !alwaysAsk {
+	if cfg.GodMode && !alwaysAsk && !godListed {
 		if a == config.ToolPolicyDeny {
 			return config.ToolPolicyDeny
 		}
@@ -264,9 +270,10 @@ func ResolveEffectivePolicyIfCovered(cfg *ToolPolicyCfg, toolName string) (strin
 	if cfg == nil {
 		return "", false
 	}
-	// God Mode covers every tool except an always-ask one, which never
-	// receives the floor (FR-036) and so is covered only by a stored layer.
-	if (!cfg.GodMode || IsAlwaysAsk(toolName)) &&
+	// God Mode covers every tool except one on the always-ask list (FR-036)
+	// or the God-Mode list, which never receive the floor and so are covered
+	// only by a stored layer.
+	if (!cfg.GodMode || IsAlwaysAsk(toolName) || AsksInGodMode(toolName)) &&
 		resolveFromMap(toolName, cfg.GlobalPolicies, buildWildcardIndex(cfg.GlobalPolicies)) == "" &&
 		resolveFromMap(toolName, cfg.Policies, buildWildcardIndex(cfg.Policies)) == "" &&
 		policyDefault(toolName) == "" {

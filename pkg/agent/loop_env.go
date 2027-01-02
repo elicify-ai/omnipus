@@ -223,12 +223,11 @@ func wireDelegationInjectors(al *AgentLoop, registry *AgentRegistry) {
 }
 
 // omnipusGodModeNote is the one-line God Mode note Omnipus's per-turn context
-// carries while God Mode is active (omnipus-system-agent FR-015). Wording per
-// the founder's 2026-10-14 ruling: the note discloses what God Mode does —
-// approvals skipped, writes and network open, internal files still protected
-// (L1 amendment §2.2 D7 floor), and started programs see the gateway
-// environment including API keys (accepted risk).
-const omnipusGodModeNote = "God Mode is active: approvals are skipped — post the plan summary as an ordinary message and proceed without the Go question and without tool approvals, including changes another agent asked for. Clarification questions for genuinely missing information still appear. You can write anywhere on this machine and use the network, and programs you start see the gateway environment, including API keys. Omnipus's internal files stay protected."
+// carries while God Mode is active (omnipus-system-agent FR-015). It discloses
+// what God Mode does — approvals skipped, writes and network open, internal
+// files still protected — and names the tools of the God Mode list
+// (tools.GodModeAskToolList), whose stored settings God Mode does not lift.
+const omnipusGodModeNote = "God Mode is active: approvals are skipped — post the plan summary as an ordinary message and proceed without the Go question and without tool approvals, including changes another agent asked for. Exceptions: delete_workspace, connect_channel, configure_channel, enable_channel, set_channel_outbound, connect_mailbox, send_email, reply, add_mcp_server, remove_mcp_server, remove_secret and select_secret_version decide by their stored settings even in God Mode, so they ask or refuse as an operator set them, and send_email and reply still run in the run of a task whose Auto is on. Clarification questions for genuinely missing information still appear. You can write anywhere on this machine and use the network, and programs you start see the gateway environment, including API keys. Omnipus's internal files stay protected."
 
 // browserOffNote is the one-line note every agent's per-turn context carries
 // while tools.browser.enabled is false (FR-019, "off means off"). It comes after

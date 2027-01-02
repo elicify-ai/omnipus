@@ -37,6 +37,17 @@ Deny and per-agent Ask are lifted. The source-tool default layer is never
 consulted in this mode. `agentToolsCfgToPolicy` (`pkg/agent/instance.go`)
 must still supply the agent's policy map so its Deny can be enforced.
 
+Two tool lists never receive the God Mode floor. `always_ask.go::
+AlwaysAskTools` (`set_channel_outbound`) keeps ask/deny and an Allow
+verdict is floored to ask — approvals of it are never remembered. The
+God-Mode list `always_ask.go::GodModeAskToolList` (12 setup/connection/
+email/secret tools) also keeps its stored settings — Ask asks, Deny
+refuses, a person's own Allow runs, with no allow-to-ask floor — and the
+tool registry reports it per entry as `asks_in_god_mode` (contract
+`ToolRegistryEntry.asks_in_god_mode`). Both lists are read by
+`ResolveEffectivePolicyIfCovered` too: without a stored layer a listed
+tool is uncovered, never God-Mode-covered.
+
 The stored maps are unchanged, so turning God Mode off restores the prior
 permissions. Second, independent site: `ExecToolDeps.GodMode` in
 shell.go skips ApplyChildHardening/sandbox.Run entirely (and the egress

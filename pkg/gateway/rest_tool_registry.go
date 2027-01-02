@@ -149,6 +149,13 @@ func (a *restAPI) HandleToolsRegistry(w http.ResponseWriter, r *http.Request) {
 			AutoApprove: toolRegistryAutoApprove(r.Context(), t, name, source),
 			Visibility:  gen.ModelVisibility(surface.LevelOf(name)),
 		}
+		// God-Mode list: true = God Mode does not lift this tool's stored
+		// settings (tools.GodModeAskToolList); absent/false = it lifts them.
+		if source == string(toolSourceBuiltin) {
+			if god := tools.AsksInGodMode(name); god {
+				entry.AsksInGodMode = &god
+			}
+		}
 		_, entry.VisibilityLocked = config.LockedToolVisibility(name)
 		entry.PermissionFixed = config.IsPermissionFixedTool(name)
 		// G11: populate ServerId for MCP tools so the SPA can group by server
