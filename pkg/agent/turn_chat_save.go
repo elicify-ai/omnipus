@@ -70,7 +70,9 @@ type streamerChatSaveBoundary interface {
 }
 
 func (ts *turnState) bindStreamerChatSave(s streamerChatSaveBoundary) {
-	s.SetChatSaveBoundary(ts.transcriptStore, ts.transcriptSessionID, ts.saveBoundaryPassed.Load(), func() error {
+	// A refusal this turn already reported needs no second notice at done.
+	earlier := ts.saveBoundaryPassed.Load() || ts.saveRefusalReported.Load()
+	s.SetChatSaveBoundary(ts.transcriptStore, ts.transcriptSessionID, earlier, func() error {
 		ts.liveSaveWaiting.Store(true)
 		defer ts.liveSaveWaiting.Store(false)
 		err, _ := ts.confirmTurnSave()
