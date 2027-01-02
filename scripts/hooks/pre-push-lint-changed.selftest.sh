@@ -1351,6 +1351,39 @@ run_case ref-release 0 '(linted: release branch)' case_ref_release
 run_case ref-main 0 '(linted: main)' case_ref_main
 run_case ref-mixed 0 '(exact pkg/beta; the other ref left out)' case_ref_mixed
 printf '[selftest] round-6 combined: %s passed, %s failed, %s harness errors; 62 product rows (52 previous + 10 additional)\n' "$PASS_COUNT" "$FAIL_COUNT" "$HARNESS_ERRORS"
+
+# Round 7 (test author, 2 Jan 2027; order of the Chief Architect, job 2): "Several
+# refs in one push: only the ranges of the refs that match count", and "Any other
+# push: one line that says the lint is left out, exit 0."
+case_ref_mixed_linted_first() {
+  # The matching ref is listed first; the other one carries its own change.
+  change_alpha; ref_input refs/heads/landing/existing refs/heads/landing/existing
+  "$GIT_BIN" -C "$WORK" checkout -qb work/x "$BASE"
+  printf 'package beta\nconst Value = 2\n' > "$WORK/pkg/beta/one.go"
+  commit_fixture work-beta; ref_input refs/heads/work/x refs/heads/work/x
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_checks pkg/alpha
+}
+case_ref_two_left_out() {
+  change_alpha; ref_input refs/heads/work/x refs/heads/work/x
+  ref_input refs/heads/spike refs/heads/spike
+  export SELFTEST_GOLANGCI_EXIT=1
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_left_out work/x; assert_message spike
+}
+case_ref_deleted_landing_plus_other() {
+  # A deleted landing ref pushes nothing; it must not switch the lint on.
+  change_alpha
+  printf '(delete) %s refs/heads/landing/existing %s\n' "$ZERO" "$BASE" > "$INPUT"
+  ref_input refs/heads/work/x refs/heads/work/x
+  export SELFTEST_GOLANGCI_EXIT=1
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_left_out work/x
+}
+run_case ref-mixed-linted-first 0 '(exact pkg/alpha; the later ref left out)' case_ref_mixed_linted_first
+run_case ref-two-left-out 0 'one line naming both; no tool runs' case_ref_two_left_out
+run_case ref-deleted-landing-plus-other 0 'lint left out; no tool runs' case_ref_deleted_landing_plus_other
+printf '[selftest] round-7 combined: %s passed, %s failed, %s harness errors; 65 product rows (62 previous + 3 additional)\n' "$PASS_COUNT" "$FAIL_COUNT" "$HARNESS_ERRORS"
 if [[ "$HARNESS_ERRORS" -ne 0 ]]; then exit 99; fi
 if [[ "$FAIL_COUNT" -ne 0 ]]; then exit 1; fi
 exit 0
