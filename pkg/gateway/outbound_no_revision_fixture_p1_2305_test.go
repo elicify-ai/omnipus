@@ -8,7 +8,7 @@ import (
 
 type p12305OutboundSaveCase struct {
 	name, global, own string
-	god, auto                bool
+	god, auto         bool
 }
 
 func p12305OutboundSaveFixture(t *testing.T, caller string, row p12305OutboundSaveCase) (*wu6Fixture, string) {
