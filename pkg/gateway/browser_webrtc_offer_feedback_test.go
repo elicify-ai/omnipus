@@ -46,9 +46,19 @@ func TestDiscardedVideoOfferReportsOnlyItsOwnIdentity(t *testing.T) {
 			case "newer offer":
 				f.state.beginWebRTCOffer()
 			case "picture replaced":
-				_, err := f.capture.BeginFrameTransition("verified-target", 1024, 768, 1)
-				require.NoError(t, err)
+				require.NotNil(t, live.CaptureGeneration, "SETUP: initial answer did not name its picture")
+				newest := confirmNextOfferPicture(t, f, 1024)
+				require.Greater(t, newest.Generation, uint64(*live.CaptureGeneration), "SETUP: picture number did not advance")
 				release <- struct{}{}
+				awaitFirstPicturePhase(t, finished, "offer did not finish after picture replacement")
+				answers, failures := firstPictureOfferReplies(t, f)
+				require.Empty(t, failures, "an unnumbered offer must follow the confirmed picture")
+				require.Len(t, answers, 1, "only the pending offer should be answered")
+				require.Equal(t, &id, answers[0].OfferId)
+				require.Equal(t, strPtr("chat"), answers[0].SessionId)
+				require.Equal(t, &newest.CaptureID, answers[0].CaptureId)
+				require.Equal(t, payloadInt(int(newest.Generation)), answers[0].CaptureGeneration)
+				return
 			case "attachment retired":
 				f.state.clearAttachment()
 			}
