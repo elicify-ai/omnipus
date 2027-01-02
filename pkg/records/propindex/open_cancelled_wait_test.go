@@ -114,12 +114,12 @@ func TestOpen_CancelledWhileWaitingForAnotherOpeningReturnsCancellation(t *testi
 		t.Fatalf("Open after the cancelled wait: %v", err)
 	}
 	t.Cleanup(func() {
-		if err := store.Close(); err != nil {
-			t.Errorf("Close: %v", err)
+		if closeErr := store.Close(); closeErr != nil {
+			t.Errorf("Close: %v", closeErr)
 		}
 	})
-	if err := store.UpsertNote(nextCtx, plantNote(t, 1, "growing")); err != nil {
-		t.Fatalf("UpsertNote after the cancelled wait: %v", err)
+	if upsertErr := store.UpsertNote(nextCtx, plantNote(t, 1, "growing")); upsertErr != nil {
+		t.Fatalf("UpsertNote after the cancelled wait: %v", upsertErr)
 	}
 	count, err := store.CountCandidates(nextCtx, Selector{RecordType: "plant"})
 	if err != nil {

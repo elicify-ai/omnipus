@@ -15,6 +15,7 @@ package vaultprops
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -41,8 +42,9 @@ const freshOpenPlantSchema = "schema_version: 1\n" +
 	"  height_cm: { type: decimal }\n"
 
 // freshOpenCollection creates a brand-new workspace and a collection holding
-// two matching plant notes and one unrelated note. No index of any kind exists
-// for this collection when the function returns.
+// two matching plant notes and one unrelated note. The text index is built, so
+// a correct answer can report itself complete. The properties index does not
+// exist when the function returns.
 func freshOpenCollection(t *testing.T, home string, try int) (wsID, root string) {
 	t.Helper()
 
@@ -61,8 +63,8 @@ func freshOpenCollection(t *testing.T, home string, try int) (wsID, root string)
 	root = col.Root()
 
 	schemaDir := filepath.Join(root, records.VaultMarkerDirName, records.RecordsDirName)
-	if err := os.MkdirAll(schemaDir, 0o700); err != nil {
-		t.Fatalf("try %d: creating schema dir: %v", try, err)
+	if mkdirErr := os.MkdirAll(schemaDir, 0o700); mkdirErr != nil {
+		t.Fatalf("try %d: creating schema dir: %v", try, mkdirErr)
 	}
 	writeFreshOpenNote(t, try, root, ".omnipus-vault/records/plant.yaml", freshOpenPlantSchema)
 	writeFreshOpenNote(t, try, root, "Plants/Fern.md",
@@ -71,13 +73,24 @@ func freshOpenCollection(t *testing.T, home string, try int) (wsID, root string)
 		"---\ntype: plant\ncondition: blooming\nheight_cm: 30\n---\n# Orchid\n")
 	writeFreshOpenNote(t, try, root, "Notes/loose.md", "# Just a note\nNo frontmatter here.\n")
 
+	ix, err := knowledge.OpenIndex(home, root)
+	if err != nil {
+		t.Fatalf("try %d: opening text index: %v", try, err)
+	}
+	if _, syncErr := ix.Sync(context.Background()); syncErr != nil {
+		t.Fatalf("try %d: building text index: %v", try, syncErr)
+	}
+	if closeErr := ix.Close(); closeErr != nil {
+		t.Fatalf("try %d: closing text index: %v", try, closeErr)
+	}
+
 	// Precondition: the properties index file must not exist before the
 	// searches start, or the test would not exercise opening a new index.
 	propsPath, err := knowledge.PropertiesIndexPath(home, root)
 	if err != nil {
 		t.Fatalf("try %d: locating properties index path: %v", try, err)
 	}
-	if _, statErr := os.Stat(propsPath); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(propsPath); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("try %d: properties index %q unexpectedly exists before the search (stat err=%v)",
 			try, propsPath, statErr)
 	}
