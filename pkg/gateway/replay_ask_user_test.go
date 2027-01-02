@@ -213,9 +213,10 @@ func TestLoadTerminalAskRecord(t *testing.T) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Parked tool calls replay as finished: the tool's work (asking) has happened;
-// the card beside the chip shows whether the person answered. Calls saved as
-// pending or running still replay without a result frame.
+// A parked question call replays as finished: the tool's work (asking) has
+// happened; the card beside the chip shows whether the person answered. The
+// same holds for request_secret. A parked call of any other tool, and a call
+// saved as pending or running, replays without a result frame.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // parkedAskParams builds the AskUserQuestion arguments a parked turn stores:
