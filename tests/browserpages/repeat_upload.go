@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -24,6 +25,7 @@ type RepeatUploadSite struct {
 	mu          sync.Mutex
 	receipts    []UploadReceipt
 	loads       atomic.Int64
+	srv         *httptest.Server
 	hold        chan struct{}
 	releaseOnce sync.Once
 }
@@ -58,8 +60,30 @@ func StartRepeatUploadSite(t *testing.T, mode string) *RepeatUploadSite {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	t.Cleanup(site.Release)
-	site.URL = srv.URL
+	site.srv, site.URL = srv, srv.URL
 	return site
+}
+
+// ServeTLS stops the plain server and serves the same pages and receipts over
+// https on the same host and port, so that only the scheme of the address
+// differs. The certificate is a test one: the browser has to be told to accept
+// it.
+func (s *RepeatUploadSite) ServeTLS(t *testing.T) {
+	t.Helper()
+	address, handler := s.srv.Listener.Addr().String(), s.srv.Config.Handler
+	s.srv.Close()
+	ln, err := net.Listen("tcp", address)
+	if err != nil {
+		t.Fatalf("browserpages: listen again on %s: %v", address, err)
+	}
+	srv := httptest.NewUnstartedServer(handler)
+	if err := srv.Listener.Close(); err != nil {
+		t.Fatalf("browserpages: close the unused listener: %v", err)
+	}
+	srv.Listener = ln
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	s.srv, s.URL = srv, srv.URL
 }
 
 // Release lets a send held by mode "hold" answer. It is harmless in other modes.

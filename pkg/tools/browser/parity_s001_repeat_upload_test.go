@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/runtime"
+	cdpsecurity "github.com/chromedp/cdproto/security"
 	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -49,7 +50,7 @@ func newRepeatUploadBrowser(t *testing.T, coordinated bool) *repeatUploadBrowser
 		ProfileDir: t.TempDir(), ExecPath: requireBrowserOrFail(t), TrustPathChrome: true,
 		IdleTTL: DefaultIdleTTL,
 	}
-	mgr, err := NewBrowserManager(cfg, security.NewSSRFChecker([]string{"127.0.0.1"}))
+	mgr, err := NewBrowserManager(cfg, security.NewSSRFChecker([]string{"127.0.0.1", "localhost"}))
 	require.NoError(t, err)
 	b := &repeatUploadBrowser{mgr: mgr, home: t.TempDir()}
 	if coordinated {
@@ -230,7 +231,7 @@ func TestParity_S001_17_RemembersAcrossTurns(t *testing.T) {
 }
 
 func TestParity_S001_19_ChangesToFileSiteOrFieldAttach(t *testing.T) {
-	for _, change := range []string{"other-path", "new-content", "new-size", "other-port", "other-field"} {
+	for _, change := range []string{"other-path", "new-content", "new-size", "other-port", "other-host", "other-scheme", "other-field"} {
 		t.Run(change, func(t *testing.T) {
 			b, c, site, a := repeatUploadSetup(t, "")
 			stamp := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -260,6 +261,22 @@ func TestParity_S001_19_ChangesToFileSiteOrFieldAttach(t *testing.T) {
 				require.NotEqual(t, site.URL, check.URL)
 				c.open(t, check.URL)
 				want = want[:1]
+			case "other-host":
+				// The same server and port under another host name.
+				other := strings.Replace(site.URL, "//127.0.0.1:", "//localhost:", 1)
+				require.NotEqual(t, site.URL, other)
+				c.open(t, other)
+				require.Equal(t, other, c.eval(t, "location.origin"), "premise: the page is under the other host")
+			case "other-scheme":
+				plain := site.URL
+				site.ServeTLS(t)
+				require.Equal(t, strings.Replace(plain, "http://", "https://", 1), site.URL, "premise: same host and port")
+				tab, err := b.mgr.SessionContext(t.Context(), sessionKey(testKey, c.owner))
+				require.NoError(t, err)
+				require.NoError(t, runTab(tab, newTabCommand(cdpsecurity.SetIgnoreCertificateErrors,
+					cdpsecurity.SetIgnoreCertificateErrorsParams{Ignore: true})))
+				c.open(t, site.URL)
+				require.Equal(t, site.URL, c.eval(t, "location.origin"), "premise: the page is served over https")
 			case "other-field":
 				selector = "#other"
 				want[1].Field = "other"
@@ -479,6 +496,41 @@ func TestParity_S001_30_ExtraTabUsesTheSameChatHistory(t *testing.T) {
 	require.Equal(t, false, c.eval(t, "document.body.hasAttribute('data-original')"), "premise: the call now addresses a different tab")
 	assertRepeatUploadRefused(t, c.field(t, a), "cat.png", site.URL, repeatUploadFresh)
 	require.Equal(t, []browserpages.UploadReceipt{repeatCatReceipt}, site.Receipts(), "changing tabs does not change the chat history")
+}
+
+// S-001.30 and FR-001 ("across turns and tabs"): a chat that uploaded in its
+// own tab and later works in the person's shared tab is still the same chat.
+// Not named TestParity_: it adds no scenario to the count of the spec.
+func TestRepeatUpload_OwnTabThenSharedTabIsOneHistory(t *testing.T) {
+	b := newRepeatUploadBrowser(t, true)
+	c := b.chat(t, "chat-one", "caller-one")
+	site := browserpages.StartRepeatUploadSite(t, "")
+	const a = "cat.png"
+	repeatUploadFile(t, b.home, a, "cat")
+	own, shared := sessionKey(testKey, c.owner), b.mgr.OperatorSessionID()
+	tabsOf := func(sid string) int {
+		t.Helper()
+		_, tabs, _, err := b.mgr.ListTabsState(sid)
+		require.NoError(t, err)
+		return len(tabs)
+	}
+	c.open(t, site.URL)
+	require.Equal(t, 1, tabsOf(own), "premise: the chat works in a tab of its own")
+	require.Zero(t, tabsOf(shared), "premise: there is no shared tab yet")
+	requireUploadHandOver(t, c.field(t, a))
+	b.mgr.EndTurn(c.turn)
+	idleFor := DefaultIdleTTL + time.Minute
+	b.elapsed.Store(int64(idleFor))
+	b.mgr.ReapIdleSessions()
+	require.Zero(t, tabsOf(own), "premise: the chat's own tab closed")
+	_, err := b.mgr.SessionContext(t.Context(), shared)
+	require.NoError(t, err, "the person opens a shared tab")
+	c.turn = "next-turn"
+	c.open(t, site.URL)
+	require.Zero(t, tabsOf(own), "premise: the chat has no tab of its own")
+	require.Equal(t, 1, tabsOf(shared), "premise: the chat works in the shared tab")
+	assertRepeatUploadRefused(t, c.field(t, a), "cat.png", site.URL, fmt.Sprintf("%d minutes ago", int(idleFor/time.Minute)))
+	require.Equal(t, []browserpages.UploadReceipt{repeatCatReceipt}, site.Receipts(), "the website received the file only once")
 }
 
 func TestParity_S001_31_FormatsElapsedMinutes(t *testing.T) {
