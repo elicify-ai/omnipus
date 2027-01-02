@@ -17,7 +17,8 @@ import (
 // AgentPermissionsTool implements set_agent_permissions: the ONLY agent-tool
 // path that changes an existing agent's per-agent tool policies and connector
 // assignments (omnipus-system-agent FR-024). It ships "ask" on the global
-// ceiling: with Auto-approve off a person approves every permission change.
+// ceiling and sits on the Auto ask-list (FR-021), so every permission change
+// is approved by a person.
 //
 // Input vocabulary (chief ruling 2026-10-13): required id and revision (same
 // revision refusal as update_agent), tool_policy_changes and mcp_servers with
@@ -105,6 +106,12 @@ func (t *AgentPermissionsTool) Execute(ctx context.Context, args map[string]any)
 			return fieldErrorResult(err)
 		}
 		requested = patch.Set
+		// Channels FR-037 (T-10 rows 15–16): an always-ask tool can be set to
+		// ask or deny, never allow, on any agent.
+		if name, bad := tools.AlwaysAskAllowViolation(patch.Set); bad {
+			return tools.ErrorResult(errorJSON("INVALID_INPUT", tools.AlwaysAskAllowRefusal(name),
+				"Set it to ask or deny, or remove the override to inherit the global policy"))
+		}
 		if _, bad := coreagent.OmnipusPerAgentAskViolation(id, patch.Set); bad {
 			return tools.ErrorResult(errorJSON("OMNIPUS_PER_AGENT_ASK", coreagent.OmnipusPerAgentAskRefusal,
 				"Use deny for Omnipus, or set Ask on the global tool policy"))

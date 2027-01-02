@@ -10686,11 +10686,16 @@ export interface components {
              */
             server_id?: string;
             /**
-             * @description ADR-092 D9: this tool's verdict when Auto-approve is active and the tool's effective policy is "ask". "runs" = runs with no prompt, whatever its arguments; the tool still refuses a path it may not use. "asks" = asks under Auto too, because the tool destroys something; the run of a task then waits for an answer, and a turn nobody can be asked in is refused. For source="builtin" this is read from the static classifier table (tools.AutoApproveClassOf); "bash" is excluded (it decides per command) and never appears with this field set. For source="mcp" this reflects the server's tool annotations: "asks" when the server marks the tool destructive and not also read-only, "runs" otherwise (including tools with no annotations at all).
+             * @description ADR-092 D9: this tool's verdict when Auto-approve is active and the tool's effective policy is "ask". "runs" = runs with no prompt, whatever its arguments; the tool still refuses a path it may not use. "asks" = asks under Auto too, in a chat and in the run of a task, because the tool changes the setup or destroys something; a task then waits for an answer, and a turn nobody can be asked in is refused. "asks_in_chats" = asks in a chat, runs in the run of a task whose own Auto is on (the two email tools). For source="builtin" this is read from the static classifier table (tools.AutoApproveClassOf); "bash" is excluded (it decides per command) and never appears with this field set. For source="mcp" this reflects the server's tool annotations: "asks" when the server marks the tool destructive and not also read-only, "runs" otherwise (including tools with no annotations at all).
              * @example runs
              * @enum {string}
              */
-            auto_approve?: "runs" | "asks";
+            auto_approve?: "runs" | "asks" | "asks_in_chats";
+            /**
+             * @description True for a tool God Mode does not lift: its stored settings count as without God Mode, so Ask asks, Deny refuses and a person's own Allow runs. Absent or false: God Mode lifts this tool's Ask as usual. The screen and the agent page read this flag; it changes no stored policy.
+             * @example true
+             */
+            asks_in_god_mode?: boolean;
             /** @description Skills & Tools spec C-1, C-6: the tool's global level (what the model sees about it). For an MCP tool, its exact key when stored, else its server key mcp_<server>_*. */
             visibility: components["schemas"]["ModelVisibility"];
             /**

@@ -45,8 +45,8 @@ func approvalKind(e *approvalEntry) string {
 
 // offeredActions computes the answers a card offers and the time choices
 // that go with them, when the card is raised (C-24, C-26). The server
-// accepts only these. An exact-action tool and a shell command that
-// destroys something offer no time choice; every other tool card
+// accepts only these. An always-ask tool, an exact-action tool and a shell
+// command that destroys something offer no time choice; every other tool card
 // offers Allow for 1 hour / 3 hours / 1 day. Cancel is on every card except
 // that of a website login, which is only a yes or a no.
 func offeredActions(e *approvalEntry) (actions, durations []string) {
@@ -61,7 +61,7 @@ func offeredActions(e *approvalEntry) (actions, durations []string) {
 		string(gen.ToolApprovalActionRequestActionDeny),
 		string(gen.ToolApprovalActionRequestActionCancel),
 	}
-	if tools.IsExactActionTool(e.ToolName) || approvalKind(e) == destructiveKind {
+	if tools.IsAlwaysAsk(e.ToolName) || tools.IsExactActionTool(e.ToolName) || approvalKind(e) == destructiveKind {
 		return once, []string{}
 	}
 	return []string{

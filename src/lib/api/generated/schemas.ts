@@ -1980,7 +1980,8 @@ type ToolRegistryEntry = {
   category: string;
   source: "builtin" | "mcp";
   server_id?: string | undefined;
-  auto_approve?: ("runs" | "asks") | undefined;
+  auto_approve?: ("runs" | "asks" | "asks_in_chats") | undefined;
+  asks_in_god_mode?: boolean | undefined;
   visibility: ModelVisibility;
   visibility_locked: boolean;
   permission_fixed: boolean;
@@ -5988,7 +5989,8 @@ export const ToolRegistryEntry: z.ZodType<ToolRegistryEntry> = z
     category: z.string(),
     source: z.enum(["builtin", "mcp"]),
     server_id: z.string().optional(),
-    auto_approve: z.enum(["runs", "asks"]).optional(),
+    auto_approve: z.enum(["runs", "asks", "asks_in_chats"]).optional(),
+    asks_in_god_mode: z.boolean().optional(),
     visibility: ModelVisibility,
     visibility_locked: z.boolean(),
     permission_fixed: z.boolean(),
