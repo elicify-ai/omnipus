@@ -14,17 +14,21 @@
 // Real: the chat/draft/session/connection/ui/workspaces stores, the real
 // composer send path (submitText -> sendBound while offline; sendMessage for a
 // targetSessionId item), the real SearchModal delete mutation path (prune +
-// invalidate), the real SessionRow dialog, the real ToastContainer, the real
-// UnsentNotice, and the real beforeunload listener in lib/bound-send.ts.
+// invalidate), the real SessionRow dialog, the real app frame (AppShell, which
+// brings the real toast host along — rendered with stand-ins for its wide tree,
+// as in notificationTargets.non404.test.tsx; ToastContainer is never imported
+// directly here), the real UnsentNotice, and the real beforeunload listener in
+// lib/bound-send.ts.
 // Replaced edges: the socket sender (send-only stand-in recording frames) and
 // the REST calls in '@/lib/api' (network). Router/navigation is stubbed only
-// so SearchModal can render without a router.
+// so the app frame and SearchModal can render without a router.
 import { act } from 'react'
+import type { ReactNode } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { ToastContainer } from '@/components/ui/toast-container'
+import { AppShell } from '@/components/layout/AppShell'
 import { UnsentNotice } from '@/components/chat/composer/UnsentNotice'
 import { queryClient as sharedQueryClient } from '@/lib/queryClient'
 import { sendTypedRedirect, submitDraft, submitText } from '@/lib/bound-send'
@@ -41,11 +45,34 @@ import { useSessionStore } from '@/store/session'
 import { enterNewChat } from '@/store/session/newChatKey'
 import { useUiStore } from '@/store/ui'
 import { useWorkspacesStore } from '@/store/workspacesStore'
-import { SearchModal } from './SearchModal'
 
 beforeAll(() => {
   if (!Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = () => {}
 })
+
+// AppShell's real frame needs the same jsdom shims notificationTargets.non404
+// .test.tsx installs (same three, verbatim shape).
+if (typeof window !== 'undefined' && !window.matchMedia) {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }),
+  })
+}
+if (typeof HTMLElement !== 'undefined') {
+  HTMLElement.prototype.hasPointerCapture = () => false
+}
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+}
 
 const mockSelectSession = vi.fn()
 vi.mock('@/components/chat/useSelectSession', () => ({
@@ -55,14 +82,35 @@ vi.mock('@/components/chat/useSelectSession', () => ({
 const mockNavigate = vi.fn()
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-router')>()
-  return { ...actual, useNavigate: () => mockNavigate }
+  return {
+    ...actual,
+    Outlet: () => null,
+    useRouter: () => ({ navigate: vi.fn() }),
+    useNavigate: () => mockNavigate,
+    useLocation: () => ({ pathname: '/' }),
+    Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a>,
+  }
 })
+
+// AppShell wide-tree neutralization (notificationTargets.non404.test.tsx's
+// stand-in list, minus its SearchModal stub — SearchModal is the component
+// under test and stays real inside the real shell). The shell's route Outlet
+// renders null; the shell itself supplies the real toast host.
+vi.mock('@/components/layout/NotificationPanel', () => ({ NotificationPanel: () => null }))
+vi.mock('@/components/chat/MediaLightbox', () => ({ MediaLightbox: () => null }))
+vi.mock('@/components/chat/OmnipusRuntimeProvider', () => ({
+  OmnipusRuntimeProvider: ({ children }: { children?: ReactNode }) => children ?? null,
+}))
+vi.mock('@/hooks/useVersionCheck', () => ({ useVersionCheck: vi.fn() }))
 
 const apiMocks = vi.hoisted(() => ({
   fetchAgents: vi.fn(),
   fetchSessions: vi.fn(),
   fetchWorkspaces: vi.fn(),
   fetchWorkspace: vi.fn(),
+  fetchAppState: vi.fn(),
+  fetchNotifications: vi.fn(),
+  fetchGodMode: vi.fn(),
   deleteSession: vi.fn(),
   renameSession: vi.fn(),
   fetchSessionDetail: vi.fn(),
@@ -77,6 +125,9 @@ vi.mock('@/lib/api', async (importOriginal) => {
     fetchSessions: apiMocks.fetchSessions,
     fetchWorkspaces: apiMocks.fetchWorkspaces,
     fetchWorkspace: apiMocks.fetchWorkspace,
+    fetchAppState: apiMocks.fetchAppState,
+    fetchNotifications: apiMocks.fetchNotifications,
+    fetchGodMode: apiMocks.fetchGodMode,
     deleteSession: apiMocks.deleteSession,
     renameSession: apiMocks.renameSession,
     fetchSessionDetail: apiMocks.fetchSessionDetail,
@@ -174,6 +225,17 @@ beforeEach(() => {
   apiMocks.fetchWorkspaces.mockReset().mockResolvedValue([makeWorkspace()])
   apiMocks.fetchWorkspace.mockReset().mockResolvedValue(makeWorkspace())
   apiMocks.fetchSessions.mockReset().mockResolvedValue([makeSession(CHAT_A, TITLE_A), makeSession(CHAT_B, TITLE_B)])
+  // The shell's own fetches, resolved healthy as notificationTargets.non404
+  // .test.tsx does for the same AppShell mount.
+  apiMocks.fetchAppState.mockReset().mockResolvedValue({
+    onboarding_complete: true,
+    dev_mode_bypass: false,
+    identity: { mode: 'local', edition: 'core', signed_in: false, blocked_reason: 'signed_out' },
+  })
+  apiMocks.fetchNotifications.mockReset().mockResolvedValue({ items: [], unread_count: 0, revision: 0 })
+  apiMocks.fetchGodMode.mockReset().mockResolvedValue({
+    enabled: false, available: false, supported: true, persisted: false,
+  })
   apiMocks.deleteSession.mockReset().mockResolvedValue({ success: true })
   apiMocks.renameSession.mockReset()
   apiMocks.fetchSessionDetail.mockReset()
@@ -297,8 +359,10 @@ function renderScreen({ withNotice = false }: { withNotice?: boolean } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <SearchModal />
-      <ToastContainer />
+      {/* The real app frame brings the real toast host along (never imported
+          directly — the approved pattern in notificationTargets.non404.test.tsx);
+          its SearchModal is the real one under test. */}
+      <AppShell />
       {withNotice ? <UnsentNotice focusComposer={() => {}} /> : null}
     </QueryClientProvider>,
   )
