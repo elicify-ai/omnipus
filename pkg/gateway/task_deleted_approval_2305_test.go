@@ -208,7 +208,9 @@ func TestDeletedTaskApproval_SavedLoginDoesNotFillOrSubmit(t *testing.T) {
 	t.Setenv("OMNIPUS_BROWSER_TEST_CHROME", heldWireChrome(t))
 	pages := browserpages.Start(t)
 	model := loginBrowserScript2305(pages)
-	h := loginWaitHarness2305(t, model)
+	// Setup: with the task Auto off, browser_type is Allow so that only
+	// the website-login check asks.
+	h := loginModeHarness2305(t, model, "allow")
 	tabs := taskApprovalTabs2305(t, h)
 	site, err := credentials.WebsiteOf(pages.MainURL("/login"))
 	require.NoError(t, err)

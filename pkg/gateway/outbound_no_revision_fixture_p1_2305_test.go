@@ -7,7 +7,7 @@ import (
 )
 
 type p12305OutboundSaveCase struct {
-	name, global, own, grant string
+	name, global, own string
 	god, auto                bool
 }
 
