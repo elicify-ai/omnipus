@@ -57,6 +57,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 // DeliverExternalCLIInstruction delivers a live steering instruction S to an
@@ -85,12 +86,12 @@ func (al *AgentLoop) DeliverExternalCLIInstruction(
 // interrupt (the tool had not announced its conversation yet, or the run had
 // already ended) and is delivered to the same conversation when the run ends.
 func (al *AgentLoop) DeliverExternalCLIInstructionReporting(
-	_ context.Context,
+	ctx context.Context,
 	sessionID, agentID string,
 	msg providers.Message,
 	correlationID string,
 ) (resolved string, interrupted bool, err error) {
-	return al.deliverExternalCLIInput(sessionID, executionClaim{}, al.delegateSteerEnqueue(sessionID, agentID, msg, correlationID))
+	return al.deliverExternalCLIInput(sessionID, executionClaim{}, al.delegateSteerEnqueue(ctx, sessionID, agentID, msg, correlationID))
 }
 
 // deliverExternalCLIInstruction is DeliverExternalCLIInstruction's body with an
@@ -100,22 +101,23 @@ func (al *AgentLoop) DeliverExternalCLIInstructionReporting(
 // zero value (no pre-read expected claim); the lock alone closes the race for
 // it, and this seam makes supersession deterministically testable.
 func (al *AgentLoop) deliverExternalCLIInstruction(
-	_ context.Context,
+	ctx context.Context,
 	sessionID, agentID string,
 	msg providers.Message,
 	correlationID string,
 	expected executionClaim,
 ) (string, error) {
-	resolved, _, err := al.deliverExternalCLIInput(sessionID, expected, al.delegateSteerEnqueue(sessionID, agentID, msg, correlationID))
+	resolved, _, err := al.deliverExternalCLIInput(sessionID, expected, al.delegateSteerEnqueue(ctx, sessionID, agentID, msg, correlationID))
 	return resolved, err
 }
 
 // delegateSteerEnqueue queues a delegate steer as a real accepted steer: the
 // D4 steer receipt (enqueueDelegateSteer) makes a later supersede/abandon
-// truthful rather than a silent drop.
-func (al *AgentLoop) delegateSteerEnqueue(sessionID, agentID string, msg providers.Message, correlationID string) func() (string, error) {
+// truthful rather than a silent drop. ctx is the lead's turn: its job origin
+// goes with the instruction.
+func (al *AgentLoop) delegateSteerEnqueue(ctx context.Context, sessionID, agentID string, msg providers.Message, correlationID string) func() (string, error) {
 	return func() (string, error) {
-		resolved, _, err := al.EnqueueSteeringMessageWithStatus(sessionID, agentID, msg, correlationID)
+		resolved, _, err := al.EnqueueSteeringMessageWithStatus(sessionID, agentID, msg, correlationID, tools.ToolJobOrigin(ctx))
 		return resolved, err
 	}
 }

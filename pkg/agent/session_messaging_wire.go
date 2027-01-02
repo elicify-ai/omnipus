@@ -126,11 +126,10 @@ func (s delegateSteeringSink) EnqueueSteeringMessageWithStatus(scope, agentID st
 	return resolvedID, int(status), err
 }
 
-// EnqueueSteeringMessageWithOrigin is EnqueueSteeringMessageWithStatus with
-// the calling turn's current job origin: the production sink's shape of the
-// instruction handover for delegate steer/respond.
-func (s delegateSteeringSink) EnqueueSteeringMessageWithOrigin(scope, agentID string, msg providers.Message, correlationID string, origin joborigin.Value) (string, int, error) {
-	resolvedID, status, err := s.AgentLoop.EnqueueSteeringMessageWithOrigin(scope, agentID, msg, correlationID, origin)
+// EnqueueInstruction is EnqueueSteeringMessageWithStatus with the job origin
+// of the lead that gives the instruction.
+func (s delegateSteeringSink) EnqueueInstruction(scope, agentID string, msg providers.Message, correlationID string, leadOrigin joborigin.Value) (string, int, error) {
+	resolvedID, status, err := s.AgentLoop.EnqueueSteeringMessageWithStatus(scope, agentID, msg, correlationID, leadOrigin)
 	return resolvedID, int(status), err
 }
 

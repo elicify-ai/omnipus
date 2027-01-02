@@ -385,8 +385,8 @@ func (t *DelegateTool) executeSteer(ctx context.Context, args map[string]any) *T
 	// EnqueueSteeringMessage mints a server-assigned reference and hands it
 	// back below regardless, so the receipt is always correlatable.
 	requestedCorrelationID, _ := stringArg(args, "correlation_id")
-	resolvedCorrelationID, serr, postFinish := enqueueSteeringWithStatus(t.steering, sessionID, rec.AgentID,
-		providers.Message{Role: "user", Content: text}, requestedCorrelationID, ToolJobOrigin(ctx))
+	resolvedCorrelationID, serr, postFinish := enqueueSteeringWithStatus(ctx, t.steering, sessionID, rec.AgentID,
+		providers.Message{Role: "user", Content: text}, requestedCorrelationID)
 	if serr != nil {
 		if text, ok := displayableCause(serr); ok {
 			return ErrorResult("delegate: steer: " + text).WithError(serr)
@@ -439,7 +439,6 @@ func (t *DelegateTool) steerExternalCLI(ctx context.Context, args map[string]any
 			}
 			return controlFailure("steer", fmt.Sprintf("not_steerable: the live instruction for session %s could not be delivered right now; retry shortly", sessionID), derr)
 		}
-		t.replaceInstructionOrigin(ctx, sessionID)
 		return NewToolResult(externalSteerResultText(sessionID, resolved, interrupted))
 	}
 	return ErrorResult(fmt.Sprintf(
@@ -620,12 +619,10 @@ type steerSinkWithEnqueueStatus interface {
 	EnqueueSteeringMessageWithStatus(scope, agentID string, msg providers.Message, correlationID string) (string, int, error)
 }
 
-// steerOriginCarrier is satisfied by the production steering sink through its
-// embedded *AgentLoop (pkg/agent/session_messaging_wire.go). Optional, like
-// the other narrow capabilities: a test fake without it delivers the
-// instruction without the origin handover, which only real steering needs.
-type steerOriginCarrier interface {
-	EnqueueSteeringMessageWithOrigin(scope, agentID string, msg providers.Message, correlationID string, origin joborigin.Value) (string, int, error)
+// instructionSink is the production sink's enqueue that also carries the lead's
+// job origin to the helper. A sink without it only queues the text.
+type instructionSink interface {
+	EnqueueInstruction(scope, agentID string, msg providers.Message, correlationID string, leadOrigin joborigin.Value) (string, int, error)
 }
 
 // enqueueSteeringWithStatus is executeSteer's adapter: it forwards to the
@@ -633,18 +630,16 @@ type steerOriginCarrier interface {
 // delegateSteeringSink does), and falls back to the plain DelegateSteeringSink
 // contract for narrower test fakes that do not. postFinish is true when
 // the rich sink reports the item landed in a terminal-transition
-// finishingItems buffer rather than the main queue. instructionOrigin, when
-// non-empty, is the calling turn's current job origin, handed to the sink so
-// an accepted instruction replaces a steered target's saved origin with it.
+// finishingItems buffer rather than the main queue.
 func enqueueSteeringWithStatus(
+	ctx context.Context,
 	sink any,
 	scope, agentID string,
 	msg providers.Message,
 	correlationID string,
-	instructionOrigin joborigin.Value,
 ) (resolvedID string, err error, postFinish bool) {
-	if carrier, ok := sink.(steerOriginCarrier); ok && instructionOrigin != "" {
-		resolvedID, status, err := carrier.EnqueueSteeringMessageWithOrigin(scope, agentID, msg, correlationID, instructionOrigin)
+	if instruct, ok := sink.(instructionSink); ok {
+		resolvedID, status, err := instruct.EnqueueInstruction(scope, agentID, msg, correlationID, ToolJobOrigin(ctx))
 		if err != nil {
 			return "", err, false
 		}
@@ -667,28 +662,6 @@ func enqueueSteeringWithStatus(
 		return resolvedID, nil, false
 	}
 	return "", fmt.Errorf("delegate: steer: no steering sink configured"), false
-}
-
-// replaceInstructionOrigin hands the calling turn's current job origin to a
-// steered target after its instruction was accepted on a delivery that
-// bypasses the steering queue's own handover (an external-CLI steer's live
-// interrupt): the origin replaces the helper's saved copy, so its next
-// gateway-mediated turn reads it. Best-effort: a store failure is logged and
-// the prior origin stays until the next instruction.
-func (t *DelegateTool) replaceInstructionOrigin(ctx context.Context, sessionID string) {
-	origin := ToolJobOrigin(ctx)
-	if origin == "" || t.lifecycle == nil {
-		return
-	}
-	unchanged := errors.New("instruction origin unchanged")
-	if err := t.lifecycle.Mutate(sessionID, func(rec *session.LifecycleRecord) error {
-		if !rec.ReplaceSteeredOrigin(origin) {
-			return unchanged
-		}
-		return nil
-	}); err != nil && !errors.Is(err, unchanged) {
-		slog.Warn("delegate: could not save the instruction origin on the helper", "session_id", sessionID, "error", err)
-	}
 }
 
 // executeResume implements action="resume" (ADR-20261004, locked decision

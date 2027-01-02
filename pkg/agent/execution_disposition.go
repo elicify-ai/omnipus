@@ -7,7 +7,6 @@ import (
 	"sync"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
-	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
@@ -24,9 +23,8 @@ type executionDisposition struct {
 	stop          *executionStopBinding
 	done          chan struct{}
 	result        error
-	// A direct reply in a helper uses the launch copy from the record already
-	// read at admission. Non-nil also distinguishes an empty launch copy.
-	helperOrigin *joborigin.Value
+	// A direct reply in a helper uses the job origin saved on its record.
+	helper bool
 	// turnRan/turnErr record the outcome of the ordinary turn this
 	// disposition admitted (recordTurnOutcome); the owner settles an
 	// ordinary root's lifecycle from it (settleOrdinaryRoot).

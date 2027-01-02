@@ -169,7 +169,10 @@ func (al *AgentLoop) continueSteeredTurn(
 			if !registered {
 				return "", fmt.Errorf("steer: post-turn drain: session %q already has an active turn", sessionID)
 			}
-			if _, stateErr := al.steeredDrainRecord(sessionID, generation, claim); stateErr != nil {
+			// Read after the dequeue: an instruction taken there can have
+			// replaced the job origin.
+			current, stateErr := al.steeredDrainRecord(sessionID, generation, claim)
+			if stateErr != nil {
 				al.clearActiveTurnStateEntry(sessionID, ts)
 				return "", stateErr
 			}
@@ -191,7 +194,7 @@ func (al *AgentLoop) continueSteeredTurn(
 			ts.opts.InitialSteeringMessages = steeringMsgs
 			ts.opts.InitialSteeringCorrelationIDs = steeringCorrelationIDs
 			ts.opts.ConsumedInputOrigins = origins
-			ts.opts.InputOrigin.provenance = rec.Provenance
+			ts.opts.InputOrigin.provenance = current.Provenance
 			ts.opts.SkipInitialSteeringPoll = true
 			// A queued follow-up instruction delivered on this drain is a
 			// CONTINUATION of the session's existing conversation: for an

@@ -5,35 +5,51 @@
 package agent
 
 import (
+	"context"
+	"fmt"
 	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/joborigin"
-	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
-// applyInstructionOrigin is the instruction handover's record write, run
-// inside the revive's own record mutation: an accepted instruction from a
-// steering session replaces the target's saved job origin with the
-// instructing turn's current origin, so the revived turn runs under it from
-// its first command and everything it reports back carries it. A bare
-// continuation (no instruction text), a person's revive of their own or
-// another ordinary conversation (no writer origin), and an ordinary root
-// never change the record.
-func applyInstructionOrigin(rec *session.LifecycleRecord, origin joborigin.Value, instruction string) {
-	if origin == "" || strings.TrimSpace(instruction) == "" {
-		return
+// takeLeadOrigin gives a helper the job origin of the lead whose queued
+// instruction it reads now: saved on its record, and on its live turn for the
+// next command. An empty origin (a notice) changes nothing.
+func (al *AgentLoop) takeLeadOrigin(scope string, v joborigin.Value) error {
+	if v == "" {
+		return nil
 	}
-	rec.ReplaceSteeredOrigin(origin)
+	sessionID := normalizeSteeringScope(scope)
+	if err := al.GetSessionLifecycleStore().Mutate(sessionID, func(rec *session.LifecycleRecord) error {
+		rec.Provenance = v
+		return nil
+	}); err != nil {
+		return fmt.Errorf("save the instruction's job origin on %q: %w", sessionID, err)
+	}
+	if ts := al.getActiveTurnState(sessionID); ts != nil {
+		ts.origin.SetProgramOrigin(v)
+	}
+	return nil
 }
 
-// EnqueueSteeringMessageWithOrigin is EnqueueSteeringMessageWithStatus for a
-// delegate instruction that hands its writer's current job origin to the
-// target: when the instruction is accepted, origin replaces a steered
-// target's saved origin, and the queued item carries it so a running target
-// applies it from the first command after it reads the instruction. An empty
-// origin is the plain enqueue.
-func (al *AgentLoop) EnqueueSteeringMessageWithOrigin(scope, agentID string, msg providers.Message, correlationID string, origin joborigin.Value) (string, EnqueueStatus, error) {
-	resolved, status, err := al.enqueueDelegateSteer(scope, agentID, msg, correlationID, origin)
-	return resolved, status, curateSteerRefusal(scope, err)
+type leadOriginKey struct{}
+
+// withLeadOrigin carries a lead's job origin to a revival that runs outside
+// the lead's own turn.
+func withLeadOrigin(ctx context.Context, v joborigin.Value) context.Context {
+	return context.WithValue(ctx, leadOriginKey{}, v)
+}
+
+// revivalLeadOrigin is the job origin a revived helper takes from its lead's
+// instruction. A resume without text, or by a person, has none.
+func revivalLeadOrigin(ctx context.Context, instruction string) joborigin.Value {
+	if v, ok := ctx.Value(leadOriginKey{}).(joborigin.Value); ok {
+		return v
+	}
+	if strings.TrimSpace(instruction) == "" {
+		return ""
+	}
+	return tools.ToolJobOrigin(ctx)
 }

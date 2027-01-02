@@ -361,6 +361,7 @@ func (al *AgentLoop) processFinishingItems(
 					al.schedulePostFinishWakes(rec, wakes))
 			}
 			reviveText = ""
+			ctx = withLeadOrigin(ctx, first.origin.provenance)
 		}
 		if _, err := al.ReviveStoppedSession(ctx, rec.SessionID, by, reviveText); err != nil {
 			al.clearPostFinishRevival(rec.SessionID)

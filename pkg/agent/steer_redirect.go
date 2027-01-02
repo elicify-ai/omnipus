@@ -23,7 +23,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
@@ -135,16 +134,12 @@ func (al *AgentLoop) RedirectSteeredSession(ctx context.Context, sessionID strin
 	if !al.beginActiveRequest() {
 		return fmt.Errorf("steer: redirect %q: the agent is shutting down; the session was stopped but the replacement instruction was not delivered", sessionID)
 	}
-	// The instruction handover's origin is captured here, on the calling
-	// turn's context: the waiter below revives on the loop-lifetime context,
-	// which carries no turn origin of its own.
-	instructionOrigin := tools.ToolJobOrigin(ctx)
-	waitCtx := al.inboundRunContext()
+	waitCtx := withLeadOrigin(al.inboundRunContext(), tools.ToolJobOrigin(ctx))
 	waiting = true
 	go func() {
 		defer al.endActiveRequest()
 		defer al.taskExecutor.endRedirectStop(sessionID, markID)
-		al.awaitStoppedAndRevive(withRedirectMarkID(withStopSelection(waitCtx, selection), markID), rec, by, instruction, instructionOrigin)
+		al.awaitStoppedAndRevive(withRedirectMarkID(withStopSelection(waitCtx, selection), markID), rec, by, instruction)
 	}()
 	return nil
 }
@@ -178,14 +173,7 @@ func (al *AgentLoop) RedirectSteeredSession(ctx context.Context, sessionID strin
 // ctx carries this redirect's own accepted Stop selection
 // (withStopSelection): a session that landed stopped under a different,
 // newer Stop is not revived with the old instruction (A2).
-// instructionOrigin is the instructing turn's current job origin, captured on
-// RedirectSteeredSession's own context; a driver without one passes none,
-// which never changes the target's saved origin.
-func (al *AgentLoop) awaitStoppedAndRevive(ctx context.Context, initial *session.LifecycleRecord, by steer.Principal, instruction string, instructionOrigin ...joborigin.Value) {
-	origin := joborigin.Value("")
-	if len(instructionOrigin) > 0 {
-		origin = instructionOrigin[0]
-	}
+func (al *AgentLoop) awaitStoppedAndRevive(ctx context.Context, initial *session.LifecycleRecord, by steer.Principal, instruction string) {
 	selection, ownStop := stopSelectionFromContext(ctx)
 	lifecycle := al.GetSessionLifecycleStore()
 	if lifecycle == nil {
@@ -235,7 +223,7 @@ func (al *AgentLoop) awaitStoppedAndRevive(ctx context.Context, initial *session
 			return
 		}
 		if rec.State == session.LifecycleStopped || rec.Terminal() {
-			revived, rerr := al.reviveStoppedSession(ctx, sessionID, by, instruction, true, origin)
+			revived, rerr := al.reviveStoppedSession(ctx, sessionID, by, instruction, true)
 			if rerr != nil {
 				logger.ErrorCF("agent", "steer: redirect: the replacement instruction could not be delivered",
 					map[string]any{"session_id": sessionID, "error": rerr.Error()})
