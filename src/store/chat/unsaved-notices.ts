@@ -8,6 +8,8 @@ import { isPendingTailMessage } from './cursor'
 import { generateId } from '@/lib/constants'
 import { isUnstartedPlaceholder } from './messages'
 
+const SAVE_FAILURES: ReadonlySet<string> = new Set(['transcript_save_failed', 'reply_not_saved'])
+
 /**
  * The local mark of such a notice, or undefined. Decided by what the frame is,
  * never by its sentence: a save failure by its code; without a code, a refusal
@@ -16,7 +18,7 @@ import { isUnstartedPlaceholder } from './messages'
  */
 export function unsavedNoticeOf(frame: ErrorFrame): ChatMessage['unsavedNotice'] {
   const code = frame.payload?.llm_error.code
-  if (code ? code !== 'transcript_save_failed' : frame.seq === undefined && !frame.client_message_id) return undefined
+  if (code ? !SAVE_FAILURES.has(code) : frame.seq === undefined && !frame.client_message_id) return undefined
   return frame.client_message_id ? { clientMessageId: frame.client_message_id } : {}
 }
 
@@ -75,15 +77,18 @@ function sameRow(a: ChatMessage, b: ChatMessage): boolean {
 
 /**
  * True when the read itself brought a later message, or the reply of a later
- * turn, so a notice about the chat is over. Rows known before don't count, and
- * neither does what was saved of the turn the notice is about.
+ * turn, so a notice about the chat is over. Rows known before don't count, nor
+ * older rows, nor what was saved of the turn the notice is about.
  */
 function overtaken({ notice, after }: CurrentNotice, rows: ChatMessage[], before: SessionChatState): boolean {
   if (notice.unsavedNotice?.clientMessageId) return false
-  const start = after ? rows.findIndex(row => sameRow(row, after)) : -1
   const known: ChatMessage[] = [...Object.values(before.messagesById).filter(row => !isPendingTailMessage(row)), ...before.history.tailEntries]
-  return rows.slice(start + 1).some(row => !!row.historyPosition && !known.some(item => sameRow(item, row)) &&
-    (row.role === 'user' || (start !== -1 && row.role === 'assistant' && !!row.turnId && !!notice.turnId && row.turnId !== notice.turnId)))
+  const isKnown = (row: ChatMessage) => known.some(item => sameRow(item, row))
+  const above = after ? rows.findIndex(row => sameRow(row, after)) : -1
+  // The row above can itself be unsaved and gone; then the last known row counts.
+  const start = above !== -1 ? above : rows.reduce((last, row, index) => row.historyPosition && isKnown(row) ? index : last, -1)
+  return rows.slice(start + 1).some(row => !!row.historyPosition && !isKnown(row) &&
+    (row.role === 'user' || (row.role === 'assistant' && !!row.turnId && !!notice.turnId && row.turnId !== notice.turnId)))
 }
 
 /** Carry the notices of `before` that are still true over into the rows a page read produced. */
