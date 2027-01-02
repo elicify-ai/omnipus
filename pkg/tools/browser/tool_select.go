@@ -187,7 +187,10 @@ func (t *SelectOptionTool) Execute(ctx context.Context, args map[string]any) *to
 	var out selectOutcome
 	sent := false
 	result := map[string]any{"success": true, "selector": displayLocator(loc)}
-	err = onElement(c, t.Name(), loc, lookToAct, true, func(el *foundElement) error {
+	err = onElement(c, t.Name(), loc, lookToAct, false, func(el *foundElement) error {
+		if readyErr := waitElementReady(el, t.Name()); readyErr != nil {
+			return readyErr
+		}
 		el.addPlace(result)
 		var chooseErr error
 		c.change.act()

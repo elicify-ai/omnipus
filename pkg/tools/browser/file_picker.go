@@ -385,7 +385,10 @@ func dropFiles(el *foundElement, files []uploadFile, handed handOvers, taken fun
 	if err != nil {
 		return err
 	}
-	if err := goOn(el.ctx, taken); err != nil {
+	if err = el.checkInView(handed.tool); err != nil {
+		return err
+	}
+	if err = goOn(el.ctx, taken); err != nil {
 		return err
 	}
 	if again := handed.refusal(el, "", files); again != nil {

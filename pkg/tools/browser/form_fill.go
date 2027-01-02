@@ -426,7 +426,7 @@ var valueForms = map[string]string{
 
 // setChecked switches a check box on or off, with a click only when it is not
 // that way already.
-func (el *foundElement) setChecked(want bool, s fieldState, p *pointer) error {
+func (el *foundElement) setChecked(tool string, want bool, s fieldState, p *pointer) error {
 	switch {
 	case s.Kind != "check" && s.Kind != "radio":
 		return errors.New("this is not a check box")
@@ -439,6 +439,9 @@ func (el *foundElement) setChecked(want bool, s fieldState, p *pointer) error {
 	}
 	x, y, err := el.restingPoint()
 	if err != nil {
+		return err
+	}
+	if err = el.checkInView(tool); err != nil {
 		return err
 	}
 	_, err = el.enter(p, 0, func() error {
@@ -513,6 +516,24 @@ type formField struct {
 	// again.
 	unread bool
 	err    error
+}
+
+// waitFor runs the check before the field is filled. Only a box that has to change is
+// clicked, and only a click needs a spot on the screen.
+func (f *formField) waitFor(el *foundElement, tool string) error {
+	if f.what == "checked" {
+		// A page that gives no answer here gets its message from the check below.
+		if s, err := el.state(); err == nil && s.needsClick(f.checked) {
+			_, err = waitElementActionable(el, tool)
+			return err
+		}
+	}
+	return waitElementReady(el, tool)
+}
+
+// needsClick reports whether setChecked clicks to get what is wanted.
+func (s fieldState) needsClick(want bool) bool {
+	return s.Checked != want && (s.Kind == "check" || s.Kind == "radio" && want)
 }
 
 type fillState string
@@ -700,8 +721,11 @@ func (ff *formFill) run() error {
 			ff.stopped = errPersonActed
 			return nil
 		}
-		f.err = onElement(ff.c, ff.tool, f.loc, lookToAct, true, func(el *foundElement) error {
+		f.err = onElement(ff.c, ff.tool, f.loc, lookToAct, false, func(el *foundElement) error {
 			defer func() { f.sent = el.sent }()
+			if err := f.waitFor(el, ff.tool); err != nil {
+				return err
+			}
 			f.place = el.place
 			return ff.fill(el, f)
 		})
@@ -842,7 +866,7 @@ func (ff *formFill) fill(el *foundElement, f *formField) (err error) {
 	case "option":
 		return el.chooseByLabelOrValue(ff.tool, f.options, p)
 	case "checked":
-		return el.setChecked(f.checked, before, p)
+		return el.setChecked(ff.tool, f.checked, before, p)
 	case "ask_person":
 		if f.text, err = ff.asked.check(el, f.text); err != nil {
 			return err

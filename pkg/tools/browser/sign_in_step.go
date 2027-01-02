@@ -586,7 +586,10 @@ func (t *TypeTool) findAskedField(ctx context.Context, scope turnScope, tab cont
 	mgr, key, owner, sid := scope.mgr, scope.key, scope.owner, scope.sid
 	c, done := startTabCall(mgr, ctx, tab, mgr.PageTimeout())
 	defer done()
-	err := onElement(c, t.Name(), loc, lookToAct, true, func(el *foundElement) error {
+	err := onElement(c, t.Name(), loc, lookToAct, false, func(el *foundElement) error {
+		if err := waitElementReady(el, t.Name()); err != nil {
+			return err
+		}
 		s, err := el.state()
 		if err != nil {
 			return err

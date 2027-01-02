@@ -129,6 +129,14 @@ func pointOutsideErr(tool string, at, view position) error {
 		"Scroll first or name the element.", tool, at.X, at.Y, view.X, view.Y)
 }
 
+// elementPointOutsideErr refuses a point of an element that is not in the visible
+// part.
+func elementPointOutsideErr(tool string, el *foundElement, at position) error {
+	return fmt.Errorf("%s: the point (%.0f, %.0f), counted from the top left of element %q, is outside the visible "+
+		"part of the page. Nothing was done to it. Choose a point of the element that is visible.",
+		tool, at.X, at.Y, displayLocator(el.loc))
+}
+
 // pointOfJS runs on an element. With x and y it returns the point that far from
 // its top left, otherwise the middle of the part of it that is visible.
 const pointOfJS = `function(x, y) {
@@ -180,15 +188,18 @@ func (el *foundElement) show(from *position) error {
 	return err
 }
 
-// middle scrolls the element into view and returns the point in its middle. In
-// an embedded page it waits until the point rests.
+// middle returns the point in the middle of an element that waitElementActionable
+// has let pass. In an embedded page it waits until the point rests.
 func (el *foundElement) middle() (position, error) {
 	if el.page.parent != nil {
 		x, y, err := el.restingPoint()
 		return position{X: x, Y: y}, err
 	}
-	if err := el.show(nil); err != nil {
-		return position{}, err
+	if currentActionabilityGate() == ActionabilityGateVisibleOnly {
+		// The full check has scrolled already and has seen the middle in view.
+		if err := el.show(nil); err != nil {
+			return position{}, err
+		}
 	}
 	r, err := ask(el.ctx, dom.GetContentQuads, dom.GetContentQuadsParams{ObjectID: el.id})
 	if err != nil {
@@ -768,6 +779,29 @@ func (e dragEnd) spotFor(page *pageFrame) (s spot, visible bool, err error) {
 	}
 	s, _, visible, err = spotIn(page, at)
 	return s, visible, err
+}
+
+// checkReachable refuses an element, or a point of it, that stays outside the
+// visible part also when nothing else has to be in view.
+func (e dragEnd) checkReachable(tool string, page *pageFrame) error {
+	if e.el == nil {
+		return nil
+	}
+	if err := e.el.show(e.from); err != nil {
+		return err
+	}
+	at, err := e.el.pointIn(e.from)
+	if err != nil {
+		return err
+	}
+	_, _, visible, err := spotIn(page, at)
+	switch {
+	case err != nil || visible:
+		return err
+	case e.from != nil:
+		return elementPointOutsideErr(tool, e.el, *e.from)
+	}
+	return outsideErr(e.el, tool)
 }
 
 // nearestJS scrolls an element into view by the shortest way, so that another
