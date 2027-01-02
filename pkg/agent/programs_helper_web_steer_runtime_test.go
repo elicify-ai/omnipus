@@ -111,7 +111,7 @@ func programsLegacyTwinOf(t *testing.T, f *wu5Fixture, parent string, producer *
 func TestProgramProvenance_ActualHelperWebSteer(t *testing.T) {
 	telegram := joborigin.Connector("telegram")
 
-	t.Run("S138_telegram_helper_steered_from_the_web_through_its_parent_stays_withheld", func(t *testing.T) {
+	t.Run("S138_telegram_helper_steered_from_the_web_through_its_parent_takes_the_web_origin", func(t *testing.T) {
 		f, parent, work := programsDelegateFixture(t)
 		recorder := programsRecordOrigins(t, f, "dev")
 		child, launched := programsTelegramHelper(t, f, parent, work, "s138-parent-steer")
@@ -137,13 +137,13 @@ func TestProgramProvenance_ActualHelperWebSteer(t *testing.T) {
 		require.NoError(t, err)
 		after, err := f.al.GetSessionLifecycleStore().Load(child)
 		require.NoError(t, err)
-		assert.Equal(t, telegram, after.Provenance, "the web steer does not replace the copy from launch")
-		assert.Equal(t, "0", strings.TrimSpace(string(count)), "S138: the steered helper prints 0")
-		assert.Contains(t, result, programsTelegramNotice, "S138: the Telegram-off notice, not unresolved")
+		assert.Equal(t, joborigin.Web, after.Provenance, "the lead's instruction replaces the helper's copy with the web origin")
+		assert.Equal(t, "16", strings.TrimSpace(string(count)), "S138: the steered helper prints 16")
+		assert.NotContains(t, result, "Connected programs were not used for this command:")
 		steered := recorder.observed(child)[before:]
 		require.GreaterOrEqual(t, len(steered), 2, "instrument: the steered turn requested the command and consumed its real result")
 		for _, actual := range steered[:2] {
-			assert.Equal(t, telegram, actual, "the steered helper keeps the Telegram origin")
+			assert.Equal(t, joborigin.Web, actual, "the steered helper runs with the lead's web origin")
 		}
 	})
 
