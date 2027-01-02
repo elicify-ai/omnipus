@@ -57,9 +57,9 @@ func TestClassifySegmentPathOperations_CurlWgetAria2cOutputFlagsAreWrites(t *tes
 }
 
 // TestEnforceShellPermissionMode_R4_CurlWgetOutputEscalatesUnderAuto is the
-// end-to-end proof: the D7 write escalation must actually fire under Auto
-// for these commands, exactly like every other write-command family
-// preflight_classify_test.go already covers.
+// end-to-end proof: under Auto an output target outside the workspace is
+// refused before the start with the outside-write text, with no card and the
+// file unchanged.
 func TestEnforceShellPermissionMode_R4_CurlWgetOutputEscalatesUnderAuto(t *testing.T) {
 	outside, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
@@ -75,19 +75,16 @@ func TestEnforceShellPermissionMode_R4_CurlWgetOutputEscalatesUnderAuto(t *testi
 			tool, ctx, requester, _ := permTestFixture(t, ShellModeAuto, true)
 
 			perm, result := tool.enforceShellPermissionMode(ctx, cmd)
-			require.Nil(t, result, "an approved command must not be refused: %q", cmd)
-			require.NotNil(t, perm)
+			require.Nil(t, perm, "a write outside must not get per-call access: %q", cmd)
+			require.NotNil(t, result)
+			assert.True(t, result.IsError)
+			assert.Nil(t, result.ExitCode, "the refusal must come before any child starts")
+			assert.Equal(t, outsideWriteRefusal2305, result.ForLLM)
 			require.Zero(t, requester.callCount())
 			require.Empty(t, tool.approvalGrants.AllPathGrants())
-			require.NotEmpty(t, perm.pathGrants, "R4: %q must escalate a WRITE grant for its output target under Auto", cmd)
-
-			found := false
-			for _, g := range perm.pathGrants {
-				if g.Path == wantPath && g.Access&fspolicy.PathGrantAccessWrite != 0 {
-					found = true
-				}
-			}
-			assert.True(t, found, "%q: expected a WRITE grant for %s, got %v", cmd, wantPath, perm.pathGrants)
+			data, err := os.ReadFile(wantPath)
+			require.NoError(t, err)
+			assert.Equal(t, "old", string(data), "the refused write must leave the file unchanged")
 		})
 	}
 }

@@ -414,7 +414,6 @@ describe('#2305 Auto switch calendar and task updates', () => {
       'Calendar new entry ces-ask-before-steps must send ask_before_approval_steps false when Auto stays on',
     ).toBe(false)
   })
-})
 
   it('CalendarEventSlideOver new entry sends ask_before_approval_steps true when Auto is switched off', async () => {
     renderCalendar(null)

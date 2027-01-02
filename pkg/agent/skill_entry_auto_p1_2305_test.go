@@ -17,12 +17,15 @@ import (
 func p12305AutoSkillEntry(t *testing.T) (*epWorld, string) {
 	t.Helper()
 	w := newEPWorld(t, epRow{granted: true, global: "allow", trust: "ask", trustOpen: true}, epOptions{})
-	w.provider.WithText("done")
+	for range 10 {
+		w.provider.WithText("done")
+	}
 	verified, rev, err := skills.SkillVerified(filepath.Join(w.home, "skills"), w.slug)
 	require.NoError(t, err)
 	require.False(t, verified)
 	require.NotEmpty(t, rev)
 	p12305NoSkillTrustRecord(t, w)
+	p2305WriteTrustOnApprove(t, w.approver)
 	p12305SkillEntryAuto(t, w, true)
 	return w, rev
 }
@@ -42,9 +45,9 @@ func p12305SkillEntryAuto(t *testing.T, w *epWorld, auto bool) {
 func p12305SkillEntryTrustCard(t *testing.T, w *epWorld, after int, rev string) PolicyApprovalReq {
 	t.Helper()
 	cards := w.skillCards()
-	require.GreaterOrEqual(t, len(cards), after)
+	require.GreaterOrEqual(t, len(cards), after+1)
 	cards = cards[after:]
-	require.Len(t, cards, 1, "only the Auto-off request asks to trust this revision")
+	require.Len(t, cards, 1, "one trust card for the unapproved revision")
 	card := cards[0]
 	require.NotNil(t, card.Skill)
 	assert.Equal(t, w.slug, card.Skill.Key)
@@ -64,48 +67,88 @@ func p12305NewSkillRequestText(w *epWorld, from int) string {
 	return text.String()
 }
 
-// §1/S-05: the typed slash path, not a model calling the infrastructure tool.
+// §1/S-05, #2305 part one §1.2: the typed slash path, not a model calling the
+// infrastructure tool. With Auto on an unapproved version shows one card; a
+// yes loads it and approves that version; no yes records nothing.
 func TestP12305SlashSkillAutoDoesNotRecordVersionApproval(t *testing.T) {
 	w, rev := p12305AutoSkillEntry(t)
-	w.turn("/"+w.slug+" use the instructions", "p1-slash-on")
-	assert.Empty(t, w.skillCards(), "Auto slash use must not ask about this unapproved revision")
-	assert.Contains(t, w.allRequestText(), epSentinel, "this real slash turn loaded the installed instructions")
+
+	// Auto on, unapproved version: one card; no yes loads nothing and records nothing.
+	from := len(w.provider.AllRequests())
+	w.turn("/"+w.slug+" use the instructions", "p1-slash-on-deny")
+	p12305SkillEntryTrustCard(t, w, 0, rev)
+	assert.NotContains(t, p12305NewSkillRequestText(w, from), epSentinel,
+		"No to the trust card gives the model no instructions")
 	p12305NoSkillTrustRecord(t, w)
-	cards, requests := len(w.skillCards()), len(w.provider.AllRequests())
+
+	// A person's yes approves that version: loaded after the yes and recorded.
+	w.approver.approve = true
+	from = len(w.provider.AllRequests())
+	w.turn("/"+w.slug+" use the instructions", "p1-slash-on-yes")
+	p12305SkillEntryTrustCard(t, w, 1, rev)
+	assert.Contains(t, p12305NewSkillRequestText(w, from), epSentinel, "the yes loaded the installed instructions")
+	records, err := skills.TrustApprovalsFor(filepath.Join(w.home, "skills"), w.slug)
+	require.NoError(t, err)
+	require.Len(t, records, 1, "the yes approves that version")
+	assert.Equal(t, w.slug, records[0].Key)
+	assert.Equal(t, rev, records[0].Revision)
+
+	// With Auto off the approved version loads with no new card.
+	w.approver.approve = false
 	p12305SkillEntryAuto(t, w, false)
-	// Use the same stored skill and version, but a fresh chat so a repeat of
-	// the earlier chat's prompt cannot masquerade as another skill injection.
+	from = len(w.provider.AllRequests())
 	w.turn("/"+w.slug+" use the instructions", "p1-slash-off")
-	p12305SkillEntryTrustCard(t, w, cards, rev)
-	assert.NotContains(t, p12305NewSkillRequestText(w, requests), epSentinel, "No to the trust card gives the model no instructions")
-	p12305NoSkillTrustRecord(t, w)
+	assert.Len(t, w.skillCards(), 2, "the approved version loads with no new card")
+	assert.Contains(t, p12305NewSkillRequestText(w, from), epSentinel, "the approved version loads its instructions")
 }
 
-// §1/S-05: requested_skill on the real launcher; the model script only
-// produces text, so a child's own Skill call cannot satisfy this test.
+// §1/S-05, #2305 part one §1.2: requested_skill on the real launcher; the
+// model script only produces text, so a child's own Skill call cannot satisfy
+// this test. With Auto on an unapproved version shows one card; a yes loads
+// it and approves that version; no yes records nothing.
 func TestP12305DelegatedSkillAutoDoesNotRecordVersionApproval(t *testing.T) {
 	w, rev := p12305AutoSkillEntry(t)
 	d := newEPDelegation(t, w, false)
-	res, err := d.launch(w.slug)
-	if assert.NoError(t, err, "Auto must make this delegation usable without a trust decision") {
-		require.NoError(t, d.runChild(res))
-		require.NotEmpty(t, w.provider.AllRequests(), "instrument: child actually reached its model")
-		assert.Contains(t, w.requestText(0), epSentinel, "the child's first request has the installed instructions")
+	launch := func(callID string) (steer.LaunchResult, error) {
+		return d.launcher.Launch(d.ctx, steer.LaunchRequest{
+			SteeringSessionID: d.root, TargetAgentID: epAgent, Task: "Use the skill.",
+			Origin:         steer.Origin{Kind: steer.OriginKindDelegate, CallID: callID},
+			RequestedSkill: w.slug,
+		})
 	}
-	assert.Empty(t, w.skillCards(), "Auto delegation must not ask about this unapproved revision")
-	p12305NoSkillTrustRecord(t, w)
-	cards, requests := len(w.skillCards()), len(w.provider.AllRequests())
-	p12305SkillEntryAuto(t, w, false)
-	res, err = d.launcher.Launch(d.ctx, steer.LaunchRequest{
-		SteeringSessionID: d.root, TargetAgentID: epAgent, Task: "Use the skill.",
-		Origin:         steer.Origin{Kind: steer.OriginKindDelegate, CallID: "p1-skill-delegate-auto-off"},
-		RequestedSkill: w.slug,
-	})
-	if err == nil {
+
+	// Auto on, unapproved version: one card; no yes loads nothing and records nothing.
+	from := len(w.provider.AllRequests())
+	if res, err := launch("p1-delegate-on-deny"); err == nil {
 		require.NoError(t, d.runChild(res))
-	} // The oracle is the card and absence of instructions, not a chosen refusal text.
-	card := p12305SkillEntryTrustCard(t, w, cards, rev)
-	assert.Equal(t, d.root, epRootOf(t, w.al, card.SessionID), "trust card belongs to the requesting chat")
-	assert.NotContains(t, p12305NewSkillRequestText(w, requests), epSentinel, "No to the trust card must not preload instructions")
+	}
+	p12305SkillEntryTrustCard(t, w, 0, rev)
+	assert.NotContains(t, p12305NewSkillRequestText(w, from), epSentinel,
+		"No to the trust card gives the child no instructions")
 	p12305NoSkillTrustRecord(t, w)
+
+	// A person's yes approves that version: loaded after the yes and recorded.
+	w.approver.approve = true
+	from = len(w.provider.AllRequests())
+	res, err := launch("p1-delegate-on-yes")
+	require.NoError(t, err, "the delegation runs after the person approves")
+	require.NoError(t, d.runChild(res))
+	p12305SkillEntryTrustCard(t, w, 1, rev)
+	require.NotEmpty(t, w.provider.AllRequests()[from:], "instrument: child actually reached its model")
+	assert.Contains(t, p12305NewSkillRequestText(w, from), epSentinel, "the child's first request has the installed instructions")
+	records, err := skills.TrustApprovalsFor(filepath.Join(w.home, "skills"), w.slug)
+	require.NoError(t, err)
+	require.Len(t, records, 1, "the yes approves that version")
+	assert.Equal(t, w.slug, records[0].Key)
+	assert.Equal(t, rev, records[0].Revision)
+
+	// With Auto off the approved version loads with no new card.
+	w.approver.approve = false
+	p12305SkillEntryAuto(t, w, false)
+	from = len(w.provider.AllRequests())
+	if res, err := launch("p1-delegate-off"); err == nil {
+		require.NoError(t, d.runChild(res))
+	}
+	assert.Len(t, w.skillCards(), 2, "the approved version loads with no new card")
+	assert.Contains(t, p12305NewSkillRequestText(w, from), epSentinel, "the approved version loads its instructions")
 }

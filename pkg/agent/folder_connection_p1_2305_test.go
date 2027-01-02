@@ -72,6 +72,7 @@ func p1MountLoop(t *testing.T, home string, p providers.LLMProvider, auto, taskR
 	t.Cleanup(mb.Close)
 	al := mustNewAgentLoop(t, cfg, mb, p)
 	t.Cleanup(al.Close)
+	installTestSessionLauncher(t, al)
 	ag, ok := al.GetRegistry().GetAgent("mia")
 	require.True(t, ok)
 	mount, ok := ag.Tools.Get("request_mount")
@@ -196,7 +197,8 @@ func p1AutoMountSequence(t *testing.T, taskRun, locked bool) {
 	require.Equal(t, p1TargetFile, victim, "literal path lands under this isolated leaf")
 	require.Empty(t, f.diskMounts(t))
 	p1FolderLock(t, f.al, home, locked)
-	approver := &autoRecordingApprover{}
+	var held []int
+	approver := &autoRecordingApprover{approve: true, onRequest: func(PolicyApprovalReq) { held = append(held, len(f.diskMounts(t))) }}
 	f.al.SetToolApprover(approver)
 	for _, call := range []providers.ToolCall{
 		autoToolCall("cwd", "bash", `{"command":"pwd -P"}`),
@@ -213,7 +215,13 @@ func p1AutoMountSequence(t *testing.T, taskRun, locked bool) {
 	} else {
 		p1FolderTurn(t, f.al, f.ag, p1FolderWorkspace, "mount-sequence")
 	}
-	assert.Empty(t, approver.requests(), "S-80: no card anywhere in the sequence")
+	// #2305 part one S-80: request_mount asks once, in a chat and in a task,
+	// with Auto on. Nothing is connected before the yes.
+	cards := approver.requests()
+	require.Len(t, cards, 1, "S-80: exactly one card in the sequence, for request_mount")
+	assert.Equal(t, "request_mount", cards[0].ToolName)
+	assert.Equal(t, "mount", cards[0].ToolCallID)
+	assert.Equal(t, []int{0}, held, "nothing connected before the card was answered yes")
 	require.True(t, script.cwdChecked, "real shell proved its workspace before find was issued")
 	require.NoError(t, script.beforeReadErr, "first find did not remove the file")
 	require.Equal(t, p1FolderContent, script.beforeFile, "disk observed between find and mount")
@@ -225,7 +233,7 @@ func p1AutoMountSequence(t *testing.T, taskRun, locked bool) {
 	assert.Contains(t, strings.ToLower(script.beforeText), "outside", "first find must be refused as outside, not unavailable or shell syntax error")
 	assert.Contains(t, strings.ToLower(script.beforeText), "mount", "first find returns the folder remedy")
 	mounted := f.diskMounts(t)
-	require.Len(t, mounted, 1, "the real tool persisted the mount without a human approving it")
+	require.Len(t, mounted, 1, "the real tool persisted the mount after the yes")
 	assert.Equal(t, folder, mounted[0].HostPath)
 	p1AssertListedMount(t, script.ScenarioProvider, "mounted", folder)
 	got := p1MountResult(t, script.ScenarioProvider, "second-find")
@@ -360,25 +368,56 @@ func p1MountProtected(t *testing.T, target string) {
 	assert.Empty(t, f.diskMounts(t))
 }
 
+// #2305 part one S-80: request_mount asks once in a chat and in a task with
+// Auto on. Connected only after the yes; after a no nothing is connected.
 func p1MountOnly(t *testing.T, taskRun bool) {
 	t.Helper()
-	p := testutil.NewScenario()
-	f := p1MountLoop(t, t.TempDir(), p, true, taskRun)
-	folder, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
-	require.Empty(t, f.diskMounts(t))
-	approver := &autoRecordingApprover{}
-	f.al.SetToolApprover(approver)
-	p.WithToolCalls([]providers.ToolCall{autoToolCall("mount-only", "request_mount", p1FolderArgs(t, p1MountArgs(folder)))}).
-		WithToolCalls([]providers.ToolCall{autoToolCall("mounted", "list_mounts", `{}`)}).WithText("fixture turn complete")
-	if taskRun {
-		p1MountScheduled(t, f)
-	} else {
-		p1FolderTurn(t, f.al, f.ag, p1FolderWorkspace, "mount-only")
-	}
-	assert.Empty(t, approver.requests())
-	mounts := f.diskMounts(t)
-	require.Len(t, mounts, 1, "the real mount tool persisted the requested folder")
-	assert.Equal(t, folder, mounts[0].HostPath)
-	p1AssertListedMount(t, p, "mounted", folder)
+	t.Run("no_card_answer_no_stays_unconnected", func(t *testing.T) {
+		p := testutil.NewScenario()
+		f := p1MountLoop(t, t.TempDir(), p, true, taskRun)
+		folder, err := filepath.EvalSymlinks(t.TempDir())
+		require.NoError(t, err)
+		require.Empty(t, f.diskMounts(t))
+		var held []int
+		approver := &autoRecordingApprover{approve: false, onRequest: func(PolicyApprovalReq) { held = append(held, len(f.diskMounts(t))) }}
+		f.al.SetToolApprover(approver)
+		p.WithToolCalls([]providers.ToolCall{autoToolCall("mount-only", "request_mount", p1FolderArgs(t, p1MountArgs(folder)))}).
+			WithText("fixture turn complete")
+		if taskRun {
+			p1MountScheduled(t, f)
+		} else {
+			p1FolderTurn(t, f.al, f.ag, p1FolderWorkspace, "mount-only-no")
+		}
+		cards := approver.requests()
+		require.Len(t, cards, 1, "S-80: exactly one card for request_mount")
+		assert.Equal(t, "request_mount", cards[0].ToolName)
+		assert.Equal(t, []int{0}, held, "nothing connected before the card was answered")
+		assert.Contains(t, p1MountResult(t, p, "mount-only"), `"error":"permission_denied"`)
+		assert.Empty(t, f.diskMounts(t), "after a no nothing is connected")
+	})
+	t.Run("no_card_answer_yes_connects_after_yes", func(t *testing.T) {
+		p := testutil.NewScenario()
+		f := p1MountLoop(t, t.TempDir(), p, true, taskRun)
+		folder, err := filepath.EvalSymlinks(t.TempDir())
+		require.NoError(t, err)
+		require.Empty(t, f.diskMounts(t))
+		var held []int
+		approver := &autoRecordingApprover{approve: true, onRequest: func(PolicyApprovalReq) { held = append(held, len(f.diskMounts(t))) }}
+		f.al.SetToolApprover(approver)
+		p.WithToolCalls([]providers.ToolCall{autoToolCall("mount-only", "request_mount", p1FolderArgs(t, p1MountArgs(folder)))}).
+			WithToolCalls([]providers.ToolCall{autoToolCall("mounted", "list_mounts", `{}`)}).WithText("fixture turn complete")
+		if taskRun {
+			p1MountScheduled(t, f)
+		} else {
+			p1FolderTurn(t, f.al, f.ag, p1FolderWorkspace, "mount-only")
+		}
+		cards := approver.requests()
+		require.Len(t, cards, 1, "S-80: exactly one card for request_mount")
+		assert.Equal(t, "request_mount", cards[0].ToolName)
+		assert.Equal(t, []int{0}, held, "nothing connected before the card was answered yes")
+		mounts := f.diskMounts(t)
+		require.Len(t, mounts, 1, "the real mount tool persisted the requested folder after the yes")
+		assert.Equal(t, folder, mounts[0].HostPath)
+		p1AssertListedMount(t, p, "mounted", folder)
+	})
 }

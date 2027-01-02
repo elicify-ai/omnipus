@@ -36,10 +36,10 @@ func p12305DiscordNoRevisionFixture(t *testing.T, row p12305OutboundSaveCase) (*
 	return f, sid
 }
 
-// Row 1 (#2305 package 1): no card and no expected_revision, all three no-card
-// cases, Discord target. The tool reads the current settings itself, checks the
-// target once before saving, and returns the saved setting with the current
-// settings' revision.
+// Row 1 (#2305 package 1): the card is answered with yes and no
+// expected_revision is sent, all three cases, Discord target. The tool reads
+// the current settings itself, checks the target once before saving, and
+// returns the saved setting with the current settings' revision.
 func TestP12305OutboundNoExpectedRevisionDiscordTargetCheckedAndSaved(t *testing.T) {
 	rows := []p12305OutboundSaveCase{
 		{name: "Auto", global: "ask", own: "ask", auto: true},
@@ -73,7 +73,7 @@ func TestP12305OutboundNoExpectedRevisionDiscordTargetCheckedAndSaved(t *testing
 			require.False(t, sent, "instrument: the call omits the optional expected_revision field")
 			f.provider.setDefaultScript(q7Script(callID, args))
 			events := q7FollowupStartAs(t, f, sid, "mia")
-			cq2NoCard(t, f, events, sid, callID)
+			p12305AnswerOutboundCardYes(t, f, events, sid, callID)
 
 			var result map[string]any
 			require.NoError(t, json.Unmarshal([]byte(f.provider.lastToolResult()), &result),
@@ -104,7 +104,7 @@ func TestP12305OutboundNoExpectedRevisionDiscordTargetCheckedAndSaved(t *testing
 	}
 }
 
-// Row 2 (#2305 package 1): the same three no-card cases with a Discord target
+// Row 2 (#2305 package 1): the same three cases with a Discord target
 // that is not a text channel. The preparation refuses before any card and
 // nothing is saved; no Auto-approved audit row is written (row 7).
 func TestP12305OutboundNoExpectedRevisionDiscordUnsupportedTargetRefused(t *testing.T) {

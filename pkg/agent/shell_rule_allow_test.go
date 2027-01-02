@@ -22,6 +22,11 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
+// outsideWriteRefusalText2305 is the refusal for a shell write outside the
+// workspace and the connected folders, on every system with and without the
+// lock.
+const outsideWriteRefusalText2305 = "This folder isn't connected. Connect the folder to the workspace first; then it works."
+
 func ruleTurnState(t *testing.T, rules []shellrule.Rule) (*AgentLoop, *turnState) {
 	t.Helper()
 	al := newGateTestLoopWithRules(t, rules)
@@ -64,8 +69,8 @@ func TestBashRulesSettlePrompt_AllowPlusDenyIsRefused(t *testing.T) {
 	assert.Contains(t, res.ForLLM, "operator rule")
 }
 
-// An allow rule settles the upfront prompt. On Linux with the lock, it does
-// not let Auto create a new file in an unconnected outside folder (FR-034).
+// An allow rule settles the upfront prompt. It does not let Auto write to an
+// unconnected outside folder: the write is refused on every system.
 func TestAllowRule_SettlesPromptButAutoRefusesNewOutsideFileWithLinuxLock(t *testing.T) {
 	if runtime.GOOS == "linux" {
 		// Use shared temp, whose blanket write grant is narrowed per turn,
@@ -94,21 +99,20 @@ func TestAllowRule_SettlesPromptButAutoRefusesNewOutsideFileWithLinuxLock(t *tes
 	require.True(t, bashCommandRuleVerdict(ts, "bash", bashArgs(cmd)).fullyAllowedSettlesPrompt(),
 		"the operator's allow rule must settle the upfront question")
 
-	if runtime.GOOS == "linux" {
-		approver := &countingApprover{}
-		al.SetToolApprover(approver)
-		tool, ok := ts.agent.Tools.Get("bash")
-		require.True(t, ok)
-		ctx := tools.WithAgentID(context.Background(), testDefaultAgentID)
-		ctx = tools.WithTranscriptSessionID(ctx, "allow-probe")
-		res := tool.Execute(withPinnedShellMode(ctx, tools.ShellModeAuto), bashArgs(cmd))
-		require.NotNil(t, res)
-		assert.Zero(t, approver.calls.Load(), "refusing a new outside file must not ask for approval")
-		assert.True(t, res.IsError, "the tool must refuse the command")
-		assert.Equal(t, "New files can't be created in this folder. Connect the folder to the workspace first; then it works.", res.ForLLM)
-		_, err = os.Lstat(target)
-		assert.ErrorIs(t, err, os.ErrNotExist, "the refused command must not create the file")
-	}
+	approver := &countingApprover{}
+	al.SetToolApprover(approver)
+	tool, ok := ts.agent.Tools.Get("bash")
+	require.True(t, ok)
+	ctx := tools.WithAgentID(context.Background(), testDefaultAgentID)
+	ctx = tools.WithTranscriptSessionID(ctx, "allow-probe")
+	res := tool.Execute(withPinnedShellMode(ctx, tools.ShellModeAuto), bashArgs(cmd))
+	require.NotNil(t, res)
+	assert.Zero(t, approver.calls.Load(), "refusing an outside write must not ask for approval")
+	assert.True(t, res.IsError, "the tool must refuse the command")
+	assert.Nil(t, res.ExitCode, "the refusal must come before any child starts")
+	assert.Equal(t, outsideWriteRefusalText2305, res.ForLLM)
+	_, err = os.Lstat(target)
+	assert.ErrorIs(t, err, os.ErrNotExist, "the refused command must not create the file")
 }
 
 // TestRunTurn_AllowRuleSkipsAskPrompt drives a real turn: bash policied ask,

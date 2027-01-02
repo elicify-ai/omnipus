@@ -25,7 +25,7 @@ import (
 )
 
 const askTaskField2305 = "ask_before_approval_steps"
-const inheritedApprovalNote2305 = `"Ask me before steps that need approval" is on for this task, because the run that created it has it on. Only a person can turn it off.`
+const inheritedApprovalNote2305 = `Auto is off for this task, because the run that created it has Auto off. Only a person can turn it on.`
 
 // Only the SMTP edge is substituted; send_email itself remains the real tool.
 type taskMailWire2305 struct {

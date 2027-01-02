@@ -84,6 +84,8 @@ func TestEnforceShellPermissionMode_HeadlessAutoRefusesNewFileInUnconnectedFolde
 	require.Nil(t, perm)
 	require.NotNil(t, result)
 	assert.True(t, result.IsError)
+	assert.Nil(t, result.ExitCode, "the refusal must come before any child starts")
+	assert.Equal(t, outsideWriteRefusal2305, result.ForLLM)
 	assert.Equal(t, 0, requester.callCount(), "refusing a new file in an unconnected folder must not ask for approval")
 }
 

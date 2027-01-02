@@ -667,7 +667,7 @@ func TestWU6RemoveSecret_AutoRemovesOnlyTheTarget(t *testing.T) {
 // TestWU6RemoveSecret_AutoRespectsAgentDeny covers #2305 §1's unchanged Deny.
 func TestWU6RemoveSecret_AutoRespectsAgentDeny(t *testing.T) {
 	w := newWU6AutoRemovalFixture(t, config.ToolPolicyDeny)
-	result := w.runAutoRemovalTurn()
+	result := w.runAutoRemovalTurnFor("omnipus", wu6AutoRemovalRef)
 
 	var refusal gen.PermissionDenied
 	require.NoError(t, json.Unmarshal([]byte(result), &refusal), "the removal call must return a structured policy refusal")
@@ -714,7 +714,7 @@ func TestWU6RemoveSecret_AutoDegradesEveryConsumerAndAuditsOnce(t *testing.T) {
 		Reference string   `json:"reference"`
 		Consumers []string `json:"consumers"`
 	}
-	result := w.runAutoRemovalTurnFor("omnipus", ref)
+	result := w.runAutoRemovalTurnExpectingCardFor("omnipus", ref)
 	require.NoError(t, json.Unmarshal([]byte(result), &report), "the removal must return a structured result")
 	wantConsumers := []string{"channels.line.healthy.channel_secret_ref", "providers.qa1277-second.api_key_ref"}
 	require.Equal(t, "working", report.Outcome)
@@ -799,10 +799,25 @@ func (w *wu6Fixture) requireStoredRemovalValue(ref, want string) {
 
 func (w *wu6Fixture) runAutoRemovalTurn() string {
 	w.t.Helper()
-	return w.runAutoRemovalTurnFor("omnipus", wu6AutoRemovalRef)
+	return w.runAutoRemovalTurnExpectingCardFor("omnipus", wu6AutoRemovalRef)
 }
 
+// runAutoRemovalTurnFor requires that NO approval card is requested; the
+// policy-denied turns use it.
 func (w *wu6Fixture) runAutoRemovalTurnFor(agentID, ref string) string {
+	w.t.Helper()
+	return w.runAutoRemovalTurnWith(agentID, ref, false)
+}
+
+// runAutoRemovalTurnExpectingCardFor requires one remove_secret card, answered
+// with yes before the removal runs (#2305 part one §2: remove_secret asks in
+// chats and tasks, also with Auto on).
+func (w *wu6Fixture) runAutoRemovalTurnExpectingCardFor(agentID, ref string) string {
+	w.t.Helper()
+	return w.runAutoRemovalTurnWith(agentID, ref, true)
+}
+
+func (w *wu6Fixture) runAutoRemovalTurnWith(agentID, ref string, expectCard bool) string {
 	w.t.Helper()
 	const callID = "wu6-auto-removal-call"
 	w.provider.setDefaultScript([]providers.LLMResponse{
@@ -830,15 +845,28 @@ func (w *wu6Fixture) runAutoRemovalTurnFor(agentID, ref string) string {
 	}()
 
 	frames := w.wsConns[0].sendCh
+	cards := 0
 	checkFrame := func(raw []byte) {
 		w.t.Helper()
 		var frame gen.ToolApprovalRequiredFrame
 		require.NoError(w.t, json.Unmarshal(raw, &frame), "the fixture connection must receive valid JSON")
-		if frame.Type == string(gen.WsFrameTypeToolApprovalRequired) {
+		if frame.Type != string(gen.WsFrameTypeToolApprovalRequired) {
+			return
+		}
+		if !expectCard {
 			w.requireStoredRemovalValue(wu6AutoRemovalRef, wu6AutoRemovalValue)
 			w.requireStoredRemovalValue(wu6AutoRemovalNeighbor, wu6AutoRemovalNeighborValue)
 			w.t.Fatalf("unexpected approval card for %s (%s); both fixture entries are still stored", frame.ToolName, frame.ToolCallId)
 		}
+		cards++
+		require.Equal(w.t, 1, cards, "exactly one card is raised before the removal")
+		require.Equal(w.t, "remove_secret", frame.ToolName, "the card names remove_secret")
+		require.Equal(w.t, callID, frame.ToolCallId, "the card answers the removal call")
+		// Nothing is removed before the person's yes.
+		w.requireStoredRemovalValue(wu6AutoRemovalRef, wu6AutoRemovalValue)
+		w.requireStoredRemovalValue(wu6AutoRemovalNeighbor, wu6AutoRemovalNeighborValue)
+		resolved, _ := w.reg.resolve(frame.ApprovalId, ApprovalActionApprove, false)
+		require.True(w.t, resolved, "the person's yes resolves the removal card")
 	}
 	for {
 		select {
@@ -855,8 +883,13 @@ func (w *wu6Fixture) runAutoRemovalTurnFor(agentID, ref string) string {
 			w.reg.mu.Lock()
 			approvalRequests := len(w.reg.entries)
 			w.reg.mu.Unlock()
-			require.Zero(w.t, approvalRequests, "the turn must not request approval, even transiently")
-			require.NoError(w.t, turnErr, "the removal turn must finish without approval")
+			if expectCard {
+				require.Equal(w.t, 1, cards, "one card, answered with yes, before the removal")
+				require.Equal(w.t, 1, approvalRequests, "the turn requested exactly one approval")
+			} else {
+				require.Zero(w.t, approvalRequests, "the turn must not request approval, even transiently")
+			}
+			require.NoError(w.t, turnErr, "the removal turn must finish")
 			return w.autoRemovalToolResult(callID)
 		}
 	}

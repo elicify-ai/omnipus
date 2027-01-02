@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,33 +16,19 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
 
-// Expected values in this file come from the ADR-092 D9 design
-// (docs/internal/specs/adr-092-auto-for-other-tools-design.md §2, §3, §9)
-// and the founder file /Users/danielpiatkowski/Desktop/auto-approve-choices.json
-// (saved 2026-09-23T14:20:18Z), never from the implementation. The two
-// lists below are that file's catalog entries, split by "choice".
+// Expected values in this file come from #2305 part one, section 2
+// (docs/internal/specs/fewer-permission-questions-2305-spec.md, as changed
+// by the 2 Jan 2027 rows), never from the implementation: the 21 tools that
+// ask in chats and tasks, the two email tools that ask in chats and run in
+// tasks, and everything else runs under Auto (bash keeps its own shell mode).
 
 var founderRunsNames = []string{
-	"request_mount",
-	"install_skill",
 	"environment_setup",
 	"serve_web",
-	"send_email",
-	"reply",
-	"set_config",
 	"run_doctor",
-	"configure_provider",
 	"test_provider",
-	"enable_channel",
 	"disable_channel",
-	"configure_channel",
 	"test_channel",
-	"add_mcp_server",
-	"remove_mcp_server",
-	"create_agent",
-	"update_agent",
-	"update_workspace",
-	"edit_skill",
 	"read_file",
 	"list_directory",
 	"write_file",
@@ -127,13 +114,41 @@ var founderRunsNames = []string{
 	"get_skill", // r15 §10: explicitly AutoRuns, not unknown-name fallback.
 }
 
-var founderAsksNames = []string{"delete_agent", "delete_task", "delete_workspace"}
+var founderAsksNames = []string{
+	"request_mount",
+	"set_agent_permissions",
+	"create_agent",
+	"update_agent",
+	"delete_agent",
+	"update_workspace",
+	"delete_workspace",
+	"set_config",
+	"configure_provider",
+	"add_mcp_server",
+	"remove_mcp_server",
+	"connect_channel",
+	"configure_channel",
+	"enable_channel",
+	"set_channel_outbound",
+	"connect_mailbox",
+	"remove_secret",
+	"select_secret_version",
+	"install_skill",
+	"edit_skill",
+	"delete_task",
+}
+
+// founderAsksInChatsNames are the tools of the third class (#2305 §2): they
+// ask in a chat and run in a task with Auto on. The wire spelling, through
+// AutoApproveClass.String(), is "asks_in_chats".
+var founderAsksInChatsNames = []string{"send_email", "reply"}
 
 func TestAutoApprove_ClassTableMatchesFounderFile(t *testing.T) {
-	// Browser parity spec #2306 FR-043 adds browser_login and browser_steps;
-	// #2305 §1 leaves exactly the three destructive tools on Ask.
-	if len(founderRunsNames) != 100 || len(founderAsksNames) != 3 {
-		t.Fatalf("expected class lists: %d runs, %d asks; want exactly 100 runs and the three destructive tools on Ask (#2305 §1, #2306 FR-043)", len(founderRunsNames), len(founderAsksNames))
+	// #2305 part one §2: the 21 tools that ask in chats and tasks, the two
+	// email tools that ask in chats and run in tasks, and everything else
+	// runs under Auto; bash keeps its own shell mode.
+	if len(founderRunsNames) != 86 || len(founderAsksNames) != 21 || len(founderAsksInChatsNames) != 2 {
+		t.Fatalf("expected class lists: %d runs, %d asks, %d asks-in-chats; want 86 runs, the 21 names of section 2 on Ask, and the two email tools on asks_in_chats (#2305 §2)", len(founderRunsNames), len(founderAsksNames), len(founderAsksInChatsNames))
 	}
 	for _, n := range founderRunsNames {
 		want := AutoRuns
@@ -146,7 +161,33 @@ func TestAutoApprove_ClassTableMatchesFounderFile(t *testing.T) {
 			t.Errorf("AutoApproveClassOf(%q) = %s, want asks", n, got)
 		}
 	}
+	for _, n := range founderAsksInChatsNames {
+		if got := AutoApproveClassOf(n); got == AutoRuns || got == AutoAsks || got.String() != "asks_in_chats" {
+			t.Errorf("AutoApproveClassOf(%q) = %s, want asks_in_chats (third class, #2305 §2)", n, got)
+		}
+	}
 	table := AutoApproveClassTable()
+	for _, n := range founderAsksNames {
+		if cls, ok := table[n]; !ok || cls != AutoAsks {
+			t.Errorf("table[%q] = %s (listed=%v), want an explicit AutoAsks entry (#2305 §2)", n, cls, ok)
+		}
+	}
+	for _, n := range founderAsksInChatsNames {
+		if cls, ok := table[n]; !ok || cls.String() != "asks_in_chats" {
+			t.Errorf("table[%q] = %s (listed=%v), want the third class asks_in_chats (#2305 §2)", n, cls, ok)
+		}
+	}
+	for name, cls := range table {
+		if name == "bash" {
+			continue
+		}
+		if slices.Contains(founderAsksNames, name) || slices.Contains(founderAsksInChatsNames, name) {
+			continue
+		}
+		if cls != AutoRuns {
+			t.Errorf("table[%q] = %s, want runs — only the section 2 lists ask under Auto (#2305 §2)", name, cls)
+		}
+	}
 	// 109 founder-file tools plus bash (§3.8) plus create_email_draft
 	// (D45, 2026-09-26 -- catalog grew after the founder file was saved)
 	// plus the three mail attachment tools (ADR-20261001 F3, w4 spec US-3;
@@ -161,8 +202,8 @@ func TestAutoApprove_ClassTableMatchesFounderFile(t *testing.T) {
 	// plus answer_request (founder gap 5, 2026-10-11): a thin front for
 	// send_message's reply_to form, so it rides send_message's class (AutoRuns)
 	// -- total 110. Plus the nine omnipus-system-agent §6.5 tools (WU-2,
-	// 2026-10-13; #2305 §1 leaves only delete_task of that family on Ask, the
-	// rest run) -- total 119.
+	// 2026-10-13; #2305 part one §2 asks for create_agent, update_agent,
+	// update_workspace, set_config and delete_task, the rest run) -- total 119.
 	// r17 (T8 area 9): get_agent_tools and read_agent_metadata are retired
 	// (-2) and the three reads get_task, get_plan and get_goal join as AutoRuns
 	// (+3, spec F-5). The expected class lists above cover 103 of the table's
@@ -170,7 +211,7 @@ func TestAutoApprove_ClassTableMatchesFounderFile(t *testing.T) {
 	// secret tools, answer_request, update_plan, read_conversation and the
 	// three new reads). Skills r15 §10 then removes create_skill and
 	// remove_skill and adds get_skill (121 - 2 + 1 = 120). Channels FR-032
-	// adds set_channel_outbound (+1, now AutoRuns under #2305): 120 + 1 = 121. Read-only
+	// adds set_channel_outbound (+1, asks under #2305 §2): 120 + 1 = 121. Read-only
 	// preview_document (office-preview AD-13; founder confirmation,
 	// 2026-10-30 07:50Z) joins as class runs: 122. Plus show_to_user
 	// (chat-links spec test 12, FR-019; AutoRuns): total 123. Browser parity
@@ -244,22 +285,25 @@ func TestClassifyAutoApprove_Dispatch(t *testing.T) {
 	ctx := context.Background()
 	approve := AutoVerdict{Run: true, Class: AutoVerdictClassMCPNotDestructive, Reason: "read-only"}
 	cases := []struct {
-		name    string
-		tool    string
-		inst    Tool
-		wantRun bool
+		name      string
+		tool      string
+		inst      Tool
+		wantRun   bool
+		wantClass AutoVerdictClass
 	}{
-		{"unconditional runs tool", "delegate", nil, true},
-		{"ask-list tool asks", "delete_task", nil, false},
-		{"set_config runs", "set_config", &fakeAutoClassifier{name: "set_config", verdict: approve}, true},
-		{"bash asks here: its own mechanism", "bash", nil, false},
-		{"unknown non-MCP tool asks", "made_up_tool", &fakeAutoClassifier{name: "made_up_tool", verdict: approve}, false},
-		{"write_file runs even with no instance", "write_file", nil, true},
-		{"write_file runs without a classifier", "write_file", &plainAutoTool{name: "write_file"}, true},
-		{"MCP tool approved by its classifier runs", "mcp_srv_read", &fakeAutoClassifier{name: "mcp_srv_read", verdict: approve}, true},
-		{"MCP tool whose classifier asks asks", "mcp_srv_rm", &fakeAutoClassifier{name: "mcp_srv_rm", verdict: AutoVerdict{Reason: "destructive"}}, false},
-		{"MCP tool with no classifier asks", "mcp_srv_x", &plainAutoTool{name: "mcp_srv_x"}, false},
-		{"panicking classifier asks", "mcp_srv_boom", &fakeAutoClassifier{name: "mcp_srv_boom", verdict: approve, panics: true}, false},
+		{"unconditional runs tool", "delegate", nil, true, AutoVerdictClassRuns},
+		{"ask-list tool asks", "delete_task", nil, false, AutoVerdictClassAsks},
+		{"set_config asks", "set_config", &fakeAutoClassifier{name: "set_config", verdict: approve}, false, AutoVerdictClassAsks},
+		{"send_email asks in chats", "send_email", nil, false, AutoVerdictClass("asks_in_chats")},
+		{"reply asks in chats", "reply", nil, false, AutoVerdictClass("asks_in_chats")},
+		{"bash asks here: its own mechanism", "bash", nil, false, AutoVerdictClassAsks},
+		{"unknown non-MCP tool asks", "made_up_tool", &fakeAutoClassifier{name: "made_up_tool", verdict: approve}, false, AutoVerdictClassAsks},
+		{"write_file runs even with no instance", "write_file", nil, true, AutoVerdictClassRuns},
+		{"write_file runs without a classifier", "write_file", &plainAutoTool{name: "write_file"}, true, AutoVerdictClassRuns},
+		{"MCP tool approved by its classifier runs", "mcp_srv_read", &fakeAutoClassifier{name: "mcp_srv_read", verdict: approve}, true, AutoVerdictClassMCPNotDestructive},
+		{"MCP tool whose classifier asks asks", "mcp_srv_rm", &fakeAutoClassifier{name: "mcp_srv_rm", verdict: AutoVerdict{Reason: "destructive"}}, false, AutoVerdictClassAsks},
+		{"MCP tool with no classifier asks", "mcp_srv_x", &plainAutoTool{name: "mcp_srv_x"}, false, AutoVerdictClassAsks},
+		{"panicking classifier asks", "mcp_srv_boom", &fakeAutoClassifier{name: "mcp_srv_boom", verdict: approve, panics: true}, false, AutoVerdictClassAsks},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -267,8 +311,8 @@ func TestClassifyAutoApprove_Dispatch(t *testing.T) {
 			if v.Run != tc.wantRun {
 				t.Fatalf("Run = %v, want %v (reason %q)", v.Run, tc.wantRun, v.Reason)
 			}
-			if !v.Run && v.Class != AutoVerdictClassAsks {
-				t.Errorf("an asks verdict must carry class %q, got %q", AutoVerdictClassAsks, v.Class)
+			if v.Class != tc.wantClass {
+				t.Errorf("Class = %q, want %q", v.Class, tc.wantClass)
 			}
 			if !v.Run && v.Reason == "" {
 				t.Error("an asks verdict must say why")

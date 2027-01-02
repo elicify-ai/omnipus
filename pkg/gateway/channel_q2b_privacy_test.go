@@ -175,7 +175,7 @@ func TestChannelsQ2B14_CardFactsStayOutOfTranscriptAndModelContext(t *testing.T)
 	require.NotContains(t, string(promptJSON), "telegram:9876543199", "Q2-B: private stored target never entered any provider message")
 }
 
-func TestChannelsQ2B15_GodModeAndAutoStillPrepareAndSave(t *testing.T) {
+func TestChannelsQ2B15_GodModeAndAutoStillPrepareAndAsk(t *testing.T) {
 	f := q7Fixture(t, "discord", "discord", "jim")
 	sid := cq2Caller(t, f, "mia", true, true)
 	require.NoError(t, f.al.MutateConfig(func(cfg *config.Config) error {
@@ -188,10 +188,14 @@ func TestChannelsQ2B15_GodModeAndAutoStillPrepareAndSave(t *testing.T) {
 	args := q7Args("discord", "agent_may_start", t14Read(t, f, "discord").Revision, []string{"222"})
 	const callID = "cq2-god-auto"
 	events := cq2Start(t, f, sid, "mia", callID, args)
-	q7FollowupSavedTurn(t, f, events, sid)
-	require.Zero(t, cq2RequestCount(f, sid, callID), "God Mode must not request approval")
+	entry := q7PendingOrFailOnTurnEnd(t, f, events, sid, callID)
+	assert.Equal(t, []string{"discord:222"}, adapter.lookupSnapshot(), "Q2-B/T-10: real preparation occurs BEFORE the card in God Mode with Auto")
+	assert.Contains(t, entry.Args, "current_outbound")
+	require.Equal(t, 1, cq2RequestCount(f, sid, callID))
+	cq2Action(t, f, entry, "allow_once")
+	q7WaitTurn(t, f, events, sid)
 	t13AssertOutbound(t, f, "discord", "agent_may_start", []string{"discord:222"})
-	require.Equal(t, []string{"discord:222"}, adapter.lookupSnapshot(), "#2305: recipient verification still happens once")
+	require.Equal(t, []string{"discord:222"}, adapter.lookupSnapshot(), "Q1 B: exactly the pre-card verification, not a second lookup")
 }
 
 func TestChannelsQ2B16_HeadlessOrGlobalDenyNeverPreview(t *testing.T) {

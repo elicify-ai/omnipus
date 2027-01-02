@@ -31,8 +31,17 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
-// #2305 §1: the only builtin Auto Ask names.
-var goldenAutoAskList = []string{"delete_agent", "delete_workspace", "delete_task"}
+// #2305 part one §2: the 21 tools that ask in chats and tasks under Auto.
+var goldenAutoAskList = []string{
+	"request_mount", "set_agent_permissions", "create_agent", "update_agent", "delete_agent",
+	"update_workspace", "delete_workspace", "set_config", "configure_provider", "add_mcp_server",
+	"remove_mcp_server", "connect_channel", "configure_channel", "enable_channel", "set_channel_outbound",
+	"connect_mailbox", "remove_secret", "select_secret_version", "install_skill", "edit_skill", "delete_task",
+}
+
+// goldenAutoAskInChatsList: the two email tools ask in a chat and run in a task
+// with Auto on (#2305 part one §2). A chat turn is driven here, so both ask.
+var goldenAutoAskInChatsList = []string{"send_email", "reply"}
 
 // autoRunsSample is T4's sample of unconditional RUNS tools (§9 T4).
 var autoRunsSample = []string{"delegate", "browser_navigate", "send_message", "knowledge_edit", "get_config"}
@@ -51,26 +60,27 @@ func runStubTurn(t *testing.T, autoApprove bool, names []string) (*autoRecording
 	return approver, stubs, al
 }
 
-// Under Auto with a kernel sandbox enforcing, the three delete tools still
-// prompt once each, and the other 22 tools run without a prompt.
+// Under Auto with a kernel sandbox enforcing, the 21 tools of #2305 §2 and
+// the two email tools prompt once each in a chat, and the other tools run
+// without a prompt.
 func TestAutoApprove_T3_OnlyDeleteToolsPrompt(t *testing.T) {
-	require.Len(t, goldenAutoAskList, 3, "#2305 FR-001")
+	require.Len(t, goldenAutoAskList, 21, "#2305 part one §2: the 21 tools that ask in chats and tasks")
+	require.Len(t, goldenAutoAskInChatsList, 2, "#2305 part one §2: the two email tools")
 	withKernelSandbox(t)
 	nowRuns := []string{
-		"request_mount", "install_skill", "environment_setup", "serve_web", "send_email", "reply",
-		"browser_evaluate", "browser_upload_file", "set_config", "run_doctor", "configure_provider", "test_provider",
-		"enable_channel", "disable_channel", "configure_channel", "test_channel", "add_mcp_server", "remove_mcp_server",
-		"create_agent", "update_agent", "update_workspace", "edit_skill",
+		"environment_setup", "serve_web", "browser_evaluate", "browser_upload_file",
+		"run_doctor", "test_provider", "disable_channel", "test_channel",
 	}
-	names := append(append([]string(nil), goldenAutoAskList...), nowRuns...)
+	prompting := append(append([]string(nil), goldenAutoAskList...), goldenAutoAskInChatsList...)
+	names := append(append([]string(nil), prompting...), nowRuns...)
 	approver, stubs, _ := runStubTurn(t, true, names)
 	for _, name := range nowRuns {
-		assert.Zero(t, approver.countFor(name), "#2305 FR-001: %s now runs without a card", name)
+		assert.Zero(t, approver.countFor(name), "#2305 §2: %s runs without a card", name)
 		assert.Equal(t, int32(1), stubs[name].calls.Load(), "%s must still run once", name)
 	}
-	assert.Len(t, approver.requests(), len(goldenAutoAskList))
-	for _, name := range goldenAutoAskList {
-		assert.Equal(t, 1, approver.countFor(name), "%s is on the ask-list and must prompt once under Auto", name)
+	assert.Len(t, approver.requests(), len(prompting))
+	for _, name := range prompting {
+		assert.Equal(t, 1, approver.countFor(name), "%s must prompt once under Auto in a chat", name)
 		assert.Equal(t, int32(1), stubs[name].calls.Load(), "%s runs after the human approved it", name)
 	}
 }
@@ -304,12 +314,57 @@ func TestAutoApprove_T14_GodModeLiftsOwnAsk(t *testing.T) {
 	withKernelSandbox(t)
 	setGodModeAvailable(true)
 	t.Cleanup(func() { setGodModeAvailable(false) })
-	approver, provider := writeFileTurnWithOwnPolicy(t, true, config.ToolPolicyAsk,
-		func(c *config.Config) { c.Sandbox.GodMode = true },
-		autoToolCall("wf-god", "write_file", `{"path":"notes/t14.md","content":"x"}`),
-	)
-	assert.Zero(t, approver.countFor("write_file"), "active God Mode lifts own Ask")
-	assert.Contains(t, toolResultText(t, provider, "wf-god"), "File written: notes/t14.md")
+	t.Run("write_file own Ask lifted", func(t *testing.T) {
+		approver, provider := writeFileTurnWithOwnPolicy(t, true, config.ToolPolicyAsk,
+			func(c *config.Config) { c.Sandbox.GodMode = true },
+			autoToolCall("wf-god", "write_file", `{"path":"notes/t14.md","content":"x"}`),
+		)
+		assert.Zero(t, approver.countFor("write_file"), "active God Mode lifts own Ask")
+		assert.Contains(t, toolResultText(t, provider, "wf-god"), "File written: notes/t14.md")
+	})
+	// #2305 part one §2: a tool of the God Mode list asks with its stored Ask
+	// under active God Mode; God Mode does not lift it. send_email is on the
+	// list and asks in a chat.
+	t.Run("listed send_email own Ask asks", func(t *testing.T) {
+		approver, stub, provider := godModeListedToolOwnAskTurn(t, "send_email")
+		assert.Equal(t, 1, approver.countFor("send_email"), "a God Mode list tool set to Ask still asks in a chat")
+		assert.Zero(t, stub.calls.Load(), "the denied call must not run")
+		assert.Contains(t, toolResultText(t, provider, "call-send_email"), "permission_denied")
+	})
+}
+
+// godModeListedToolOwnAskTurn drives one chat turn under active God Mode in
+// which the agent calls toolName, set to Ask in the global ceiling and its own
+// policy, with a denying recording approver.
+func godModeListedToolOwnAskTurn(t *testing.T, toolName string) (*autoRecordingApprover, *autoStubTool, *testutil.ScenarioProvider) {
+	t.Helper()
+	scripted := testutil.NewScenario().WithToolCalls(stubToolCalls([]string{toolName})).WithText("done")
+	wrapped := func(c *config.Config) {
+		c.Sandbox.GodMode = true
+		c.Sandbox.ToolPolicies = map[string]string{toolName: string(config.ToolPolicyAsk)}
+		if len(c.Agents.List) == 0 {
+			c.Agents.List = []config.AgentConfig{{ID: "mia"}}
+		}
+		c.Agents.List[0].Tools = &config.AgentToolsCfg{
+			Builtin: config.AgentBuiltinToolsCfg{Policies: map[string]config.ToolPolicy{toolName: config.ToolPolicyAsk}},
+		}
+		offerToolLevels(c, toolName)
+	}
+	al := newAutoTestLoop(t, scripted, true, wrapped)
+	inst, ok := al.GetRegistry().GetAgent("mia")
+	require.True(t, ok)
+	inst.Tools.Unregister(toolName)
+	stub := &autoStubTool{name: toolName}
+	inst.Tools.Register(stub)
+	offerToolLevels(al.GetConfig(), toolName)
+	policy := inst.LoadToolPolicy()
+	require.NotNil(t, policy)
+	require.True(t, policy.GodMode, "instrument: God Mode is in force for this row")
+	approver := &autoRecordingApprover{approve: false}
+	al.SetToolApprover(approver)
+	_, err := al.processDirectPrimaryForTest(context.Background(), "use the tool", "auto-godmode-listed-turn")
+	require.NoError(t, err)
+	return approver, stub, scripted
 }
 
 // T14b counter row: the agent's own Deny stays Deny under active God Mode.

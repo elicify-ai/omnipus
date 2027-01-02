@@ -47,23 +47,23 @@ func rowsForEventType(rows []auditRow, event string) []auditRow {
 	return out
 }
 
-// #2305 §10 L783 / FR-027: each actual Auto action records one exec row,
-// with neither a question, an answer, nor a stored allowance.
-func TestExecTool_AutoOutsideWriteAuditsActionWithoutAskingWithYesResponder(t *testing.T) {
-	requireAutoOutsideWriteAudit2305(t, true)
+// #2305: an outside write under Auto is refused before the start, with no
+// card, the file unchanged, nothing started, and only the shell's refusal
+// audit entry.
+func TestExecTool_AutoOutsideWriteRefusedWithoutAskingWithYesResponder(t *testing.T) {
+	requireAutoOutsideWriteRefused2305(t, true)
 }
 
-func TestExecTool_AutoOutsideWriteAuditsActionWithoutAskingWithNoResponder(t *testing.T) {
-	requireAutoOutsideWriteAudit2305(t, false)
+func TestExecTool_AutoOutsideWriteRefusedWithoutAskingWithNoResponder(t *testing.T) {
+	requireAutoOutsideWriteRefused2305(t, false)
 }
 
-func requireAutoOutsideWriteAudit2305(t *testing.T, approve bool) {
+func requireAutoOutsideWriteRefused2305(t *testing.T, approve bool) {
 	t.Helper()
 	tool, ctx, requester, dir := wireAuditedFixture(t, ShellModeAuto, approve)
 	outsideDir, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	outsideFile := filepath.Join(outsideDir, "out.txt")
-	// FR-034: Auto with the lock can update a named existing file, not create it.
 	require.NoError(t, os.WriteFile(outsideFile, []byte("before"), 0o600))
 	const marker = "audit-write-2305"
 	target := filepath.ToSlash(outsideFile)
@@ -72,7 +72,11 @@ func requireAutoOutsideWriteAudit2305(t *testing.T, approve bool) {
 		quoted = "'" + strings.ReplaceAll(target, "'", "''") + "'"
 	}
 	call := autoShellAuditCall2305{id: "outside-write-call", command: "echo " + marker + " > " + quoted}
-	requireAutoShellActionRan2305(t, tool, WithToolCallID(ctx, call.id), call.command)
+	result := tool.Execute(WithToolCallID(ctx, call.id), map[string]any{"command": call.command})
+	require.NotNil(t, result)
+	require.True(t, result.IsError, "the outside write must be refused: %s", result.ForLLM)
+	require.Nil(t, result.ExitCode, "the refusal must come before any child starts")
+	require.Equal(t, outsideWriteRefusal2305, result.ForLLM)
 	data, err := os.ReadFile(outsideFile)
 	require.NoError(t, err)
 	text := string(data)
@@ -80,11 +84,29 @@ func requireAutoOutsideWriteAudit2305(t *testing.T, approve bool) {
 		// The fixture writes ASCII, which Windows PowerShell may emit as UTF-16LE.
 		text = strings.ReplaceAll(strings.TrimPrefix(text, "\xff\xfe"), "\x00", "")
 	}
-	require.Equal(t, marker, strings.TrimSpace(text), "the child wrote the existing outside file")
+	require.Equal(t, "before", strings.TrimSpace(text), "the refused write must leave the outside file unchanged")
 	require.Zero(t, requester.callCount())
 	require.Empty(t, tool.approvalGrants.AllPathGrants())
 	require.False(t, tool.approvalGrants.IsAllowed("session-1", "agent-1", "bash", map[string]any{"command": call.command}))
-	requireAutoShellAudit2305(t, readAuditRows(t, tool.auditLogger, dir), call)
+	rows := readAuditRows(t, tool.auditLogger, dir)
+	for _, event := range []string{
+		audit.EventShellPreflightEscalation, audit.EventShellApprovalDecision, audit.EventShellGrantRecorded,
+		audit.EventToolPolicyAskRequested, audit.EventToolPolicyAskGranted, audit.EventToolPolicyAskDenied,
+	} {
+		require.Empty(t, rowsForEventType(rows, event), "a refusal must not emit %s", event)
+	}
+	actions := rowsForEventType(rows, audit.EventExec)
+	require.Len(t, actions, 1, "the shell records exactly one exec entry for a refusal, none for a question")
+	require.Equal(t, audit.DecisionDeny, actions[0].Decision)
+	require.Equal(t, "bash", actions[0].Tool)
+	require.Equal(t, "agent-1", actions[0].AgentID)
+	require.Equal(t, call.command, actions[0].Command)
+	require.Empty(t, actions[0].detail("tool_call_id"), "the refusal entry is the plain shell refusal entry, not an action that ran")
+	details := make([]string, 0, len(actions[0].Details))
+	for key := range actions[0].Details {
+		details = append(details, key)
+	}
+	require.ElementsMatch(t, []string{"cwd", "god_mode"}, details)
 }
 
 func TestExecTool_AutoNetworkCallAuditsActionWithoutAsking(t *testing.T) {
@@ -208,11 +230,9 @@ func TestEnforceShellPermissionMode_RuleAskDeniedEmitsDenyDecision(t *testing.T)
 // --- Nil audit logger: pure no-op, never blocks enforcement ---
 
 func TestEnforceShellPermissionMode_NilAuditLoggerDoesNotBlockEnforcement(t *testing.T) {
-	tool, ctx, requester, _ := permTestFixture(t, ShellModeAuto, true) // no SetAuditLogger call
+	tool, ctx, requester, workDir := permTestFixture(t, ShellModeAuto, true) // no SetAuditLogger call
 
-	outsideDir, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
-	path := filepath.Join(outsideDir, "out.txt")
+	path := filepath.Join(workDir, "out.txt")
 	require.NoError(t, os.WriteFile(path, []byte("old"), 0o600))
 	cmd := "echo hi > " + path
 

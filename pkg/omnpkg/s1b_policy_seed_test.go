@@ -22,6 +22,7 @@ func TestS1bExternalImportMapping_UsesTargetWorkerPolicySeed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			target := newFakeTarget()
 			target.knownTools["bash"], target.knownTools["search_web"] = true, true
+			target.alwaysAsk["bash"] = true
 			target.providers["openrouter"] = true
 			target.seeds["custom"] = map[string]string{"bash": "ask", "search_web": "allow"}
 			target.seeds["worker"] = map[string]string{"bash": "ask", "search_web": "allow"}
@@ -49,10 +50,11 @@ func TestS1bExternalImportMapping_UsesTargetWorkerPolicySeed(t *testing.T) {
 				assert.Empty(t, warningsOf(plan, "tool_policy_tightened"), "external seed selection is not policy tightening")
 				assert.Len(t, warningsOf(plan, "runtime_settings_removed"), 1, "keep the unrelated external-runtime guidance")
 			} else {
-				assert.Equal(t, map[string]any{"bash": "allow", "search_web": "deny"}, builtin["policies"], "native package changes still apply over the target seed")
+				assert.Equal(t, map[string]any{"bash": "ask", "search_web": "deny"}, builtin["policies"], "native package changes still apply over the target seed")
 				require.Len(t, warningsOf(plan, "tool_policy_dropped"), 1)
 				assert.Equal(t, []string{"retired_s1b_tool"}, warningsOf(plan, "tool_policy_dropped")[0].Items)
-				assert.Empty(t, warningsOf(plan, "tool_policy_tightened"))
+				require.Len(t, warningsOf(plan, "tool_policy_tightened"), 1)
+				assert.Equal(t, []string{"bash"}, warningsOf(plan, "tool_policy_tightened")[0].Items)
 			}
 			assert.Equal(t, before, raw, "mapping must not mutate the uploaded bytes")
 		})

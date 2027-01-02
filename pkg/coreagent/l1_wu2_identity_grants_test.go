@@ -93,7 +93,10 @@ func TestL1WU2OmnipusPolicies_ExactSupportSetAndNoPerAgentAsk(t *testing.T) {
 	ask := []string{"delete_agent", "edit_skill", "remove_mcp_server", "add_mcp_server",
 		"configure_provider", "enable_channel", "configure_channel", "connect_channel", "set_channel_outbound",
 		"connect_mailbox", "set_agent_permissions", "remove_secret", "select_secret_version",
-		"environment_setup", "bash", "delete_task", "install_skill"}
+		"environment_setup", "bash", "delete_task", "install_skill",
+		// #2305 part one §7: these three ship Ask on a fresh install and
+		// Omnipus rides the ceiling.
+		"create_agent", "update_agent", "update_workspace"}
 	global := map[string]config.ToolPolicy{}
 	for name, p := range cfg.Sandbox.ToolPolicies {
 		global[name] = config.ToolPolicy(p)
@@ -129,7 +132,26 @@ func TestL1WU2OmnipusPolicies_ExactSupportSetAndNoPerAgentAsk(t *testing.T) {
 			if slices.Contains(support, name) {
 				godWant = "allow"
 			}
-			assert.Equal(t, godWant, tools.ResolveEffectivePolicy(pc, name), "FR-023 plus channels FR-036: active God Mode lifts ordinary Ask for supported tools; only Deny stays")
+			// #2305 part one section 2: a tool on the God Mode list keeps its
+			// stored setting under God Mode; every other supported tool is lifted.
+			godModeList := []string{
+				"delete_workspace",
+				"connect_channel",
+				"configure_channel",
+				"enable_channel",
+				"set_channel_outbound",
+				"connect_mailbox",
+				"send_email",
+				"reply",
+				"add_mcp_server",
+				"remove_mcp_server",
+				"remove_secret",
+				"select_secret_version",
+			}
+			if slices.Contains(godModeList, name) {
+				godWant = want
+			}
+			assert.Equal(t, godWant, tools.ResolveEffectivePolicy(pc, name), "#2305 §2: a God Mode list tool keeps its stored setting; every other supported tool is lifted")
 			pc.GodMode = false
 		})
 	}

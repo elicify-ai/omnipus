@@ -148,7 +148,7 @@ func q7WaitTurn(t *testing.T, f *wu6Fixture, events agent.EventSubscription, sid
 	}
 }
 
-func TestQ7T22_RealTurnsAskOnlyWhenRequiredAndApproveOnceDoesNotPersist(t *testing.T) {
+func TestQ7T22_RealTurnsAlwaysAskAndApproveOnceRepeatsIdentically(t *testing.T) {
 	for _, tc := range []struct {
 		name, global, grant string
 		god, auto           bool
@@ -180,7 +180,7 @@ func TestQ7T22_RealTurnsAskOnlyWhenRequiredAndApproveOnceDoesNotPersist(t *testi
 			q7TurnPolicy(t, f, tc.global, "", tc.god, tc.auto)
 			sid := q7TurnSession(t, f)
 			// Identical no-op saves keep the same valid revision. No test-side
-			// revision substitution can hide failure to ask on an identical call when Ask applies.
+			// revision substitution can hide failure to ask on an identical call.
 			args := q7Args("telegram", "reply_only", t14Read(t, f, "telegram").Revision, []string{})
 			grants := f.al.ApprovalGrants()
 			if tc.grant == "exact" {
@@ -199,14 +199,6 @@ func TestQ7T22_RealTurnsAskOnlyWhenRequiredAndApproveOnceDoesNotPersist(t *testi
 					f.provider.appendDefaultScript(q7Script(callID, args))
 				}
 				events := q7StartTurn(t, f, sid)
-				if tc.god || tc.auto || tc.global == "allow" {
-					q7FollowupSavedTurn(t, f, events, sid)
-					require.Zero(t, cq2RequestCount(f, sid, callID))
-					t13AssertOutbound(t, f, "telegram", "reply_only", []string{})
-					require.Equal(t, args["expected_revision"], t14Read(t, f, "telegram").Revision, "no-op retains the identical valid input token")
-					require.Equal(t, tc.grant != "", grants.IsAllowed(sid, string(coreagent.IDOmnipus), "set_channel_outbound", args), "no new grant, existing grants ignored rather than removed")
-					continue
-				}
 				entry := q7PendingOrFailOnTurnEnd(t, f, events, sid, callID)
 				_, _, _, active := f.al.ActiveForegroundTurnInfo(sid)
 				require.True(t, active, "instrument: foreground-turn observation sees the pending real turn")
@@ -223,17 +215,6 @@ func TestQ7T22_RealTurnsAskOnlyWhenRequiredAndApproveOnceDoesNotPersist(t *testi
 				require.Equal(t, args["expected_revision"], t14Read(t, f, "telegram").Revision, "no-op retains the identical valid input token")
 				require.Equal(t, tc.grant != "", grants.IsAllowed(sid, string(coreagent.IDOmnipus), "set_channel_outbound", args), "FR-038: no new grant, existing grants ignored rather than removed")
 			}
-			if tc.god || tc.auto || tc.global == "allow" {
-				// The identical-call controls above cannot prove the writer changed data.
-				const callID = "outbound-change"
-				args := q7Args("telegram", "agent_may_start", t14Read(t, f, "telegram").Revision, []string{"222"})
-				f.provider.appendDefaultScript(q7Script(callID, args))
-				events := q7StartTurn(t, f, sid)
-				q7FollowupSavedTurn(t, f, events, sid)
-				require.Zero(t, cq2RequestCount(f, sid, callID))
-				t13AssertOutbound(t, f, "telegram", "agent_may_start", []string{"telegram:222"})
-				require.NotEqual(t, args["expected_revision"], t14Read(t, f, "telegram").Revision)
-			}
 		})
 	}
 }
@@ -247,11 +228,9 @@ func TestQ7T35_RealDeniedTurnsReachNeitherAutoGrantNorCard(t *testing.T) {
 		{"R06", "ask", "deny", true, true, true}, {"R07b", "deny", "ask", true, true, true},
 		{"R08", "deny", "", true, false, false}, {"R10", "deny", "", true, true, false},
 		{"R12", "deny", "", true, false, true},
-		{"R15", "deny", "", false, true, true},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := q7Fixture(t, "telegram", "telegram", "mia")
-			q7FollowupContext(t, f)
 			q7TurnPolicy(t, f, tc.global, tc.perAgent, tc.god, tc.auto)
 			sid := q7TurnSession(t, f)
 			args := q7Args("telegram", "agent_may_start", t14Read(t, f, "telegram").Revision, []string{"222"})
@@ -264,64 +243,40 @@ func TestQ7T35_RealDeniedTurnsReachNeitherAutoGrantNorCard(t *testing.T) {
 			q7WaitTurn(t, f, events, sid)
 			require.Empty(t, f.reg.pendingApprovals(), "T-10: denied calls create no consent card")
 			require.NotEmpty(t, f.provider.lastToolResult(), "instrument: script attempted its concrete tool call")
-			if tc.god && tc.perAgent != "deny" {
-				var result map[string]any
-				require.NoError(t, json.Unmarshal([]byte(f.provider.lastToolResult()), &result))
-				require.Equal(t, "saved", result["status"])
-				require.Zero(t, cq2RequestCount(f, sid, "q7-denied"))
-				t13AssertOutbound(t, f, "telegram", "agent_may_start", []string{"telegram:222"})
-				return
-			}
 			require.NotContains(t, f.provider.lastToolResult(), `"status":"saved"`)
 			t13Unchanged(t, f, before)
 		})
 	}
 }
 
-func TestQ7T35_UnattendedRealTurnUsesAutoNotMatchingGrant(t *testing.T) {
-	for _, auto := range []bool{false, true} {
-		name := "auto_off"
-		if auto {
-			name = "auto_on"
+func TestQ7T35_UnattendedRealTurnRefusesEvenWithMatchingGrant(t *testing.T) {
+	for _, inherited := range []bool{false, true} {
+		name := "exact"
+		if inherited {
+			name = "inherited"
 		}
 		t.Run(name, func(t *testing.T) {
-			for _, inherited := range []bool{false, true} {
-				name := "exact"
-				if inherited {
-					name = "inherited"
-				}
-				t.Run(name, func(t *testing.T) {
-					f := q7Fixture(t, "telegram", "telegram", "mia")
-					q7FollowupContext(t, f)
-					q7TurnPolicy(t, f, "ask", "", false, auto)
-					sid := q7TurnSession(t, f)
-					args := q7Args("telegram", "agent_may_start", t14Read(t, f, "telegram").Revision, []string{"222"})
-					grants := f.al.ApprovalGrants()
-					if inherited {
-						require.True(t, grants.Record("q7-headless-parent", string(coreagent.IDOmnipus), "set_channel_outbound", args))
-						grants.InheritFrom("q7-headless-parent", string(coreagent.IDOmnipus), sid, string(coreagent.IDOmnipus))
-					} else {
-						require.True(t, grants.Record(sid, string(coreagent.IDOmnipus), "set_channel_outbound", args))
-					}
-					require.True(t, grants.IsAllowed(sid, string(coreagent.IDOmnipus), "set_channel_outbound", args))
-					before := t13Before(t, f)
-					f.provider.setDefaultScript(q7Script("q7-headless", args))
-					ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-					defer cancel()
-					_, err := f.al.ProcessScheduled(ctx, string(coreagent.IDOmnipus), sid, "change posting policy", "webchat", "q7-headless")
-					require.NoError(t, err, "T-10 R13: headless refusal returns normally, never waits for a human")
-					require.Empty(t, f.reg.pendingApprovals(), "FR-038: unattended asks never create a pending card")
-					if auto {
-						var result map[string]any
-						require.NoError(t, json.Unmarshal([]byte(f.provider.lastToolResult()), &result))
-						require.Equal(t, "saved", result["status"])
-						t13AssertOutbound(t, f, "telegram", "agent_may_start", []string{"telegram:222"})
-						return
-					}
-					require.NotContains(t, f.provider.lastToolResult(), `"status":"saved"`)
-					t13Unchanged(t, f, before)
-				})
+			f := q7Fixture(t, "telegram", "telegram", "mia")
+			q7TurnPolicy(t, f, "ask", "", false, true)
+			sid := q7TurnSession(t, f)
+			args := q7Args("telegram", "agent_may_start", t14Read(t, f, "telegram").Revision, []string{"222"})
+			grants := f.al.ApprovalGrants()
+			if inherited {
+				require.True(t, grants.Record("q7-headless-parent", string(coreagent.IDOmnipus), "set_channel_outbound", args))
+				grants.InheritFrom("q7-headless-parent", string(coreagent.IDOmnipus), sid, string(coreagent.IDOmnipus))
+			} else {
+				require.True(t, grants.Record(sid, string(coreagent.IDOmnipus), "set_channel_outbound", args))
 			}
+			require.True(t, grants.IsAllowed(sid, string(coreagent.IDOmnipus), "set_channel_outbound", args))
+			before := t13Before(t, f)
+			f.provider.setDefaultScript(q7Script("q7-headless", args))
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_, err := f.al.ProcessScheduled(ctx, string(coreagent.IDOmnipus), sid, "change posting policy", "webchat", "q7-headless")
+			require.NoError(t, err, "T-10 R13: headless refusal returns normally, never waits for a human")
+			require.Empty(t, f.reg.pendingApprovals(), "FR-038: unattended asks never create a pending card")
+			require.NotContains(t, f.provider.lastToolResult(), `"status":"saved"`)
+			t13Unchanged(t, f, before)
 		})
 	}
 }

@@ -31,7 +31,7 @@ func TestQ7FollowupS3_MissingTurnIDAskAuditsRequestAndMatchingDecision(t *testin
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	approved, reason, grant := adapter.RequestApproval(ctx, req)
-	require.False(t, approved, "D-03: a missing turn id refuses the approval request")
+	require.False(t, approved, "D-03: a missing turn id refuses the always-ask call")
 	require.Equal(t, "missing_turn_id", reason, "T-F2b: exact refusal reason, never cancel, timeout or saturation")
 	require.False(t, grant, "R-S3: a refused call never records a standing grant")
 	require.EqualValues(t, 1, reg.missingTurnID.Load(), "instrument: the real D-03 fail-closed branch was exercised exactly once")

@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestQ7T35_PermissionToolPersistsAllow(t *testing.T) {
+func TestQ7T35_PermissionToolRejectsAllowBeforePersistence(t *testing.T) {
 	for _, id := range []string{"subject", "omnipus"} {
 		t.Run(id, func(t *testing.T) {
 			_, store, before, permission := l1WU2PermissionFixture(t, id)
@@ -21,15 +21,16 @@ func TestQ7T35_PermissionToolPersistsAllow(t *testing.T) {
 				"id": id, "revision": before.Revision,
 				"tool_policy_changes": map[string]any{"set": map[string]any{"set_channel_outbound": "allow"}},
 			})
-			require.False(t, result.IsError, "#2305 §6: outbound Allow is accepted: %s", result.ForLLM)
+			require.True(t, result.IsError, "FR-037: Allow is refused, not clamped and stored: %s", result.ForLLM)
 			var body map[string]any
 			require.NoError(t, json.Unmarshal([]byte(result.ForLLM), &body))
-			_, hasError := body["error"]
-			require.False(t, hasError, "a saved change carries no error: %s", result.ForLLM)
+			require.Equal(t, false, body["success"])
+			failure, ok := body["error"].(map[string]any)
+			require.True(t, ok)
+			require.Equal(t, "set_channel_outbound always asks for approval; it can be set to ask or deny, not allow", failure["message"], "T-10 R15/R16: exact named refusal, not an unknown tool or missing revision error")
 			after, err := store.ReadState(id)
 			require.NoError(t, err)
-			require.Equal(t, after.Revision, body["revision"], "the answer carries the new revision")
-			require.Equal(t, config.ToolPolicyAllow, after.Agent.Tools.Builtin.Policies["set_channel_outbound"])
+			require.Equal(t, before, after)
 		})
 	}
 }

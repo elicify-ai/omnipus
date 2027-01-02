@@ -31,10 +31,19 @@ import (
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools/browser"
+	"github.com/stretchr/testify/assert"
 )
 
-// #2305 §1, S-01: exactly these builtin tools ask under Auto.
-var goldenAskList = []string{"delete_agent", "delete_task", "delete_workspace"}
+// #2305 part one §2: exactly these builtin tools ask under Auto (21 names),
+// and these two ask in chats and run in tasks (the third value).
+var goldenAskList = []string{
+	"request_mount", "set_agent_permissions", "create_agent", "update_agent", "delete_agent",
+	"update_workspace", "delete_workspace", "set_config", "configure_provider",
+	"add_mcp_server", "remove_mcp_server", "connect_channel", "configure_channel",
+	"enable_channel", "set_channel_outbound", "connect_mailbox", "remove_secret",
+	"select_secret_version", "install_skill", "edit_skill", "delete_task",
+}
+var goldenAsksInChatsList = []string{"send_email", "reply"}
 
 // catalogToolNames returns every name buildCentralBuiltinRegistry(nil) —
 // the SAME function the gateway calls at boot for GET /api/v1/tools — puts
@@ -351,13 +360,66 @@ func checkAskListLock(table map[string]tools.AutoApproveClass, golden []string) 
 	return errs
 }
 
+// checkThirdClassLock requires the table's "asks in chats" set to equal the
+// golden names exactly: the two email tools ask in a chat and run in a task.
+func checkThirdClassLock(table map[string]tools.AutoApproveClass, golden []string) []string {
+	goldenSet := make(map[string]bool, len(golden))
+	for _, n := range golden {
+		goldenSet[n] = true
+	}
+	var errs []string
+	for name, class := range table {
+		inChats := class.String() == "asks_in_chats"
+		if goldenSet[name] && !inChats {
+			errs = append(errs, "golden asks-in-chats name \""+name+"\" has class "+class.String()+" in the table")
+		}
+		if !goldenSet[name] && inChats {
+			errs = append(errs, "table asks-in-chats tool \""+name+"\" is not on the golden asks-in-chats list")
+		}
+	}
+	sort.Strings(errs)
+	return errs
+}
+
+// checkEveryOtherToolRuns requires every non-shell table entry outside the two
+// golden lists to be AutoRuns.
+func checkEveryOtherToolRuns(table map[string]tools.AutoApproveClass, asks, inChats []string) []string {
+	known := make(map[string]bool, len(asks)+len(inChats))
+	for _, n := range asks {
+		known[n] = true
+	}
+	for _, n := range inChats {
+		known[n] = true
+	}
+	var errs []string
+	for name, class := range table {
+		if name == "bash" || known[name] {
+			continue
+		}
+		if class != tools.AutoRuns {
+			errs = append(errs, "tool \""+name+"\" is "+class.String()+", want runs")
+		}
+	}
+	sort.Strings(errs)
+	return errs
+}
+
 func TestAutoApproveClassification_AskListMatchesGoldenCopy(t *testing.T) {
-	if len(goldenAskList) != 3 {
-		t.Fatalf("goldenAskList has %d names, want 3 (#2305 S-01)", len(goldenAskList))
+	if len(goldenAskList) != 21 {
+		t.Fatalf("goldenAskList has %d names, want 21 (#2305 part one §2)", len(goldenAskList))
+	}
+	if len(goldenAsksInChatsList) != 2 {
+		t.Fatalf("goldenAsksInChatsList has %d names, want 2 (#2305 part one §2)", len(goldenAsksInChatsList))
 	}
 	table := tools.AutoApproveClassTable()
 	if errs := checkAskListLock(table, goldenAskList); len(errs) > 0 {
-		t.Errorf("ask-list drift against the founder-file golden copy:\n%s", strings.Join(errs, "\n"))
+		t.Errorf("ask-list drift against the golden copy:\n%s", strings.Join(errs, "\n"))
+	}
+	if errs := checkThirdClassLock(table, goldenAsksInChatsList); len(errs) > 0 {
+		t.Errorf("asks-in-chats drift against the golden copy:\n%s", strings.Join(errs, "\n"))
+	}
+	if errs := checkEveryOtherToolRuns(table, goldenAskList, goldenAsksInChatsList); len(errs) > 0 {
+		t.Errorf("tools outside the golden lists must run:\n%s", strings.Join(errs, "\n"))
 	}
 }
 
@@ -378,6 +440,14 @@ func TestAutoApproveClassification_MutationSelfCheck_AskListLockCatchesMovedTool
 	mutated["delete_task"] = tools.AutoRuns
 	if errs := checkAskListLock(mutated, goldenAskList); len(errs) == 0 {
 		t.Fatal("mutation self-check failed: moving delete_task off ASKS did not make the ask-list-lock check fail")
+	}
+	// Move "send_email" out of the third class: the third-class lock must fail.
+	if checkThirdClassLock(table, goldenAsksInChatsList) != nil {
+		t.Fatalf("precondition failed: the real table already drifts from the third-class golden copy")
+	}
+	mutated["send_email"] = tools.AutoRuns
+	if errs := checkThirdClassLock(mutated, goldenAsksInChatsList); len(errs) == 0 {
+		t.Fatal("mutation self-check failed: moving send_email out of asks_in_chats did not make the third-class lock fail")
 	}
 }
 
@@ -433,6 +503,22 @@ func TestAutoApproveClassification_CatalogSanity(t *testing.T) {
 	if !sysNames["set_config"] {
 		t.Fatal("systools.AllTools(nil) is missing \"set_config\" — the system family is not what this test assumed")
 	}
+	// #2305 part one §2: the table's labels for the two lists carry the new
+	// three-value vocabulary.
+	table := tools.AutoApproveClassTable()
+	for _, name := range goldenAskList {
+		if _, ok := table[name]; !ok {
+			t.Fatalf("the table has no entry for section 2 tool %q", name)
+		}
+		if got := table[name].String(); got != "asks" {
+			t.Errorf("table[%q].String() = %q, want \"asks\"", name, got)
+		}
+	}
+	for _, name := range goldenAsksInChatsList {
+		if got := tools.AutoApproveClassOf(name).String(); got != "asks_in_chats" {
+			t.Errorf("AutoApproveClassOf(%q).String() = %q, want \"asks_in_chats\"", name, got)
+		}
+	}
 }
 
 // --- T16: GET /api/v1/tools carries auto_approve for every entry ---
@@ -467,8 +553,9 @@ func TestGetTools_CarriesAutoApproveForEveryEntry(t *testing.T) {
 		t.Fatalf("only %d entries in GET /api/v1/tools with the combined registry wired — the fixture is not building the catalog this test assumed", len(entries))
 	}
 
-	validValues := map[string]bool{"runs": true, "asks": true}
+	validValues := map[string]bool{"runs": true, "asks": true, "asks_in_chats": true}
 	checked := 0
+	got := map[string]string{}
 	for _, entry := range entries {
 		name, _ := entry["name"].(string)
 		if entry["source"] != "builtin" {
@@ -487,13 +574,34 @@ func TestGetTools_CarriesAutoApproveForEveryEntry(t *testing.T) {
 		}
 		str, ok := raw.(string)
 		if !ok || !validValues[str] {
-			t.Errorf("tool %q auto_approve = %v, want one of runs|asks", name, raw)
+			t.Errorf("tool %q auto_approve = %v, want one of runs|asks|asks_in_chats", name, raw)
+			continue
 		}
+		got[name] = str
 		checked++
 	}
 	if checked == 0 {
 		t.Fatal("no non-bash builtin entries were checked — the fixture produced no usable entries")
 	}
+	// #2305 part one §2: the two email tools carry the third value; every
+	// section 2 tool the shipped catalog holds carries "asks".
+	var inChats, asks []string
+	for name, value := range got {
+		switch value {
+		case "asks_in_chats":
+			inChats = append(inChats, name)
+		case "asks":
+			asks = append(asks, name)
+		}
+	}
+	assert.ElementsMatch(t, goldenAsksInChatsList, inChats, "tools reporting asks_in_chats on the wire")
+	var wantAsks []string
+	for _, name := range goldenAskList {
+		if _, ok := got[name]; ok {
+			wantAsks = append(wantAsks, name)
+		}
+	}
+	assert.ElementsMatch(t, wantAsks, asks, "tools reporting asks on the wire")
 }
 
 // TestGetTools_MCPAutoApproveMapsFromAnnotations proves the coordinator's

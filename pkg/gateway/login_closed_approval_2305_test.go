@@ -63,6 +63,8 @@ func assertClosedLoginApproval2305(t *testing.T, closeEarly bool, want string, w
 
 	h := loginWaitHarness2305(t, l11263Script())
 	taskID := h.createTask(t, "").Id
+	setting := patchTask(t, h.api, taskID, `{"ask_before_approval_steps":true}`)
+	require.Equal(t, http.StatusOK, setting.Code, "setup: the task has Auto off: %s", setting.Body.String())
 	site, err := credentials.WebsiteOf("https://login.example.test/")
 	require.NoError(t, err)
 	version := seedWaitLogin2305(t, h.api.credStore, l11263Agent, site, "close-order")
