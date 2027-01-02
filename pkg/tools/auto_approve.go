@@ -312,7 +312,7 @@ func ClassifyAutoApprove(ctx context.Context, toolName string, tool Tool, args m
 	case AutoRuns:
 		return AutoVerdict{Run: true, Class: AutoVerdictClassRuns, Reason: toolName + " runs under Auto"}
 	case AutoAsksInChats:
-		return autoAsks(toolName + " asks in a chat; only the run of a task whose Auto is on runs it")
+		return AutoVerdict{Class: AutoVerdictClassAsksInChats, Reason: toolName + " asks in a chat; only the run of a task whose Auto is on runs it"}
 	case AutoShellMode:
 		return autoAsks("bash is decided by its own shell permission mode, not the Auto-approve classifier")
 	default:

@@ -13,6 +13,7 @@ import (
 	"context"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
@@ -93,6 +94,11 @@ func (ex *agentLoopRunTurnToolsExecute) autoApproveFor() tools.AutoVerdict {
 	}
 	if !rt.al.autoApproveActiveFor(ts) {
 		return tools.AutoVerdict{Class: tools.AutoVerdictClassAsks, Reason: "Auto-approve is not active"}
+	}
+	// A file tool that writes into a skill folder changes a skill. When that
+	// needs approval, edit_skill's class decides, not the file tool's.
+	if ex.skillWriteKey != "" && rt.al.editSkillPolicy(ts) == string(config.ToolPolicyAsk) {
+		return tools.ClassifyAutoApprove(rt.turnCtx, "edit_skill", nil, ex.toolArgs)
 	}
 	var instance tools.Tool
 	if ts.agent != nil && ts.agent.Tools != nil {
