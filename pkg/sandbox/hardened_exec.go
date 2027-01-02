@@ -376,17 +376,66 @@ type Result struct {
 // build logs while preventing a runaway child from exhausting gateway memory.
 const outputCap = 4 << 20
 
-// waitDelay is the cross-platform backstop on cmd.Wait after the context is
-// canceled. Per os/exec semantics, once the context is done the I/O copying
-// goroutines are given at most WaitDelay to finish before os/exec closes the
-// child's pipes and forcibly returns from Wait. This guarantees a grandchild
-// that escaped the process-group kill (e.g. one that called setsid and so
-// holds an inherited stdout pipe) cannot block Wait indefinitely. The
+// waitDelay is the cross-platform backstop on cmd.Wait. Per os/exec semantics
+// its timer starts at whichever happens first — the command's context is done,
+// or Wait observes that the child process has exited — and when it elapses,
+// os/exec terminates a still-running child, closes the I/O pipes and forcibly
+// returns from Wait. It therefore bounds two waits: after cancellation
+// (timeout fired or the caller's ctx was canceled), where a grandchild that
+// escaped the process-group kill (e.g. one that called setsid and so holds an
+// inherited stdout pipe) cannot block Wait indefinitely; and after a normal
+// end (#2509), where a command that exited by itself returns once the delay
+// elapses even though a program it started keeps the pipes open — without the
+// limit, Wait would block until that program exits on its own. The
 // process-group cancel (installProcessGroupCancel) kills the group well inside
 // this window on Unix (1s grace); WaitDelay is the safety net, not the primary
 // mechanism. Unconditional and cross-platform — set even when no explicit
-// TimeoutSeconds is configured so a caller-context cancellation is also bounded.
+// TimeoutSeconds is configured so a caller-context cancellation is also
+// bounded. A caller reading a Wait error that wraps ErrWaitDelay while the
+// run context is still live is looking at a command that ended by itself (see
+// PrepareCommandForTermination and runOnCurrentThread's exit mapping).
 const waitDelay = 5 * time.Second
+
+// PrepareCommandForTermination arms a caller-built command with the sandboxed
+// path's end-of-run contract (#2509): Stop (the command's context is
+// canceled) and the wall-clock timeout end the whole command — the direct
+// child AND everything it started — not just the direct child, and cmd.Wait
+// can never block on a stuck output pipe. The God Mode exec path
+// (pkg/tools/shell.go::runUnconstrained) calls it right after building its
+// command, because it has no applyPlatformHardening of its own; Run's
+// foreground path calls it after applyPlatformHardening (the Setpgid step is
+// an idempotent re-assert there).
+//
+// It must be called right after the command is built, before anything else
+// sets SysProcAttr: the later God Mode steps (ApplyChildKernelPolicy on
+// macOS, StartLockedWithPolicy's clearPdeathsigForBackground on Linux) mutate
+// the existing struct in place and never replace it, so the process group set
+// here survives them.
+//
+// Three things, in order:
+//   - Unix: the child becomes its own process group (Setpgid), so the group
+//     cancel below reaches everything the command started. Windows has no
+//     process groups in Go's os/exec: no-op there.
+//   - installProcessGroupCancel: on cancellation, SIGTERM the whole group and
+//     SIGKILL after a short grace (Unix); on Windows the os/exec default
+//     (TerminateProcess on the child) stays.
+//   - cmd.WaitDelay: the backstop so neither a group escapee nor a program
+//     the command left running can hold the output pipe open and block Wait
+//     forever. It also bounds the normal end: a command that exits by itself
+//     while a program it started keeps the output open returns after the
+//     delay (see waitDelay), and exec reports exec.ErrWaitDelay for it —
+//     callers map that to success with exit code 0 while the run context is
+//     still live.
+//
+// Accepted limits (#2509, decided behaviour 5): a program that leaves its
+// process group (e.g. via setsid) lives on after the run ends — the run
+// still ends, via WaitDelay; on Windows, programs a command started can live
+// on — only the direct child is terminated.
+func PrepareCommandForTermination(cmd *exec.Cmd) {
+	setChildProcessGroup(cmd)
+	installProcessGroupCancel(cmd)
+	cmd.WaitDelay = waitDelay
+}
 
 // ErrEmptyArgv is returned by Run when called with no command to execute.
 var ErrEmptyArgv = errors.New("hardened_exec: argv is empty")
@@ -588,15 +637,17 @@ func runOnCurrentThread(ctx context.Context, argv []string, env []string, lim Li
 	// kills only the DIRECT child PID, so a `sh -c 'cmd && sleep N'` grandchild
 	// that inherited the stdout pipe keeps the pipe's write end open, EOF never
 	// arrives, and cmd.Wait blocks until the grandchild exits on its own — the
-	// command outlives its timeout by the full grandchild duration. We override
-	// cmd.Cancel to kill the whole process GROUP (Setpgid was applied above on
-	// Unix), and set cmd.WaitDelay as a cross-platform backstop so a stuck pipe
-	// can never block Wait indefinitely even if a process escapes its group
-	// (e.g. via setsid). These have no effect unless the context is canceled
-	// (timeout fired or the caller's ctx was canceled), so the normal-exit
-	// path is unchanged.
-	installProcessGroupCancel(cmd)
-	cmd.WaitDelay = waitDelay
+	// command outlives its timeout by the full grandchild duration. Setpgid was
+	// applied above on Unix (applyPlatformHardening); the shared terminator
+	// overrides cmd.Cancel to kill the whole process GROUP and sets
+	// cmd.WaitDelay as a cross-platform backstop so a stuck pipe can never
+	// block Wait indefinitely even if a process escapes its group (e.g. via
+	// setsid). The cancel has no effect unless the context is canceled
+	// (timeout fired or the caller's ctx was canceled); WaitDelay also bounds
+	// a NORMAL end — a command that exits while a program it started keeps
+	// the pipes open returns after the delay — which is why the exit mapping
+	// below treats a WaitDelay-only error as a normal exit (see waitDelay).
+	PrepareCommandForTermination(cmd)
 
 	start := time.Now()
 	if err := cmd.Start(); err != nil {
@@ -643,6 +694,17 @@ func runOnCurrentThread(ctx context.Context, argv []string, env []string, lim Li
 	// live if only the timeout fired).
 	timedOut := runCtx.Err() == context.DeadlineExceeded
 
+	// Exit-code mapping (#2509): a command's own end carries its exit code —
+	// the ExitError branch below also covers the killed-by-signal result of a
+	// stop/timeout — and it wins over exec.ErrWaitDelay, which the WaitDelay
+	// backstop can add to the very same Wait when a program the command
+	// started keeps the pipes open. ErrWaitDelay WITHOUT an ExitError means
+	// the command ended by itself with a successful status while that program
+	// still holds the pipes: that is a normal exit (code 0) and the program
+	// keeps running — accepted limit, named on PrepareCommandForTermination.
+	// It is only mapped to success while the run context is still live; a
+	// canceled or expired context keeps today's stopped/timed-out reporting
+	// and is never turned into a success.
 	exitCode := -1
 	if waitErr == nil {
 		exitCode = 0
@@ -650,6 +712,8 @@ func runOnCurrentThread(ctx context.Context, argv []string, env []string, lim Li
 		var ee *exec.ExitError
 		if errors.As(waitErr, &ee) {
 			exitCode = ee.ExitCode()
+		} else if errors.Is(waitErr, exec.ErrWaitDelay) && runCtx.Err() == nil {
+			exitCode = 0
 		}
 	}
 

@@ -1334,6 +1334,16 @@ func (t *ExecTool) runUnconstrained(
 	defer cancel()
 
 	cmd := exec.CommandContext(runCtx, argv[0], argv[1:]...)
+	// #2509: arm the group stop and the wait limit FIRST, before anything
+	// else touches SysProcAttr. God Mode has no applyPlatformHardening, so
+	// without this the command has no process group, no group cancel and no
+	// WaitDelay: Stop and the wall-clock timeout killed only the outer shell,
+	// a program it started kept the output pipe open, and cmd.Wait blocked
+	// until that program exited on its own — the run never ended, the Stop
+	// never landed and the chat stayed blocked. The God Mode floor steps that
+	// follow (ApplyChildKernelPolicy on macOS, StartLockedWithPolicy on the
+	// spawn) mutate SysProcAttr in place and keep the group.
+	sandbox.PrepareCommandForTermination(cmd)
 	if lim.WorkspaceDir != "" {
 		cmd.Dir = lim.WorkspaceDir
 	}
@@ -1370,14 +1380,30 @@ func (t *ExecTool) runUnconstrained(
 
 	timedOut := errors.Is(runCtx.Err(), context.DeadlineExceeded)
 
+	// A canceled or expired run context (Stop / the time limit) must never
+	// turn into a success below, whatever exec reports about the pipes
+	// (#2509, decided behaviour 3).
+	ctxDone := runCtx.Err() != nil
+
 	exitCode := 0
 	if runErr != nil {
 		var ee *exec.ExitError
-		if errors.As(runErr, &ee) {
+		switch {
+		case errors.As(runErr, &ee):
+			// The command's own end carries its exit code — including the
+			// killed-by-signal result of a stop/timeout.
 			exitCode = ee.ExitCode()
-		} else if !timedOut {
+		case errors.Is(runErr, exec.ErrWaitDelay) && !ctxDone:
+			// The command ended by itself (a success — an ExitError would
+			// have matched above) and WaitDelay closed the output pipes a
+			// program it started still holds. Normal finish, exit 0; that
+			// program keeps running — the accepted limit named on
+			// sandbox.PrepareCommandForTermination (#2509, decided
+			// behaviour 3). With the context done this case never fires:
+			// stopped and timed out stay what they are today.
+		case !timedOut:
 			return ErrorResult(fmt.Sprintf("command failed: %v", runErr))
-		} else {
+		default:
 			exitCode = -1
 		}
 	}
