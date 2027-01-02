@@ -62,6 +62,24 @@ func newBudgetTestLoop(t *testing.T, levels map[string]string) *AgentLoop {
 	return al
 }
 
+// allowBudgetTools grants explicit "allow" policies for every tool in reg on
+// both agent and loop config, because nil policy fails closed to deny (#2501).
+func allowBudgetTools(al *AgentLoop, agent *AgentInstance, reg *tools.ToolRegistry) {
+	all := reg.GetAll()
+	policies := make(map[string]config.ToolPolicy, len(all))
+	global := make(map[string]string, len(all))
+	for _, tool := range all {
+		name := tool.Name()
+		policies[name] = config.ToolPolicyAllow
+		global[name] = string(config.ToolPolicyAllow)
+	}
+	al.cfg.Sandbox.ToolPolicies = global
+	agent.StoreToolPolicy(&tools.ToolPolicyCfg{
+		Policies:       policies,
+		GlobalPolicies: policies,
+	})
+}
+
 func lazyToolName(i int) string { return fmt.Sprintf("mcp_remote_query_%03d", i) }
 
 func registerLazyTools(reg *tools.ToolRegistry, n int) {
@@ -96,6 +114,7 @@ func TestSentToolSurface_LazyToolsAreNotChargedAsFullSchemas(t *testing.T) {
 	reg := tools.NewToolRegistry()
 	registerLazyTools(reg, 200)
 	agent := &AgentInstance{ID: "budget-agent", Tools: reg, ContextWindow: 128000}
+	allowBudgetTools(al, agent, reg)
 
 	got := al.sentToolSurfaceTokens(agent, "", "sess-1")
 
@@ -130,10 +149,13 @@ func TestSentToolSurface_ListedToolsCostALineNotASchema(t *testing.T) {
 	registerLazyTools(reg, n)
 	agent := &AgentInstance{ID: "budget-agent", Tools: reg, ContextWindow: 128000}
 
-	hidden := newBudgetTestLoop(t, levelsForLazyTools(n, config.VisibilityHidden)).
-		sentToolSurfaceTokens(agent, "", "sess-listed")
-	listed := newBudgetTestLoop(t, levelsForLazyTools(n, config.VisibilityNameOnly)).
-		sentToolSurfaceTokens(agent, "", "sess-listed")
+	hiddenLoop := newBudgetTestLoop(t, levelsForLazyTools(n, config.VisibilityHidden))
+	listedLoop := newBudgetTestLoop(t, levelsForLazyTools(n, config.VisibilityNameOnly))
+	allowBudgetTools(hiddenLoop, agent, reg)
+	allowBudgetTools(listedLoop, agent, reg)
+
+	hidden := hiddenLoop.sentToolSurfaceTokens(agent, "", "sess-listed")
+	listed := listedLoop.sentToolSurfaceTokens(agent, "", "sess-listed")
 	naive := estimateToolDefsTokens(reg.ToProviderDefs())
 
 	require.Zero(t, hidden, "control: 200 Hidden tools cost nothing")
@@ -153,6 +175,7 @@ func TestSentToolSurface_LoadedLazyToolIsChargedFully(t *testing.T) {
 	reg := tools.NewToolRegistry()
 	registerLazyTools(reg, 20)
 	agent := &AgentInstance{ID: "budget-agent", Tools: reg, ContextWindow: 128000}
+	allowBudgetTools(al, agent, reg)
 
 	before := al.sentToolSurfaceTokens(agent, "", "sess-load")
 
@@ -181,6 +204,7 @@ func TestSentToolSurface_EveryToolFullChargesEverything(t *testing.T) {
 	reg := tools.NewToolRegistry()
 	registerLazyTools(reg, n)
 	agent := &AgentInstance{ID: "budget-agent", Tools: reg, ContextWindow: 128000}
+	allowBudgetTools(al, agent, reg)
 
 	got := al.sentToolSurfaceTokens(agent, "", "sess-2")
 	want := estimateToolDefsTokens(reg.ToProviderDefs())

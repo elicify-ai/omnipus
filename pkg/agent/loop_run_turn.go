@@ -463,8 +463,8 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 	// EventKindError below is what the SPA actually renders. Returning
 	// before registerActiveTurn left the user with silence and a classifier
 	// result nobody ever saw.
-	var wsErr error
-	rp.rc.rx.rr.rq.ri.wsDir, wsErr = resolveTurnWorkDirOrRefuse(rp.rc.rx.rr.rq.ri.rf.rt.turnCtx, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Home, rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.WorkspaceID)
+	wsDir, wsID, wsErr := resolveTurnWorkDirAndWorkspaceOrRefuse(rp.rc.rx.rr.rq.ri.rf.rt.turnCtx, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Home, rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.WorkspaceID)
+	rp.rc.rx.rr.rq.ri.wsDir = wsDir
 	if wsErr != nil {
 		rp.rc.rx.rr.rq.ri.turnStatus = TurnEndStatusError
 		// §13.7: the refusal names the agent.
@@ -486,7 +486,7 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 		rp.rc.ret1 = wsErr
 		return agentLoopRunTurnConductorReturn, true
 	}
-	rp.rc.rx.rr.rq.ri.rf.rt.turnCtx = tools.WithTurnWorkspaceDir(rp.rc.rx.rr.rq.ri.rf.rt.turnCtx, rp.rc.rx.rr.rq.ri.wsDir)
+	rp.rc.rx.rr.rq.ri.rf.rt.turnCtx = tools.WithResolvedTurnWorkspace(rp.rc.rx.rr.rq.ri.rf.rt.turnCtx, wsDir, wsID)
 	// Skills `needs` (r15 §5.7) checks the PATH this agent's bash child gets.
 	turnTools := rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Tools
 	rp.rc.rx.rr.rq.ri.rf.rt.turnCtx = tools.WithAgentBashPATH(rp.rc.rx.rr.rq.ri.rf.rt.turnCtx, func(ctx context.Context) string {
@@ -830,7 +830,7 @@ func (rp *agentLoopRunTurnPrepare) selectTurnProvider() agentLoopRunTurnConducto
 		// provider context_too_long on a window this check believed it was
 		// protecting.
 		nonMessageTokens := toolDefsTokens + rp.rc.rx.rr.rq.ri.rf.rt.al.ephemeralSystemNoteTokens(rp.rc.rx.rr.rq.ri.rf.rt.ts)
-		if isOverContextBudgetTokens(agentContextBudget(rp.rc.rx.rr.rq.ri.rf.rt.ts.agent), rp.rc.rx.rr.rq.ri.messages, nonMessageTokens) {
+		if isOverContextBudgetTokens(agentContextBudget(rp.rc.rx.rr.rq.ri.rf.rt.ts.agent), rp.rc.rx.rr.rq.ri.messages, nonMessageTokens+rp.rc.rx.rr.rq.ri.rf.rt.ts.skillRecovery.tokens(rp.rc.rx.rr.rq.ri.messages)) {
 			logger.WarnCF("agent", "Proactive window trim: context budget exceeded before LLM call",
 				map[string]any{"session_key": rp.rc.rx.rr.rq.ri.rf.rt.ts.sessionKey})
 			compression, ok := rp.rc.rx.rr.rq.ri.rf.rt.al.windowTrim(rp.rc.rx.rr.rq.ri.rf.rt.ts.agent, rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.TranscriptSessionID, rp.rc.rx.rr.rq.ri.rf.rt.ts.sessionKey)
@@ -929,8 +929,6 @@ func (rq *agentLoopRunTurnRequest) prepareToolSurface() agentLoopRunTurnRequestF
 	// Reload rebuilds registry entries, not session membership. Restore only
 	// still-authorized loaded names before visibility filtering/pruning.
 	rq.ri.rf.rt.al.restoreLoadedToolRetention(rq.ri.rf.rt.ts)
-	allAgentTools := rq.ri.rf.rt.ts.agent.Tools.GetAll()
-	rq.policyFilteredTools, rq.filterTimePolicyMap = tools.FilterToolsByPolicy(allAgentTools, rq.ri.rf.rt.ts.agent.AgentType, rq.ri.rf.rt.ts.agent.LoadToolPolicy())
 
 	// The unified `ToolSearch` infra tool is registration-gated, NOT policy-gated:
 	// when compressed mode is on it must be callable by EVERY agent — including
@@ -942,8 +940,7 @@ func (rq *agentLoopRunTurnRequest) prepareToolSurface() agentLoopRunTurnRequestF
 	// in buildCompressedToolDefs at the authorization layer. (Found by live
 	// validation: a deny-by-default agent called ToolSearch and the exec gate
 	// denied it — reachability broke.)
-	rq.policyFilteredTools = ensureInfraToolsExecutable(
-		rq.ri.rf.rt.ts.agent.Tools, rq.policyFilteredTools, rq.filterTimePolicyMap)
+	rq.policyFilteredTools, rq.filterTimePolicyMap = offeredTools(rq.ri.rf.rt.ts.agent)
 
 	// ADR-088 D3/D4 (spec FR-007/009/010/011): evaluated ONCE per request,
 	// right after the policy filter settles, so both the tool-surface

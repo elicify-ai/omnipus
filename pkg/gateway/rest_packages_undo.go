@@ -210,6 +210,8 @@ type packageUndoRun struct {
 	loop  *omnpkg.ImportLoop
 	// agents in manifest order (the journal's list).
 	agents []*packageUndoAgent
+	// Records gone, including agents whose later file cleanup failed.
+	deletedAgentIDs []string
 	// the outcome
 	removed    []gen.PackageItemRow
 	leftovers  []string
@@ -331,6 +333,9 @@ func (u *packageUndoRun) decide() error {
 	plan := &omnpkg.ImportPlan{}
 	run := &omnpkg.RunContext{Op: omnpkg.RunOpUndo, Mode: u.j.Mode, Targets: plan, UndoPolicy: omnpkg.UndoPerson}
 	u.host = u.a.newPackageHost(u.actor, run)
+	u.host.onWorkspaceDeleteWarning = func(message string) {
+		u.warnings = append(u.warnings, packageWarning{Code: packageCodePreviewStopUnconfirmed, Message: message})
+	}
 	if len(u.j.Items) > 0 {
 		priv, err := omnpkg.OpenDirStore(filepath.Join(u.dir, omnpkg.StagingPrivateDir))
 		if err != nil {
@@ -543,12 +548,7 @@ func (u *packageUndoRun) secondGrantPass() {
 // Error and is the answer's one reload_failed warning (CA rulings 225, 229),
 // never a different status; what the undo stored stays.
 func (u *packageUndoRun) reloadAfterUndo() {
-	ids := make([]string, 0, len(u.removed))
-	for _, row := range u.removed {
-		if row.NewId != nil {
-			ids = append(ids, *row.NewId)
-		}
-	}
+	ids := u.deletedAgentIDs
 	if len(ids) == 0 && !u.host.agentsWritten.Load() {
 		return
 	}
@@ -630,10 +630,15 @@ func (u *packageUndoRun) undoAgent(g *packageUndoAgent) {
 		}
 		u.settleAgent(g, err)
 		return
+	case errors.Is(err, errImportedFilesLeft):
+		u.deletedAgentIDs = append(u.deletedAgentIDs, id)
+		u.fail(packageUndoStepRemove, g.ref(), id, fmt.Errorf("remove agent %s: %w", id, err), omnpkg.LeftoverAgentFolder)
+		return
 	case err != nil:
 		u.fail(packageUndoStepRemove, g.ref(), id, fmt.Errorf("remove agent %s: %w", id, err), omnpkg.LeftoverAgentRecord)
 		return
 	}
+	u.deletedAgentIDs = append(u.deletedAgentIDs, id)
 	nid := id
 	u.removed = append(u.removed, gen.PackageItemRow{Ref: g.ref(), Kind: omnpkg.ElementTypeAgent,
 		KindLabel: packageAgentKindLabel, SourceId: g.base.SourceID, Name: g.base.Name, NewId: &nid,
@@ -747,7 +752,10 @@ func removeAgentGuarded(home string, sessions systools.AgentSessionStore, stop f
 		// next start, whose guard accepts the parts already marked.
 		return res.DeletionErr
 	}
-	return removeImportedFiles(home, id)
+	if err := removeImportedFiles(home, id); err != nil {
+		return fmt.Errorf("%w: %w", errImportedFilesLeft, err)
+	}
+	return nil
 }
 
 // rows builds the answer's removed and kept rows: the kind items (newest
@@ -883,7 +891,16 @@ func (u *packageUndoRun) answerIncomplete(w http.ResponseWriter, removed []gen.P
 	}
 	out := packageUndoneDetails(details)
 	out["removed_items"] = removed
-	writePackageError(w, packageErr(omnpkg.CodeImportRollbackIncomplete), out)
+	pe := packageErr(omnpkg.CodeImportRollbackIncomplete)
+	for _, warning := range u.warnings {
+		if warning.Code == packageCodePreviewStopUnconfirmed {
+			// The incomplete envelope already carries a reason, not the
+			// success envelope's warning list. Keep the preview warning visible.
+			pe = packageErr(omnpkg.CodeImportRollbackIncomplete, "reason", warning.Message)
+			break
+		}
+	}
+	writePackageError(w, pe, out)
 }
 
 // answerNotStarted answers a rolling_back write that failed twice: nothing
@@ -970,6 +987,8 @@ const (
 	// reload after removing agents failed or was not confirmed (CA ruling
 	// 225); its message is the normal delete's activation message.
 	packageCodeReloadFailed = "reload_failed"
+
+	packageCodePreviewStopUnconfirmed = "workspace_preview_stop_unconfirmed"
 	// packageUndoReloadFailedMessage is the reload_failed message when the
 	// undo removed no agent but wrote agent records (CA ruling 229).
 	packageUndoReloadFailedMessage = "The undo finished, but Omnipus could not refresh its agent list. Restart Omnipus to see the final state."

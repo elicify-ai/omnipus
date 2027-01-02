@@ -70,9 +70,11 @@ func TestCooldown_StandardCap(t *testing.T) {
 }
 
 func TestCooldown_SuccessReset(t *testing.T) {
-	ct := NewCooldownTracker()
+	now := time.Now()
+	ct, current := newTestTracker(now)
 
-	ct.MarkFailure("openai", FailoverRateLimit)
+	ct.MarkFailure("openai", FailoverRateLimit)       // 1st failure -> 1-minute pause
+	*current = current.Add(time.Minute + time.Second) // move past the pause so the next failure counts
 	ct.MarkFailure("openai", FailoverBilling)
 	if ct.ErrorCount("openai") != 2 {
 		t.Errorf("error count = %d, want 2", ct.ErrorCount("openai"))
@@ -97,10 +99,10 @@ func TestCooldown_FailureWindowReset(t *testing.T) {
 	now := time.Now()
 	ct, current := newTestTracker(now)
 
-	// 4 errors → 1h cooldown
-	for range 4 {
+	// 4 errors → 1h cooldown; move the clock past each pause so every error counts
+	for _, pause := range []time.Duration{time.Minute, 5 * time.Minute, 25 * time.Minute, time.Hour} {
 		ct.MarkFailure("openai", FailoverRateLimit)
-		*current = current.Add(2 * time.Second) // small advance between errors
+		*current = current.Add(pause + time.Second)
 	}
 	if ct.ErrorCount("openai") != 4 {
 		t.Errorf("error count = %d, want 4", ct.ErrorCount("openai"))
@@ -117,11 +119,15 @@ func TestCooldown_FailureWindowReset(t *testing.T) {
 }
 
 func TestCooldown_PerReasonTracking(t *testing.T) {
-	ct := NewCooldownTracker()
+	now := time.Now()
+	ct, current := newTestTracker(now)
 
 	ct.MarkFailure("openai", FailoverRateLimit)
+	*current = current.Add(time.Minute + time.Second) // past the 1-minute pause
 	ct.MarkFailure("openai", FailoverRateLimit)
+	*current = current.Add(5*time.Minute + time.Second) // past the 5-minute pause
 	ct.MarkFailure("openai", FailoverBilling)
+	*current = current.Add(25*time.Minute + time.Second) // past the 25-minute pause
 	ct.MarkFailure("openai", FailoverAuth)
 
 	if ct.FailureCount("openai", FailoverRateLimit) != 2 {
@@ -143,8 +149,9 @@ func TestCooldown_BillingTakesPrecedence(t *testing.T) {
 	ct, current := newTestTracker(now)
 
 	// Standard cooldown (1 min) + billing disable (5h)
-	ct.MarkFailure("openai", FailoverRateLimit) // 1 min cooldown
-	ct.MarkFailure("openai", FailoverBilling)   // 5h disable
+	ct.MarkFailure("openai", FailoverRateLimit)       // 1 min cooldown
+	*current = current.Add(time.Minute + time.Second) // past the first pause, so the next failure counts (#2515)
+	ct.MarkFailure("openai", FailoverBilling)
 
 	// After 2 min: standard cooldown expired but billing still active
 	*current = now.Add(2 * time.Minute)

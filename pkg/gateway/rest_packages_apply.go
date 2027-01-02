@@ -962,6 +962,12 @@ func (p *packageApplyRun) undoAgents(u *packageUndo, failed int, leave *systools
 			if err != nil {
 				u.fail(packageUndoStepRemove, g.id(), fmt.Errorf("remove agent %s: %w", g.id(), err), omnpkg.LeftoverAgentRecord)
 			}
+			if err == nil || errors.Is(err, errImportedFilesLeft) {
+				// The agent's record is gone, with or without its files. The
+				// normal delete's step for what a removed agent may have left
+				// running (allowances, preview servers).
+				p.a.agentLoop.EndAgentAllowances(g.id())
+			}
 		case i == failed:
 			p.compensate(u, g, leave)
 		default:
@@ -1223,8 +1229,16 @@ func removeImportedAgent(home, id string, sessions systools.AgentSessionStore, s
 		}
 		return res, fmt.Errorf("delete the agent record: %w", res.DeletionErr)
 	}
-	return res, removeImportedFiles(home, id)
+	if err := removeImportedFiles(home, id); err != nil {
+		return res, fmt.Errorf("%w: %w", errImportedFilesLeft, err)
+	}
+	return res, nil
 }
+
+// errImportedFilesLeft marks an error of removeImportedAgent that came after
+// the agent's record was removed: the agent is gone, some of its imported
+// files are not.
+var errImportedFilesLeft = errors.New("the agent's record is removed, its imported files are not")
 
 // removeImportedFiles removes the import's own files of a removed agent and
 // its folder when nothing else is left in it.

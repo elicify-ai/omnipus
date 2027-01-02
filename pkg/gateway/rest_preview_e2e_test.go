@@ -32,6 +32,11 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 )
 
+// noProcessPID is a process number no process can have: Linux gives out none
+// above 4194304. Closing a registry sends real stop signals to the registered
+// numbers, so an invented smaller one could hit another program.
+const noProcessPID = 4194305
+
 // newDevProxyTestAPI returns a restAPI with DevServerRegistry (and optionally
 // ServedSubdirs) wired. A single agentLoop is created and registered for cleanup.
 func newDevProxyTestAPI(t *testing.T) (*restAPI, *sandbox.DevServerRegistry) {
@@ -111,7 +116,7 @@ func TestHandlePreview_DevProxy_AuthorizationFiltering(t *testing.T) {
 		t.Cleanup(stub.Close)
 
 		api, dr := newDevProxyTestAPI(t)
-		reg, err := dr.Register("proxy-test-agent", parsePort(t, stub.URL), 99999, "stub", 10)
+		reg, err := dr.Register("proxy-test-agent", parsePort(t, stub.URL), noProcessPID, "stub", 10)
 		require.NoError(t, err, "Register stub dev server")
 
 		req := httptest.NewRequest(http.MethodGet,
@@ -149,7 +154,7 @@ func TestHandlePreview_DevProxy_AuthorizationFiltering(t *testing.T) {
 		t.Cleanup(stub.Close)
 
 		api, dr := newDevProxyTestAPI(t)
-		reg, err := dr.Register("proxy-test-agent", parsePort(t, stub.URL), 99999, "stub", 10)
+		reg, err := dr.Register("proxy-test-agent", parsePort(t, stub.URL), noProcessPID, "stub", 10)
 		require.NoError(t, err, "Register stub dev server")
 
 		req := httptest.NewRequest(http.MethodGet,
@@ -186,7 +191,7 @@ func TestHandlePreview_DevProxy_StripsUpstreamCSP(t *testing.T) {
 	stubPort := parsePort(t, stub.URL)
 	api, dr := newDevProxyTestAPI(t)
 
-	reg, err := dr.Register("csp-strip-agent", stubPort, 99999, "stub", 10)
+	reg, err := dr.Register("csp-strip-agent", stubPort, noProcessPID, "stub", 10)
 	require.NoError(t, err)
 
 	path := "/preview/csp-strip-agent/" + reg.Token + "/"

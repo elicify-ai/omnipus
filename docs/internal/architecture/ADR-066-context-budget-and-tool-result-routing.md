@@ -1,5 +1,25 @@
 # ADR-066: Context overflow — the sliding window extended mid-turn, tool results emptied with a recall mark, and a per-result cap at the door
 
+## Amended 2026-12-31 — a loaded skill stays complete (D5, D6; #2501)
+
+**Why.** A skill is an instruction, not data. The clean-up treated it like any other tool result: it could halve a freshly loaded skill until nothing was left, and a skill whose place left the window was simply gone.
+
+**Fresh results.** A skill is fresh while its group of results still waits for the next answer of the model.
+
+| Clean-up | Before | Now |
+|---|---|---|
+| Before sending (MAJ-CW-004) | Newest results are shortened in call order, a skill included | A fresh skill is not shortened. The other results keep their order and the target of 4/5 of the budget. If the request is still too big, it is sent as it is |
+| After a refusal by the provider (MAJ-CW-012) | Newest results are halved in call order | A fresh skill comes last, after every other result has nothing left to give |
+| Any result whose mark would be as long as its text or longer | Was shortened anyway and grew | Is left alone, and the next result is tried |
+
+**Long skills.** `Skill` takes an optional `offset` and returns a long skill in parts, by the rule for text that a tool has cut itself (amendment of 2026-12-26).
+
+**Put back.** When a skill loaded by name has left the window (before `Skip`, at or after `ClearFloor`), the block "Earlier in this conversation" brings its beginning back from the saved result: the newest load of each skill, at most 5,000 tokens each and 25,000 together, and never more than a quarter of the budget. A later part is only named. If the request is still too big, these texts leave the block before a fresh result is shortened. A skill the agent may no longer use does not come back.
+
+**How it is recognised.** The `Skill` tool marks its own successful result with name and offset (`skill_part` on the saved record, private, not on the wire). A record without the mark brings nothing back; old chats are not converted.
+
+**What it costs.** Each look for skills goes back over at most the newest 1,000 places that left the window. One clean-up can take several steps and reads those 1,000 plus the places it pushes out itself, none of them twice. The time in the block is taken once per clean-up.
+
 ## Amended 2026-12-28 — a local model's unknown window (D2, D3; #2366)
 
 A turn normally never waits for the window: the ladder of D2 answers from what is already known, and the live provider query runs in the background. There is one exception. When the turn's model runs on a local provider and its window is not known yet, the turn waits for the running query, at most as long as one query may take (10 seconds), and then resolves once more (spec `docs/internal/specs/local-models-in-chat-spec.md`, FR-12). A query that nobody answered, or that was answered with "model not found", is asked again by the next message; a query the server answered without a window is not repeated for 15 minutes. D3 stands: without a window the turn is refused, never run on a guess.
@@ -489,6 +509,8 @@ The RC2 implementation is tracked independently on `fix/1081-rc2-narration-red` 
 | 2 | Remove one oldest **legally evictable complete assistant step**, with its complete matching result group and completed narration; repeat oldest-first only if the progress guard below is not yet met. |
 | 3 | When no safe slide remains, empty one older retained result's remaining source text to its addressed mark, oldest-first; already mark-only results are not candidates. |
 | 4 | When no older result can shorten, choose the first newest-step result with retained source text in declared call order. If it currently retains **k ≥ 1 source runes**, retain **floor(k / 2)** source runes: the head gets ceil(kept / 2), the tail floor(kept / 2), plus its addressed mark; k=1 becomes mark-only. Re-project from full filtered archived text and persist the exact applied limit, never halve an already-rendered mark or re-inflate a pressure cap. Repeat this order as needed within the pass. |
+
+**[2026-12-31, #2501]** Order 4 skips a result whose mark would not be shorter than its text, and takes fresh `Skill` results last. See the amendment of 2026-12-31.
 
 After each operation, rebuild indexes/breadcrumbs, coalesce and budget MAJ-CW-008's notice, remeasure both local bounds and validate the final adapter request. The proactive 80%-of-fired-bound target is **not** the reactive stopping condition. Stop the pass at the first candidate that (a) removes original recall/step/result content or evicted-step call data and (b) has a strictly smaller **serialized retained-message payload**, including required recall marks/breadcrumbs, than the rejected request. Exclude only the transient model-only notice and transport-only timestamps from that size comparison; changing a notice, breadcrumb, timestamp or metadata alone is **not progress**. If an operation does not satisfy this guard, continue deterministic trimming in the same staged pass without a provider send or retry-counter spend. Thus mark/framing overhead or estimator rounding cannot turn a notice-only change into a retry.
 

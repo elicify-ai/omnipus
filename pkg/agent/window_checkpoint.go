@@ -16,7 +16,7 @@ import (
 type windowCheckpoint struct {
 	ts                  *turnState
 	snapshot            session.WindowView
-	slots               slotsBefore
+	evicted             archiveProjection
 	state               memory.WindowState
 	messages            []providers.Message
 	lines               []int
@@ -24,7 +24,12 @@ type windowCheckpoint struct {
 	recallAt, recallLen int
 	droppedRecall       bool
 	anchor              int
-	breadcrumb          string
+	breadcrumb          string // the last rendered block in the candidate
+	breadcrumbBase      string
+	breadcrumbSkip      int
+	breadcrumbSkillText string
+	skillRecovery       skillRestoration
+	droppedSkillBody    bool
 	notice              contextReliefNotice
 }
 
@@ -46,6 +51,7 @@ func (ts *turnState) setContextWindowError(err error) {
 }
 
 func newWindowCheckpoint(ctx context.Context, ts *turnState, msgs []providers.Message, cs config.ContextSettings) (*windowCheckpoint, session.ContextWindowStore, error) {
+	now := breadcrumbNowFn()
 	if err := ts.contextWindowError(); err != nil {
 		return nil, nil, err
 	}
@@ -57,12 +63,28 @@ func newWindowCheckpoint(ctx context.Context, ts *turnState, msgs []providers.Me
 	if err != nil {
 		return nil, nil, err
 	}
-	p := &windowCheckpoint{ts: ts, snapshot: snap, slots: storeSlots{store: store, key: ts.sessionKey}, state: snap.State.Clone(), policy: capPolicyFor(cs, agentContextBudget(ts.agent)), anchor: -1}
+	evicted := archiveProjection{src: storeSlots{store: store, key: ts.sessionKey}, memo: make(map[int]evictedPosition), now: now}
+	p := &windowCheckpoint{ts: ts, snapshot: snap, evicted: evicted, state: snap.State.Clone(), policy: capPolicyFor(cs, agentContextBudget(ts.agent)), anchor: -1}
 	ts.mu.RLock()
 	p.notice = ts.windowNotice.clone()
 	ts.mu.RUnlock()
-	if p.breadcrumb, err = breadcrumbForWindow(ctx, p.slots, snap.State.ClearFloor, snap.State.Skip); err != nil {
+	if p.breadcrumbBase, err = p.evicted.breadcrumb(ctx, snap.State.ClearFloor, snap.State.Skip); err != nil {
 		return nil, nil, err
+	}
+	p.breadcrumbSkip = snap.State.Skip
+	p.skillRecovery = ts.skillRecovery
+	p.breadcrumbSkillText = p.skillRecovery.text
+	p.breadcrumb = ts.windowBreadcrumb
+	if p.breadcrumb == "" {
+		p.breadcrumb = earlierConversationBlock(p.breadcrumbBase, p.skillRecovery.text, snap.ExpiryNote, ts.opts.IsTaskRun)
+	}
+	if len(msgs) > 0 && msgs[0].Role == "system" {
+		for _, part := range msgs[0].SystemParts {
+			if isEarlierConversationBlock(part.Text) {
+				p.breadcrumb = part.Text
+				break
+			}
+		}
 	}
 	p.recallAt, p.recallLen = recallBlockPosition(ts, msgs)
 	p.lines = mapWindowMessages(snap, msgs, p.recallAt, p.recallLen)
@@ -168,9 +190,13 @@ func (al *AgentLoop) checkpointWindow(ctx context.Context, ts *turnState, messag
 	if co.estimateNotes {
 		noteTokens = al.ephemeralSystemNoteTokens(ts)
 	}
-	totalFired := requestTokens(measured, toolDefs)+noteTokens > budget
+	totalFired := requestTokens(measured, toolDefs)+noteTokens+ts.skillRecovery.tokens(measured) > budget
 	shareFired := toolResultShareTokens(measured) > shareLimit
-	if !force && !totalFired && !shareFired {
+	// Initial assembly can precede this turn's Full-skill budget check.
+	// Price the quarter cap against the current budget before sending, even
+	// when nothing was evicted and the request fits the hard limit.
+	refreshSkills := len(ts.skillRecovery.parts) != 0 && (ts.skillWindowDirty || ts.skillRecovery.bodyBudget != skillRestoreBodyBudget(budget))
+	if !force && !totalFired && !shareFired && !refreshSkills {
 		return measured, false, nil
 	}
 	p, store, err := newWindowCheckpoint(ctx, ts, measured, cs)
@@ -181,7 +207,16 @@ func (al *AgentLoop) checkpointWindow(ctx context.Context, ts *turnState, messag
 	if err != nil {
 		return messages, false, err
 	}
-	progress := false
+	progress, commitArchive := false, false
+	if refreshSkills {
+		if refreshErr := p.rebuildBreadcrumb(ctx, al, true); refreshErr != nil {
+			return messages, false, refreshErr
+		}
+		// A successful retained load can eclipse a saved copy without evicting
+		// anything or firing either size trigger.
+		progress = p.skillRecovery.text != ts.skillRecovery.text
+		totalFired = requestTokens(p.messages, toolDefs)+noteTokens+p.skillRecovery.tokens(p.messages) > budget
+	}
 	for {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return messages, false, ctxErr
@@ -202,8 +237,14 @@ func (al *AgentLoop) checkpointWindow(ctx context.Context, ts *turnState, messag
 		if !changed {
 			changed = p.slideOldest()
 		}
+		commitArchive = commitArchive || changed
+		if !changed && len(p.skillRecovery.parts) > 0 && (force || p.needsRoom(toolDefs, budget, noteTokens, totalFired)) {
+			changed = p.skillRecovery.dropOldest()
+			p.droppedSkillBody = p.droppedSkillBody || changed
+		}
 		if !changed {
 			changed, err = p.shortenNext(force)
+			commitArchive = commitArchive || changed
 		}
 		if err != nil {
 			return messages, false, err
@@ -215,12 +256,15 @@ func (al *AgentLoop) checkpointWindow(ctx context.Context, ts *turnState, messag
 			break // Immutable residue is sent; never a local size-only failure.
 		}
 		progress = true
-		if crumbErr := p.rebuildBreadcrumb(ctx); crumbErr != nil {
+		if crumbErr := p.rebuildBreadcrumb(ctx, al, false); crumbErr != nil {
 			return messages, false, crumbErr
 		}
 		p.refreshNotice()
 	}
 	if !progress {
+		if refreshSkills && !force {
+			ts.skillRecovery, ts.skillWindowDirty = p.skillRecovery, false
+		}
 		return messages, false, nil
 	}
 	if force {
@@ -228,12 +272,16 @@ func (al *AgentLoop) checkpointWindow(ctx context.Context, ts *turnState, messag
 			return messages, false, groupErr
 		}
 	}
-	changes, err := al.commitWindowProjections(ctx, p, store)
-	if err != nil {
-		return messages, false, err
+	// Updating only the rendered skill subsection does not publish an
+	// archive checkpoint or a transcript effect.
+	if commitArchive {
+		changes, err := al.commitWindowProjections(ctx, p, store)
+		if err != nil {
+			return messages, false, err
+		}
+		al.emitWindowProjectionEvents(ts, changes)
+		al.recordWindowRelief(p, changes, emptyingSiteMidTurn)
 	}
-	al.emitWindowProjectionEvents(ts, changes)
-	al.recordWindowRelief(p, changes, emptyingSiteMidTurn)
 	if p.state.Skip > p.snapshot.State.Skip {
 		skipAdvanceTotal.Add(1)
 		evictionTotal.Add(1)
@@ -242,6 +290,8 @@ func (al *AgentLoop) checkpointWindow(ctx context.Context, ts *turnState, messag
 	}
 	ts.mu.Lock()
 	ts.windowNotice = p.notice.clone()
+	ts.windowBreadcrumb = p.breadcrumb
+	ts.skillRecovery, ts.skillWindowDirty = p.skillRecovery, false
 	ts.mu.Unlock()
 	if p.droppedRecall {
 		al.dropRecallSpan(ts.sessionKey, "pressure")
@@ -257,9 +307,13 @@ func (p *windowCheckpoint) atTarget(defs []providers.ToolDefinition, budget, sha
 	// The note estimate rides on every total-shaped comparison here too (C1):
 	// the ephemeral notes are un-emptiable, so relief stops only when the
 	// measured remainder PLUS the notes is at or under the 4/5 hysteresis.
-	total, share := requestTokens(p.messages, defs)+noteTokens, toolResultShareTokens(p.messages)
-	if total > budget || share > shareLimit {
-		return false
-	}
-	return (!totalFired || total <= budget*4/5) && (!shareFired || share <= shareLimit*4/5)
+	// Once restoration gives up a body, the hard budget is enough: do not
+	// remove another body or cut a fresh result for hysteresis alone.
+	share := toolResultShareTokens(p.messages)
+	return share <= shareLimit && (!shareFired || share <= shareLimit*4/5) && !p.needsRoom(defs, budget, noteTokens, totalFired)
+}
+
+func (p *windowCheckpoint) needsRoom(defs []providers.ToolDefinition, budget, noteTokens int, totalFired bool) bool {
+	total := requestTokens(p.messages, defs) + noteTokens + p.skillRecovery.tokens(p.messages)
+	return total > budget || totalFired && !p.droppedSkillBody && total > budget*4/5
 }
