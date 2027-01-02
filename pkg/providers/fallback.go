@@ -626,7 +626,12 @@ func (fc *FallbackChain) Execute(
 			// cooldown, so the next request tries it first again and one bad
 			// request never pushes other conversations off the pair.
 			if failErr.Reason != FailoverFormat {
-				fc.cooldown.MarkFailure(cooldownKey, failErr.Reason)
+				// #2515: pass the tracker the cause it cannot see itself — a
+				// lost or impossible connection (RetryCauseNetwork) is an
+				// outage, not a model failure, so it pauses the pair for one
+				// minute instead of stepping the failure curve toward a
+				// one-hour pause.
+				fc.cooldown.MarkFailureCause(cooldownKey, failErr.Reason, RetryCauseOf(err))
 			}
 			result.Attempts = append(result.Attempts, FallbackAttempt{
 				Provider:  candidate.Provider,
