@@ -249,10 +249,8 @@ export function CreateTaskSlideOver({
       dod: form.dod,
     }
 
-    // Absent means off, so only the ticked box is sent.
-    if (form.askBeforeSteps) {
-      body.ask_before_approval_steps = true
-    }
+    // The other way round: Auto on sends false, Auto off sends true.
+    body.ask_before_approval_steps = form.askBeforeSteps
 
     if (form.blockedBy.length > 0) {
       body.blocked_by = form.blockedBy
