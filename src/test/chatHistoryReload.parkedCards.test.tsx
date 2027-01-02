@@ -167,7 +167,7 @@ async function openChat(phase: Phase): Promise<Transport> {
   cleanup()
   resetStage1App()
   act(() => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: true })
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     useSessionStore.getState().setActiveSession(SID, 'mia')
   })
   vi.stubGlobal('ResizeObserver', undefined)
