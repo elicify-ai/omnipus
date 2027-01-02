@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -43,12 +42,6 @@ type startedToolOutcome struct {
 	cutOwned  bool
 	endSave   atomic.Pointer[toolEndSave]
 	picture   *tools.PreparedToolExecution
-
-	// showMu orders the live start and the live end of a cancelled call. It
-	// guards memory only.
-	showMu     sync.Mutex
-	startShown bool
-	showEnd    func() // the end that was ready before the start was out
 
 	firstReplyCall bool
 }
@@ -99,32 +92,6 @@ func (ex *agentLoopRunTurnToolsExecute) startedToolDisplayMetadata() (*time.Time
 		return nil, ""
 	}
 	return ex.started.call.StartedAt, ex.started.call.ActivityDescription
-}
-
-// markStartShown says that the live start of the call is out. A cancel that
-// was ready before left its end here, and it follows now.
-func (o *startedToolOutcome) markStartShown() {
-	o.showMu.Lock()
-	o.startShown = true
-	showEnd := o.showEnd
-	o.showEnd = nil
-	o.showMu.Unlock()
-	if showEnd != nil {
-		showEnd()
-	}
-}
-
-// showAfterStart runs showEnd once the live start is out: now, or later in
-// markStartShown. It never waits for the start.
-func (o *startedToolOutcome) showAfterStart(showEnd func()) {
-	o.showMu.Lock()
-	if !o.startShown {
-		o.showEnd = showEnd
-		o.showMu.Unlock()
-		return
-	}
-	o.showMu.Unlock()
-	showEnd()
 }
 
 // writeStartedReceipt attempts the running write after the live start and
