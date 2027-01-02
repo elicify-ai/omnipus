@@ -33,8 +33,9 @@ func (al *AgentLoop) trimWindowChecked(ctx context.Context, agent *AgentInstance
 	if cfg := al.GetConfig(); cfg != nil {
 		cs = cfg.Context
 	}
-	p := &windowCheckpoint{ts: ts, snapshot: snap, slots: storeSlots{store: store, key: key}, state: snap.State.Clone(), lines: lines,
-		policy: capPolicyFor(cs, agentContextBudget(agent)), anchor: -1}
+	p := &windowCheckpoint{ts: ts, snapshot: snap, state: snap.State.Clone(), lines: lines,
+		evicted: archiveProjection{src: storeSlots{store: store, key: key}, memo: make(map[int]evictedPosition), now: breadcrumbNowFn()},
+		policy:  capPolicyFor(cs, agentContextBudget(agent)), anchor: -1}
 	ts.mu.RLock()
 	p.notice = ts.windowNotice.clone()
 	ts.mu.RUnlock()
@@ -59,8 +60,27 @@ func (al *AgentLoop) trimWindowChecked(ctx context.Context, agent *AgentInstance
 	if span != nil {
 		recallTokens = span.Tokens
 	}
+	// The restored skill text goes out with the request but is not in the
+	// window's own messages. A model switch trims before the turn's first
+	// assembly and against the new model's budget, so work it out here then.
+	p.skillRecovery = ts.skillRecovery
+	restoreSkills := func() error {
+		next, restoreErr := al.restoreWindowSkills(ctx, ts, snap, p.state.Skip, p.evicted, p.skillRecovery.dropped, budget)
+		if restoreErr == nil {
+			p.skillRecovery = next
+		}
+		return restoreErr
+	}
+	if ts.skillWindowDirty || p.skillRecovery.bodyBudget != skillRestoreBodyBudget(budget) {
+		if err = restoreSkills(); err != nil {
+			return compressionResult{Err: err}, false
+		}
+	}
+	withinBudget := func(m []providers.Message) bool {
+		return sumMessageTokens(m)+surface+recallTokens+p.skillRecovery.charge <= budget
+	}
 	fits := func(m []providers.Message) bool {
-		return sumMessageTokens(m)+surface+recallTokens <= budget && toolResultShareTokens(m) <= shareLimit
+		return withinBudget(m) && toolResultShareTokens(m) <= shareLimit
 	}
 	if !force && fits(p.messages) {
 		return compressionResult{NothingToTrim: true, RemainingMessages: len(msgs)}, false
@@ -69,17 +89,27 @@ func (al *AgentLoop) trimWindowChecked(ctx context.Context, agent *AgentInstance
 	if err != nil {
 		return compressionResult{Err: err}, false
 	}
-	changed := false
+	changed, commitArchive := false, false
 	if span != nil {
 		recallTokens = 0
-		changed = true
+		changed, commitArchive = true, true
 		p.droppedRecall = true
 		p.notice.addEvicted(span.FromTurn, span.ToTurn)
 	}
-	if (!force && !fits(p.messages)) || (force && !changed) {
-		changed = p.trimWholeTurns(fits, force) || changed
-	}
 	for (!force && !fits(p.messages)) || (force && !changed) {
+		if p.trimWholeTurns(fits, force) {
+			changed, commitArchive = true, true
+			// A skill that just left the window can come back as text.
+			if err = restoreSkills(); err != nil {
+				return compressionResult{Err: err}, false
+			}
+			continue
+		}
+		// Same order as checkpointWindow: restored text before any result.
+		if (force || !withinBudget(p.messages)) && p.skillRecovery.dropOldest() {
+			changed = true
+			continue
+		}
 		shortened, shortenErr := p.shortenNext(force)
 		if shortenErr != nil {
 			return compressionResult{Err: shortenErr}, false
@@ -87,7 +117,7 @@ func (al *AgentLoop) trimWindowChecked(ctx context.Context, agent *AgentInstance
 		if !shortened {
 			break // Immutable residue goes to the provider; it is not a local fatal.
 		}
-		changed = true
+		changed, commitArchive = true, true
 		if force {
 			bytes, sizeErr := retainedPayloadSize(ts, p.messages)
 			if sizeErr != nil {
@@ -101,21 +131,29 @@ func (al *AgentLoop) trimWindowChecked(ctx context.Context, agent *AgentInstance
 	if !changed {
 		return compressionResult{NothingToTrim: true, RemainingMessages: len(msgs)}, false
 	}
-	changes, err := al.commitWindowProjections(ctx, p, store)
-	if err != nil {
-		return compressionResult{Err: err}, false
+	// Only restored text taken out: nothing in the saved window changed. The
+	// next assembly reads the choice from the turn.
+	var changes []windowProjectionChange
+	if commitArchive {
+		if changes, err = al.commitWindowProjections(ctx, p, store); err != nil {
+			return compressionResult{Err: err}, false
+		}
+		al.emitWindowProjectionEvents(ts, changes)
 	}
-	al.emitWindowProjectionEvents(ts, changes)
 	if p.droppedRecall {
 		al.dropRecallSpan(key, "pressure")
 	}
 	ts.mu.Lock()
 	ts.windowNotice = p.notice.clone()
+	ts.skillRecovery, ts.skillWindowDirty = p.skillRecovery, false
 	if p.droppedRecall {
 		ts.injectedRecallSpan = nil
 		ts.injectedRecallAt, ts.injectedRecallLen = 0, 0
 	}
 	ts.mu.Unlock()
+	if !commitArchive {
+		return compressionResult{RemainingMessages: len(p.messages)}, true
+	}
 	dropped := len(msgs) - len(p.messages)
 	evictionTotal.Add(1)
 	if p.state.Skip > snap.State.Skip {

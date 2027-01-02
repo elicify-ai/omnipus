@@ -150,7 +150,9 @@ func (al *AgentLoop) decideRecallInjection(
 		// always a role:"tool" result once admitted, so it counts toward
 		// the share trigger too (M3).
 		resultTokens := estimateMessageTokens(providers.Message{Content: content})
-		windowTokens = sumMessageTokens(tail) + resultTokens
+		// The restored skill text sits in the pinned message cut off above,
+		// but is not part of its reserve.
+		windowTokens = sumMessageTokens(tail) + resultTokens + ts.skillRecovery.tokens(messages)
 		toolTokens = al.sentToolSurfaceTokens(ts.agent, ts.opts.TranscriptSessionID, ts.sessionKey)
 		budget = agentContextBudget(ts.agent)
 

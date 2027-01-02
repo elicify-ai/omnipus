@@ -494,7 +494,7 @@ func (cr *agentLoopRunTurnResponseCallLLMWithRetries) retryTimeout(retry int) ag
 			if span := cr.rr.rq.ri.rf.rt.al.activeRecallSpan(cr.rr.rq.ri.rf.rt.ts.sessionKey); span != nil {
 				retryMessages = append(append([]providers.Message(nil), cr.rr.rq.ri.rf.callMessages...), span.Messages()...)
 			}
-			if isOverContextBudgetTokens(agentContextBudget(cr.rr.rq.ri.rf.rt.ts.agent), retryMessages, toolDefsTokens) {
+			if isOverContextBudgetTokens(agentContextBudget(cr.rr.rq.ri.rf.rt.ts.agent), retryMessages, toolDefsTokens+cr.rr.rq.ri.rf.rt.ts.skillRecovery.tokens(retryMessages)) {
 				cr.compactionAttemptedOnTimeout = true
 				// windowTrim has three possible outcomes here:
 				//  1. ok=true — a real eviction occurred, either window Turns were

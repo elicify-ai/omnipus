@@ -297,8 +297,8 @@ func (rq *agentLoopRunTurnRequest) checkpointRequest(countOverflow bool) error {
 		// Only request-only additions caused this residue when the surviving
 		// live window fits both bounds. Share-only live pressure is not notes.
 		if countOverflow &&
-			(requestTokens(candidate, rq.ri.rf.providerToolDefs) > budget || toolResultShareTokens(candidate) > shareLimit) &&
-			requestTokens(live, rq.ri.rf.providerToolDefs) <= budget && toolResultShareTokens(live) <= shareLimit {
+			(requestTokens(candidate, rq.ri.rf.providerToolDefs)+rt.ts.skillRecovery.tokens(candidate) > budget || toolResultShareTokens(candidate) > shareLimit) &&
+			requestTokens(live, rq.ri.rf.providerToolDefs)+rt.ts.skillRecovery.tokens(live) <= budget && toolResultShareTokens(live) <= shareLimit {
 			contextResidueOverflowsTotal.Add(1)
 		}
 	}
