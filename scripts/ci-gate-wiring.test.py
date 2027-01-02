@@ -1568,6 +1568,71 @@ class CiRequiredCheckTest(unittest.TestCase):
         self.assertIn('| browser-e2e-outside | failure |', case.summary)
 
 
+class EveryFullRunJobIsCheckedForASkipTest(unittest.TestCase):
+    """Chief Architect, review F1: a job that asks for full == 'true' must turn
+    something red when it is skipped on a full run. The jobs, and the steps
+    that watch them, are read from pr.yml; no list is copied here."""
+
+    ASKS_FOR_FULL = re.compile(r"needs\.changes\.outputs\.full\s*==\s*'true'")
+
+    def setUp(self):
+        doc = yaml.load((WORKFLOW_DIR / 'pr.yml').read_text(), Loader=yaml.BaseLoader)
+        self.jobs = doc['jobs']
+
+    def needed_by(self, job_id):
+        needs = self.jobs[job_id].get('needs') or []
+        return [needs] if isinstance(needs, str) else needs
+
+    def skipped_with(self, job_id):
+        """The job and all that GitHub skips with it: a job that needs a
+        skipped one is skipped too, unless its `if` says always()."""
+        skipped, grew = {job_id}, True
+        while grew:
+            grew = False
+            for name, job in self.jobs.items():
+                if (name not in skipped and skipped.intersection(self.needed_by(name))
+                        and 'always()' not in job.get('if', '')):
+                    skipped.add(name)
+                    grew = True
+        return skipped
+
+    def drive(self, watcher, step, skipped=()):
+        """One step of a push, everything successful except the jobs `skipped`."""
+        results = {name: 'skipped' if name in skipped else 'success'
+                   for name in self.needed_by(watcher)}
+        outputs = {'changes': {'code': 'true', 'go': 'true', 'spa': 'true',
+                               'dispatcher': 'true', 'full': 'true', 'browser': 'true'},
+                   'go-test-plan': {'race_shards': self.race_shards}}
+        facts = {'github.event_name': 'push', 'github.event.pull_request.draft': None}
+        env = {key: interpolate_needs(value, results, outputs, facts)
+               for key, value in (step.get('env') or {}).items()}
+        body = interpolate_needs(step['run'], results, outputs, facts)
+        return bounded.run(['bash', '-e', '-o', 'pipefail', '-c', body], 120, watcher,
+                           cwd=ROOT, env=dict(os.environ, **env)).returncode
+
+    def test_no_full_run_job_can_be_skipped_unnoticed(self):
+        full_jobs = [job_id for job_id, job in self.jobs.items()
+                     if self.ASKS_FOR_FULL.search(job.get('if', ''))]
+        self.assertIn('test-shards', full_jobs, 'the reading of pr.yml found nothing')
+        self.race_shards = CollectingJobsSmallRunTest.race_plan(self)
+        # "CI" itself and every job it needs can watch another job.
+        watchers = ['ci-required'] + self.needed_by('ci-required')
+        for job_id in full_jobs:
+            with self.subTest(job=job_id):
+                guards, skipped = [], self.skipped_with(job_id)
+                for watcher in watchers:
+                    seen = skipped.intersection(self.needed_by(watcher))
+                    if not seen:
+                        continue
+                    for step in self.jobs[watcher].get('steps', []):
+                        text = (step.get('run') or '') + ''.join((step.get('env') or {}).values())
+                        if not any('needs.%s.result' % name in text for name in seen):
+                            continue
+                        if self.drive(watcher, step) == 0 and self.drive(watcher, step, skipped) != 0:
+                            guards.append(watcher)
+                self.assertTrue(guards, '%s is skipped on a full run and nothing turns red' % job_id)
+
+
 class OtherWorkflowsSmallRunTest(unittest.TestCase):
     """SPEC 5 + CHANGE 2 D: build.yml and cross-platform.yml skip every job on
     a small run with a job-level if on the two facts; CodeQL and Shellcheck
