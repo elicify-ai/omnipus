@@ -1767,8 +1767,8 @@ func (t *ReadTool) gather(
 // never disagree with what knowledge_edit later splices into.
 //
 // fmParse and records.ParseFrontmatter agree on every TERMINATED block (both
-// require the first line to be exactly "---" and then scan for a closing
-// "---"/"..." line) — but they diverge on an UNTERMINATED one: fmParse
+// skip a byte order mark, require the first line to be exactly "---" and then
+// scan for a closing "---"/"..." line) — but they diverge on an UNTERMINATED one: fmParse
 // reports it as an error, while records.ParseFrontmatter treats the rest of
 // the file as one giant frontmatter block (its own doc comment: "treat what
 // we have as the block"). fields.go's indexer already resolves that

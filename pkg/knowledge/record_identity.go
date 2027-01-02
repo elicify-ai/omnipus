@@ -57,7 +57,6 @@ package knowledge
 // runs to completion BEFORE the note's own lock is taken.
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -377,29 +376,12 @@ var utf8BOM = []byte{0xef, 0xbb, 0xbf}
 // SetProperty, the package's existing property setter, which replaces or
 // appends ONE line and copies the rest through unchanged.
 //
-// THE BOM IS HANDLED HERE, AND IT IS NOT COSMETIC (the messy-vault case).
-// fmParse tests whether a note's FIRST LINE is exactly "---", and it does not
-// skip a UTF-8 byte-order mark — so on a BOM-prefixed note it reports "no
-// frontmatter present" and SetProperty helpfully PREPENDS A SECOND
-// frontmatter block above the real one. records.ParseRecord, by contrast, DOES
-// skip the BOM, so such a note is correctly seen as a record and reaches this
-// function in the ordinary way. The two disagreeing is how a real note in a
-// real vault gets two `---` blocks and stops parsing at all. Stripping the
-// mark before the splice and putting the identical bytes back afterwards makes
-// them agree, and keeps the mark itself byte-identical.
+// A UTF-8 byte order mark stays the first thing in the file: fmParse and
+// fmPrepend, which SetProperty uses, both step over it.
 func SpliceRecordIdentity(src []byte, id string) ([]byte, error) {
-	bom, body := []byte(nil), src
-	if bytes.HasPrefix(body, utf8BOM) {
-		bom, body = body[:len(utf8BOM)], body[len(utf8BOM):]
-	}
-	spliced, err := SetProperty(records.RecordIDKey, id)(body)
+	spliced, err := SetProperty(records.RecordIDKey, id)(src)
 	if err != nil {
 		return nil, fmt.Errorf("knowledge: write identifier %q: %w", id, err)
 	}
-	if len(bom) == 0 {
-		return spliced, nil
-	}
-	out := make([]byte, 0, len(bom)+len(spliced))
-	out = append(out, bom...)
-	return append(out, spliced...), nil
+	return spliced, nil
 }
