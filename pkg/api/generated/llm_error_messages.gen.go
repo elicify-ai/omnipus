@@ -52,6 +52,7 @@ var LLMErrorCodes = []string{
 	"provider_auth_failed",
 	"rate_limited",
 	"quota_billing",
+	"plan_used_up",
 	"network",
 	"provider_stalled",
 	"provider_empty_reply",
@@ -104,6 +105,7 @@ var LLMErrorUserMessages = map[string]string{
 	"provider_auth_failed":           "The model provider rejected the API key. Update the key in Settings → Providers.",
 	"rate_limited":                   "The model provider is temporarily overloaded. Wait a moment, then retry.",
 	"quota_billing":                  "The model provider says your account is out of credit.",
+	"plan_used_up":                   "The model provider says your plan's usage limit is used up. Wait until the limit resets, or switch model.",
 	"network":                        "I couldn't reach the model provider. Check your network or proxy, then retry.",
 	"provider_stalled":               "The model provider stopped responding: nothing arrived for 5 minutes (or the silence limit set for this provider), so the call was ended. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details.",
 	"provider_empty_reply":           "The model provider ended its answer without sending anything. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details.",
@@ -156,6 +158,7 @@ var LLMErrorUserAttributions = map[string]LLMErrorAttribution{
 	"provider_auth_failed":           LLMErrorAttributionConfig,
 	"rate_limited":                   LLMErrorAttributionProvider,
 	"quota_billing":                  LLMErrorAttributionConfig,
+	"plan_used_up":                   LLMErrorAttributionProvider,
 	"network":                        LLMErrorAttributionAmbiguous,
 	"provider_stalled":               LLMErrorAttributionProvider,
 	"provider_empty_reply":           LLMErrorAttributionProvider,
@@ -237,6 +240,10 @@ var LLMErrorMessageVariants = map[string]map[string]string{
 	},
 	"quota_billing": {
 		"provider_message_quoted": "{provider} says your account is out of credit: \"{provider_says}\". Top up your {provider} account, or switch to another provider.",
+	},
+	"plan_used_up": {
+		"provider_message":        "{provider} says your plan's usage limit is used up. Wait until the limit resets, or switch model.",
+		"provider_message_quoted": "{provider} says your plan's usage limit is used up: \"{provider_says}\". Wait until the limit resets, or switch model.",
 	},
 	"network": {
 		"final":                "I couldn't reach {provider} ({host}): {reason}. Fix: check your network or proxy.",

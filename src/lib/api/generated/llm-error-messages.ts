@@ -33,7 +33,7 @@ export type LLMErrorAttribution =
 export const llmErrorAttributionValues = ["model", "provider", "product", "config", "ambiguous", "unknown", "user"] as const
 
 /** Every LLMError code, in contract (enum) order. */
-export const llmErrorCodes = ["media_unsupported", "media_too_large", "provider_rejected", "request_too_large", "provider_auth_failed", "rate_limited", "quota_billing", "network", "provider_stalled", "provider_empty_reply", "content_policy", "context_too_long", "tool_args", "tool_call_truncated", "schema", "agent_not_configured", "workspace_unavailable", "model_unavailable", "model_retired", "needs_provider", "model_unassigned", "turn_canceled", "turn_timed_out", "judge_time_limit", "judge_conclusion_failed", "delegated_task_limit", "context_window_unknown", "bad_model", "provider_request_rejected", "model_route_unavailable", "external_cli_invalid_args", "external_cli_model_unavailable", "external_cli_needs_signin", "external_cli_failed", "external_cli_turn_limit", "external_cli_upstream_refused", "provider_error", "agent_request_limit", "tool_assembly_duplicate", "transcript_save_failed", "reply_not_saved", "goal_state_unavailable", "external_cli_not_found", "external_cli_invalid_config", "model_list_unavailable", "delegation_not_resumable", "unknown"] as const
+export const llmErrorCodes = ["media_unsupported", "media_too_large", "provider_rejected", "request_too_large", "provider_auth_failed", "rate_limited", "quota_billing", "plan_used_up", "network", "provider_stalled", "provider_empty_reply", "content_policy", "context_too_long", "tool_args", "tool_call_truncated", "schema", "agent_not_configured", "workspace_unavailable", "model_unavailable", "model_retired", "needs_provider", "model_unassigned", "turn_canceled", "turn_timed_out", "judge_time_limit", "judge_conclusion_failed", "delegated_task_limit", "context_window_unknown", "bad_model", "provider_request_rejected", "model_route_unavailable", "external_cli_invalid_args", "external_cli_model_unavailable", "external_cli_needs_signin", "external_cli_failed", "external_cli_turn_limit", "external_cli_upstream_refused", "provider_error", "agent_request_limit", "tool_assembly_duplicate", "transcript_save_failed", "reply_not_saved", "goal_state_unavailable", "external_cli_not_found", "external_cli_invalid_config", "model_list_unavailable", "delegation_not_resumable", "unknown"] as const
 
 /**
  * The sentence a user sees for each code. Exhaustive by construction: codegen
@@ -48,6 +48,7 @@ export const llmErrorUserMessages: Record<LLMErrorCode, string> = {
   provider_auth_failed: "The model provider rejected the API key. Update the key in Settings → Providers.",
   rate_limited: "The model provider is temporarily overloaded. Wait a moment, then retry.",
   quota_billing: "The model provider says your account is out of credit.",
+  plan_used_up: "The model provider says your plan's usage limit is used up. Wait until the limit resets, or switch model.",
   network: "I couldn't reach the model provider. Check your network or proxy, then retry.",
   provider_stalled: "The model provider stopped responding: nothing arrived for 5 minutes (or the silence limit set for this provider), so the call was ended. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details.",
   provider_empty_reply: "The model provider ended its answer without sending anything. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details.",
@@ -99,6 +100,7 @@ export const llmErrorUserAttributions: Record<LLMErrorCode, LLMErrorAttribution>
   provider_auth_failed: "config",
   rate_limited: "provider",
   quota_billing: "config",
+  plan_used_up: "provider",
   network: "ambiguous",
   provider_stalled: "provider",
   provider_empty_reply: "provider",
@@ -184,6 +186,10 @@ export const llmErrorMessageVariants: Partial<Record<LLMErrorCode, Record<string
   },
   quota_billing: {
     provider_message_quoted: "{provider} says your account is out of credit: \"{provider_says}\". Top up your {provider} account, or switch to another provider.",
+  },
+  plan_used_up: {
+    provider_message: "{provider} says your plan's usage limit is used up. Wait until the limit resets, or switch model.",
+    provider_message_quoted: "{provider} says your plan's usage limit is used up: \"{provider_says}\". Wait until the limit resets, or switch model.",
   },
   network: {
     final: "I couldn't reach {provider} ({host}): {reason}. Fix: check your network or proxy.",
