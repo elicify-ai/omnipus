@@ -54,8 +54,10 @@ const waitForTracksTimeout = 15 * time.Second
 // ViewerAnswerLimit is as long as the two waits for an answer to a viewer
 // together: for the capture's tracks, then for the server's addresses. The
 // gateway ends its own wait for a newer picture this long after it accepted the
-// offer. The panel counts from its offer too, and gives up on its first answer
-// after 30s (src/lib/browserWebRTC.ts), so the gateway's wait ends before that.
+// offer. The panel counts from its offer too. Until it has been connected once
+// it gives up after 30s (src/lib/browserWebRTC.ts), so the gateway's wait ends
+// before that. This covers the first connection only: later the panel gives up
+// after 5s, and its next offer ends the wait for the old one.
 const ViewerAnswerLimit = waitForTracksTimeout + gatherTimeout
 
 // HandleIngestOffer is the signaling entry point for the ENCODER leg: the

@@ -101,7 +101,9 @@ func sameMeasuredFrame(current, confirmed browser.CaptureFrameState) bool {
 // current one (live view recovery spec, Q10), once that picture has its
 // measured size. The wait for that size ends webrtc.ViewerAnswerLimit after
 // since, the moment the offer was accepted: a slow capture start uses up the
-// same time.
+// same time. The limit is for the waiting only: a newer picture that is already
+// measured is used even when the time is used up. The end of the negotiation
+// always counts, because the panel then no longer wants this answer.
 //
 // In every other case the result is confirmed as it was given: the offer named
 // its picture, nothing changed, or no newer picture was confirmed in time. The
@@ -117,6 +119,11 @@ func newerConfirmedFrame(
 	defer cancel()
 	newer, err := cs.WaitConfirmedFrame(ctx, "", 0)
 	if err != nil {
+		// WaitConfirmedFrame looks at its deadline before it looks at the picture.
+		newer = cs.FrameState()
+	}
+	// Never name the old picture as the newer one, nor one without a size.
+	if negotiation.Err() != nil || newer.Width <= 0 || newer.Height <= 0 || sameMeasuredFrame(newer, confirmed) {
 		return confirmed
 	}
 	return newer
