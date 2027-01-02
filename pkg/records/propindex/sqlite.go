@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -435,7 +436,63 @@ CREATE TABLE IF NOT EXISTS note_links (
 ) WITHOUT ROWID;
 `
 
+// firstConnections holds one single-slot channel per index file, keyed by
+// cleaned path. Entries are never removed, for the same reason and with the same
+// bound as reconcileLocks.
+var firstConnections = struct {
+	sync.Mutex
+	byPath map[string]chan struct{}
+}{byPath: make(map[string]chan struct{})}
+
+// connect makes this handle's first connection, one opener per index file at a
+// time.
+//
+// WHY busy_timeout IS NOT ENOUGH HERE. A new index file starts in rollback
+// mode, and the first connection's `PRAGMA journal_mode(WAL)` converts it. To
+// convert, SQLite takes a read lock and then upgrades it to an exclusive one.
+// SQLite does not call the busy handler for an upgrade from a read lock,
+// because two upgraders waiting for each other would never finish. So when two
+// openings convert the same new file at once, the loser gets SQLITE_BUSY
+// immediately, whatever busy_timeout says. Once one connection has converted
+// the file the mode is permanent, and every later connection only reads it.
+//
+// This is NOT the reconcile lock. A reconcile holds that one for a whole
+// collection scan, and a reader opening an index that already exists must not
+// wait for it. This slot is held only while one connection is made, and no other
+// lock is taken under it.
+//
+// Like the reconcile lock it is in-process.
+func (ix *Index) connect(ctx context.Context) error {
+	key := filepath.Clean(ix.path)
+	firstConnections.Lock()
+	slot, ok := firstConnections.byPath[key]
+	if !ok {
+		slot = make(chan struct{}, 1)
+		firstConnections.byPath[key] = slot
+	}
+	firstConnections.Unlock()
+
+	select {
+	case slot <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("propindex: gave up waiting for another opening of the properties index %q: %w",
+			ix.path, ctx.Err())
+	}
+	defer func() { <-slot }()
+
+	// database/sql connects lazily. Ping makes it happen here, under the slot,
+	// rather than inside whichever statement runs first.
+	if err := ix.db.PingContext(ctx); err != nil {
+		return fmt.Errorf("propindex: connecting to the properties index: %w", err)
+	}
+	return nil
+}
+
 func (ix *Index) init(ctx context.Context) error {
+	if err := ix.connect(ctx); err != nil {
+		return err
+	}
+
 	// The pragmas are NOT set here. They are per-connection, and this function
 	// runs on exactly one of them — see indexDSN, which hands them to the
 	// driver so every connection it opens carries the same configuration.
