@@ -1,5 +1,7 @@
 # Feature Specification: `list_jobs` — unified background-job visibility for agents
 
+**Changed by #2305, 2 January 2027** (fewer-permission-questions-2305-spec.md): It gives allow, except for the God Mode list. An agent's own deny stays deny.
+
 **Superseded 2026-10-10 (founder ruling, delegation policy always applies):** the operator setting `tools.delegate.require_parent_agent_id` no longer exists. Every launch carries an identified calling agent or is refused; no configuration value turns that check off. Every statement in this document that describes the setting, its `false` value, a downgrade-to-log behavior or a rollback procedure for it is void. Authority: session-core spec FR-014/015/016, `docs/internal/specs/session-core-spec.md`.
 
 **Created**: 2026-07-27

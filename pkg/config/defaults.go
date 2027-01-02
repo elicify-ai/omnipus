@@ -426,7 +426,7 @@ func defaultToolPoliciesSysagent() map[string]string {
 	return map[string]string{
 		// --- Sysagent management tools ---
 		"create_workspace": "allow",
-		"update_workspace": "allow",
+		"update_workspace": "ask", // changes a workspace's shared settings
 		"delete_workspace": "ask", // irreversible delete
 		"list_workspaces":  "allow",
 		"get_workspace":    "allow",
@@ -467,13 +467,13 @@ func defaultToolPoliciesSysagent() map[string]string {
 		"list_channels":     "allow",
 		"test_channel":      "allow",
 		"get_config":        "allow",
-		"set_config":        "allow",
+		"set_config":        "ask", // changes operator settings
 		"get_agent":         "allow",
-		"create_agent":      "allow",
-		"update_agent":      "allow",
+		"create_agent":      "ask", // adds an agent to the workspace
+		"update_agent":      "ask", // changes another agent's setup
 		"delete_agent":      "ask", // FR-020
 		// omnipus-system-agent FR-021 / §6.5: connections, permission changes
-		// and secret removal/selection ask and sit on the Auto ask-list;
+		// and secret removal/selection ship ask;
 		// asking for, listing and reading secrets, mailboxes and own
 		// conversations is allowed (each is also explicitly denied per agent
 		// wherever §6.5 says so).

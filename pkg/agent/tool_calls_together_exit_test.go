@@ -1023,17 +1023,17 @@ func togetherSiblingBodyPanic(t *testing.T) {
 
 	provider := testutil.NewScenario().WithToolCalls([]providers.ToolCall{
 		togetherFetchCall(callA, server.URL+pathA),
-		autoToolCall(callB, "run_doctor", `{}`),
+		autoToolCall(callB, "list_mcp_servers", `{}`),
 	}).WithText("turn done after the panic")
 	al := newRepeatStopLoop(t, provider)
 	registerTogetherFetchTool(t, al)
-	al.RegisterTool(systools.NewDoctorRunTool(&systools.Deps{GetCfg: func() *config.Config {
+	al.RegisterTool(systools.NewMCPListTool(&systools.Deps{GetCfg: func() *config.Config {
 		enteredOnce.Do(func() { close(panicEntered) })
 		<-panicProceed
 		defer panickedOnce.Do(func() { close(panicked) })
 		panic(panicV)
 	}}))
-	allowToolsForAllAgents(t, al, "fetch_url", "run_doctor")
+	allowToolsForAllAgents(t, al, "fetch_url", "list_mcp_servers")
 	evCap := newTogetherExitCapture(t, al)
 
 	turn := startTogetherTranscriptTurn(t, al, nil, nil)

@@ -130,16 +130,16 @@ func runLatePaidPicture(t *testing.T, deadline bool) {
 func latePictureCrashControl(t *testing.T) {
 	readLog := captureAgentLog(t)
 	provider := testutil.NewScenario().WithToolCalls([]providers.ToolCall{
-		autoToolCall("late-crash-control", "run_doctor", `{}`),
+		autoToolCall("late-crash-control", "list_mcp_servers", `{}`),
 	}).WithText("done after the crash")
 	al := newRepeatStopLoop(t, provider)
 	var once sync.Once
 	entered := make(chan struct{})
-	al.RegisterTool(systools.NewDoctorRunTool(&systools.Deps{GetCfg: func() *config.Config {
+	al.RegisterTool(systools.NewMCPListTool(&systools.Deps{GetCfg: func() *config.Config {
 		once.Do(func() { close(entered) })
 		panic("late picture crash control")
 	}}))
-	allowToolsForAllAgents(t, al, "run_doctor")
+	allowToolsForAllAgents(t, al, "list_mcp_servers")
 	turn := startTogetherTranscriptTurn(t, al, nil, nil)
 	loopImageAwait(t, entered, "the crashing tool to run")
 	turn.wait(togetherSettleWait)

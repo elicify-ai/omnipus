@@ -69,10 +69,9 @@ func TestEnforceShellPermissionMode_HeadlessAutoDeniesD3AskRule(t *testing.T) {
 	assert.Contains(t, result.ForLLM, "headless", "the refusal must name why, not just that it was refused")
 }
 
-// TestEnforceShellPermissionMode_HeadlessAutoDeniesFSPreflightEscalation is
-// finding #7's D7 half: a filesystem pre-flight escalation under Auto must
-// also auto-deny headless rather than block.
-func TestEnforceShellPermissionMode_HeadlessAutoDeniesFSPreflightEscalation(t *testing.T) {
+// With the Linux lock, Auto refuses a new file in an unconnected outside
+// folder before asking anyone, including when the run is headless (FR-034).
+func TestEnforceShellPermissionMode_HeadlessAutoRefusesNewFileInUnconnectedFolder(t *testing.T) {
 	tool, ctx, requester, _ := permTestFixture(t, ShellModeAuto, true)
 	ctx = WithAutoDenyAsk(ctx, true)
 
@@ -85,7 +84,9 @@ func TestEnforceShellPermissionMode_HeadlessAutoDeniesFSPreflightEscalation(t *t
 	require.Nil(t, perm)
 	require.NotNil(t, result)
 	assert.True(t, result.IsError)
-	assert.Equal(t, 0, requester.callCount(), "headless D7 escalation must not reach the interactive requester")
+	assert.Nil(t, result.ExitCode, "the refusal must come before any child starts")
+	assert.Equal(t, outsideWriteRefusal2305, result.ForLLM)
+	assert.Equal(t, 0, requester.callCount(), "refusing a new file in an unconnected folder must not ask for approval")
 }
 
 // TestEnforceShellPermissionMode_BlindSegmentWithNoRulesDoesNotPrompt is a

@@ -1,5 +1,7 @@
 # ADR-092 addendum — Auto-approve for tools other than `bash` (design, founder-ruled)
 
+**Changed by #2305, 2 January 2027** (fewer-permission-questions-2305-spec.md): Replaced by section 1 of the spec. This document shows the decisions of September 2026.
+
 - **Status:** Founder-ruled 2026-09-23 (revision 3). Every open point is decided; nothing is left for the founder. Becomes ADR-092 **D9**.
 - **Superseding decision (2026-09-24, founder, made with the risk stated to him):** ruling **J13 below is reversed**. Auto no longer requires an enforcing kernel sandbox for any tool, `bash` included — it now applies on Windows, when a sandbox failed to start, or in permissive mode, the same as everywhere else. Reason: the founder judged the old fallback a design flaw that made Auto effectively unusable on Windows and on any host without an enforcing sandbox. Accepted risk: without a kernel sandbox, `bash` under Auto is checked only by the D7/D8 pre-flights and the text-based guards — a disguised command can slip past a text-based check. See `docs/internal/architecture/ADR-092-shell-permission-modes.md`'s 2026-09-24 revision note for the full statement; every inline reference to J13 below is marked `[superseded 2026-09-24]` rather than rewritten in place, so this document's historical founder-ruling record stays intact.
 - **Date:** 2026-09-23

@@ -14,7 +14,8 @@ import { cn } from '@/lib/utils'
  *
  * Reads its pressed state from `useResolvedAutoApprove` — which already folds in a pending
  * pre-session choice (see below), so this component never needs to compute
- * that fallback itself. Sharing the hook is not enough on its own:
+ * that fallback itself. In the chat of a task run the server sends the value
+ * that counts for that run, so the button shows it. Sharing the hook is not enough on its own:
  * `godModeActive` is a stronger floor than
  * `resolved` and must be checked explicitly (see below) — see the hook's own
  * doc comment. Toggling always records an explicit
@@ -117,18 +118,18 @@ export function AutoApprovePicker({
     ? 'Auto-approve for this chat — applies from the next step'
     : 'Auto-approve for this chat — applies from your first message'
 
-  // Founder decision (2026-09-24): Auto works without an enforcing kernel
-  // sandbox, but it's still worth a calm caution — appended to the same
-  // tooltip rather than a second visual element.
+  // Auto works without operating system protection, but then nothing checks a
+  // shell command except its text. The caution is appended to the same tooltip
+  // rather than shown as a second element.
   const autoTooltipContent = resolved && !kernelSandboxActive
-    ? `${baseTooltipContent}. No kernel sandbox — shell commands ask first unless read-only or operator-allowed.`
+    ? `${baseTooltipContent}. No operating system protection here. Most shell commands run without a question.`
     : baseTooltipContent
 
   // God Mode is a stronger floor than this chat's own Auto choice — it runs
-  // every tool without asking regardless of what `resolved` says, so the
+  // almost every tool without asking regardless of what `resolved` says, so the
   // switch's own explanation must say that, not the ordinary Auto copy above.
   const tooltipContent = godModeActive
-    ? 'God Mode is on — every tool runs without asking. This chat’s Auto-approve choice does not apply.'
+    ? 'God Mode is on — almost every tool runs without asking. This chat’s Auto-approve choice does not apply.'
     : autoTooltipContent
 
   return (

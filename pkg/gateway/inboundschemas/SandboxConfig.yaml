@@ -36,10 +36,6 @@ properties:
       The mode the gateway is currently enforcing. Differs from `mode` when
       the operator saved a change but has not restarted yet.
     example: permissive
-  allow_network_outbound:
-    type: boolean
-    description: Whether outbound network access is permitted from the sandbox.
-    example: false
   allowed_paths:
     type: array
     items:
@@ -103,7 +99,7 @@ properties:
       separate, app-layer guard that runs in-process before any child is
       spawned, and the two were previously confusable because only the kernel
       one had a control (UAT defect 002). When true, a WRITE outside the working
-      directory needs an approved workspace mount; reads outside it are allowed
+      directory needs a folder connected to the workspace; reads outside it are allowed
       either way. Resolves into AgentDefaults.RestrictToWorkspace. Defaults to
       true (fail-closed) when unset.
     example: true
@@ -124,10 +120,14 @@ properties:
       keeps the ordinary three-value policy ("allow" runs unprompted with
       none of this machinery, "deny" makes the tool invisible to the
       agent, "ask" is where Auto applies). For every tool currently
-      resolved to "ask", Auto-approve ON auto-approves the cases the
-      pre-flight/rule matcher can positively clear (ADR-092 D3/D7/D8) and
-      still prompts for everything else; Auto-approve OFF means an "ask"
-      tool always prompts. Auto never touches an "allow" or "deny" tool.
+      resolved to "ask", Auto-approve ON runs the call without a prompt,
+      except a call that changes the setup or destroys something, an email
+      from a chat, and a shell command that an operator's ask rule names; Auto-approve OFF means an "ask" tool
+      always prompts in a chat. Auto never touches an "allow" or "deny" tool.
+      The runs of a task, and the helpers they start, do not follow this
+      switch: Auto-approve is on for them, unless the task has
+      ask_before_approval_steps on or Auto-approve was turned off in the
+      chat of the run.
       [2026-09-24, founder decision] Auto no longer additionally requires
       an enforcing kernel sandbox: it applies to bash and every other tool
       whether or not a kernel sandbox is confining spawned children (see

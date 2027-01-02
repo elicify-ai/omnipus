@@ -3,8 +3,6 @@ package tools
 import (
 	"context"
 	"maps"
-
-	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 )
 
 // ToolExecutionOrder describes scheduling, not permission to use a tool.
@@ -213,7 +211,7 @@ func (p *PreparedToolExecution) PictureFolderForOrdering() (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	folder, err := resolveAutoCheckedPath(p.ctx, policy, t.Name(), FSOpWrite, createImageFolder, nil, fspolicy.PathGrantAccessWrite)
+	folder, err := ResolvePathAllowingPatterns(p.ctx, policy, t.Name(), "", FSOpWrite, createImageFolder, nil)
 	if err != nil {
 		return "", false
 	}
@@ -250,7 +248,7 @@ func readOrderingTarget(ctx context.Context, tool *ReadFileTool, path string) ([
 	if err != nil || (policy.WorkDir != "" && guardMetadataPath(policy.WorkDir, path, "read") != nil) {
 		return nil, false
 	}
-	handle, err := resolveAutoCheckedPath(ctx, policy, tool.Name(), FSOpRead, path, tool.patterns, fspolicy.PathGrantAccessRead)
+	handle, err := ResolvePathAllowingPatterns(ctx, policy, tool.Name(), "", FSOpRead, path, tool.patterns)
 	if err != nil {
 		return nil, false
 	}
@@ -271,7 +269,7 @@ func imageReadOrderingTargets(ctx context.Context, tool *CreateImageTool, paths 
 	}
 	keys := make([]string, 0, len(paths))
 	for _, path := range paths {
-		handle, err := resolveAutoCheckedPath(ctx, policy, tool.Name(), FSOpSend, path, tool.deps.AllowPaths, fspolicy.PathGrantAccessRead)
+		handle, err := ResolvePathAllowingPatterns(ctx, policy, tool.Name(), "", FSOpSend, path, tool.deps.AllowPaths)
 		if err != nil {
 			return nil, false
 		}
