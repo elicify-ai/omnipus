@@ -2,6 +2,8 @@
 
 **Correction 2026-12-28:** `ExecProxy`, named under D8 next to `SSRFChecker`, was removed. It never carried a `bash` command. `SSRFChecker` and the egress proxy (`pkg/sandbox/egress_proxy.go`) are unchanged.
 
+**Changed by #2305, 2 January 2027** (fewer-permission-questions-2305-spec.md): D9's list is now the one in section 1 of the spec. `environment_setup`, `serve_web`, `run_doctor`, the test tools and `disable_channel` run. MCP actions without a mark run. Writing outside the workspace and connected folders is refused, without a card; the internet needs no card. A task or plan run waits for a person instead of refusing; heartbeats, `/loop`, schedules without a task and the Judge still refuse. God Mode lifts an agent's own Ask, except for the God Mode list. A task follows only its own Auto switch.
+
 ## Amended 2026-10-07 — session-core founder decisions
 
 **Dated correction of D1 Delegation source, with D10 preserved.** MAIN task children inherit the main chat's approval state, not the starting extra chat's modifier, within the target's own constraints; the accepted loosening risk is disclosed. Native helpers retain one popup/approval ID; external post-hoc consent remains an explicit separate boundary. Unattended human-approval refusal is unchanged; two tool-policy layers remain.

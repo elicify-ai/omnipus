@@ -169,8 +169,8 @@ describe('TaskDetailPanel — Title is editable (GOAL-FR-058)', () => {
   })
 })
 
-// #2305 §7, S-46: the real panel restores the stored checkbox after a failed save.
-it('restores the task approval checkbox on a failed save and saves the retry', async () => {
+// #2305 §7, S-46: the real panel restores the stored Auto switch after a failed save.
+it('restores the task Auto switch on a failed save and saves the retry', async () => {
   const { updateTask } = await import('@/lib/api')
   const task = { ...makeTask(), ask_before_approval_steps: false }
   let rejectFirst!: (err: Error) => void
@@ -179,15 +179,15 @@ it('restores the task approval checkbox on a failed save and saves the retry', a
     .mockReturnValueOnce(firstSave)
     .mockResolvedValueOnce({ ...task, ask_before_approval_steps: true } as Task)
   renderPanel(task)
-  const box = () => screen.getByRole('checkbox', { name: 'Ask me before steps that need approval' })
-  expect(box()).not.toBeChecked()
+  const box = () => screen.getByRole('switch', { name: 'Auto' })
+  expect(box()).toBeChecked()
   fireEvent.click(box())
   await waitFor(() => expect(box()).toBeDisabled())
   expect(vi.mocked(updateTask).mock.calls).toEqual([['task-1', { ask_before_approval_steps: true }]])
 
-  await act(async () => { rejectFirst(new Error('Fixture: could not save the checkbox')) })
-  expect(await screen.findByText('Fixture: could not save the checkbox', { exact: true })).toBeVisible()
-  expect(box()).not.toBeChecked()
+  await act(async () => { rejectFirst(new Error('Fixture: could not save the Auto switch')) })
+  expect(await screen.findByText('Fixture: could not save the Auto switch', { exact: true })).toBeVisible()
+  expect(box()).toBeChecked()
   expect(box()).not.toBeDisabled()
 
   fireEvent.click(box())
@@ -196,6 +196,6 @@ it('restores the task approval checkbox on a failed save and saves the retry', a
     ['task-1', { ask_before_approval_steps: true }],
     ['task-1', { ask_before_approval_steps: true }],
   ])
-  expect(box()).toBeChecked()
-  expect(screen.queryByText('Fixture: could not save the checkbox', { exact: true })).not.toBeInTheDocument()
+  expect(box()).not.toBeChecked()
+  expect(screen.queryByText('Fixture: could not save the Auto switch', { exact: true })).not.toBeInTheDocument()
 })

@@ -528,8 +528,8 @@ describe('TaskDetailPanel — renders todos checklist', () => {
     renderPanel(task)
     await act(async () => {})
     expect(await screen.findByText(/^todos$/i)).toBeInTheDocument()
-    expect(screen.getAllByRole('checkbox')).toHaveLength(1)
-    expect(screen.getByRole('checkbox', { name: /^Ask me before steps that need approval$/i })).toBeInTheDocument()
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
+    expect(screen.getByRole('switch', { name: /^Auto$/i })).toBeInTheDocument()
   })
 
   it('renders in_progress todo distinctly and does not count it as completed', async () => {

@@ -86,6 +86,8 @@ export function PermissionCatalog({
   extraGroups, rowActions, toolbarAction, children, loadingText, empty, focusKey, onShowSkillsTab,
 }: PermissionCatalogProps) {
   const [filters, setFilters] = useState<CatalogFilters>(emptyFilters)
+  /** The note a Set all leaves on its group: what it skipped and why (C-20). */
+  const [skipNote, setSkipNote] = useState<{ group: string; text: string } | null>(null)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const [pendingAllow, setPendingAllow] = useState<PolicyChange[] | null>(null)
   const active = filtersActive(filters)
@@ -172,8 +174,14 @@ export function PermissionCatalog({
   const changeLevel = (item: CatalogItem, level: ModelVisibility) => {
     queue.change([{ section: item.levelSection, name: item.key, value: level }])
   }
-  const setAll = (rows: readonly CatalogItem[], policy: ToolPolicy) => {
-    change(settableRows(rows).map((item) => ({ item, policy })))
+  const setAll = (groupId: string, rows: readonly CatalogItem[], policy: ToolPolicy) => {
+    const { eligible, skipped } = setAllRows(rows, policy)
+    change(eligible.map((item) => ({ item, policy })))
+    const note = skipped.length > 0
+      ? `${skipped.length} skipped: ${skipped.map((row) => row.label).join(', ')} always ${skipped.length === 1 ? 'asks' : 'ask'}.`
+      : null
+    // The note is its own polite status line, so it is not announced twice.
+    setSkipNote(note ? { group: groupId, text: note } : null)
   }
   const clearAll = () => {
     setFilters(emptyFilters())
@@ -273,13 +281,16 @@ export function PermissionCatalog({
                         rows={group.rows}
                         label={setAllLabel(group.rows, active)}
                         disabled={disabled}
-                        onChoose={(policy) => setAll(group.rows, policy)}
+                        onChoose={(policy) => setAll(group.id, group.rows, policy)}
                       />
                     )}
                   </>
                 ) : undefined}
               >
                 <div className="sm:pl-[var(--space-4)]">
+                  {skipNote?.group === group.id && (
+                    <p role="status" className={`text-[length:var(--type-caption-size)] text-[var(--color-muted)] ${PROSE_MEASURE}`}>{skipNote.text}</p>
+                  )}
                   {groupNotice?.(group.id)}
                   {group.rows.map((item) => (
                     <PermissionRow
@@ -322,15 +333,31 @@ export function PermissionCatalog({
   )
 }
 
-/** The rows a Set all changes (C-20): a row with a fixed permission has no value to set and is not counted. */
-function settableRows(rows: readonly CatalogItem[]): CatalogItem[] {
-  return rows.filter((row) => !row.fixedSentence)
+/**
+ * Which rows a Set all to `policy` changes (C-20): a row with a fixed
+ * permission has no value to set and is not counted; a row that cannot take
+ * the value (an always-ask tool and Allow) is skipped and named.
+ */
+function setAllRows(rows: readonly CatalogItem[], policy: ToolPolicy) {
+  const settable = rows.filter((row) => !row.fixedSentence)
+  return {
+    settable,
+    eligible: settable.filter((row) => !row.refused.includes(policy)),
+    skipped: settable.filter((row) => row.refused.includes(policy)),
+  }
 }
 
 /** The group's Set all button (C-20, D4 rows 1 and 2). */
 function setAllLabel(rows: readonly CatalogItem[], active: boolean): string {
-  const count = settableRows(rows).length
+  const count = rows.filter((row) => !row.fixedSentence).length
   return active ? `Set ${count} of ${rows.length} matching` : `Set all ${count}`
+}
+
+/** A Set all item: the value alone, or "Set 11 of 12 to Allow" when a row is skipped (C-20, S-84). */
+function setAllItemLabel(rows: readonly CatalogItem[], policy: ToolPolicy): string {
+  const { settable, eligible } = setAllRows(rows, policy)
+  if (eligible.length === settable.length) return POLICY_WORDS[policy]
+  return `Set ${eligible.length} of ${settable.length} to ${POLICY_WORDS[policy]}`
 }
 
 function SetAllMenu({ rows, label, disabled, onChoose }: {
@@ -345,7 +372,7 @@ function SetAllMenu({ rows, label, disabled, onChoose }: {
         <Button
           variant="ghost"
           size="sm"
-          disabled={disabled || settableRows(rows).length === 0}
+          disabled={disabled || rows.every((row) => row.fixedSentence)}
           className="ml-auto h-7 shrink-0 gap-[var(--space-1)] text-[length:var(--type-caption-size)] pointer-coarse:min-h-[var(--target-touch-minimum)]"
         >
           {label}
@@ -354,7 +381,7 @@ function SetAllMenu({ rows, label, disabled, onChoose }: {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         {POLICIES.map((policy) => (
-          <DropdownMenuItem key={policy} onClick={() => onChoose(policy)}>{POLICY_WORDS[policy]}</DropdownMenuItem>
+          <DropdownMenuItem key={policy} onClick={() => onChoose(policy)}>{setAllItemLabel(rows, policy)}</DropdownMenuItem>
         ))}
       </DropdownMenuContent>
     </DropdownMenu>

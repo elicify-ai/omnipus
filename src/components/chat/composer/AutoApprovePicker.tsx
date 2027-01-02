@@ -126,10 +126,10 @@ export function AutoApprovePicker({
     : baseTooltipContent
 
   // God Mode is a stronger floor than this chat's own Auto choice — it runs
-  // every tool without asking regardless of what `resolved` says, so the
+  // almost every tool without asking regardless of what `resolved` says, so the
   // switch's own explanation must say that, not the ordinary Auto copy above.
   const tooltipContent = godModeActive
-    ? 'God Mode is on — every tool runs without asking. This chat’s Auto-approve choice does not apply.'
+    ? 'God Mode is on — almost every tool runs without asking. This chat’s Auto-approve choice does not apply.'
     : autoTooltipContent
 
   return (

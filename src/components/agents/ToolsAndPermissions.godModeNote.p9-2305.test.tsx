@@ -52,7 +52,7 @@ const permissions = useSkillPermissionNetwork(() => ({
 }))
 
 const GOD_MODE_NOTE =
-  "God Mode is on: only Deny counts. Other choices are saved and count again when it's off."
+  "God Mode runs everything without asking, except: send_email. A Deny on the agent still counts. Other choices are saved and count again when it's off."
 
 const SEND_EMAIL: RegistryTool = {
   name: 'send_email',
@@ -63,6 +63,7 @@ const SEND_EMAIL: RegistryTool = {
   visibility: 'full',
   visibility_locked: false,
   permission_fixed: false,
+  asks_in_god_mode: true,
 }
 
 const SEND_MESSAGE: RegistryTool = {
@@ -383,11 +384,11 @@ describe('#2305 God Mode per-agent skill permissions', () => {
 
 describe('#2305 God Mode global permissions', () => {
   it('shows a tool row as Allow when God Mode is on and a global Deny has no own setting', async () => {
-    permissions().stored.policies = { send_email: 'deny' }
+    permissions().stored.policies = { send_message: 'deny' }
     vi.mocked(api.fetchAgentTools).mockResolvedValue({
       revision,
       override_names: [],
-      config: cfg({ send_email: 'deny' }),
+      config: cfg({ send_message: 'deny' }),
       tools: [],
       skill_entries: [],
     })
@@ -395,10 +396,10 @@ describe('#2305 God Mode global permissions', () => {
     renderAgent(client)
     await screen.findByTestId('category-pill-communication')
     await openSection(/communication/i)
-    const row = await screen.findByTestId('tool-row-send_email')
+    const row = await screen.findByTestId('tool-row-send_message')
     expect(
       pressedPolicy(row),
-      'tool-row-send_email must show Allow under God Mode when a global Deny has no own setting',
+      'tool-row-send_message must show Allow under God Mode when a global Deny has no own setting',
     ).toBe('allow')
   })
 
@@ -429,11 +430,11 @@ describe('#2305 God Mode global permissions', () => {
     vi.mocked(api.fetchGodMode).mockResolvedValue({
       enabled: false, persisted: false, available: true, supported: true,
     })
-    permissions().stored.policies = { send_email: 'deny' }
+    permissions().stored.policies = { send_message: 'deny' }
     vi.mocked(api.fetchAgentTools).mockResolvedValue({
       revision,
       override_names: [],
-      config: cfg({ send_email: 'deny' }),
+      config: cfg({ send_message: 'deny' }),
       tools: [],
       skill_entries: [],
     })
@@ -441,10 +442,10 @@ describe('#2305 God Mode global permissions', () => {
     renderAgent(client)
     await screen.findByTestId('category-pill-communication')
     await openSection(/communication/i)
-    const row = await screen.findByTestId('tool-row-send_email')
+    const row = await screen.findByTestId('tool-row-send_message')
     expect(
       pressedPolicy(row),
-      'tool-row-send_email must show Deny when God Mode is off and a global Deny has no own setting',
+      'tool-row-send_message must show Deny when God Mode is off and a global Deny has no own setting',
     ).toBe('deny')
   })
 
@@ -472,5 +473,27 @@ describe('#2305 God Mode global permissions', () => {
       pressedPolicy(row),
       'agent-skill-row-pdf must show Deny when God Mode is off and a global Deny has no own setting',
     ).toBe('deny')
+  })
+})
+
+describe('#2305 God Mode listed tools', () => {
+  it('shows a listed tool row its stored setting under God Mode', async () => {
+    permissions().stored.policies = { send_email: 'ask' }
+    vi.mocked(api.fetchAgentTools).mockResolvedValue({
+      revision,
+      override_names: [],
+      config: cfg({ send_email: 'ask' }),
+      tools: [],
+      skill_entries: [],
+    })
+    const client = makeQueryClient()
+    renderAgent(client)
+    await screen.findByTestId('category-pill-communication')
+    await openSection(/communication/i)
+    const row = await screen.findByTestId('tool-row-send_email')
+    expect(
+      pressedPolicy(row),
+      'tool-row-send_email is on the God Mode list and must show its stored Ask',
+    ).toBe('ask')
   })
 })

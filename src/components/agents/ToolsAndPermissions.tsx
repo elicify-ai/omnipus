@@ -97,7 +97,8 @@ function storedSkillOverrides(data: AgentToolsResponse | undefined): Record<stri
 /**
  * What each tool row shows while God Mode is in force: Deny where the agent
  * has its own Deny, by name or as a wildcard, and Allow everywhere else. The
- * global value and the agent's own Ask do not count then. The stored values
+ * global value and the agent's own Ask do not count then. A tool that asks in
+ * God Mode too (`asks_in_god_mode`) shows its stored value. The stored values
  * are not changed, and a save still sends those.
  *
  * GET /agents/{id}/tools fills in the global value for a tool the agent has no
@@ -109,12 +110,18 @@ function shownUnderGodMode(
   overrideNames: readonly string[],
   global: Record<string, ToolPolicy>,
   toolNames: readonly string[],
+  askingInGodMode: readonly string[],
 ): Record<string, ToolPolicy> {
   const own: Record<string, ToolPolicy> = Object.fromEntries(
     overrideNames.filter((name) => name in policies).map((name) => [name, policies[name]]),
   )
   const shown: Record<string, ToolPolicy> = {}
   for (const name of new Set([...Object.keys(policies), ...toolNames])) {
+    if (askingInGodMode.includes(name)) {
+      const stored = resolvePolicy(name, policies)
+      if (stored) shown[name] = stored
+      continue
+    }
     const filledIn = policies[name] === resolvePolicy(name, global)
     const ownValue = resolvePolicy(name, own) ?? (filledIn ? undefined : policies[name])
     shown[name] = ownValue === 'deny' ? 'deny' : 'allow'
@@ -195,7 +202,8 @@ export function ToolsAndPermissions({
     : undefined
   const ceilingReady = globalPolicyValue !== undefined
   // In God Mode a global Ask and a global Deny both read as Allow, so they
-  // lock nothing. What a row shows then is worked out in `shownPolicies`.
+  // lock nothing, except for the tools that ask in God Mode too: their stored
+  // values count. What a row shows then is worked out in `shownPolicies`.
   // While loading or after a failed read, show the stored values without
   // assuming they apply. A failed read is explained above the editor.
   const {
@@ -206,14 +214,20 @@ export function ToolsAndPermissions({
     isFetching: godModeFetching,
   } = useQuery({ queryKey: ['god-mode'], queryFn: fetchGodMode })
   const godOn = !godModeError && godMode?.enabled === true
+  const askingInGodMode = useMemo(
+    () => registryTools.filter((tool) => tool.asks_in_god_mode).map((tool) => tool.name).sort(),
+    [registryTools],
+  )
   const displayedGlobal = useMemo<ToolPolicyValue | undefined>(() => {
     if (!globalPolicyValue || !godOn) return globalPolicyValue
     return {
       policies: Object.fromEntries(
-        Object.keys(globalPolicyValue.policies).map((name) => [name, 'allow' as const]),
+        Object.entries(globalPolicyValue.policies).map(
+          ([name, stored]) => [name, askingInGodMode.includes(name) ? stored : 'allow' as const],
+        ),
       ),
     }
-  }, [globalPolicyValue, godOn])
+  }, [globalPolicyValue, godOn, askingInGodMode])
 
   // Local copy for ToolPolicyEditor (controlled).
   const [editorValue, setEditorValue] = useState<ToolPolicyValue>(() => cfgToValue(tools))
@@ -221,10 +235,10 @@ export function ToolsAndPermissions({
   const shownPolicies = useMemo(
     () => godOn && globalPolicies
       ? shownUnderGodMode(
-          editorValue.policies, overrideNames, globalPolicies.policies ?? {}, registryTools.map((tool) => tool.name),
+          editorValue.policies, overrideNames, globalPolicies.policies ?? {}, registryTools.map((tool) => tool.name), askingInGodMode,
         )
       : undefined,
-    [godOn, globalPolicies, editorValue.policies, overrideNames, registryTools],
+    [godOn, globalPolicies, editorValue.policies, overrideNames, registryTools, askingInGodMode],
   )
   // undefined = GET omitted mcp (preserve on policy-only save).
   // { servers: [] } = operator explicitly assigned none.
@@ -638,8 +652,10 @@ export function ToolsAndPermissions({
       )}
       {godOn && !isExternal && (
         <Callout variant="info" data-testid="agent-god-mode-note">
-          <CalloutDescription>
-            God Mode is on: only Deny counts. Other choices are saved and count again when it&apos;s off.
+          <CalloutDescription className="wrap-anywhere">
+            God Mode runs everything without asking
+            {askingInGodMode.length > 0 && `, except: ${askingInGodMode.join(', ')}`}. A Deny on the agent
+            still counts. Other choices are saved and count again when it&apos;s off.
           </CalloutDescription>
         </Callout>
       )}

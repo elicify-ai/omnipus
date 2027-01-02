@@ -4,6 +4,7 @@
 import type {
   ModelVisibility, Skill, SkillCategory, ToolPolicy, ToolRegistryEntry,
 } from '@/lib/api/generated/openapi-types'
+import { isAlwaysAskTool } from '@/lib/alwaysAskTools'
 import type { PermissionSaveQueue, PermissionSection } from '@/lib/permissionSaveQueue'
 
 /** Line length of running text on this page: about 65 to 75 characters in its small text sizes. */
@@ -90,6 +91,8 @@ export interface CatalogItem {
   levelLocked: boolean
   /** The level the server reports when nothing is stored. */
   defaultLevel: ModelVisibility
+  /** Values this row may not take (always-ask tools never Allow). */
+  refused: readonly ToolPolicy[]
   /** Why the server could not read this skill (S-80, FR-063). */
   loadError?: string
   /** A skill row's own facts (S-34, ADR-072 D3.1, C-14). */
@@ -128,6 +131,7 @@ export function toolItems(tools: readonly ToolRegistryEntry[]): CatalogItem[] {
         : {}),
       levelLocked: tool.visibility_locked,
       defaultLevel: tool.visibility,
+      refused: isAlwaysAskTool(tool.name) ? ['allow'] : [],
     }
   })
 }
@@ -144,6 +148,7 @@ export function skillItems(skills: readonly Skill[]): CatalogItem[] {
       levelSection: 'skill_visibility',
       levelLocked: false,
       defaultLevel: 'name_and_description',
+      refused: [],
       ...(skill.load_error ? { loadError: skill.load_error } : {}),
       skill: {
         verified: skill.verified,

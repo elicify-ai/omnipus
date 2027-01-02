@@ -18,15 +18,17 @@ const frame: ToolApprovalRequiredFrame = {
   tool_name: 'set_channel_outbound', agent_id: 'omnipus', session_id: SESSION,
   turn_id: 'q7-turn', expires_in_ms: 300_000,
   args: { id: 'discord', policy: 'agent_may_start', targets: ['222'], expected_revision: 'q7-live-revision' },
-// When set_channel_outbound asks, the server offers Approve Once, Deny and
-// Cancel with no durations, because this is an exact action (C-26 / S-125).
-// The ordinary-tool control below overrides both fields for enable_channel.
+// set_channel_outbound is always-ask (C-26 / S-125): the server computes
+// Approve Once + Deny + Cancel and NO durations for it — the earlier fixture
+// carried choices this tool cannot be offered. The ordinary-tool control
+// below overrides both fields for enable_channel.
 offered_actions: ['allow_once', 'deny', 'cancel'],
 allow_durations: [],
 }
 // The ordinary connection tool's choices for the lasting-Allow control:
-// enable_channel is not exact-action, so its card offers the three time
-// choices (C-26 approval-card row). This fixture does not test Cancel.
+// enable_channel is neither exact-action nor always-ask, so its card offers
+// the three time choices (C-26 approval-card row). Cancel presence is
+// per-tool ("where it has it today") and not pinned by this fixture.
 const ORDINARY_FRAME: ToolApprovalRequiredFrame = {
   ...frame,
   offered_actions: ['allow_once', 'allow_for', 'deny'],

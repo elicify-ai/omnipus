@@ -19,21 +19,91 @@ Use the credential vault when you add an application programming interface key, 
 Two separate things decide whether an agent's tool call runs:
 
 1. **The tool's policy: Allow, Ask or Deny.** This is set per tool. Allow runs without asking, Ask stops and waits for you, and Deny means the agent cannot use the tool at all.
-2. **Auto-approve.** This is an on/off switch on top of Ask. It never changes a tool set to Allow or Deny. For a tool set to Ask, it lets the call run without a card. Only the few actions that destroy something for good still ask.
+2. **Auto-approve.** This is an on/off switch on top of Ask. It never changes a tool set to Allow or Deny. For a tool set to Ask, it decides whether the call waits for you or runs by itself. Changing the setup asks; working runs.
 
-For example: `write_file` is set to Ask. With Auto-approve off, every file write shows an approval card. With Auto-approve on, the write runs without a card. Another example: with Auto-approve on an email is sent, and deleting a task asks.
+For example: with Auto-approve on, a task sends its email by itself, and changing an agent waits for you. A file tool writes inside the workspace and the folders you have connected. A write to your Desktop is refused until you connect that folder; the agent can ask you to connect it.
+
+### What asks in Auto mode and God Mode
+
+The table is about actions that are set to Ask. With Auto off, in a chat or for a task, each of them asks. God Mode wins over Auto off: only the actions that ask in its column still ask, and for a task with Auto off that includes emails.
+
+An Allow that a person has set runs without a question. Only changing who agents may write to through a channel can't be set to Allow. A Deny on the agent always counts. A Deny for the whole installation counts too; God Mode lifts it, except for the actions that ask in its column.
+
+Where nobody can answer, for example in a heartbeat, an action that would ask is refused.
+
+| Action | Chat with Auto on | Task with Auto on | God Mode |
+|---|---|---|---|
+| **Folders and files** | | | |
+| Connect a new folder. The agent gets access to another folder on your computer. | Asks | Asks | Runs |
+| Change files in the workspace and connected folders. Normal work in the workspace and in folders you've connected. | Runs | Runs | Runs |
+| Read files anywhere on the computer. Everything your user account can read, except Omnipus's own protected files and other agents' files. | Runs | Runs | Runs |
+| Change files anywhere else. Files outside the workspace and your connected folders. | Refused until the folder is connected | Refused until the folder is connected | Refused, except from within a script |
+| Delete files anywhere else. Files outside the workspace and your connected folders. On computers without folder protection, a delete command there asks each time instead. | Refused until the folder is connected | Refused until the folder is connected | Refused, except from within a script |
+| **Scripts and commands** | | | |
+| Run scripts and commands. For example Python, in the workspace and connected folders. | Runs | Runs | Runs |
+| Commands that use the internet. For example, a script that downloads data. | Runs | Runs | Runs |
+| Commands Omnipus can't fully check beforehand. For example, when a part of the command is only filled in while it runs. | Runs | Runs | Runs |
+| Scripts on computers without folder protection. Mainly Windows, or when somebody switches the protection off. A bad script could then change files anywhere. | Runs | Runs | Runs |
+| Install packages for a script. For example, a Python package for Excel files. | Runs | Runs | Runs |
+| Delete files in connected folders by command. The connected folder itself can never be deleted this way. | Runs | Runs | Runs |
+| Git commands that throw work away. Git keeps the versions of program code. Some commands delete changes for good. | Asks | Asks | Runs |
+| **Agents and workspaces** | | | |
+| Change what an agent may do. For example, allow an agent to send emails. | Asks | Asks | Runs |
+| Create an agent. A new agent with its own instructions. It can also be a helper that runs Claude Code or Codex. | Asks | Asks | Runs |
+| Change an agent. Its instructions, its model or its name. | Asks | Asks | Runs |
+| Delete an agent. | Asks | Asks | Runs |
+| Create a workspace. A new, empty workspace. | Runs | Runs | Runs |
+| Change a workspace. For example its name, or which agents belong to it. | Asks | Asks | Runs |
+| Delete a workspace. All agents are delivered without this permission. It only asks if you've given it to one. | Asks | Asks | Asks |
+| Give work to another agent or helper. | Runs | Runs | Runs |
+| **Tasks and plans** | | | |
+| Create, change and start tasks and plans. | Runs | Runs | Runs |
+| Delete a task. | Asks | Asks | Runs |
+| **Settings and model providers** | | | |
+| Change Omnipus's settings. Ordinary settings. The protection settings can't be changed by an agent at all. | Asks | Asks | Runs |
+| Set up or change a model provider. For example, connect OpenAI. | Asks | Asks | Runs |
+| Test a connection or check Omnipus for problems. Tests a model provider or a channel, or runs the built-in check-up. Changes nothing. | Runs | Runs | Runs |
+| **Channels and messages** | | | |
+| Connect, change or switch on a channel. For example Telegram or Slack. | Asks | Asks | Asks |
+| Switch off a channel. You can switch it on again at any time. | Runs | Runs | Runs |
+| Change who agents may write to through a channel. Which people and groups an agent may write to first. | Asks | Asks | Asks |
+| Send a message through a connected channel. Answers, and first messages to people and groups you've allowed. | Runs | Runs | Runs |
+| **Email** | | | |
+| Connect a mailbox. | Asks | Asks | Asks |
+| Send or answer an email. | Asks | Runs | Asks in a chat, runs in a task |
+| Read emails, save attachments, write drafts. A draft stays in your mailbox until somebody sends it. | Runs | Runs | Runs |
+| **Connectors** | | | |
+| Add or remove a connector. A connector links Omnipus to another program or service. | Asks | Asks | Asks |
+| Connector action marked as deleting. The connector itself says that this action deletes or overwrites something. | Asks | Asks | Runs |
+| Connector action marked as harmless. The connector itself says that this action only reads or doesn't delete anything. | Runs | Runs | Runs |
+| Connector action without any mark. The connector doesn't say what the action does. | Runs | Runs | Runs |
+| **Stored passwords and keys** | | | |
+| Remove a stored password or key. | Asks | Asks | Asks |
+| Switch to another version of a password or key. For example, back to the previous one. | Asks | Asks | Asks |
+| **Skills** | | | |
+| Install a skill. A skill is a set of instructions for an agent, sometimes with scripts. | Asks | Asks | Runs |
+| Change a skill. | Asks | Asks | Runs |
+| Use a skill version nobody has approved yet. For example, after the skill's file was changed in a connected folder. | Asks | Asks | Runs |
+| **Browser and previews** | | | |
+| Use the browser. Open pages, click, type, upload files. | Runs | Runs | Runs |
+| Search the web and open pages. | Runs | Runs | Runs |
+| Create or change a picture. Each picture can cost money with your model provider. | Runs | Runs | Runs |
+| Sign in to a website with a saved password. | Runs | Runs | Runs |
+| Show you a preview of a web page. A page or small app the agent has built. | Runs | Runs | Runs |
+| **Notes and memory** | | | |
+| Write and change notes and memories. | Runs | Runs | Runs |
 
 ### Set tool policies
 
-The installation-wide tool permissions and the unverified-skill setting are on **Skills & Tools**. **A Deny set there holds for every agent**; only God Mode lifts it.
+The installation-wide tool permissions and the unverified-skill setting are on **Skills & Tools**. **A Deny set there holds for every agent**; only God Mode lifts it, except for the actions that say **Asks** in the God Mode column of the table above.
 
 To tighten one agent, open that agent's **Tools & Permissions** panel. This does not change the installation-wide ceiling: an agent's setting can only be stricter, never looser. See [tools](tools.md) for how the two combine.
 
-For scripts, saving a global permission and applying it to running agents are separate steps. A saved-but-not-applied response from `PATCH /api/v1/security/permissions` means running agents may still use the previous permissions. See [Replacing tool policies through the API](tools.md#replacing-tool-policies-through-the-api) for the response and recovery steps. There is no global-policy auto-save indicator in the current web app.
+For scripts, saving a global permission and applying it to running agents are separate steps. A saved-but-not-applied response from `PATCH /api/v1/security/permissions` means running agents may still use the previous permissions. See [Replacing tool policies through the API](tools.md#replacing-tool-policies-through-the-api) for the response and recovery steps.
 
 On a new installation the shell tool, `bash`, is set to **Ask**.
 
-On a new installation `install_skill` is also set to **Ask**: you approve each skill install while Auto-approve is off. With Auto-approve on, it runs without a card. An installation that already saved `install_skill` as Allow keeps that setting. The temporary absence of the installation-wide editor does not reset it.
+On a new installation `install_skill` is also set to **Ask**: you approve each skill install, and the card keeps appearing even with Auto-approve on (see the table of what asks above). An installation that already saved `install_skill` as Allow keeps that setting.
 
 ### Turn Auto-approve on or off
 
@@ -46,16 +116,16 @@ Auto-approve can be set in two places. On a new installation it is **on** global
 
 In **Settings → Protection**, the Auto-approve switch carries this description:
 
-> Tools set to “Ask” run without a question. Only actions that destroy something still ask. Each chat can turn this off with its Auto button. Tasks don't follow this switch. Each task has its own setting.
+> Agents work without asking. They still ask before they change the setup, send an email from a chat or destroy something. Each chat can turn this off with its Auto button. Tasks don't follow this switch. Each task has its own setting.
 
-Below the switch, expand **Always asks when set to Ask** to see which tools still ask under Auto-approve. This list describes Auto-approve only; it does not apply when God Mode is active.
+Below the switch, expand **Always asks when set to Ask** to see which tools still ask under Auto-approve. Email tools say “in chats” there: they ask in a chat and run in a task. This list describes Auto-approve only; it does not apply when God Mode is active.
 
 The note underneath says:
 
 > Shell commands ask before they throw away git work. Deleting files outside the workspace and its connected folders is refused or asks first. Actions of connected services ask if the service marks them as destructive. Without a mark they run.
 <!-- verify-ui-string -->
 
-Tasks don't follow the Auto-approve switch. Each task has its own setting. Turning Auto-approve off does not stop a task: the box **Ask me before steps that need approval** on the task does, or a Deny. See "Tasks, plans and scheduled runs" below.
+Tasks don't follow the Auto-approve switch. Each task has its own setting. Turning Auto-approve off does not stop a task: the task's own **Auto** switch does, or a Deny. See "Tasks, plans and scheduled runs" below.
 
 The chat switch is the one place that can turn Auto-approve **on** when the global default has it off, because you are present in that conversation. When the chat's agent hands work to another agent (a delegate), the delegate follows the chat's switch exactly as the agent you are talking to does: if Auto-approve is on for the chat, the delegate's Ask tools run under it too.
 
@@ -83,10 +153,10 @@ Every external-worker run writes one audit entry with the program, the flags the
 
 **Auto-approve does not need a kernel sandbox to work.** A kernel sandbox is protection enforced by the operating system itself: Landlock on Linux, Seatbelt on macOS, with the Process Sandbox set to **Enforce**. Auto-approve also works on Windows, which has no Omnipus kernel sandbox, and when the sandbox is unavailable or set to Permissive or Off.
 
-**What that means for the shell (`bash`).** With a kernel sandbox active, the operating system limits what a command can touch. Without one, only Omnipus's own checks of the command remain. They still refuse some commands, and they still ask before a command that throws away git work or deletes outside the workspace. Every other shell command runs without a card. The **Auto** button says so in its tooltip: *"No operating system protection here. Most shell commands run without a question."*
+**What that means for the shell (`bash`).** With a kernel sandbox active, the operating system limits what a command can touch. Without one, nothing checks a command except its text: Omnipus reads it, refuses it when it names a write outside the workspace and its connected folders, asks before it throws away git work, and asks before it deletes outside the workspace. Every other shell command runs without a card. The **Auto** button says so in its tooltip: *"No operating system protection here. Most shell commands run without a question."*
 <!-- verify-ui-string -->
 
-If you don't want that, keep the Process Sandbox set to **Enforce** where your platform supports it, or turn Auto-approve off.
+Who doesn't want that turns Auto off — for a chat with its Auto button, or for a task with its own Auto switch. Keeping the Process Sandbox set to **Enforce** where your platform supports it still limits what a command that runs can touch.
 
 Every tool except the shell behaves the same with or without a kernel sandbox.
 
@@ -96,9 +166,9 @@ There is no mode badge in the chat header. The composer has one labelled **Auto*
 
 | What you see | Meaning |
 |---|---|
-| **Auto** pressed and greyed out, with the God Mode tooltip | God Mode is on. The button cannot be changed. Tools run without asking, except a tool that an agent has denied, which stays denied. |
+| **Auto** pressed and greyed out, with the God Mode tooltip | God Mode is on. The button cannot be changed. Tools run without asking, except the actions that say **Asks** in the God Mode column of the table above: those follow their stored settings. A tool that an agent has denied stays denied. |
 | **Auto** not pressed | Auto-approve is off for this chat. Every tool set to Ask prompts. |
-| **Auto** pressed | Auto-approve is on. Only actions that destroy something still ask. |
+| **Auto** pressed | Auto-approve is on. Working calls run without a card; changing the setup, an email from a chat and destroying something still ask. |
 | **Auto** pressed, tooltip adds the caution | Auto-approve is on, but there is no operating system protection here. The tooltip adds the caution quoted above. It is in that same tooltip, not a second label. |
 <!-- verify-ui-string: composer Auto button tooltip, including the no-sandbox caution -->
 
@@ -106,9 +176,9 @@ There is no mode badge in the chat header. The composer has one labelled **Auto*
 
 God Mode is Omnipus's strongest override. It is one switch for the whole gateway, not a per-agent or per-chat setting — turning it on applies to every agent and every conversation at once. Change it under **Settings → Protection**, after Approvals, with the **Turn on God Mode…** / **Turn off God Mode…** control. It carries a **Password** badge and acts on its own: with a local account it asks for your password (when you sign in through omnipus.ai, a confirmation instead), it offers its own restart, and it is never part of a **Save changes**. Settings → Gateway no longer has a God Mode control; old links to it open Protection.
 
-**God Mode lifts every tool permission question.** It lifts every Ask, the one for the whole installation and an agent's own, and it lifts a Deny for the whole installation. An agent's own Deny holds.
+**God Mode lifts almost every tool permission question.** It lifts every Ask, the one for the whole installation and an agent's own, and it lifts a Deny for the whole installation — except for the actions that say **Asks** in the God Mode column of the table above: for them the stored settings count, a Deny of the whole installation included. An agent's own Deny always holds.
 
-**One question stays in God Mode.** A task that runs with nobody there still asks before it uses a website login you have not approved for it. Skills keep two limits too: a skill that was not given to the agent stays closed, and an unverified skill stays refused while unverified skills are set to Deny.
+**What still asks in God Mode.** Only the actions that say **Asks** in the God Mode column of the table, by their stored settings: Ask asks, Allow runs, and a Deny of the whole installation refuses too. A saved website login runs, also for a task with its Auto switch off. Skills keep two limits: a skill that was not given to the agent stays closed, and an unverified skill stays refused while unverified skills are set to Deny.
 
 **In practice:** God Mode also removes ordinary per-command resource hardening and Omnipus's shell network filtering. It does not remove an agent's own Deny, operator deny rules, protected-path application checks or the configured shell workspace-path guard. Your account's operating-system permissions and external firewalls still apply. The programs those shell commands start — and the runs of `environment_setup` — receive your full gateway environment, including saved provider API keys and mailbox passwords. Use it only when you trust the agent with that wider access.
 
@@ -127,7 +197,7 @@ The first time you turn God Mode on through this screen, on an installation that
 
 | Area | Under God Mode |
 |---|---|
-| Tool policies | Every tool's permission is treated as Allow, whether it is set to Ask or Deny for the whole installation or to Ask for one agent. No card appears. Only a Deny that an agent has itself holds. |
+| Tool policies | Every tool's permission is treated as Allow, whether it is set to Ask or Deny for the whole installation or to Ask for one agent — except for the actions that say **Asks** in the God Mode column of the table above: for them the stored settings count. No card appears for anything else. Only a Deny that an agent has itself holds, and it holds for every tool. |
 | Shell approval | No shell command asks. An agent's own Deny for `bash` still blocks the tool. Operator deny rules and the surviving outside-workspace write guard also remain in force. |
 | Kernel filesystem confinement | Widened for shell and environment-setup children. A protected-file floor remains on Linux and macOS only while an enforcing kernel sandbox is active; Off, Permissive and degraded/unavailable operation install no floor. Application path checks still apply. |
 | Kernel network-port controls | Off for the shell's own commands: they can bind or connect to any port, not just an allowed list. |
@@ -135,14 +205,14 @@ The first time you turn God Mode on through this screen, on an installation that
 | Programs the shell starts | Commands run by `bash` (foreground or background) and the runs of the `environment_setup` tool receive your full gateway environment — including saved provider API keys and mailbox passwords — instead of the usual child allowlist. The three gateway boot values (master key, key file, web token) are still withheld. Accepted risk; see ["What child programs can see"](#what-child-programs-can-see). |
 | Per-command process limits | The extra process-count and memory limits normally placed on a shell command (and the platform equivalents on macOS and Windows) are not applied. |
 | After-run link check | Skipped. Normally, after each shell command, Omnipus looks for links the command left inside the workspace that point outside it, tells the agent, and writes the finding to the audit log. Under God Mode that check does not run. |
-| Auto-approve | Switched off outright, everywhere — there is nothing left for it to add. |
+| Auto-approve | Has nothing left to add, with one exception: an email in a task goes out while the task's own Auto switch is on. |
 
 #### What does not change
 
 | Protection | Still applies under God Mode |
 |---|---|
 | Protected-path application checks | File tools and the shell command-text check still refuse protected internal paths. Kernel protection for foreground/background shell commands and environment-setup children requires an active enforcing sandbox, as described above. Approval cannot open a protected path; a general tool approval can appear before the path check runs. |
-| An agent's own Deny | A tool an agent has denied stays denied. An agent's own Ask is lifted: the tool runs without a card. The agent page says so while God Mode is on: *"God Mode is on: only Deny counts. Other choices are saved and count again when it's off."* |
+| An agent's own Deny | A tool an agent has denied stays denied. An agent's own Ask is lifted, except for the actions that say **Asks** in the God Mode column of the table above: for them the stored settings count, so Ask still asks. The agent page says so while God Mode is on: *"God Mode runs everything without asking, except:"* and the names of those actions, then *"A Deny on the agent still counts. Other choices are saved and count again when it's off."* |
 | Operator deny rules | A `deny` command rule still refuses a matching command outright. |
 | The shell's configured workspace-path guard | Still checks command text when enabled. A command naming an outside-workspace write can be refused even though God Mode widens kernel access. God Mode does not turn this guard off. |
 | Other tools' own protected-path check | Generic file access through tools such as `read_file`, `write_file` and `grep` still refuses protected internal paths, independently of the kernel sandbox. A general tool approval may precede this check but cannot override its refusal. |
@@ -156,7 +226,7 @@ The first time you turn God Mode on through this screen, on an installation that
 
 **A helper that works in its own isolated copy.** When an agent gives a helper its own isolated copy of a project repository, that helper's God Mode shell commands are meant to have free rein in that copy, not in the project. On Linux, while the kernel sandbox enforces, the protected-file floor opens the copy for reading and writing, so the helper can change files and commit there, and the project's own work folder, the copies of other helpers and Omnipus's internal files stay closed to it. This has not yet been confirmed on macOS. With the Process Sandbox **Off**, **Permissive** or unavailable, no floor is installed, so this limit does not apply.
 
-God Mode is one flag for the whole gateway process, so a delegated or steered sub-agent inherits it automatically — there is no separate delegation setting. A scheduled run behaves the same way a live chat does. Only the website login above still asks.
+God Mode is one flag for the whole gateway process, so a delegated or steered sub-agent inherits it automatically — there is no separate delegation setting. A scheduled run behaves the same way a live chat does. Only the actions that say **Asks** in the God Mode column of the table still ask.
 
 #### Turning it on or off
 
@@ -174,15 +244,16 @@ In an agent's **Tools & Permissions** panel, each tool set to Ask carries a smal
 | Marker | Meaning |
 |---|---|
 | **Auto: runs** | Runs without a prompt. |
-| **Auto: asks** | Still asks with Auto-approve on. |
+| **Auto: asks** | Still asks with Auto-approve on, in a chat and in a task. |
+| **Auto: asks in chats** | Asks in a chat. In a task with its Auto switch on, it runs. |
 
-The marker describes the tool in general. For a management tool without a matching permission of its own, the agent still asks, even if the marker says it runs.
+The marker describes the tool in general; it shows only on tools set to Ask.
 
 Tools set to Allow or Deny show no marker, because Auto-approve does not affect them. The shell tool, `bash`, shows no marker either, because it has its own check (below). Tools from connected servers get a marker too, based on how their server labels them.
 
 ### What Auto-approve runs and what still asks
 
-Auto-approve only matters for a tool set to **Ask**. Except for workspace creation, management tools and outbound channel settings on **Ask** still follow the normal approval rules when an agent other than Omnipus has no matching permission of its own. Three other rules apply:
+Auto-approve only matters for a tool set to **Ask**. With Auto-approve on, the actions in the table at the top of this page that say **Asks** for chats and tasks still ask, and everything else runs. Three other rules apply:
 
 - **Your own `ask` rules.** A shell command that matches one of your `ask` command rules asks, also when it destroys nothing.
 - **Connected services.** An action asks when its server marks it destructive. If the server marks the same action read-only as well, it runs.
@@ -190,11 +261,11 @@ Auto-approve only matters for a tool set to **Ask**. Except for workspace creati
 
 | Kind | Still asks with Auto-approve on | Everything else |
 |---|---|---|
-| Omnipus's own tools | `delete_agent`, `delete_workspace`, `delete_task`; also the exception above | Email and connecting a folder (`request_mount`) run. For agents other than Omnipus, installing a skill, connecting a server, changing settings, and changing an agent's permissions run if the agent has a matching permission of its own. |
+| Omnipus's own tools | The actions in the table at the top of this page that say **Asks** for chats and tasks: connecting a folder, changing what an agent may do, creating, changing or deleting an agent, changing a workspace, deleting a task, changing settings, setting up a model provider, connecting or changing a channel or mailbox, removing a stored password or key and switching its version, installing or changing a skill, and using a skill version nobody has approved yet. Email from a chat asks; in a task with its Auto switch on it runs. | Reading and writing where the agent has folder access, creating a workspace, giving work to another agent or helper, creating and starting tasks and plans, switching a channel off, testing and check-ups, the browser and previews, pictures, and connector actions without a destructive mark. |
 | Tools from connected servers (MCP) | An action its server labels destructive, unless the server also labels it read-only | Runs, also when the server sends no label at all |
 | The shell tool, `bash` | A command that throws away git work, such as `git reset --hard` or `git push --force`, and some commands that delete outside the workspace (see "Deleting outside the workspace" below) | Runs, unless a check refuses the command |
 
-For example, with Auto-approve on, an email is sent without a card, and deleting a task asks.
+For example, with Auto-approve on, a task sends its email without a card, and changing an agent asks.
 
 What Auto-approve never changes: a **Deny** stays a deny, an **Allow** stays an allow, Omnipus's protected files stay closed, and your own shell command rules still apply (see "Shell command rules" below).
 
@@ -206,27 +277,27 @@ What Auto-approve never changes: a **Deny** stays a deny, an **Allow** stays an 
 
 **Starting pictures can go to the image provider without a card.** Under Auto-approve, `create_image` can send an allowed picture to the provider, including one outside the workspace. See [What is sent to the image provider](#what-is-sent-to-the-image-provider). `browser_screenshot` saves its picture in the agent's working folder.
 
-**An agent can connect a folder itself.** With Auto-approve on, `request_mount` connects a folder without a card. The folder stays connected until you unmount it. If you don't want that, set `request_mount` to Deny.
+**An agent asks before it connects a folder.** With Auto-approve on, connecting a folder asks once, in a chat and in a task. After your yes the folder is connected, and the agent can change and delete files in it without a question. In God Mode the folder is connected without asking. The folder stays connected until you unmount it. If you don't want that, set `request_mount` to Deny.
 
 **Uploads follow their tool permission.** `browser_upload_file` can attach any file the agent may read, also one outside the workspace. On a new installation it is set to Ask; Auto-approve lets it run without a prompt. The website may receive the file as soon as it is chosen, before anything is sent. To stop an agent uploading, set its upload permission to Deny.
 
 An agent's completed downloads go under `downloads` in its working folder, when it has one. A download never overwrites a file.
 
-**Messages, files and email go out with no prompt.** With Auto-approve on, `send_message`, `send_file`, `send_email` and `reply` run without a card. A message or a file can leave the machine to Telegram, Slack, a mailbox or another connected channel without anyone approving it. If that is not acceptable for an agent, turn Auto-approve off, or set those tools to Deny for that agent.
+**Messages and files go out with no prompt; email asks from a chat.** With Auto-approve on, `send_message` and `send_file` run without a card. `send_email` and `reply` ask in a chat; in a task with its Auto switch on they run. A message or a file can leave the machine to Telegram, Slack, a mailbox or another connected channel without anyone approving it. If that is not acceptable for an agent, turn Auto off, or set those tools to Deny for that agent.
 
-**Changing what another agent may do.** With Auto-approve on, an agent can use `set_agent_permissions` without a question when the tool is allowed. If the tool is set to Ask, an agent other than Omnipus still asks unless it has a matching permission of its own. If you don't want the agent to use this tool, set it to Deny.
+**Changing what another agent may do.** With Auto-approve on, changing an agent's permissions asks first, in a chat and in a task. If you don't want the agent to use this tool, set it to Deny.
 
-**Shell commands that write outside the workspace.** A command can change a file outside the workspace that already exists. On Linux with operating system protection it can't create new files there until the folder is connected. With Auto-approve on, the agent can connect it itself. A command that tries anyway is refused with: *"New files can't be created in this folder. Connect the folder to the workspace first; then it works."*
+**Shell commands that write outside the workspace.** A command can't change files outside the workspace and its connected folders until the folder is connected. The agent can ask you to connect it; a person answers once, and after that it works. A command that names the place in full is refused before it starts, on every system, with or without operating system protection, with no card: *"This folder isn't connected. Connect the folder to the workspace first; then it works."*
 
 **When folder rules can’t be read.** With Auto-approve on, a shell command is refused without an approval card, with or without operating system protection. A command also stops if a later check can no longer read the rules.
 
 **Deleting outside the workspace.** This is about `rm` on a file or folder that lies outside the workspace and its connected folders.
 
-- On a computer without operating system protection, it asks.
-- With operating system protection, it is refused. The protection would stop the command anyway, so no card appears. It asks only in a place the protection leaves open for writing.
-- A wildcard outside, such as `rm /srv/data/*.txt`, is refused by the shell workspace limit. So are other delete commands outside, such as `find … -delete`.
+- On a computer with operating system protection, it is refused. The protection would stop the command anyway, so no card appears. It runs only in a place the protection leaves open for writing.
+- On a computer without operating system protection, a delete command there asks each time.
+- What a command hides, such as a wildcard (`rm /srv/data/*.txt`) or another delete command like `find … -delete` outside, is decided by the protection: refused where it is on, one card where it is off.
 
-To delete there, connect the folder to the workspace first. Deleting inside the workspace or a connected folder runs.
+To delete there, connect the folder to the workspace first; the agent can ask you to connect it. Deleting inside the workspace or a connected folder runs.
 
 **The card for a command that deletes or throws away git work.** Its title is *"This command deletes something or throws away git work."* It offers **Approve Once**, **Deny** and **Cancel**, with no time choice: a yes covers this one call. An `allow` command rule that covers the whole command also answers this question (see "Shell command rules" below).
 
@@ -270,6 +341,8 @@ If a push from the protected work folder is refused, set `cwd` to the project fo
 If you write your own command rules: a rule for `git -C` doesn't cover `cd … && git …`; to forbid it, name both.
 
 Omnipus doesn't pass `CDPATH` on to agent commands.
+
+**Auto-approve reads the command, but not what it means for your work.** It refuses a command that names a write outside the workspace and its connected folders in full, asks before one that throws away git work, and handles deletes outside the workspace as described above. A command that deletes files inside your workspace, or stops a process, still runs without a prompt. Use a `deny` or `ask` command rule for commands like that.
 
 ### What reading, searching and listing can reach
 
@@ -326,23 +399,23 @@ Each `grep` search that runs is recorded in the audit log — see "How to review
 
 ### Tasks, plans and scheduled runs
 
-**Tasks run by themselves.** Tasks don't follow the Auto-approve switch. Each task has its own setting. The **Auto** button of the chat a task came from doesn't count either: a task that an agent starts from a chat with Auto-approve off still follows its own setting.
+**Tasks run by themselves.** Tasks don't follow the Auto-approve switch. Each task has its own setting. The **Auto** button of the chat a task came from doesn't count either: a task that an agent starts from a chat with Auto-approve off still follows its own setting. Also with Auto-approve off in Settings, a task with its own Auto switch on runs by itself.
 
-That setting is the box **Ask me before steps that need approval** on the task. It says how every run of the task starts:
+That setting is the switch **Auto** on the task. It says how every run of the task starts:
 
-| Box | What the run does, with its helpers on every level |
+| Auto | What the run does, with its helpers on every level |
 |---|---|
-| Off (the default) | The run starts with Auto-approve on, also when the switch in Settings is off. It waits only at a step that still asks with Auto-approve on |
-| On | The run starts with Auto-approve off. It waits at a step set to **Ask**, unless an approval you gave earlier still covers that step |
+| On (the default) | The run works by itself, also when the switch in Settings is off. It waits only before it changes the setup or destroys something. Emails go out |
+| Off | The run starts with Auto-approve off. It waits before every step that is set to **Ask** — emails and website logins too — unless an approval you gave earlier still covers that step |
 
 In the run's own conversation, the **Auto** button shows what counts for that run. You can change it there for that one run.
 
-What holds with the box on or off:
+What holds with the switch on or off:
 
 - A **Deny**, for a tool or in a shell command rule, refuses the step. The task does not wait for you there. This is the way to forbid something to tasks as well.
 - A shell command that matches an `ask` command rule you wrote makes the task wait, unless you already allowed that command for a time.
 - A time choice you gave on an earlier card, such as **Allow for 1 hour**, counts in a task too.
-- A website login is a separate yes. A task that runs with nobody there asks before it uses a stored login you have not approved for it: *"If you approve, this task may use this website login now and in later runs of this task."* If the request closes while your approval is being saved, the message confirms the approval is saved for later runs, but the closed request does not resume.
+- A website login depends on the task's Auto switch. With the switch on, the task uses the agent's saved login without a card, its helpers too. With the switch off, a task that runs with nobody there asks before it uses a stored login you have not approved for it: *"If you approve, this task may use this website login now and in later runs of this task."* If the request closes while your approval is being saved, the message confirms the approval is saved for later runs, but the closed request does not resume.
 
 **A waiting task has no time limit.** The run stops at that step and shows an approval card, and a notification tells you. The card has no countdown. Nothing happens before your answer. After a **Deny** the call is refused and the agent is told. The run goes on if it can still do the work.
 
@@ -364,7 +437,7 @@ A helper started inside a task run follows that run, however many levels down it
 
 **A task nobody is watching can wait for an approval, not for a question or a secret.** Where nobody is there in a run (the Calendar, the queue or an automatic start began it, or an agent with no chat with a person behind it), a question to you (`AskUserQuestion`) and a request for a secret (`request_secret`) are refused. The agent goes on by its own judgment, or notes the open question in its result.
 
-**Runs that still refuse instead of waiting.** The Judge, per-agent heartbeats, `/loop` and schedules made only through the API have nobody to ask. A step that needs approval is refused there straight away and no card appears.
+**Runs that still refuse instead of waiting.** The Judge, per-agent heartbeats, `/loop` and schedules made only through the API have nobody to ask. A step that needs approval is refused there straight away and no card appears. With Auto-approve on, that is every action that says **Asks** under “Chat with Auto on” in the table above, emails included, and a website login nobody has approved.
 
 ### Approve a request
 
@@ -391,7 +464,7 @@ An unanswered request expires without running the action. By default the wait is
 
 Cards no longer offer **Always Allow**. A lasting Allow is a stored setting: set the tool or skill to Allow on **Skills & Tools**, or for one agent on its Tools tab.
 
-**Adding a folder.** The folder card is about permission to change files. Its “this computer” wording refers to the computer running Omnipus, which may be different from the device where you opened the web app. Approving lets the named agent change files in that folder until you remove it. With Auto-approve on, an agent connects a folder without this card. Declining keeps it read-only for that agent; it does not hide files the account running Omnipus can already read.
+**Adding a folder.** The folder card is about permission to change files. Its “this computer” wording refers to the computer running Omnipus, which may be different from the device where you opened the web app. Approving lets the named agent change files in that folder until you remove it. With Auto-approve on the agent asks before it connects a folder: after your yes the folder is connected, and the agent can change and delete files in it. In God Mode it connects the folder without this card. Declining keeps it read-only for that agent; it does not hide files the account running Omnipus can already read.
 
 #### What a time choice covers
 
@@ -413,14 +486,14 @@ When an agent loads or installs a skill, one card can ask for two things at once
 | Both | **Approve this version**, **Approve this version and allow for** a time, **Deny** |
 | An agent installs an unverified skill under Ask | **Install and approve this version**, **Deny** |
 
-When you pick a skill yourself with `/` in chat, that counts as your yes for its permission. With Auto-approve off, an open trust check still shows the trust card first, and the skill's instructions stay out unless you approve this version. With Auto-approve on, the skill loads without a card, and the agent can also read and run the files in its folder. Auto-approve and a running time allowance never approve a version: with Auto-approve off again, the same version asks. When a version is approved, the card closes with "Approved this version of <skill>." If the skill changed, or was set to Deny, after the card appeared, your answer stores nothing and the card says why: "The skill changed after this request." or "This skill is now set to Deny." If the version approval cannot be saved, the card stays open with "Could not save the approval. Nothing was changed." A choice the card no longer offers is refused with "This choice is no longer offered. Choose Approve Once or a time limit."
+When you pick a skill yourself with `/` in chat, that counts as your yes for its permission. An unapproved version shows its card also with Auto-approve on: the skill loads after your yes, and after the yes the agent can also read and run the files in its folder. Until you approve this version, its instructions stay out. In God Mode an unapproved version loads without a card and is not recorded as approved. Auto-approve and a running time allowance answer the permission part only; they never approve a version. When a version is approved, the card closes with "Approved this version of <skill>." If the skill changed, or was set to Deny, after the card appeared, your answer stores nothing and the card says why: "The skill changed after this request." or "This skill is now set to Deny." If the version approval cannot be saved, the card stays open with "Could not save the approval. Nothing was changed." A choice the card no longer offers is refused with "This choice is no longer offered. Choose Approve Once or a time limit."
 
 These controls answer different questions.
 
 | Control | What it decides | Use it when |
 |---|---|---|
 | Tool policy | Whether an agent may call a tool: Allow, Ask or Deny | You want a standing decision for a specific capability |
-| Auto-approve | Whether a tool set to Ask runs without a card. Only actions that destroy something still ask | You want fewer prompts in chats. Tasks have their own setting |
+| Auto-approve | Whether a tool set to Ask runs without a card. Changing the setup, an email from a chat and destroying something still ask | You want fewer prompts in chats. Tasks have their own setting |
 | Command rules | Allow, ask or deny for specific shell commands, written in the configuration file | You want a standing rule for one program, such as "always ask before `npm publish`" |
 | Process sandbox | What started programs may reach | You want operating-system isolation where the platform supports it |
 | Filesystem model | What agents may read and run | You want open access or a confined list of locations |
@@ -428,7 +501,7 @@ These controls answer different questions.
 
 **What the shell workspace limit checks (changed 2026-11-21).** It reads the command text and refuses a write, or any reference it cannot prove is a read, outside the working folder and its mounted folders. Running a program by its full path, such as `/usr/local/bin/gh`, is not refused by this check just because the program lives elsewhere; the same program run by name was never refused. Whether it may then run is decided by the other layers: under the **Open** filesystem model the process sandbox lets agents run programs anywhere your account can reach, while the **Confined** model runs only programs in its listed locations. The limit finds the real program after leading settings (`NAME=value`) and common wrappers (`env`, `timeout`, `nohup`, `time`, `sudo` and similar). It steps over only wrapper options it knows exactly; at any other option (`env -S`, a shortened long option such as `env --split-s=…`, or combined short options such as `time -ao file`) it stops and checks the remaining words as ordinary arguments. Output-redirection targets, including `>|`, are checked as writes; an input redirection (`<`) is a read. A program counts only when the scanned path is the whole program word: in a command continued with a backslash at the end of a line, and on Windows for any program below a drive's top folder (the scan reads a drive path only up to its first backslash), the full path is still refused, as before this change. It keeps checking everything else in the command, including the setting values. Omnipus's protected files and other agents' and workspaces' folders stay refused even as a program. When it refuses a write or an unproven reference outside the working folder, the message tells the agent which rule applied and that it can ask for a mount; it no longer suggests copying programs or switching the limit off. For those refusals, the way to switch the limit off (`sandbox.workspace_path_guard`, or the `OMNIPUS_AGENTS_DEFAULTS_RESTRICT_TO_WORKSPACE` environment variable) is written to the gateway log for the person running Omnipus. Other refusals of this check (a `..` path, a path behind an unknown variable, a protected file) keep their own messages.
 
-The process sandbox offers three modes. **Enforce** blocks violations. **Permissive** records violations without blocking them. **Off** removes operating-system protection, but it does not disable the shell workspace limit. Only Enforce counts as an active kernel sandbox. In Permissive or Off, the composer **Auto** button stays pressed and its tooltip adds the no-sandbox caution: Auto-approve still runs for every other tool, but the shell only auto-runs a read-only command or one an operator's rule explicitly allows — every other shell command asks first, with no operating-system check behind the text-based one.
+The process sandbox offers three modes. **Enforce** blocks violations. **Permissive** records violations without blocking them. **Off** removes operating-system protection, but it does not disable the shell workspace limit. Only Enforce counts as an active kernel sandbox. In Permissive or Off, the composer **Auto** button stays pressed and its tooltip adds the no-sandbox caution. Without operating system protection nothing checks a command except its text: a command that runs is not contained.
 
 **Restarting the gateway from Settings.** The sandbox protects the programs agents start; it is not a fence around every part of the gateway itself. When you restart the gateway from Settings, the gateway replaces itself with a fresh copy of the same program. On Linux that fresh copy starts outside the old process's Landlock rules on purpose, then runs sandbox setup again before the main gateway HTTP API starts serving. The restart runs only the program file the gateway is already running, never whatever was copied to that file's name since, so an agent that can write the folder Omnipus runs from cannot swap in another program. On macOS the sandbox applies to the programs agents start, not to the gateway, and the restart runs the program found at the gateway's file name at that moment. On Windows the gateway cannot restart itself: the request ends the gateway, and you start it again.
 
@@ -509,7 +582,7 @@ The columns below match the composer **Auto** button. **Auto** includes the case
 | Rule action | Ask | Auto | God Mode |
 |---|---|---|---|
 | `deny` | Refuses the command. Nobody is asked to approve something that cannot run. | Refuses the command. | Refuses the command. It is one of several checks God Mode does not turn off. |
-| `ask` | Asks before the command runs. | Asks before the command runs, even when Auto-approve would otherwise have let it through. | No effect. God Mode shows no prompts, and an `ask` rule does not create one. |
+| `ask` | Asks before the command runs. | Asks before the command runs, even when Auto-approve would otherwise have let it through. | No effect. No shell command asks in God Mode, and an `ask` rule does not change that. |
 | `allow` | Skips the approval card, but only when **every** part of the command is a plain command that matches an allow rule (see below). | When it covers the whole command, it also answers the question about a command that deletes or throws away git work: the command runs without a card. | No effect. God Mode already runs everything without asking. |
 
 An `ask` rule prompts in every state except God Mode. That includes an agent whose `bash` policy you set to Allow: the rule still asks before `npm publish`, even though every other command runs freely.
@@ -634,7 +707,7 @@ Things to know:
 
 - **Linux kernels older than 6.2 cannot stop a program from emptying a skill file.** Landlock (the Linux feature that enforces the sandbox) can block truncation, which means cutting a file down to nothing, only from kernel 6.2 (Landlock ABI v3) on. On kernel 5.13 to 6.1, the sandbox still stops a program from creating, renaming or deleting anything under the skills folder, and still stops writes to skill files it did not already have open, but it cannot stop a program running as your user from truncating an existing skill file. A skill file can therefore be emptied even though `edit_skill` is set to Ask or Deny, and even when the sandbox status says it is enforcing. Omnipus records such a change as "changed outside Omnipus" at the next load. Use kernel 6.2 or newer if you rely on this protection, and see [Landlock rights are gated by kernel version](operations/sandbox-limitations.md#landlock-rights-are-gated-by-kernel-version).
 - **Windows has no kernel protection for skill folders.** The text check and the file-tool checks are all there is.
-- **Agents change skills only through Omnipus.** Every change by an agent goes through one checked path: permission, save check, version, audit entry. The permission is the stricter of the file tool's and `edit_skill`, and it is worked out before the approval step. With Auto-approve on, a skill write set to Ask runs without a card.
+- **Agents change skills only through Omnipus.** Every change by an agent goes through one checked path: permission, save check, version, audit entry. The permission is the stricter of the file tool's and `edit_skill`, and it is worked out before the approval step. With Auto-approve on, that permission still asks when it is set to Ask.
 - **History is out of reach.** Saved versions live under Omnipus's `system` folder, which no tool or program can read.
 - **Accepted operator channels.** A mount that points inside the skills folder, a path you allow in the sandbox settings, or an approved path grant for a skill folder can let a program do more than read. These are things you do on purpose; Omnipus does not stop them. On macOS, a skill folder created after a program started can be read, not written, by that program until it ends.
 - **Built-in skills are read-only for everyone.** They are put back to the shipped version at every start.
@@ -710,13 +783,13 @@ In a chat of the web app, every agent that may type in the browser, or wait for 
 
 ### Saving is separate from selecting
 
-The card saves a new version; it does not itself change a provider, connector or channel. The agent must use that integration's configuration tool, with the stored **reference name**. Under the shipped Ask policy, the configuration tool asks for approval with Auto-approve off; with Auto-approve on it runs without a tool-approval card. Those tools refuse secret values in their inputs. Plaintext entry remains available in Settings.
+The card saves a new version; it does not itself change a provider, connector or channel. The agent must use that integration's configuration tool, with the stored **reference name**. Under the shipped Ask policy, the configuration tool asks for approval, also with Auto-approve on. Those tools refuse secret values in their inputs. Plaintext entry remains available in Settings.
 
 | Integration | What the agent selects | What is checked before saving the change |
 |---|---|---|
 | Model provider | `configure_provider` with `api_key_ref` | The provider, effective endpoint, protocol and API-key field match the card's destination. An endpoint-only card is restricted to that exact endpoint. Every affected provider row is checked. |
 | MCP server | `add_mcp_server` with an `env_refs` map | The server name, transport, executable, ordered arguments, URL and specific environment-variable name match the card's destination. Only the named reference entries are attached. |
-| Channel connection | `configure_channel` or `connect_channel` with fields such as `token_ref`, `bot_token_ref` or `app_secret_ref` | The exact connection instance, its platform account and settings, and the credential field match the card's destination, checked against the connection as it will be saved. Which workspace and agent the connection answers for, and whether it is enabled, are not part of the card's destination: they are routing, set by the separate `connect_channel` step. With the shipped Ask policy that step shows an approval card only with Auto-approve off, outside God Mode. A change of account or settings that would redirect a retained credential is refused too. |
+| Channel connection | `configure_channel` or `connect_channel` with fields such as `token_ref`, `bot_token_ref` or `app_secret_ref` | The exact connection instance, its platform account and settings, and the credential field match the card's destination, checked against the connection as it will be saved. Which workspace and agent the connection answers for, and whether it is enabled, are not part of the card's destination: they are routing, set by the separate `connect_channel` step. With the shipped Ask policy that step shows an approval card, also with Auto-approve on. A change of account or settings that would redirect a retained credential is refused too. |
 
 A reference name alone is not permission to use a secret elsewhere. An unknown, unavailable, unbound or mismatched reference is refused without changing the integration or the stored value. If the destination changed, establish the new destination in Settings, then ask for a new card. Selecting a replacement leaves the earlier stored version intact.
 
@@ -728,7 +801,7 @@ For a new stdio MCP server that needs an environment-variable secret, the non-se
 
 | Step | What you should expect |
 |---|---|
-| 1. Save the non-secret server description | The agent saves the stdio server's executable and arguments. Under the shipped Ask policy it shows an approval card if Auto-approve is off, outside God Mode. The server entry is saved and a connection is attempted. A server that needs a secret may not connect yet: the entry remains saved, but credential setup is unfinished. |
+| 1. Save the non-secret server description | The agent saves the stdio server's executable and arguments. Under the shipped Ask policy it shows an approval card, also with Auto-approve on. The server entry is saved and a connection is attempted. A server that needs a secret may not connect yet: the entry remains saved, but credential setup is unfinished. |
 | 2. Submit the secure card | The agent requests the environment-variable secret for that saved server. Submit saves a version and returns only its reference name to the continuation. |
 | 3. Attach the references | The agent re-reads the server's revision, confirms the attachment and calls `add_mcp_server` with the reference map. The same approval policy applies as in step 1. This attaches references to the unchanged server; it is not a general update command. |
 | 4. Read the connection result | Omnipus attempts live reconciliation and reports the connection status. A saved reference is not proof that the server connected or that its tools work. If live reconciliation fails, the result is **saved but not working** with the failure reason, even when the server is still connected with its previous configuration. Tools still require their normal assignments and policies. |
@@ -748,7 +821,7 @@ The card shows the owner as "Mia in Sales" and the variable name. Omnipus can re
 | Promise | Never typed into the chat, never in tool arguments, hidden in output where possible; **a command you let the agent run can still reveal it**. Output filtering hides the exact value only: a transformed copy (for example base64) is not guaranteed to be hidden. |
 | Where it is available | Only as an environment variable in that agent's own commands in that workspace: `bash` (foreground and background) and `environment_setup`. It is added after Omnipus's own environment settings, so the document toolchain does not remove it. It is never placed in the gateway's own environment, and external-program workers do not receive it. |
 | Names | Uppercase letters, digits and `_`, 1 to 64 characters, starting with a letter. Names Omnipus sets for commands are refused, with the reason: for example `PATH`, `HOME`, `TMPDIR`, `HTTP_PROXY`, `PIP_CACHE_DIR`, `PYTHONPATH`, `NODE_PATH`, and any name starting with `LC_`, `XDG_`, `OMNIPUS_`, `LD_` or `DYLD_`. |
-| Replacing it | Submitting a new value on the owner's card takes effect at once for the next command, with no second approval. The previous version stays stored and listed as superseded. Only Omnipus can switch an agent's variable back to an older version (`select_secret_version`), which under the shipped Ask policy asks before switching with Auto-approve off, outside God Mode. With Auto-approve on it switches without an approval card. |
+| Replacing it | Submitting a new value on the owner's card takes effect at once for the next command, with no second approval. The previous version stays stored and listed as superseded. Only Omnipus can switch an agent's variable back to an older version (`select_secret_version`), which under the shipped Ask policy asks before switching — with Auto-approve on and off alike. In God Mode it still asks: switching the version of a stored password or key says **Asks** in the God Mode column of the table above. |
 | Turns started by a channel person | Private variables are **not** added to commands in a turn that read a message from someone on a connected channel, unless you marked that variable "available in channel conversations". This is off by default; only a signed-in web user can change it, and each change is recorded in the audit log. |
 | If it cannot be read | The command still runs without it, and the result says which private variable could not be read. Replace it on a new card. |
 | If the workspace is deleted while a card is open | The card saves nothing and says so. The same goes for a website login. |
@@ -765,7 +838,7 @@ In a normal web chat where an agent can request secrets, it can open a secure ca
 | What you enter | A user name of 1 to 200 characters, shown while you type, and a hidden password. The card checks their length before saving |
 | Replacing it | Fill in a new card for the same website and name. The new login replaces the old one |
 | A code or an approval as second step | A card **Sign-in step** asks for it. Omnipus puts the code straight into the open page and does not keep it: not in the vault, the chat, the logs or the audit log. While the code stands on the page, the agent could read it, and a screenshot or a recording could show it. See [the second step](browser.md#when-the-website-asks-for-a-second-step) |
-| Scheduled tasks | A task that runs by itself may use a login only if you [approved it for that task](calendar.md#how-to-let-a-scheduled-task-sign-in-to-a-website). A helper that such a task starts cannot use it |
+| Scheduled tasks | With the task's Auto switch off, it may use a login only if you [approved it for that task](calendar.md#how-to-let-a-scheduled-task-sign-in-to-a-website). With the switch on, and in God Mode, it uses the agent's saved login without an approval, its helpers too |
 | Deleting the agent or the workspace | Deletes the logins with it |
 
 The passwords are kept in the encrypted vault. The user name is not treated as a secret: you and the agent can see it in the list of secrets. On profiles with [Private secrets](agents.md#private-secrets), find website logins in the **Tools** tab.
@@ -778,7 +851,7 @@ The audit log records who did what with a login; the entries are under [how to r
 
 Agents see stored secrets by **reference name**, never by value. `list_secrets` shows each entry's reference name, kind, version, destination, the integrations that use it, and whether it is in use; an ordinary agent sees only its own private variables and website logins in the current workspace, while Omnipus sees every stored reference. A website login is listed with its website, name and user name. Entries saved through Settings (or by boot configuration) are listed too, with the kind **unbound** and the destination **Stored in Settings; no recipient recorded**: no recipient was recorded for them, which says nothing about whether they are used. Their consumer list shows which integrations use them; one with no consumers is shown as stored, not in use. Omnipus sees their names, never their values, and can remove them by name.
 
-Only Omnipus can remove a secret from chat, with `remove_secret`. Under the shipped Ask policy, it asks first with Auto-approve off, outside God Mode. With Auto-approve on it can remove the secret without a card. If an approval card appears, it lists the integrations configured to use the reference. Removing a reference that is still in use can leave those integrations without a credential. If the live reload succeeds, they run with reduced functionality; if it fails, running connections may keep the old value until the next reload. On the next start those integrations run without the credential until it is replaced. The result reports three separate facts — whether the value was durably deleted, what changed for running connections, and whether the configuration still starts. Removing an older version that a replacement superseded leaves the current version working. Each removal is recorded in the audit log as `secret.removed`, without the value.
+Only Omnipus can remove a secret from chat, with `remove_secret`. Under the shipped Ask policy it asks first — with Auto-approve on and off alike, in a chat and in a task. In God Mode it still asks: removing a stored password or key says **Asks** in the God Mode column of the table above. If an approval card appears, it lists the integrations configured to use the reference. Removing a reference that is still in use can leave those integrations without a credential. If the live reload succeeds, they run with reduced functionality; if it fails, running connections may keep the old value until the next reload. On the next start those integrations run without the credential until it is replaced. The result reports three separate facts — whether the value was durably deleted, what changed for running connections, and whether the configuration still starts. Removing an older version that a replacement superseded leaves the current version working. Each removal is recorded in the audit log as `secret.removed`, without the value.
 
 ## How to manage saved secrets
 
@@ -1025,7 +1098,7 @@ A helper started by `delegate` with `isolation` works in its own copy of one pro
 - Removing a credential is permanent. Services that refer to it may stop working.
 - Losing the master key makes the encrypted credential store permanently inaccessible.
 - Omnipus overwrites the master key in memory at shutdown and when a command finishes, best-effort only — nothing in this programming environment can guarantee that every copy of a value in memory is erased, so a memory dump taken while the key was in use may still contain it.
-- **God Mode**, under **Settings**, **Protection**, after Approvals, removes global permission prompts and widens shell access. It keeps the configured shell workspace-path guard, operator deny rules, stricter per-agent settings and protected-path application checks. Kernel protection for internal files requires an enforcing sandbox. Under God Mode the programs your shell commands and `environment_setup` runs start see your full gateway environment — provider API keys and mailbox passwords included — though the gateway boot values stay withheld from them. See "God Mode," above, for exactly what changes, the two-switch (allowed vs. on) model, and what happens when you turn it on or off.
+- **God Mode**, under **Settings**, **Protection**, after Approvals, removes global permission prompts and widens shell access. It keeps the configured shell workspace-path guard, operator deny rules, an agent's own Deny, the actions that say **Asks** in the God Mode column of the table at the top of this page, and protected-path application checks. Kernel protection for internal files requires an enforcing sandbox. Under God Mode the programs your shell commands and `environment_setup` runs start see your full gateway environment — provider API keys and mailbox passwords included — though the gateway boot values stay withheld from them. See "God Mode," above, for exactly what changes, the two-switch (allowed vs. on) model, and what happens when you turn it on or off.
 
 ## Related pages
 

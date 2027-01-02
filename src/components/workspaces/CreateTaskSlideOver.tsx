@@ -684,8 +684,8 @@ export function CreateTaskSlideOver({
 
           <AskBeforeStepsField
             id="ct-ask-before-steps"
-            checked={form.askBeforeSteps}
-            onCheckedChange={(askBeforeSteps) => setForm((s) => ({ ...s, askBeforeSteps }))}
+            checked={!form.askBeforeSteps}
+            onCheckedChange={(auto) => setForm((s) => ({ ...s, askBeforeSteps: !auto }))}
             disabled={isPending}
           />
 

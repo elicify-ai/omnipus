@@ -549,7 +549,7 @@ describe('SecuritySection — ADR-092 Auto-approve global switch', () => {
 
     expect(
       screen.getByText(
-        "Tools set to “Ask” run without a question. Only actions that destroy something still ask. Each chat can turn this off with its Auto button. Tasks don't follow this switch. Each task has its own setting.",
+        "Agents work without asking. They still ask before they change the setup, send an email from a chat or destroy something. Each chat can turn this off with its Auto button. Tasks don't follow this switch. Each task has its own setting.",
       ),
     ).toBeInTheDocument()
     expect(screen.getByTestId('auto-approve-other-actions')).toHaveTextContent(
@@ -601,7 +601,7 @@ describe('SecuritySection — ADR-092 Auto-approve global switch', () => {
   it('the ask-list is collapsed by default and expands to name only the tools the server marks as asking', async () => {
     vi.mocked(fetchSandboxConfig).mockResolvedValue({ auto_approve: false } as never)
     vi.mocked(fetchRegistryTools).mockResolvedValue([
-      { name: 'send_email', source: 'builtin', auto_approve: 'asks' },
+      { name: 'send_email', source: 'builtin', auto_approve: 'asks_in_chats' },
       { name: 'delete_task', source: 'builtin', auto_approve: 'asks' },
       { name: 'mcp_github_delete_repo', source: 'mcp', auto_approve: 'asks' },
       { name: 'read_file', source: 'builtin', auto_approve: 'runs' },
@@ -627,6 +627,7 @@ describe('SecuritySection — ADR-092 Auto-approve global switch', () => {
     const sendEmail = lines.find((line) => line.includes('send_email'))
     expect(sendEmail, 'ask list must have a row for send_email').toBeTruthy()
     expect(sendEmail, 'ask list send_email row must show the readable name Send email').toContain('Send email')
+    expect(sendEmail, 'ask list send_email row names the chat-only tool').toContain(', in chats')
     const deleteTask = lines.find((line) => line.includes('delete_task'))
     expect(deleteTask, 'ask list must have a row for delete_task').toBeTruthy()
     expect(deleteTask, 'ask list delete_task row must show the readable name Delete task').toContain('Delete task')

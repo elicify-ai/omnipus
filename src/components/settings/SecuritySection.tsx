@@ -68,7 +68,8 @@ import { SectionLoading } from './SectionLoading'
 // Auto-approve is a SEPARATE setting from tool policy (allow/deny/ask) — it
 // only has meaning for a tool currently resolved to "ask". It covers every
 // such tool, not just shell commands: all of them run, except an action that
-// destroys something. The server labels those tools `asks`
+// changes the setup, destroys something or sends an email from a chat. The
+// server labels those tools `asks` or `asks_in_chats`
 // (ToolRegistryEntry.auto_approve), and AutoApproveAskList lists them.
 // The switch counts for chats; each task has its own setting.
 //
@@ -150,9 +151,9 @@ export function AutoApproveControl({ draft }: { draft: AutoApproveDraft }) {
             <PasswordBadge />
           </p>
           <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] mt-[var(--space-0-5)]">
-            Tools set to &ldquo;Ask&rdquo; run without a question. Only actions that destroy something still
-            ask. Each chat can turn this off with its Auto button. Tasks don&apos;t follow this switch. Each
-            task has its own setting.
+            Agents work without asking. They still ask before they change the setup, send an email from a
+            chat or destroy something. Each chat can turn this off with its Auto button. Tasks don&apos;t
+            follow this switch. Each task has its own setting.
           </p>
         </div>
         <Switch

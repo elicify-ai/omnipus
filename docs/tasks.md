@@ -52,14 +52,14 @@ To start a saved task later, press **Run** on its card (a play symbol), drag it 
 
 A task runs by itself. Tasks don't follow the Auto-approve switch. Each task has its own setting. The **Auto** button of the chat a task came from doesn't count either.
 
-The setting is the box **Ask me before steps that need approval** in the task detail panel. It says how every run of the task starts.
+The setting is the switch **Auto** in the task detail panel — the same switch is on the New Task form and on a Calendar entry. It says how every run of the task starts.
 
-| Box | What the task does |
+| Auto | What the task does |
 |---|---|
-| Off (the default) | The run starts with Auto-approve on, also when the switch in Settings is off. It waits only at a step that still asks with Auto-approve on, such as deleting an agent, a workspace or a task |
-| On | The run starts with Auto-approve off, as in a chat with Auto-approve off. It waits at a step set to **Ask**, unless an approval you gave earlier still covers that step |
+| On (the default) | The run works by itself, also when the switch in Settings is off. It waits only before it changes the setup or destroys something, such as changing an agent or deleting a task |
+| Off | The run starts with Auto-approve off, as in a chat with Auto-approve off. It waits before every step that is set to **Ask** — emails and website logins too — unless an approval you gave earlier still covers that step |
 
-An existing task follows its own box; a task saved before this setting existed has it off. A task that a run creates takes the box over when the task of that run has it on; only a person can turn it off. If the calling run cannot be identified because its conversation history could not be checked, no new task is created. In the run's own conversation, the **Auto** button shows what counts for that run, and you can change it there for that one run. A **Deny** refuses the step in a task too; the task does not wait for you there. A shell command that matches an `ask` command rule makes the task wait. A website login is a separate yes; see [the Calendar](calendar.md#how-to-let-a-scheduled-task-sign-in-to-a-website).
+An existing task follows its own switch; a task saved before this setting existed has Auto on. A task that a run creates has the run's setting: a run with Auto off creates the task with Auto off, and only a person can turn Auto back on. If the calling run cannot be identified because its conversation history could not be checked, no new task is created. In the run's own conversation, the **Auto** button shows what counts for that run, and you can change it there for that one run. A **Deny** refuses the step in a task too; the task does not wait for you there. A shell command that matches an `ask` command rule makes the task wait. A website login follows the task's Auto switch; see [the Calendar](calendar.md#how-to-let-a-scheduled-task-sign-in-to-a-website).
 
 **A waiting task has no time limit.** It shows an approval card and a notification, and nothing happens before your answer. While a task waits for your approval, other tasks can run. An approved step waits for a free place if all are in use. The conversation then says so. If you delete the task while it or a helper is waiting for tool approval or for a free place, the step does not run. If Omnipus cannot read the task twice in a row while it waits, the run ends as **Failed** without using an attempt, and its chat explains why.
 
@@ -67,7 +67,7 @@ An existing task follows its own box; a task saved before this setting existed h
 
 **After a restart.** When you stop Omnipus, a task waiting for approval stops without waiting for your answer. The chat shows that the step did not run. The task ends **Failed**: "Omnipus restarted before this task was finished, so the task was stopped. Start it again to run it from the beginning." After a crash, the result can also name the tool that was waiting. If a restart closes an unfinished run, its row in **Run history** says: “Omnipus restarted before this run was finished, so it was stopped.” You can ask an agent in chat to start the task again. The new run has its own conversation and asks again if it reaches a step that needs your approval. A one-time Calendar task that was interrupted can start again by itself.
 
-See [security](security.md#tasks-plans-and-scheduled-runs).
+See [security](security.md#tasks-plans-and-scheduled-runs) and [what asks in Auto mode and God Mode](security.md#what-asks-in-auto-mode-and-god-mode).
 
 ### If the task conversation cannot be created
 
@@ -137,7 +137,7 @@ Only the agent that created a task may change what it asks for — its instructi
 - An agent cannot schedule a task in another workspace: creating one with a schedule there, or adding a schedule to one, is refused and nothing is saved. Only the assignee there or a person can schedule it.
 - To stop a schedule, send `{"type": "manual", "config": {}}`. The schedule is removed and the task keeps its current status.
 
-**Website logins.** An agent cannot approve a website login for a task; `create_task` and `update_task` refuse the option. You tick the logins a task may use when it runs by itself under **Website logins**, in the task detail panel or in its Calendar entry. Giving the task to another agent ends all its approvals. See [how to let a scheduled task sign in to a website](calendar.md#how-to-let-a-scheduled-task-sign-in-to-a-website).
+**Website logins.** An agent cannot approve a website login for a task; `create_task` and `update_task` refuse the option. You tick the logins the task may use under **Website logins**, in the task detail panel or in its Calendar entry. With Auto off, the task may use these logins without asking. Giving the task to another agent ends all its approvals. See [how to let a scheduled task sign in to a website](calendar.md#how-to-let-a-scheduled-task-sign-in-to-a-website).
 
 **What you see in chat.** When an agent creates, changes, starts or deletes a task, the chat shows a short card instead of the raw tool result, both as it happens and when you reopen the chat later. The card's heading says what the agent did: "I scheduled the task" (a new task that has a schedule), "I created the task" (a new task without one), "I updated the task", "I started the task" or "I deleted the task". If the agent starts a task that is already running, the heading reads "The task is already running", because nothing new was started. The card shows the task's title when the agent's call includes one and, when the call carries a schedule, that schedule in plain words rather than as a raw rule. A one-time run is shown in your own local time, the same way the task detail panel shows it. A repeating schedule is shown in the schedule's own time zone: its clock time, the days it falls on and the date it ends. For example, a weekly report scheduled for Monday morning in Berlin reads:
 
@@ -191,7 +191,7 @@ Click or tap a card or List row and the task detail panel slides in. The separat
 
 - Change the status, assign a different agent, or move the task to another plan.
 - Edit the goal, priority, tags, dependencies, due date, and checklist.
-- Choose under **Website logins**, directly below **Agent**, which of the agent's website logins the task may use when it runs by itself. A tick is saved at once. While it is being saved, the boxes are locked. A task can have at most 20 website logins. If saving is refused, the tick goes back and the panel shows the reason. When you assign another agent, all approvals end. See [website logins in the Calendar](calendar.md#how-to-let-a-scheduled-task-sign-in-to-a-website).
+- Choose under **Website logins**, directly below **Agent**, which of the agent's website logins the task may use. With Auto off, the task may use these logins without asking. A tick is saved at once. While it is being saved, the boxes are locked. A task can have at most 20 website logins. If saving is refused, the tick goes back and the panel shows the reason. When you assign another agent, all approvals end. See [website logins in the Calendar](calendar.md#how-to-let-a-scheduled-task-sign-in-to-a-website).
 - Press **Start Task** while it is idle, **Retry** after a failure, or **Stop/Clear goal loop** while it runs. Stop and Delete both ask for confirmation.
 - Press **Open in Chat** to read the run's conversation, once it has run.
 - Read the **Run history**: one row per run, its outcome, and a link into its chat. An automatic retry stays in the same row; the link then opens the latest attempt's chat. Above it sit the latest verdicts on each acceptance criterion, with the evidence behind them — the judge is explained in [goals](goals.md).

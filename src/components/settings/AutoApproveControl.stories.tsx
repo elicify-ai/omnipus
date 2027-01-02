@@ -35,6 +35,7 @@ const ASK_TOOLS = [
   { name: 'delete_task', description: 'Delete a task.', scope: 'general', category: 'tasks', source: 'builtin', auto_approve: 'asks', visibility: 'full', visibility_locked: false, permission_fixed: false },
   { name: 'delete_agent', description: 'Delete an agent.', scope: 'general', category: 'agents', source: 'builtin', auto_approve: 'asks', visibility: 'full', visibility_locked: false, permission_fixed: false },
   { name: 'delete_workspace', description: 'Delete a workspace.', scope: 'general', category: 'workspaces', source: 'builtin', auto_approve: 'asks', visibility: 'full', visibility_locked: false, permission_fixed: false },
+  { name: 'send_email', description: 'Send an email.', scope: 'general', category: 'communication', source: 'builtin', auto_approve: 'asks_in_chats', visibility: 'full', visibility_locked: false, permission_fixed: false },
   { name: 'list_tasks', description: 'List tasks.', scope: 'general', category: 'tasks', source: 'builtin', auto_approve: 'runs', visibility: 'full', visibility_locked: false, permission_fixed: false },
 ] as const
 
@@ -65,7 +66,7 @@ async function checkNewCard(canvasElement: HTMLElement, cautionClass: string) {
   const canvas = within(canvasElement)
   await expect(
     await canvas.findByText(
-      /Tools set to “Ask” run without a question\. Only actions that destroy something still ask\. Each chat can turn this off with its Auto button\. Tasks don.t follow this switch\. Each task has its own setting\./,
+      /Agents work without asking\. They still ask before they change the setup, send an email from a chat or destroy something\. Each chat can turn this off with its Auto button\. Tasks don.t follow this switch\. Each task has its own setting\./,
     ),
   ).toBeVisible()
   const other = canvas.getByTestId('auto-approve-other-actions')
@@ -80,6 +81,7 @@ async function checkNewCard(canvasElement: HTMLElement, cautionClass: string) {
   await expect(list).toHaveTextContent('Delete agent (delete_agent)')
   await expect(list).toHaveTextContent('Delete task (delete_task)')
   await expect(list).toHaveTextContent('Delete workspace (delete_workspace)')
+  await expect(list).toHaveTextContent('Send email (send_email), in chats')
   await expect(list).not.toHaveTextContent('list_tasks')
   await expect(canvas.queryByText('list_tasks')).toBeNull()
 }
