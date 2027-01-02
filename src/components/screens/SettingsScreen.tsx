@@ -9,7 +9,7 @@
 // prompt per Save (FR-026), the in-app leave question (FR-014), the skip link
 // (FR-068) and the page's polite live region (FR-018/FR-071).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useBlocker, useLocation, useRouter } from '@tanstack/react-router'
@@ -193,14 +193,23 @@ export function SettingsScreen({
   // One pending announcement at a time; a newer one replaces it, and none
   // may fire after the screen is gone.
   const announceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const announce = useCallback((text: string) => {
+  const draftsNow = useRef<Record<string, number>>({})
+  const [due, setDue] = useState<{ text: string; saved?: boolean } | null>(null)
+  const announce = useCallback((text: string, opts?: { saved?: boolean }) => {
     setAnnouncement('')
+    setDue(null)
     if (announceTimerRef.current !== null) clearTimeout(announceTimerRef.current)
     announceTimerRef.current = setTimeout(() => {
       announceTimerRef.current = null
-      setAnnouncement(text)
+      setDue({ text, saved: opts?.saved })
     }, 30)
   }, [])
+  // FR-018: "Changes saved." only when no unsaved change is left. Asked here,
+  // not in the timer: every earlier change is on the page by now, and the
+  // drafts below have reported their counts in this same commit.
+  useLayoutEffect(() => {
+    if (due && !(due.saved && Object.values(draftsNow.current).some(Boolean))) setAnnouncement(due.text)
+  }, [due])
   useEffect(
     () => () => {
       if (announceTimerRef.current !== null) clearTimeout(announceTimerRef.current)
@@ -217,6 +226,7 @@ export function SettingsScreen({
   const draftCount = Object.values(draftsByOwner).reduce((a, b) => a + b, 0)
   const saveBarVisible = Object.values(barsByOwner).some(Boolean)
   const setDraftCount = useCallback((owner: string, count: number) => {
+    draftsNow.current[owner] = count
     setDraftsByOwner((prev) => {
       if ((prev[owner] ?? 0) === count) return prev
       const next = { ...prev }
@@ -248,7 +258,7 @@ export function SettingsScreen({
       offerRestart: (items, opts) => {
         const seq = ++offerSeqRef.current
         const open = (labels: string[]) => {
-          if (opts?.saved) announce('Changes saved. Some need a gateway restart.')
+          if (opts?.saved) announce('Changes saved. Some need a gateway restart.', { saved: true })
           setRestartLabels(labels)
           setRestartOpen(true)
         }
@@ -489,6 +499,9 @@ export function SettingsScreen({
     if (!(target instanceof HTMLElement)) return
     const bar = scroller.querySelector<HTMLElement>('[data-testid="settings-save-bar"]')
     if (!bar || bar.contains(target)) return
+    // The bar covers the open section only. Scrolling for a link beside it
+    // would move that link away between press and release, and lose the click.
+    if (!contentRef.current?.contains(target)) return
     const overlap = target.getBoundingClientRect().bottom - bar.getBoundingClientRect().top
     if (overlap > 0) scroller.scrollBy({ top: overlap + SAVE_BAR_FOCUS_GAP_PX })
   }, [])
@@ -639,6 +652,23 @@ export function SettingsScreen({
     </nav>
   )
 
+  // Not a section: the chat's detail level is a personal setting (FR-054), but
+  // people look for it here. Outside `nav`, which lists the sections only.
+  const chatDisplayLink = (
+    <Link tabIndex={0}
+      to="/profile"
+      hash="chat-display"
+      data-testid="settings-chat-display-link"
+      onClick={(e) => {
+        stayFocus.current = e.currentTarget
+      }}
+      className="mt-[var(--space-3)] block border-t border-[var(--color-border)] px-[var(--space-2)] py-[var(--space-2)] hover:bg-[var(--color-surface-2)]"
+    >
+      <span className="block text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">Chat detail level</span>
+      <span className="block text-[length:var(--type-caption-size)] text-[var(--color-muted)]">In Profile → Chat display</span>
+    </Link>
+  )
+
   return (
     <SettingsShellContext.Provider value={shell}>
       <div className="absolute inset-0 flex flex-col">
@@ -684,7 +714,10 @@ export function SettingsScreen({
             )}
 
             <div className="md:grid md:grid-cols-[minmax(0,14rem)_minmax(0,1fr)] md:gap-[var(--space-5)]">
-              <div className={cn(showSection ? 'hidden md:block' : 'block')}>{nav}</div>
+              <div className={cn(showSection ? 'hidden md:block' : 'block')}>
+                {nav}
+                {!searching && chatDisplayLink}
+              </div>
 
               <div
                 id="settings-content"

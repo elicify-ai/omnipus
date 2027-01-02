@@ -96,7 +96,7 @@ export function IntegrationsSection({ part = 'all' }: { part?: 'all' | 'voice' |
       const id = transcriberDraft as string
       sentTranscriber.current = id
       sentTranscriberBefore.current = savedTranscriber
-      return toWriteResponse(() => configureIntegrationProvider(id, { kind: 'voice', active: true }, reauthToken))
+      return toWriteResponse(() => configureIntegrationProvider(id, { kind: 'voice', active: true }, reauthToken, { fromSaveBar: true }))
     },
     // C-6: this writer does not record failed applies, so a read equal to
     // the old value never proves "not saved"; it stays unknown.

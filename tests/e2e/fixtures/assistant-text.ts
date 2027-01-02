@@ -7,7 +7,8 @@ import type { Locator } from '@playwright/test'
  * but only the live Markdown renderer has a .prose-sm wrapper inside it.
  * Preserve the whole body and normalize only whitespace, as S-09 did before.
  * Reject terminal failures across the WHOLE row first: ADR-087's interruption
- * and cutoff suffixes, and the error disclosure, can sit outside the body.
+ * and cutoff suffixes, the no-answer notice and the error disclosure can sit
+ * outside the body.
  */
 export async function normalizedAssistantText(row: Locator): Promise<string> {
   const status = await row.getAttribute('data-status')
@@ -16,7 +17,7 @@ export async function normalizedAssistantText(row: Locator): Promise<string> {
   }
   const failureNotices = row
     .getByText(/^(?:\((interrupted|cut off at the output limit)\)|This turn was stopped before it finished\.)$/)
-    .or(row.locator('[data-testid="error-detail-disclosure"], [role="alert"]'))
+    .or(row.locator('[data-testid="error-detail-disclosure"], [data-testid="no-answer-notice"], [role="alert"]'))
   if (await failureNotices.count()) {
     throw new Error('Assistant row contains an interruption, cutoff or error notice')
   }

@@ -26,7 +26,7 @@
  * renders it alone with its own Save bar.
  */
 
-import { ReadErrorCallout } from './ReadErrorCallout'
+import { CHANGES_KEPT_ACTION, ReadErrorCallout } from './ReadErrorCallout'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Warning } from '@phosphor-icons/react'
@@ -272,22 +272,23 @@ function performanceView({ value, setDraft, errors, toolIterError, loweredSummar
       </div>
     )
   }
-  if (error || !data) {
-    return (
-      <ReadErrorCallout
-        title="Agents and goals could not be loaded"
-        error={error}
-        onRetry={() => void refetch()}
-        retrying={isFetching}
-        data-testid="performance-load-error"
-        retryTestId="performance-retry-btn"
-      />
-    )
-  }
+  const readError = (error || !data) && (
+    <ReadErrorCallout
+      title="Agents and goals could not be loaded"
+      error={error}
+      onRetry={() => void refetch()}
+      retrying={isFetching}
+      data-testid="performance-load-error"
+      retryTestId="performance-retry-btn"
+      action={data ? CHANGES_KEPT_ACTION : undefined}
+    />
+  )
+  if (!data) return readError
   const parallel = wholeNumber(String(value('max_parallel_agents')))
   const savedWarning = savedStateWarning(data.max_tool_iterations_saved_state, data.max_tool_iterations_saved_raw, data.max_tool_iterations)
   return (
     <div className="space-y-[var(--space-2)]">
+      {readError}
       {data.pending_apply && (
         <Callout variant="info" data-testid="performance-unapplied-notice">
           <CalloutTitle>Some saved values are not in use yet</CalloutTitle>
@@ -352,6 +353,9 @@ export function usePerformanceForm(options: { onReconfirmed?: () => void } = {})
   // preview that could not be read, or a refused write (FR-020 outcome 3).
   const [toolIterError, setToolIterError] = useState<string | null>(null)
   const confirmedRef = useRef<{ value: number; agents: MaxToolIterationAgentChange[] } | null>(null)
+  // Counts the look-ups of the affected agents. Discard ends the running one:
+  // its late answer then asks nothing and says nothing.
+  const lookUp = useRef(0)
   const sentRef = useRef<{ keys: Key[]; values: Values; before: Partial<Values> } | null>(null)
 
   const server = useMemo(() => (data ? valuesOf(data) : null), [data])
@@ -399,14 +403,17 @@ export function usePerformanceForm(options: { onReconfirmed?: () => void } = {})
     }
     if (confirmedRef.current?.value === next) return true
     let agents: MaxToolIterationAgentChange[]
+    const run = ++lookUp.current
     try {
       agents = (await fetchMaxToolIterationsLoweringPreview(next)).agents
     } catch (err) {
+      if (run !== lookUp.current) return false
       // Nothing is saved when the affected agents cannot be listed; the
       // reason shows under the field (tool-iteration-limit spec, UI states).
       setToolIterError(`Could not check which agents this would affect, so nothing was saved: ${getErrorMessage(err, 'no answer')}`)
       return false
     }
+    if (run !== lookUp.current) return false
     if (agents.length === 0) {
       confirmedRef.current = { value: next, agents: [] }
       return true
@@ -516,7 +523,10 @@ export function usePerformanceForm(options: { onReconfirmed?: () => void } = {})
     return result
   }
 
-  const discard = () => setDrafts({})
+  const discard = () => {
+    lookUp.current += 1
+    setDrafts({})
+  }
 
   const readFailed = useRef(false)
   readFailed.current = !!error

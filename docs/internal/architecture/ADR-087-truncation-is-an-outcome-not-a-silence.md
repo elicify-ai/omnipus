@@ -123,6 +123,10 @@ one bubble, one entry" was a true premise and a false conclusion.
 Suffix `(cut off at the output limit)` in the existing muted footer slot. **No retry advice** —
 the same request truncates identically.
 
+28 Dec 2026: for an empty answer in an agent's chat the notice names what the person can change; it
+doesn't advise sending the same request again unchanged. Group chats don't show it: a room entry
+carries no cut-off reason.
+
 | Render site | file:line | Status |
 |---|---|---|
 | Live assistant-ui bubble | `src/components/chat/ChatScreen.tsx:1957` | live |

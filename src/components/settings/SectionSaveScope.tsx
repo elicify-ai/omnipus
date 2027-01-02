@@ -72,7 +72,9 @@ export function SectionSaveScope({ children }: { children: React.ReactNode }) {
     // `version` is the change signal for the ref.
     [version],
   )
-  const { bar, message } = useFormSaveBar(parts)
+  // Each part reports its own unsaved changes (useSectionSavePart): this bar
+  // learns of them one drawing later, too late for "Changes saved.".
+  const { bar, message } = useFormSaveBar(parts, 0)
 
   const registry = useMemo<Registry>(
     () => ({
@@ -122,7 +124,7 @@ export function useSectionSavePart(part: FormSavePart): { outcome: React.ReactNo
   }, [registry, summary])
   useEffect(() => () => registry?.remove(key), [registry, key])
 
-  const own = useFormSaveBar(registry ? [] : [part])
+  const own = useFormSaveBar(registry ? [] : [part], part.count)
   const message = registry ? (messages[part.id] ?? null) : own.message(part.id)
   return {
     outcome: <SaveOutcomeLine message={message} />,

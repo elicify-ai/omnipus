@@ -65,7 +65,8 @@ import {
 import { DelegationEventLineColumn, DelegationInlineProvider, DelegationLiveTail, DelegationToolGroup, useClaimedCallIds } from './DelegationEventLine'
 import { isGoalRecordEmpty } from '@/lib/goalSetupState'
 import { messageSetsGoal } from '@/lib/goalCommandMessage'
-import { getMessageStatusSuffix } from '@/lib/truncation'
+import { getMessageStatusSuffix, hasNoAnswerAtOutputLimit } from '@/lib/truncation'
+import { NoAnswerNotice } from './NoAnswerNotice'
 import { buildTerminalMessageStatus } from '@/lib/omnipus-runtime'
 import { GoalCommandMarker } from '@/components/chat/GoalCommandMarker'
 import { GoalSetupFailureLine } from './tools/GoalSetupFailureLine'
@@ -1044,6 +1045,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
   const { workspaces: labelWorkspaces, currentWorkspaceId } = useParticipantLabelParts()
   const replyHeader = replyHeaderParts(message, agents, currentWorkspaceId, labelWorkspaces)
   const statusSuffix = getMessageStatusSuffix(message, endingNoticeOwner)
+  const noAnswer = hasNoAnswerAtOutputLimit(message)
   // #1449 FR-004 (FR-170/FR-217): a group answer posted after a pause keeps its muted mark.
   const afterPause = message.roomMarks?.afterPause === true
 
@@ -1259,7 +1261,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
           </div>
         )}
 
-        {statusSuffix && (
+        {noAnswer ? <NoAnswerNotice /> : statusSuffix && (
           <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)] italic px-[var(--space-1)]">{statusSuffix}</span>
         )}
         {afterPause && (
@@ -1441,6 +1443,7 @@ export function AssistantMessage({ endingNoticeOwner }: { endingNoticeOwner?: st
   // Fallback to the raw agentId string if the agent isn't in the list yet
   const agentDisplayName = agent?.name ?? (messageAgentId || null)
   const statusSuffix = getMessageStatusSuffix(storeMsg ?? {}, endingNoticeOwner)
+  const noAnswer = hasNoAnswerAtOutputLimit(storeMsg ?? {})
 
   // D-fix: the chat store's optimistic assistant placeholder starts as
   // content:'' / status:'streaming' the instant a message is sent (store/chat.ts
@@ -1569,7 +1572,7 @@ export function AssistantMessage({ endingNoticeOwner }: { endingNoticeOwner?: st
               </ActionBarPrimitive.Copy>
             </ActionBarPrimitive.Root>
           )}
-          {statusSuffix && (
+          {noAnswer ? <NoAnswerNotice /> : statusSuffix && (
             <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)] italic px-[var(--space-1)]">{statusSuffix}</span>
           )}
         </div>

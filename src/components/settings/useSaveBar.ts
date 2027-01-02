@@ -73,6 +73,13 @@ export interface UseSaveBarOptions { // not-wire-format: React hook options
   onSave: SaveHandler
   /** Reads the saved (running) value of one key for the saved-state check. */
   readBack?: (key: string) => Promise<unknown>
+  /**
+   * True while the read of this setting failed (FR-066): its draft stays and
+   * is not sent. Asked before the first question and again right before the write.
+   */
+  blocked?: (key: string) => boolean
+  /** The section has several reads: the bar then names the Retry above for a blocked change. */
+  severalReads?: boolean
   /** Pre-save confirms (FR-016). Resolve false to stop the Save. */
   preSave?: (changed: SaveBarField[], drafts: Record<string, SaveBarValue>) => Promise<boolean>
   /** Called after a write ends saved (in use or not) for its keys. */
@@ -96,6 +103,22 @@ function rangeMessage(f: SaveBarField, value: SaveBarValue): string | null {
 
 export const NOT_IN_USE_MESSAGE = 'Saved, but not in use yet. Restart the gateway to apply it.'
 
+/** What to do about a changed part whose values could not be loaded (FR-066). */
+export const LOAD_FIRST_TEXT = 'Press Retry above, then save.'
+
+const NOT_LOADED_MESSAGE = 'Nothing was saved. The settings could not be loaded; press Retry first.'
+
+/**
+ * Said to a screen reader when Retry still cannot tell what was stored. The
+ * bar may have changed while Retry was checking, so the advice is the one
+ * that holds at the moment it is said.
+ */
+export function useStillUnconfirmed(loadFirst: boolean): () => string {
+  const now = useRef(loadFirst)
+  now.current = loadFirst
+  return useCallback(() => `Still not confirmed.${now.current ? ` ${LOAD_FIRST_TEXT}` : ''}`, [])
+}
+
 export function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
 }
@@ -111,10 +134,16 @@ export function formatTime(d: Date): string {
 type FieldsByKey = ReadonlyMap<string, SaveBarField>
 type WriteResult = { keys: string[]; outcome: WriteOutcome } // not-wire-format: one write's classified outcome
 
-/** One write per target with only the changed fields (FR-015); each ends in one C-6 outcome. */
+/**
+ * One write per target with only the changed fields (FR-015); each ends in
+ * one C-6 outcome. A read may fail while a question or an earlier write is
+ * open, so each field is asked for right before its request: a blocked one is
+ * not sent and has no outcome (FR-066).
+ */
 async function writeByTarget(
   changed: SaveBarField[],
   sentDrafts: Record<string, SaveBarValue>,
+  blocked: UseSaveBarOptions['blocked'],
   onSave: SaveHandler,
   token: string | undefined,
 ): Promise<WriteResult[]> {
@@ -124,7 +153,9 @@ async function writeByTarget(
     targets.set(t, [...(targets.get(t) ?? []), f])
   }
   const outcomes: WriteResult[] = []
-  for (const [target, group] of targets) {
+  for (const [target, fields] of targets) {
+    const group = fields.filter((f) => !blocked?.(f.key))
+    if (!group.length) continue
     const body: Record<string, SaveBarValue> = {}
     // A number field's draft is the typed text; it is sent as a number.
     for (const f of group) body[f.key] = f.kind === 'number' ? Number(sentDrafts[f.key]) : sentDrafts[f.key]
@@ -181,12 +212,14 @@ interface CheckScope { // not-wire-format: what the saved-state check needs from
   section: string
   byKey: FieldsByKey
   before: Record<string, SaveBarValue>
+  /** The keys whose write the gateway answered (FR-020: only then can a read prove "not saved"). */
+  answered: ReadonlySet<string>
   readBack?: (key: string) => Promise<unknown>
 }
 
 /** The saved-state check (C-6) for keys whose write result is unknown. */
 async function checkUnknownKeys(keys: string[], sentDrafts: Record<string, SaveBarValue>, scope: CheckScope) {
-  const { section, byKey, before, readBack } = scope
+  const { section, byKey, before, answered, readBack } = scope
   try {
     const states = await savedStateCheck(
       keys.map((key) => {
@@ -210,7 +243,7 @@ async function checkUnknownKeys(keys: string[], sentDrafts: Record<string, SaveB
     let failed = 0
     for (const key of keys) {
       const st = states[key]
-      if (st.kind === 'unknown') {
+      if (st.kind === 'unknown' || (st.kind === 'not-saved' && !answered.has(key))) {
         unknown.push(key)
       } else if (st.kind === 'saved') {
         known[key] = sentDrafts[key]
@@ -236,7 +269,55 @@ async function checkUnknownKeys(keys: string[], sentDrafts: Record<string, SaveB
   }
 }
 
-export function useSaveBar({ section, fields, onSave, readBack, preSave, onSaved, onDiscard }: UseSaveBarOptions) {
+/** The message of every enabled field whose value is wrong. */
+function invalidMessages(fields: SaveBarField[], valueOf: (key: string) => SaveBarValue, isDisabled: (key: string) => boolean): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const f of fields) {
+    if (isDisabled(f.key)) continue
+    const msg = f.validate?.(valueOf(f.key)) ?? rangeMessage(f, valueOf(f.key))
+    if (msg) out[f.key] = msg
+  }
+  return out
+}
+
+function focusField(section: string, key: string) {
+  document.querySelector<HTMLElement>(`[data-settings-field="${fieldDomId(section, key)}"]`)?.focus()
+}
+
+/** Which Save or Retry runs now; null when none does. */
+export type Busy = { current: object | null }
+
+/**
+ * Holds the lock while one Save or one Retry runs (FR-020). `mine` turns false
+ * when the run was ended from outside (Discard before anything was sent); the
+ * lock is then another run's, or free.
+ */
+export async function alone(busy: Busy, run: (mine: () => boolean) => Promise<void>): Promise<void> {
+  const me = {}
+  busy.current = me
+  try {
+    await run(() => busy.current === me)
+  } finally {
+    if (busy.current === me) busy.current = null
+  }
+}
+
+/**
+ * FR-030 / C-4: one Save has one consent token, so every password-marked value
+ * of the section must reach the section's one protected endpoint. Returns the
+ * reason when they do not.
+ */
+function consentConflict(section: string, changed: SaveBarField[], sentDrafts: Record<string, SaveBarValue>): string | null {
+  try {
+    const plan = planSectionSave(section, changed.map((f) => ({ key: f.key, value: sentDrafts[f.key], password: f.password, target: f.target })))
+    assertOneProtectedEndpointPerSection({ [section]: plan.filter((w) => w.password).map((w) => w.endpoint) })
+    return null
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err)
+  }
+}
+
+export function useSaveBar({ section, fields, onSave, readBack, blocked, severalReads = false, preSave, onSaved, onDiscard }: UseSaveBarOptions) {
   const shell = useSettingsShell()
   const [drafts, setDrafts] = useState<Record<string, SaveBarValue>>({})
   const [knownSaved, setKnownSaved] = useState<Record<string, SaveBarValue>>({})
@@ -244,11 +325,16 @@ export function useSaveBar({ section, fields, onSave, readBack, preSave, onSaved
   const [failedCount, setFailedCount] = useState(0)
   const [unknownKeys, setUnknownKeys] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
+  // One Save or one Retry at a time, from the first question to the last read (FR-020).
+  const busy: Busy = useRef<object | null>(null)
   const [savedAt, setSavedAt] = useState<string | null>(null)
   const beforeRef = useRef<Record<string, SaveBarValue>>({})
   // What the last Save sent for each key whose result is still unknown, so
   // Retry checks the sent value, not a newer draft.
   const unknownSentRef = useRef<Record<string, SaveBarValue>>({})
+  // The keys of the last Save whose write the gateway answered with an
+  // unknown result; Retry needs the same answer.
+  const answeredRef = useRef<ReadonlySet<string>>(new Set())
 
   const byKey = useMemo(() => new Map(fields.map((f) => [f.key, f])), [fields])
 
@@ -276,16 +362,10 @@ export function useSaveBar({ section, fields, onSave, readBack, preSave, onSaved
     [drafts, byKey, savedValue, isDisabled],
   )
 
-  const invalid = useMemo(() => {
-    const out: Record<string, string> = {}
-    for (const f of fields) {
-      if (isDisabled(f.key)) continue
-      const msg = f.validate?.(currentValue(f.key)) ?? rangeMessage(f, currentValue(f.key))
-      if (msg) out[f.key] = msg
-    }
-    return out
-  }, [fields, currentValue, isDisabled])
+  const invalid = useMemo(() => invalidMessages(fields, currentValue, isDisabled), [fields, currentValue, isDisabled])
   const invalidKeys = Object.keys(invalid)
+  // A blocked change is not sent, so its own wrong value stops no other one.
+  const stoppingKeys = invalidKeys.filter((k) => !blocked?.(k))
 
   const setDraft = useCallback(
     (key: string, value: SaveBarValue) => {
@@ -321,14 +401,9 @@ export function useSaveBar({ section, fields, onSave, readBack, preSave, onSaved
     return () => clearTimeout(t)
   }, [savedAt])
 
-  const focusField = (key: string) => {
-    const el = document.querySelector<HTMLElement>(`[data-settings-field="${fieldDomId(section, key)}"]`)
-    el?.focus()
-  }
-
   const runCheck = useCallback(
     (keys: string[], sentDrafts: Record<string, SaveBarValue>) =>
-      checkUnknownKeys(keys, sentDrafts, { section, byKey, before: beforeRef.current, readBack }),
+      checkUnknownKeys(keys, sentDrafts, { section, byKey, before: beforeRef.current, answered: answeredRef.current, readBack }),
     [readBack, byKey, section],
   )
 
@@ -357,22 +432,23 @@ export function useSaveBar({ section, fields, onSave, readBack, preSave, onSaved
         return next
       })
       setFailedCount(failed)
-      const sentUnknown: Record<string, SaveBarValue> = {}
-      for (const k of unknown) sentUnknown[k] = sentDrafts[k]
-      unknownSentRef.current = sentUnknown
-      setUnknownKeys(unknown)
+      // An earlier value that this Save did not send is still unconfirmed,
+      // whatever a read says now: its write may still be running.
+      const leftOut = Object.entries(unknownSentRef.current).filter(([k]) => !(k in sentDrafts))
+      unknownSentRef.current = Object.fromEntries([...leftOut, ...unknown.map((k) => [k, sentDrafts[k]])])
+      const unconfirmed = Object.keys(unknownSentRef.current)
+      setUnknownKeys(unconfirmed)
       if (resolved.length) onSaved?.(resolved)
       shell.refreshPendingRestart()
-      const anyError = Object.values(msgs).some((m) => m.tone === 'error')
-      if (failed === 0 && unknown.length === 0 && !anyError) {
+      const saved = failed === 0 && !unconfirmed.length && !Object.values(msgs).some((m) => m.tone === 'error')
+      if (saved) {
         setSavedAt(formatTime(new Date()))
-        shell.announce('Changes saved.')
+        shell.announce('Changes saved.', { saved: true })
       }
       // The restart offer waits until no value of this Save is still unknown.
       // The shell decides from the pending list read after this Save (round
       // U, restartOfferLabels) and adds the restart sentence when it opens.
       if (restartItems.length && unknown.length === 0) {
-        const saved = failed === 0 && !anyError
         const notApplied = Object.values(msgs).some((m) => m.text === NOT_IN_USE_MESSAGE)
         shell.offerRestart(restartItems, { saved, notApplied })
       }
@@ -380,28 +456,17 @@ export function useSaveBar({ section, fields, onSave, readBack, preSave, onSaved
     [onSaved, shell, byKey],
   )
 
-  const save = useCallback(async () => {
-    if (saving) return
-    if (invalidKeys.length) {
-      focusField(invalidKeys[0])
-      shell.announce(`Fix ${plural(invalidKeys.length, 'value', 'values')} before saving.`)
-      return
-    }
-    const changed = changedKeys.map((k) => byKey.get(k)!)
-    if (!changed.length) return
-    const sentDrafts: Record<string, SaveBarValue> = {}
-    for (const f of changed) {
-      sentDrafts[f.key] = drafts[f.key]
-      beforeRef.current[f.key] = savedValue(f.key)
-    }
-    if (preSave && !(await preSave(changed, sentDrafts))) return
-    // FR-030 / C-4: one Save has one consent token, so every password-marked
-    // value of the section must reach the section's one protected endpoint.
-    try {
-      const plan = planSectionSave(section, changed.map((f) => ({ key: f.key, value: sentDrafts[f.key], password: f.password, target: f.target })))
-      assertOneProtectedEndpointPerSection({ [section]: plan.filter((w) => w.password).map((w) => w.endpoint) })
-    } catch (err) {
-      const text = err instanceof Error ? err.message : String(err)
+  const sendableKeys = changedKeys.filter((k) => !blocked?.(k))
+  const loadFirst = severalReads && sendableKeys.length < changedKeys.length
+  const stillUnconfirmed = useStillUnconfirmed(loadFirst)
+
+  const runSave = useCallback(async () => {
+    const changed = sendableKeys.map((k) => byKey.get(k)!)
+    const toSend = Object.fromEntries(changed.map((f) => [f.key, drafts[f.key]]))
+    const before = Object.fromEntries(changed.map((f) => [f.key, savedValue(f.key)]))
+    if (preSave && !(await preSave(changed, toSend))) return
+    const text = consentConflict(section, changed, toSend)
+    if (text !== null) {
       setMessages((prev) => {
         const next = { ...prev }
         for (const f of changed) if (f.password) next[f.key] = { tone: 'error', text }
@@ -418,48 +483,72 @@ export function useSaveBar({ section, fields, onSave, readBack, preSave, onSaved
       token = got
     }
     setSaving(true)
-    setUnknownKeys([])
+    setUnknownKeys((prev) => prev.filter((k) => !(k in toSend) || blocked?.(k)))
     try {
-      const outcomes = await writeByTarget(changed, sentDrafts, onSave, token)
+      const outcomes = await writeByTarget(changed, toSend, blocked, onSave, token)
+      if (!outcomes.length) {
+        shell.announce(NOT_LOADED_MESSAGE)
+        return
+      }
+      // Only what was really sent counts from here on.
+      const sentDrafts = Object.fromEntries(outcomes.flatMap(({ keys }) => keys.map((k) => [k, toSend[k]])))
+      for (const k of Object.keys(sentDrafts)) beforeRef.current[k] = before[k]
+      answeredRef.current = new Set([
+        ...[...answeredRef.current].filter((k) => !(k in sentDrafts)),
+        ...outcomes.flatMap(({ keys, outcome }) => (outcome.kind === 'unknown' && outcome.gatewayAnswered ? keys : [])),
+      ])
       const a = applyOutcomes(outcomes, byKey, sentDrafts)
-      if (a.unknown.length) {
-        const c = await runCheck(a.unknown, sentDrafts)
-        if (c.ok) {
-          finish({ ...a.nextKnown, ...c.known }, { ...a.nextMessages, ...c.msgs }, [...a.resolved, ...c.resolved], a.failed + c.failed, c.unknown, [...a.restartItems, ...c.restartItems], sentDrafts)
-        } else {
-          finish(a.nextKnown, a.nextMessages, a.resolved, a.failed, a.unknown, a.restartItems, sentDrafts)
-        }
+      const c = a.unknown.length ? await runCheck(a.unknown, sentDrafts) : null
+      if (c?.ok) {
+        finish({ ...a.nextKnown, ...c.known }, { ...a.nextMessages, ...c.msgs }, [...a.resolved, ...c.resolved], a.failed + c.failed, c.unknown, [...a.restartItems, ...c.restartItems], sentDrafts)
       } else {
-        finish(a.nextKnown, a.nextMessages, a.resolved, a.failed, [], a.restartItems, sentDrafts)
+        finish(a.nextKnown, a.nextMessages, a.resolved, a.failed, a.unknown, a.restartItems, sentDrafts)
       }
     } finally {
       setSaving(false)
     }
-  }, [saving, invalidKeys, changedKeys, byKey, drafts, savedValue, preSave, section, shell, onSave, runCheck, finish])
+  }, [sendableKeys, byKey, drafts, savedValue, blocked, preSave, section, shell, onSave, runCheck, finish])
+
+  const save = useCallback(async () => {
+    if (busy.current) return
+    // A Save that sends nothing ends here, before the lock: it must not hold
+    // up the next one.
+    if (stoppingKeys.length) {
+      focusField(section, stoppingKeys[0])
+      shell.announce(`Fix ${plural(stoppingKeys.length, 'value', 'values')} before saving.`)
+      return
+    }
+    if (!sendableKeys.length) {
+      if (changedKeys.length) shell.announce(NOT_LOADED_MESSAGE)
+      return
+    }
+    await alone(busy, runSave)
+  }, [runSave, stoppingKeys, sendableKeys, changedKeys, shell])
 
   const retry = useCallback(async () => {
     const keys = unknownKeys
-    if (!keys.length) return
-    const sentDrafts = unknownSentRef.current
-    const c = await runCheck(keys, sentDrafts)
-    if (c.ok) finish(c.known, c.msgs, c.resolved, failedCount + c.failed, c.unknown, c.restartItems, sentDrafts)
-  }, [unknownKeys, runCheck, finish, failedCount])
+    if (!keys.length || busy.current) return
+    setSaving(true)
+    await alone(busy, async () => {
+      const sentDrafts = unknownSentRef.current
+      const c = await runCheck(keys, sentDrafts)
+      if (c.ok) finish(c.known, c.msgs, c.resolved, failedCount + c.failed, c.unknown, c.restartItems, sentDrafts)
+      if (!c.ok || c.unknown.length === keys.length) shell.announce(stillUnconfirmed())
+    }).finally(() => setSaving(false))
+  }, [unknownKeys, runCheck, finish, failedCount, shell, stillUnconfirmed])
 
   const discard = useCallback(() => {
     setDrafts({})
-    setMessages((prev) => {
-      const next: Record<string, FieldMessage> = {}
-      for (const [k, m] of Object.entries(prev)) if (m.tone === 'warning') next[k] = m
-      return next
-    })
+    setSavedAt(null)
+    setMessages((prev) => Object.fromEntries(Object.entries(prev).filter(([, m]) => m.tone === 'warning')))
     setFailedCount(0)
     unknownSentRef.current = {}
     setUnknownKeys([])
     onDiscard?.()
   }, [onDiscard])
 
-  const restartCount = changedKeys.filter((k) => byKey.get(k)?.restart).length
-  const passwordCount = changedKeys.filter((k) => byKey.get(k)?.password).length
+  const restartCount = sendableKeys.filter((k) => byKey.get(k)?.restart).length
+  const passwordCount = sendableKeys.filter((k) => byKey.get(k)?.password).length
 
   return {
     section,
@@ -481,7 +570,9 @@ export function useSaveBar({ section, fields, onSave, readBack, preSave, onSaved
       count: n,
       restartCount,
       passwordCount,
-      invalidCount: invalidKeys.length,
+      /** A changed part cannot be saved until its values load again (FR-066). */
+      loadFirst,
+      invalidCount: stoppingKeys.length,
       failedCount,
       unknownCount: unknownKeys.length,
       saving,

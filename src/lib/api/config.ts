@@ -47,7 +47,7 @@ import type {
 } from '@/lib/api/generated/openapi-types'
 import { ApiError, isApiError } from '../api-error'
 import { REAUTH_HEADER } from './auth'
-import { request } from './http'
+import { request, SAVE_BAR_WRITE } from './http'
 
 // Config validEnum coercion counter — incremented each time validEnum replaces
 // an unexpected backend enum value with the fallback. Exposed on
@@ -350,7 +350,7 @@ export async function updateConfig(data: Partial<Config>): Promise<Config> {
   const raw = await request<Record<string, unknown>>('/config', {
     method: 'PUT',
     body: JSON.stringify(wireBody),
-  })
+  }, undefined, undefined, SAVE_BAR_WRITE)
   return rawToFrontendConfig(raw)
 }
 
@@ -374,6 +374,8 @@ export function updateRetentionSettings(body: RetentionSettingsUpdate): Promise<
     '/settings/retention',
     { method: 'PUT', body: JSON.stringify(body) },
     RetentionSettingsSchema as ZodType<RetentionSettings>,
+    undefined,
+    SAVE_BAR_WRITE,
   )
 }
 
@@ -404,7 +406,7 @@ export async function updatePerformanceSettings(
       method: 'PUT',
       headers: reAuthToken ? { [REAUTH_HEADER]: reAuthToken } : undefined,
       body: JSON.stringify(body),
-    }, PerformanceSettingsSchema)
+    }, PerformanceSettingsSchema, undefined, SAVE_BAR_WRITE)
   } catch (err) {
     throw performanceWriteError(err, body)
   }
@@ -634,6 +636,8 @@ export function updateMemorySettings(body: MemorySettings): Promise<MemorySettin
     '/settings/memory',
     { method: 'PUT', body: JSON.stringify(body) },
     MemorySettingsSchema as ZodType<MemorySettings>,
+    undefined,
+    SAVE_BAR_WRITE,
   )
 }
 
@@ -659,6 +663,8 @@ export function putContextSettings(body: ContextSettingsUpdate): Promise<Context
     '/settings/context',
     { method: 'PUT', body: JSON.stringify(body) },
     ContextSettingsSchema as ZodType<ContextSettings>,
+    undefined,
+    SAVE_BAR_WRITE,
   )
 }
 
@@ -684,5 +690,7 @@ export function updateThirdPartyAgentSettings(body: ThirdPartyAgentSettings): Pr
     '/settings/third-party-agents',
     { method: 'PUT', body: JSON.stringify(body) },
     ThirdPartyAgentSettingsViewSchema as ZodType<ThirdPartyAgentSettingsView>,
+    undefined,
+    SAVE_BAR_WRITE,
   )
 }
