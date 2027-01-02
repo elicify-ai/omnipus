@@ -395,8 +395,9 @@ var ErrEmptyArgv = errors.New("hardened_exec: argv is empty")
 // - Has captured stdout/stderr (each capped at 4 MiB).
 //
 // Returns ErrEmptyArgv if argv has zero length. Other returned errors
-// indicate the child could not be started; once started, normal exit codes
-// are reported via Result.ExitCode regardless of zero/non-zero.
+// indicate the child could not be started or its result could not be
+// collected; otherwise exit codes are reported via Result.ExitCode regardless
+// of zero/non-zero.
 func Run(ctx context.Context, argv []string, env []string, lim Limits) (Result, error) {
 	if len(argv) == 0 {
 		return Result{}, ErrEmptyArgv
@@ -622,7 +623,7 @@ func runOnCurrentThread(ctx context.Context, argv []string, env []string, lim Li
 	end := WaitForCommand(runCtx, cmd)
 	duration := time.Since(start)
 	if end.Err != nil {
-		slog.Warn("hardened_exec: could not collect the command's result", "error", end.Err)
+		return Result{}, fmt.Errorf("hardened_exec: could not collect the command's result: %w", end.Err)
 	}
 
 	// HIGH-1: surface platform limitations to the caller. Set

@@ -8,23 +8,35 @@
 // JOB_CLOSE), and the cross-platform cmd.WaitDelay backstop set by
 // PrepareCommandForTermination guarantees Wait() cannot block on a stuck pipe indefinitely.
 //
-// We therefore leave cmd.Cancel as the os/exec default (Process.Kill), which
-// on Windows calls TerminateProcess on the child handle. There is no
-// platform-correct group-kill to install here without a Job Object owned by
-// the cancel path; the WaitDelay backstop is the cross-platform guarantee.
+// cmd.Cancel therefore ends only the child itself, like the os/exec default
+// (Process.Kill -> TerminateProcess). There is no platform-correct group-kill
+// to install here without a Job Object owned by the cancel path; the
+// WaitDelay backstop is the cross-platform guarantee.
 
 package sandbox
 
-import "os/exec"
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"syscall"
+)
 
-// installProcessGroupCancel is a no-op on Windows: the default cmd.Cancel
-// (Process.Kill -> TerminateProcess) plus the caller's cmd.WaitDelay backstop
-// already bound the foreground child's lifetime. See file header.
+// installProcessGroupCancel sets cmd.Cancel so that it ends the child (only
+// the child, see file header) and, as on Unix, returns os.ErrProcessDone when
+// the child had already ended. Process.Kill does not say so on Windows: it
+// returns EINVAL once Wait has collected the child, and before that
+// TerminateProcess refuses an ended process with ERROR_ACCESS_DENIED. The
+// handle is the one the child was started with, so a living child does not
+// refuse it.
 func installProcessGroupCancel(cmd *exec.Cmd) {
-	// Explicitly unused: the Windows path installs no cancel hook (see the
-	// function doc above). Named so the parameter is not mistaken for an
-	// oversight.
-	_ = cmd
+	cmd.Cancel = func() error {
+		err := cmd.Process.Kill()
+		if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ERROR_ACCESS_DENIED) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
 }
 
 // setChildProcessGroup is a no-op on Windows: Go's os/exec on Windows does

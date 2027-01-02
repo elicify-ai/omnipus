@@ -70,8 +70,8 @@ func setChildProcessGroup(cmd *exec.Cmd) {
 // group is gone the number can be given to another program, so the closure
 // stops signaling as soon as it sees that.
 //
-// Returns os.ErrProcessDone when the group was already gone, which os/exec
-// does not treat as a cancellation error.
+// Returns os.ErrProcessDone when nothing was left to end, which os/exec does
+// not treat as a cancellation error, and an error when SIGKILL was refused.
 func installProcessGroupCancel(cmd *exec.Cmd) {
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
@@ -83,9 +83,16 @@ func installProcessGroupCancel(cmd *exec.Cmd) {
 		}
 		// SIGTERM the whole group first (negative pid == process group).
 		// Setpgid made the child its own group leader with pgid == pid.
-		if err := syscall.Kill(-pid, syscall.SIGTERM); errors.Is(err, syscall.ESRCH) {
+		err := syscall.Kill(-pid, syscall.SIGTERM)
+		if errors.Is(err, syscall.ESRCH) {
 			return os.ErrProcessDone
-		} else if err != nil {
+		}
+		var whenGone error
+		if err != nil {
+			// Nobody in the group got the signal. macOS answers so (EPERM) when
+			// only ended programs are left that nobody has collected yet. If the
+			// group then goes away, it was not this stop that ended it.
+			whenGone = os.ErrProcessDone
 			// Fall back to signaling just the direct child. A failure here is
 			// not the end: the SIGKILL step below follows in any case.
 			if childErr := cmd.Process.Signal(syscall.SIGTERM); childErr != nil {
@@ -98,18 +105,23 @@ func installProcessGroupCancel(cmd *exec.Cmd) {
 		// ignores SIGTERM cannot survive the stop.
 		for deadline := time.Now().Add(cancelGraceDuration); time.Now().Before(deadline); {
 			if errors.Is(syscall.Kill(-pid, 0), syscall.ESRCH) {
-				return nil
+				return whenGone
 			}
 			time.Sleep(groupGonePollInterval)
 		}
-		err := syscall.Kill(-pid, syscall.SIGKILL)
-		if err == nil || errors.Is(err, syscall.ESRCH) {
+		err = syscall.Kill(-pid, syscall.SIGKILL)
+		if err == nil {
 			return nil
 		}
-		// Last resort: kill the direct child via the safe OS handle.
-		if killErr := cmd.Process.Kill(); killErr != nil {
-			return fmt.Errorf("kill process group %d: %w", pid, err)
+		if errors.Is(err, syscall.ESRCH) {
+			return whenGone
 		}
-		return nil
+		// Last resort: kill the direct child via the safe OS handle. The rest of
+		// the group may still run, so the refusal is reported in any case. killErr
+		// is not wrapped: os.ErrProcessDone would read as "nothing left to end".
+		if killErr := cmd.Process.Kill(); killErr != nil {
+			slog.Debug("sandbox: could not kill the direct child of a stopped command", "error", killErr)
+		}
+		return fmt.Errorf("kill process group %d: %w", pid, err)
 	}
 }
