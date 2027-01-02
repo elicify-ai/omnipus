@@ -657,6 +657,8 @@ Code: `pkg/agent/task_run_loop.go`; `pkg/agent/goal_loop.go::checkGoalLoopAfterT
 
 ## 12. Amendment — 2026-09-20 (issue #761): god mode keeps every agent's own ceiling, and the Judge no longer refuses
 
+**Changed by #2305, 2 January 2027** (fewer-permission-questions-2305-spec.md): In God Mode an agent's own Ask is lifted, except for the God Mode list. The Judge's own Deny values hold, so nothing changes for the Judge.
+
 **What changes for the operator.** Turn god mode on and plans keep moving. Before this, a finished plan task ended "failed" with an adjudication refusal, and everything waiting on it stayed blocked for good — issue #761. Now the Judge judges as usual, with exactly the same read-only reach it has when god mode is off.
 
 **What god mode does, stated accurately.** God mode sets the **global** tool policy to `allow` for every tool and removes global permission prompting. That is the whole of its tool-policy effect. The per-agent policy still applies, and an agent is never granted a tool its own policy denies. A per-agent `ask` still asks. The merge rule is unchanged: strictest wins, `deny > ask > allow`.

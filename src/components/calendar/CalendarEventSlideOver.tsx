@@ -64,6 +64,7 @@ import type { Task, TaskTrigger, TaskCreateRequest, TaskRun, Todo, AcceptanceCri
 import { useUiStore } from '@/store/ui'
 import { useAuthStore } from '@/store/auth'
 import { useWorkspaceTeamIds } from '@/hooks/useWorkspaceTeamIds'
+import { AskBeforeStepsField } from '@/components/workspaces/AskBeforeStepsField'
 import { TaskWebsiteLogins } from '@/components/workspaces/TaskWebsiteLogins'
 import {
   TASK_SAVE_KEY, showSavedTask, touchesWebsiteLogins, useTaskLoginsBeingSaved, useTaskWebsiteLogins, type TaskSave,
@@ -154,6 +155,7 @@ function calendarEventOpeningValues(task: Task) {
     criteria: task.criteria ?? [],
     dod: task.dod ?? [],
     runIsolated: task.run_isolated === true,
+    askBeforeSteps: task.ask_before_approval_steps === true,
     recurrence,
     anchor,
     isRrule: !!trigger,
@@ -208,6 +210,8 @@ export function CalendarEventSlideOver({
   const [loginDraftEdited, setLoginDraftEdited] = useState(false)
   // session-core FR-017: forces every run into a fresh independent chat.
   const [runIsolated, setRunIsolated] = useState(false)
+  // Every step set to Ask waits for a person in the runs of this task.
+  const [askBeforeSteps, setAskBeforeSteps] = useState(false)
   const [titleError, setTitleError] = useState('')
   const [saveError, setSaveError] = useState<string | null>(null)
   // GOAL-FR-047/FR-053/D-C (R-26) — the calendar slide-over gets the same
@@ -247,6 +251,7 @@ export function CalendarEventSlideOver({
     setCriteria(values?.criteria ?? [])
     setDod(values?.dod ?? [])
     setRunIsolated(values?.runIsolated ?? false)
+    setAskBeforeSteps(values?.askBeforeSteps ?? false)
     setAnchorDate(values?.anchor ?? createInitialDate ?? new Date())
     setRecurrence(values?.recurrence ?? { kind: 'none' })
     setTitleError('')
@@ -404,6 +409,7 @@ export function CalendarEventSlideOver({
     if (agentChanged) data.agent_id = agentId
     if (trimmedPrompt !== baseline.prompt.trim()) data.prompt = trimmedPrompt
     if (runIsolated !== baseline.runIsolated) data.run_isolated = runIsolated
+    if (askBeforeSteps !== baseline.askBeforeSteps) data.ask_before_approval_steps = askBeforeSteps
 
     const criteriaChanged = JSON.stringify(criteria) !== JSON.stringify(baseline.criteria)
     const dodChanged = JSON.stringify(dod) !== JSON.stringify(baseline.dod)
@@ -511,6 +517,7 @@ export function CalendarEventSlideOver({
         dod,
         trigger,
         run_isolated: runIsolated,
+        ask_before_approval_steps: askBeforeSteps,
         ...approvedLogins,
         // Fold the buffered create-mode checklist into the new task; omit when
         // empty to keep the request minimal.
@@ -716,6 +723,13 @@ export function CalendarEventSlideOver({
               </p>
             </div>
           </div>
+
+          <AskBeforeStepsField
+            id="ces-ask-before-steps"
+            checked={!askBeforeSteps}
+            onCheckedChange={(auto) => setAskBeforeSteps(!auto)}
+            disabled={isPending}
+          />
 
           {/* FR-020: upcoming fires preview, server-sourced (edit mode, active RRULE only) */}
           {opening?.isRrule && previewError && (

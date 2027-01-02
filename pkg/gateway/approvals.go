@@ -31,6 +31,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 )
 
@@ -99,6 +100,10 @@ type approvalEntry struct {
 	Args       map[string]any
 	AgentID    string
 
+	// Login is the website login this card asks to approve for a task; nil on
+	// every other card. Immutable after creation.
+	Login *agent.TaskLoginApproval
+
 	// SessionID is the ACTING session id — the id of the session whose turn
 	// is actually asking for approval (ADR-057 FR-080). For a delegated child
 	// turn that is the CHILD's own session id, never the chat's.
@@ -111,8 +116,8 @@ type approvalEntry struct {
 	// session_id from this field, so the wire `session_id` is the acting
 	// (child) session id, never the chat's. The chat the inline approval
 	// renders in is carried separately by the optional `root_session_id`
-	// (server-derived root of the ParentSessionID chain, omitted when equal
-	// to session_id; ws_tool_approval.go::approvalSessionContext).
+	// (server-derived, omitted when equal to session_id;
+	// ws_tool_approval.go::approvalCardContext).
 	//
 	// What is load-bearing: this field is read in-process (never round-tripped through
 	// the wire frame) by cancelAllPendingForSessions and by the approve/deny
@@ -130,7 +135,14 @@ type approvalEntry struct {
 
 	TurnID    string
 	CreatedAt time.Time
+	// ExpiresAt is when the card's time limit ends. It is zero for a card
+	// without a time limit (see TaskRun).
 	ExpiresAt time.Time
+	// TaskRun is true when the acting session belongs to a task run, itself
+	// or as a helper of one. Such a card has no time limit and counts
+	// against the limit of waiting task runs, not against that of the chats.
+	// Immutable after creation.
+	TaskRun bool
 
 	// RoomRef names the group chat of a room's pre-admission card
 	// (omnipus-system-agent FR-251, K7) or of a member's own approval inside
@@ -162,11 +174,14 @@ type approvalEntry struct {
 	resultCh chan ApprovalOutcome
 
 	// timer fires after the configured timeout and transitions pending→denied_timeout.
+	// nil for a card without a time limit and once the card is settled.
 	timer *time.Timer
 }
 
 // approvalExtras are the optional origin fields of a new approval.
 type approvalExtras struct {
+	// Login: the website login the card asks to approve for a task.
+	Login            *agent.TaskLoginApproval
 	RoomRef          *generated.RoomRef
 	OriginLabel      string
 	RoomPreAdmission bool
@@ -174,6 +189,9 @@ type approvalExtras struct {
 	// answer-time re-check (Skills & Tools C-9, C-24).
 	Skill        *generated.ToolApprovalSkill
 	SkillRecheck func() string
+	// TaskRun marks a card raised by a task run or one of its helpers: no
+	// time limit, counted apart from the cards of chats.
+	TaskRun bool
 }
 
 // ApprovalOutcome is the result delivered to the blocked agent loop goroutine.
@@ -315,7 +333,7 @@ var allApprovalDenialReasons = []string{
 }
 
 // approvalRegistryV2 is the central in-process approval registry (FR-016, FR-070).
-// It enforces the saturation cap (default 64) and the full Approval State Table.
+// It enforces the saturation cap, when one is set, and the full Approval State Table.
 //
 // The V2 suffix is historical: it originally distinguished this registry from
 // the legacy wsApprovalRegistry / exec_approval_request/response WS protocol
@@ -331,6 +349,8 @@ type approvalRegistryV2 struct {
 	approvedCalls approvedCallIndex
 
 	// maxPending is the saturation cap (FR-016).  0 = unlimited (discouraged).
+	// It holds for each of the two groups on its own: cards of chats, and
+	// cards of task runs (approvalEntry.TaskRun).
 	// Set once at construction; protected by maxPending atomic for fast reads.
 	maxPendingAtomic atomic.Int64
 	maxPending       int // canonical source
@@ -456,9 +476,15 @@ func (r *approvalRegistryV2) scheduleTerminalDelete(approvalID string) {
 //
 // Returns (entry, true) if accepted.
 // Returns (saturatedEntry, false) if the saturation cap is reached; the returned
-// entry is already in denied_saturated state (FR-016, MAJ-009).
+// entry is already in denied_saturated state (FR-016, MAJ-009). Cards of chats
+// and cards of task runs are counted apart, each against the same cap, so
+// waiting tasks never take the last place of a chat and the other way round.
 // Returns (missingTurnIDEntry, false) if turnID is empty; the returned entry
 // is already in denied_missing_turn_id state (D-03, ADR-092) — see below.
+//
+// A card of a task run (approvalExtras.TaskRun) gets no timer: it waits until
+// a person answers it, its run is stopped, its agent is deleted or the gateway
+// shuts down.
 func (r *approvalRegistryV2) requestApproval(
 	toolCallID, toolName string,
 	args map[string]any,
@@ -507,6 +533,7 @@ func (r *approvalRegistryV2) requestApproval(
 			TurnID:     turnID,
 			CreatedAt:  time.Now(),
 			RoomRef:    extra.RoomRef, OriginLabel: extra.OriginLabel, RoomPreAdmission: extra.RoomPreAdmission,
+			TaskRun:  extra.TaskRun,
 			state:    ApprovalStateDeniedMissingTurnID,
 			resultCh: make(chan ApprovalOutcome, 1),
 		}
@@ -527,10 +554,10 @@ func (r *approvalRegistryV2) requestApproval(
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	// Saturation check (FR-016, MAJ-009).
+	// Saturation check (FR-016, MAJ-009), within the card's own group.
 	pendingCount := 0
 	for _, e := range r.entries {
-		if e.state == ApprovalStatePending {
+		if e.state == ApprovalStatePending && e.TaskRun == extra.TaskRun {
 			pendingCount++
 		}
 	}
@@ -547,6 +574,7 @@ func (r *approvalRegistryV2) requestApproval(
 			TurnID:     turnID,
 			CreatedAt:  time.Now(),
 			RoomRef:    extra.RoomRef, OriginLabel: extra.OriginLabel, RoomPreAdmission: extra.RoomPreAdmission,
+			TaskRun:  extra.TaskRun,
 			state:    ApprovalStateDeniedSaturated,
 			resultCh: make(chan ApprovalOutcome, 1),
 		}
@@ -555,8 +583,6 @@ func (r *approvalRegistryV2) requestApproval(
 		return synthetic, false
 	}
 
-	now := time.Now()
-	expiresAt := now.Add(r.timeout)
 	e := &approvalEntry{
 		ApprovalID: uuid.New().String(),
 		ToolCallID: toolCallID,
@@ -565,22 +591,27 @@ func (r *approvalRegistryV2) requestApproval(
 		AgentID:    agentID,
 		SessionID:  actingSessionID,
 		TurnID:     turnID,
-		CreatedAt:  now,
-		ExpiresAt:  expiresAt,
+		CreatedAt:  time.Now(),
 		RoomRef:    extra.RoomRef, OriginLabel: extra.OriginLabel, RoomPreAdmission: extra.RoomPreAdmission,
 		Skill: extra.Skill, skillRecheck: extra.SkillRecheck,
+		TaskRun:  extra.TaskRun,
 		state:    ApprovalStatePending,
 		resultCh: make(chan ApprovalOutcome, 1),
 	}
 
 	// Arm the timeout timer (FR-016, SC-006: default gateway.go::defaultToolApprovalTimeout).
-	e.timer = time.AfterFunc(r.timeout, func() {
-		r.fireTimeout(e.ApprovalID)
-		r.notifyTimedOut(e)
-	})
+	// A card of a task run has none.
+	if !e.TaskRun {
+		e.ExpiresAt = e.CreatedAt.Add(r.timeout)
+		e.timer = time.AfterFunc(r.timeout, func() {
+			r.fireTimeout(e.ApprovalID)
+			r.notifyTimedOut(e)
+		})
+	}
 
 	r.entries[e.ApprovalID] = e
 	r.pendingCount.Add(1)
+	e.Login = extra.Login
 	return e, true
 }
 
@@ -780,7 +811,8 @@ func (r *approvalRegistryV2) get(approvalID string) *approvalEntry {
 	return e
 }
 
-// pendingApprovals returns a snapshot of all pending entries.
+// pendingApprovals returns a snapshot of all pending entries whose time limit,
+// if they have one, is not over.
 // Used for the session_state WS event.
 func (r *approvalRegistryV2) pendingApprovals() []*approvalEntry {
 	r.mu.Lock()
@@ -788,7 +820,7 @@ func (r *approvalRegistryV2) pendingApprovals() []*approvalEntry {
 	now := time.Now()
 	out := make([]*approvalEntry, 0)
 	for _, e := range r.entries {
-		if e.state == ApprovalStatePending && now.Before(e.ExpiresAt) {
+		if e.state == ApprovalStatePending && (e.ExpiresAt.IsZero() || now.Before(e.ExpiresAt)) {
 			out = append(out, e)
 		}
 	}
@@ -969,7 +1001,18 @@ func (r *approvalRegistryV2) pendingGaugeValue() int64 {
 	return r.pendingCount.Load()
 }
 
+// expiresInMsField is the wire value of expires_in_ms, relative to now: nil,
+// so the field is left out, for a card without a time limit.
+func (e *approvalEntry) expiresInMsField() *int {
+	if e.ExpiresAt.IsZero() {
+		return nil
+	}
+	ms := int(e.expiresInMs())
+	return &ms
+}
+
 // expiresInMs returns milliseconds until this entry expires (clamped to 0).
+// Only meaningful for a card with a time limit; see expiresInMsField.
 func (e *approvalEntry) expiresInMs() int64 {
 	remaining := time.Until(e.ExpiresAt)
 	if remaining < 0 {

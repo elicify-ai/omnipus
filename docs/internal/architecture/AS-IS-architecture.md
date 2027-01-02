@@ -671,7 +671,7 @@ Two separate lists of tools exist, and only one of them can run anything.
 - **The catalog** is the global `BuiltinRegistry` (`pkg/tools/builtin_registry.go::RegisterBuiltin`). It holds descriptions only and backs `GET /api/v1/tools`. `pkg/gateway/central_builtin_registry.go::buildCentralBuiltinRegistry` fills it with five families (system, general, browser, knowledge, grep). The header of that file says its instances are never executed. `RegisterBuiltin` rejects a nil tool, an empty name or a duplicate; the central builder logs a duplicate and skips it, which is not fatal. The reserved `system.` prefix is not checked here: it applies to externally supplied MCP registrations (`pkg/tools/builtin_registry.go::ValidateMCPName`).
 - **The execution registry** is one `ToolRegistry` per agent, created in `pkg/agent/instance.go`. Only a tool in this registry can be called.
 
-**Who decides what an agent may use.** Policy has two layers: a global ceiling (`cfg.Sandbox.ToolPolicies`) and sparse per-agent overrides. `pkg/tools/compositor.go::mergeStoredPolicyLayers` merges them strictest-first (deny beats ask beats allow). If both sides are empty the result is deny, with an Error log. God Mode lifts only the global layer to allow; per-agent deny and ask still hold. A tool on the always-ask list never resolves to plain allow (`pkg/tools/always_ask.go::IsAlwaysAsk`). MCP tools also need an assignment (see the MCP section).
+**Who decides what an agent may use.** Policy has two layers: a global ceiling (`cfg.Sandbox.ToolPolicies`) and sparse per-agent overrides. `pkg/tools/compositor.go::mergeStoredPolicyLayers` merges them strictest-first (deny beats ask beats allow). If both stored layers are empty, a registered tool-source default may answer ask or deny for one of its own tools; otherwise the result is deny, with an Error log. In God Mode the agent's own deny, and the settings of the tools on the God Mode list, survive the permission check, and the default layer is not consulted. **Changed by #2305, 2 January 2027** (fewer-permission-questions-2305-spec.md): the God Mode list counts. MCP tools also need an assignment (see the MCP section).
 
 **Boot check.** `pkg/config/validate.go::ReconcileToolPolicyCeiling` only adds shipped defaults for builtins missing from the ceiling. It never overwrites. `pkg/gateway/gateway_sandbox.go::repairAndValidateToolPolicyCoverage` then checks coverage. A remaining gap aborts boot; on reload it rejects the new config and keeps the old one.
 
@@ -727,7 +727,7 @@ A skill is a folder with a `SKILL.md`. The model first sees a menu, and loads th
 - A shared UDP media socket if `tools.browser.webrtc_media_udp_port` is above 0 (otherwise ephemeral ports). On a bind error it tries up to 16 higher ports.
 - An optional ICE-TCP listener (`webrtc_media_tcp_port`).
 - An optional embedded TURN relay on UDP and optionally TCP (`webrtc/turnserver.go`).
-- Loopback proxies: egress (`pkg/sandbox/egress_proxy.go`) and exec (`pkg/security/execproxy.go`).
+- Loopback proxy: egress (`pkg/sandbox/egress_proxy.go`). A second one for shell commands (`pkg/security/execproxy.go`) was removed on 2026-12-28: no command used it.
 
 **Who owns an attachment** (tab, capture and viewer). The pool is keyed by `BrowsingKey`; WebRTC offers are ordered by epoch in `handleWebRTCOffer`, and `/api/v1/browser/ws` is behind the ordinary sign-in. The exact key that ties a tab, a capture stream and a viewer together, and the access check at each hop: not traced (Unknown).
 

@@ -57,6 +57,7 @@ package tools
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -101,35 +102,28 @@ const turnIDAssertionMsg = "ADR-092 escalation must carry the calling turn's non
 	"and the bash call hangs until the user cancels (reproduces UAT tester t5, session " +
 	"session_01M390ZHHGPP4M3J6MSKJRM003, 2026-09-24)"
 
-// TestEnforceShellPermissionMode_D7FilesystemPreflightCarriesNonEmptyTurnID
-// reproduces the UAT defect directly: a write outside the work dir under
-// Auto mode (t5's `touch /etc/t5-probe`-shaped command) must escalate with a
-// non-empty turnID. It currently does not — requestPreflightApproval
-// (shell_permission_mode.go) hardcodes turnID as the literal "" in its call
-// to RequestShellApproval.
-func TestEnforceShellPermissionMode_D7FilesystemPreflightCarriesNonEmptyTurnID(t *testing.T) {
+// #2305: an outside write under Auto is refused and still leaves no card.
+func TestEnforceShellPermissionMode_D7FilesystemAutoLeavesNoCard(t *testing.T) {
 	tool, ctx, _, _ := permTestFixture(t, ShellModeAuto, true)
 	capture := &turnIDCapturingApprovalRequester{approve: true}
 	tool.approvalRequester = capture
 
-	outsideDir, err := os.MkdirTemp("", "adr092-turnid-fs-")
+	outsideDir, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(outsideDir) })
-	cmd := "touch " + outsideDir + "/t5-probe"
-
+	outsideFile := filepath.Join(outsideDir, "turnid-probe.txt")
+	require.NoError(t, os.WriteFile(outsideFile, []byte("fixture"), 0o600))
+	cmd := "touch " + outsideFile
 	perm, result := tool.enforceShellPermissionMode(ctx, cmd)
-	require.Nil(t, result, "an APPROVED escalation must not refuse the command")
-	require.NotNil(t, perm)
-	require.Equal(t, 1, capture.calls, "a write outside the work dir must escalate exactly once")
-	assert.NotEmpty(t, capture.lastTurnID, turnIDAssertionMsg)
+	require.Nil(t, perm, "Auto must refuse the outside write with no per-call access")
+	require.NotNil(t, result)
+	assert.True(t, result.IsError)
+	assert.Nil(t, result.ExitCode, "the refusal must come before any child starts")
+	assert.Equal(t, outsideWriteRefusal2305, result.ForLLM)
+	require.Zero(t, capture.calls, "there must be no approval to carry a turn ID")
+	assert.Empty(t, capture.lastTurnID)
 }
 
-// TestEnforceShellPermissionMode_D8NetworkPreflightCarriesNonEmptyTurnID is
-// the D8 counterpart: enforceNetworkPreflight also calls
-// requestPreflightApproval — the SAME function the D7 test above exercises,
-// with the SAME hardcoded "" — proving the fs and network pre-flights share
-// one call site and one bug, not two independent defects.
-func TestEnforceShellPermissionMode_D8NetworkPreflightCarriesNonEmptyTurnID(t *testing.T) {
+func TestEnforceShellPermissionMode_D8NetworkAutoLeavesNoCard(t *testing.T) {
 	tool, ctx, _, _ := permTestFixture(t, ShellModeAuto, true)
 	capture := &turnIDCapturingApprovalRequester{approve: true}
 	tool.approvalRequester = capture
@@ -137,8 +131,8 @@ func TestEnforceShellPermissionMode_D8NetworkPreflightCarriesNonEmptyTurnID(t *t
 	perm, result := tool.enforceShellPermissionMode(ctx, "curl https://example.com")
 	require.Nil(t, result)
 	require.NotNil(t, perm)
-	require.Equal(t, 1, capture.calls)
-	assert.NotEmpty(t, capture.lastTurnID, turnIDAssertionMsg)
+	require.Zero(t, capture.calls)
+	assert.Empty(t, capture.lastTurnID)
 }
 
 // TestEnforceShellPermissionMode_D3AskRuleCarriesNonEmptyTurnID is the third

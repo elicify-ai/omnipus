@@ -17,7 +17,6 @@
 package gateway
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -32,52 +31,19 @@ import (
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools/browser"
+	"github.com/stretchr/testify/assert"
 )
 
-// goldenAskList is a literal, reviewable copy of the 27 catalog tool names
-// the founder's ruled choices file
-// (/Users/danielpiatkowski/Desktop/auto-approve-choices.json, saved
-// 2026-09-23T14:20:18Z) marks "asks" — every non-MCP entry with
-// choice=="asks". Moving a tool off this list, or onto it, needs a
-// deliberate edit HERE as well as in pkg/tools/auto_approve.go's table
-// (§6 point 6): that is the point of the golden copy.
+// #2305 part one §2: exactly these builtin tools ask under Auto (21 names),
+// and these two ask in chats and run in tasks (the third value).
 var goldenAskList = []string{
-	"add_mcp_server",
-	// Browser parity spec #2306 FR-043: browser_evaluate and
-	// browser_upload_file leave the ask-list — with Auto-approve on they run,
-	// and the new browser_login/browser_steps join as AutoRuns, never here.
-	"configure_channel",
-	"configure_provider",
-	"create_agent",
-	"delete_agent",
-	"delete_task",
-	"delete_workspace",
-	"disable_channel",
-	"edit_skill",
-	"enable_channel",
-	"environment_setup",
-	"install_skill",
-	"remove_mcp_server",
-	"reply",
-	"request_mount",
-	"run_doctor",
-	"send_email",
-	"serve_web",
-	"set_config",
-	"test_channel",
-	"test_provider",
-	"update_agent",
-	"update_workspace",
-	// omnipus-system-agent FR-021 (2026-10-13): the connection, permission
-	// and secret-removal/selection tools join the ask-list — the deliberate
-	// two-place edit (this golden copy and pkg/tools/auto_approve.go).
-	"connect_channel",
-	"set_channel_outbound", // channels FR-032: explicit AutoAsks, never fallback-only.
-	"connect_mailbox",
-	"remove_secret",
-	"select_secret_version",
-	"set_agent_permissions",
+	"request_mount", "set_agent_permissions", "create_agent", "update_agent", "delete_agent",
+	"update_workspace", "delete_workspace", "set_config", "configure_provider",
+	"add_mcp_server", "remove_mcp_server", "connect_channel", "configure_channel",
+	"enable_channel", "set_channel_outbound", "connect_mailbox", "remove_secret",
+	"select_secret_version", "install_skill", "edit_skill", "delete_task",
 }
+var goldenAsksInChatsList = []string{"send_email", "reply"}
 
 // catalogToolNames returns every name buildCentralBuiltinRegistry(nil) —
 // the SAME function the gateway calls at boot for GET /api/v1/tools — puts
@@ -316,79 +282,33 @@ func TestAutoApproveClassification_MutationSelfCheck_CeilingCoverageCatchesRemov
 	}
 }
 
-// --- Check 4: every AutoRunsIfArgs tool's live catalog instance implements the classifier ---
+// --- Check 4: file tools have no argument-dependent class (#2305 §1). ---
 
-func checkClassifiersExist(instances map[string]tools.Tool, table map[string]tools.AutoApproveClass) []string {
+func checkFileToolClasses(table map[string]tools.AutoApproveClass) []string {
 	var errs []string
-	names := make([]string, 0, len(table))
-	for name, class := range table {
-		if class == tools.AutoRunsIfArgs {
-			names = append(names, name)
-		}
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		inst, ok := instances[name]
-		if !ok {
-			errs = append(errs, "AutoRunsIfArgs tool \""+name+"\" has no live catalog instance to check")
-			continue
-		}
-		if _, ok := inst.(tools.AutoApproveClassifier); !ok {
-			errs = append(errs, "AutoRunsIfArgs tool \""+name+"\"'s live instance does not implement tools.AutoApproveClassifier")
+	for _, name := range []string{"write_file", "edit_file", "append_file", "send_file", "browser_screenshot", "download_email_attachment"} {
+		if got := table[name]; got != tools.AutoRuns {
+			errs = append(errs, name+": want runs, got "+got.String())
 		}
 	}
 	return errs
 }
 
-func catalogInstancesByName(t *testing.T) map[string]tools.Tool {
-	t.Helper()
-	reg, _ := buildCentralBuiltinRegistry(nil)
-	out := make(map[string]tools.Tool, len(reg.All()))
-	for _, tl := range reg.All() {
-		out[tl.Name()] = tl
+func TestAutoApproveClassification_FileToolsRunWithoutArgumentClass(t *testing.T) {
+	if errs := checkFileToolClasses(tools.AutoApproveClassTable()); len(errs) != 0 {
+		t.Errorf("file-tool classes:\n%s", strings.Join(errs, "\n"))
 	}
-	return out
 }
 
-func TestAutoApproveClassification_RunsIfArgsToolsImplementClassifier(t *testing.T) {
-	instances := catalogInstancesByName(t)
+func TestAutoApproveClassification_MutationSelfCheck_FileClassesCatchDrift(t *testing.T) {
 	table := tools.AutoApproveClassTable()
-	if errs := checkClassifiersExist(instances, table); len(errs) > 0 {
-		t.Errorf("AutoRunsIfArgs classifier gap(s):\n%s", strings.Join(errs, "\n"))
+	if errs := checkFileToolClasses(table); len(errs) != 0 {
+		t.Fatalf("precondition: file-tool classes already drift: %v", errs)
 	}
-}
-
-func TestAutoApproveClassification_MutationSelfCheck_ClassifiersExistCatchesMissingImpl(t *testing.T) {
-	instances := catalogInstancesByName(t)
-	table := tools.AutoApproveClassTable()
-	if errs := checkClassifiersExist(instances, table); len(errs) != 0 {
-		t.Skipf("precondition not met: a real AutoRunsIfArgs tool does not implement the classifier yet (expected until every lane lands): %v", errs)
+	table["write_file"] = tools.AutoAsks
+	if errs := checkFileToolClasses(table); len(errs) != 1 || !strings.HasPrefix(errs[0], "write_file:") {
+		t.Fatalf("file-tool guard did not report exactly the planted write_file drift: %v", errs)
 	}
-	mutated := make(map[string]tools.Tool, len(instances))
-	for k, v := range instances {
-		mutated[k] = v
-	}
-	// #920 (read-boundary-consistency-spec.md, Regression Test Requirements:
-	// "tally update; check 4 still passes after classifier deletion"):
-	// read_file is class runs now and carries no classifier, so the mutation
-	// targets write_file, which stays runs_if_args (MV-5).
-	mutated["write_file"] = stubNonClassifierTool{name: "write_file"}
-	if errs := checkClassifiersExist(mutated, table); len(errs) == 0 {
-		t.Fatal("mutation self-check failed: substituting a non-classifier stub for write_file did not make the classifiers-exist check fail")
-	}
-}
-
-// stubNonClassifierTool is a minimal tools.Tool that deliberately does NOT
-// implement tools.AutoApproveClassifier, for the check-4 mutation self-check.
-type stubNonClassifierTool struct{ name string }
-
-func (s stubNonClassifierTool) Name() string                 { return s.name }
-func (s stubNonClassifierTool) Description() string          { return "stub" }
-func (s stubNonClassifierTool) Parameters() map[string]any   { return map[string]any{} }
-func (s stubNonClassifierTool) Scope() tools.ToolScope       { return tools.ScopeGeneral }
-func (s stubNonClassifierTool) Category() tools.ToolCategory { return tools.CategoryFilesystem }
-func (s stubNonClassifierTool) Execute(ctx context.Context, args map[string]any) *tools.ToolResult {
-	return tools.ErrorResult("stub: not callable")
 }
 
 // --- Check 5: safe default — an unknown name asks, and AutoAsks is the zero value ---
@@ -412,7 +332,7 @@ func TestAutoApproveClassification_MutationSelfCheck_SafeDefaultCatchesWrongExpe
 	}
 }
 
-// --- Check 6: ask-list lock — the golden 27 names equal the table's AutoAsks set exactly ---
+// --- Check 6: ask-list lock — the golden names equal the table's AutoAsks set exactly ---
 
 func checkAskListLock(table map[string]tools.AutoApproveClass, golden []string) []string {
 	goldenSet := make(map[string]bool, len(golden))
@@ -440,15 +360,66 @@ func checkAskListLock(table map[string]tools.AutoApproveClass, golden []string) 
 	return errs
 }
 
+// checkThirdClassLock requires the table's "asks in chats" set to equal the
+// golden names exactly: the two email tools ask in a chat and run in a task.
+func checkThirdClassLock(table map[string]tools.AutoApproveClass, golden []string) []string {
+	goldenSet := make(map[string]bool, len(golden))
+	for _, n := range golden {
+		goldenSet[n] = true
+	}
+	var errs []string
+	for name, class := range table {
+		inChats := class.String() == "asks_in_chats"
+		if goldenSet[name] && !inChats {
+			errs = append(errs, "golden asks-in-chats name \""+name+"\" has class "+class.String()+" in the table")
+		}
+		if !goldenSet[name] && inChats {
+			errs = append(errs, "table asks-in-chats tool \""+name+"\" is not on the golden asks-in-chats list")
+		}
+	}
+	sort.Strings(errs)
+	return errs
+}
+
+// checkEveryOtherToolRuns requires every non-shell table entry outside the two
+// golden lists to be AutoRuns.
+func checkEveryOtherToolRuns(table map[string]tools.AutoApproveClass, asks, inChats []string) []string {
+	known := make(map[string]bool, len(asks)+len(inChats))
+	for _, n := range asks {
+		known[n] = true
+	}
+	for _, n := range inChats {
+		known[n] = true
+	}
+	var errs []string
+	for name, class := range table {
+		if name == "bash" || known[name] {
+			continue
+		}
+		if class != tools.AutoRuns {
+			errs = append(errs, "tool \""+name+"\" is "+class.String()+", want runs")
+		}
+	}
+	sort.Strings(errs)
+	return errs
+}
+
 func TestAutoApproveClassification_AskListMatchesGoldenCopy(t *testing.T) {
-	// Browser parity spec #2306 FR-043: 29 (31 - browser_evaluate -
-	// browser_upload_file, which run under Auto-approve now).
-	if len(goldenAskList) != 29 {
-		t.Fatalf("goldenAskList has %d names, want 29 (+1 set_channel_outbound; 27 historical asks plus five FR-021, minus two r15 retired skill tools, minus browser_evaluate and browser_upload_file per browser parity #2306 FR-043)", len(goldenAskList))
+	if len(goldenAskList) != 21 {
+		t.Fatalf("goldenAskList has %d names, want 21 (#2305 part one §2)", len(goldenAskList))
+	}
+	if len(goldenAsksInChatsList) != 2 {
+		t.Fatalf("goldenAsksInChatsList has %d names, want 2 (#2305 part one §2)", len(goldenAsksInChatsList))
 	}
 	table := tools.AutoApproveClassTable()
 	if errs := checkAskListLock(table, goldenAskList); len(errs) > 0 {
-		t.Errorf("ask-list drift against the founder-file golden copy:\n%s", strings.Join(errs, "\n"))
+		t.Errorf("ask-list drift against the golden copy:\n%s", strings.Join(errs, "\n"))
+	}
+	if errs := checkThirdClassLock(table, goldenAsksInChatsList); len(errs) > 0 {
+		t.Errorf("asks-in-chats drift against the golden copy:\n%s", strings.Join(errs, "\n"))
+	}
+	if errs := checkEveryOtherToolRuns(table, goldenAskList, goldenAsksInChatsList); len(errs) > 0 {
+		t.Errorf("tools outside the golden lists must run:\n%s", strings.Join(errs, "\n"))
 	}
 }
 
@@ -469,6 +440,14 @@ func TestAutoApproveClassification_MutationSelfCheck_AskListLockCatchesMovedTool
 	mutated["delete_task"] = tools.AutoRuns
 	if errs := checkAskListLock(mutated, goldenAskList); len(errs) == 0 {
 		t.Fatal("mutation self-check failed: moving delete_task off ASKS did not make the ask-list-lock check fail")
+	}
+	// Move "send_email" out of the third class: the third-class lock must fail.
+	if checkThirdClassLock(table, goldenAsksInChatsList) != nil {
+		t.Fatalf("precondition failed: the real table already drifts from the third-class golden copy")
+	}
+	mutated["send_email"] = tools.AutoRuns
+	if errs := checkThirdClassLock(mutated, goldenAsksInChatsList); len(errs) == 0 {
+		t.Fatal("mutation self-check failed: moving send_email out of asks_in_chats did not make the third-class lock fail")
 	}
 }
 
@@ -515,14 +494,30 @@ func TestAutoApproveClassification_CatalogSanity(t *testing.T) {
 	if len(names) < 100 {
 		t.Fatalf("buildCentralBuiltinRegistry(nil) only produced %d tool names; the ADR-092 D9 founder file classifies 110 catalog tools plus bash — this suite would pass vacuously against a near-empty catalog", len(names))
 	}
-	// Sanity that the system family specifically is present (it carries most
-	// of the 27-name ask-list).
+	// Sanity that the system family specifically is present (it carries the
+	// golden ask-list tools plus other system tools).
 	sysNames := make(map[string]bool)
 	for _, tl := range systools.AllTools(nil) {
 		sysNames[tl.Name()] = true
 	}
 	if !sysNames["set_config"] {
-		t.Fatal("systools.AllTools(nil) is missing \"set_config\" — the system family the ask-list golden copy depends on is not what this test assumed")
+		t.Fatal("systools.AllTools(nil) is missing \"set_config\" — the system family is not what this test assumed")
+	}
+	// #2305 part one §2: the table's labels for the two lists carry the new
+	// three-value vocabulary.
+	table := tools.AutoApproveClassTable()
+	for _, name := range goldenAskList {
+		if _, ok := table[name]; !ok {
+			t.Fatalf("the table has no entry for section 2 tool %q", name)
+		}
+		if got := table[name].String(); got != "asks" {
+			t.Errorf("table[%q].String() = %q, want \"asks\"", name, got)
+		}
+	}
+	for _, name := range goldenAsksInChatsList {
+		if got := tools.AutoApproveClassOf(name).String(); got != "asks_in_chats" {
+			t.Errorf("AutoApproveClassOf(%q).String() = %q, want \"asks_in_chats\"", name, got)
+		}
 	}
 }
 
@@ -558,8 +553,9 @@ func TestGetTools_CarriesAutoApproveForEveryEntry(t *testing.T) {
 		t.Fatalf("only %d entries in GET /api/v1/tools with the combined registry wired — the fixture is not building the catalog this test assumed", len(entries))
 	}
 
-	validValues := map[string]bool{"runs": true, "runs_if_args": true, "asks": true}
+	validValues := map[string]bool{"runs": true, "asks": true, "asks_in_chats": true}
 	checked := 0
+	got := map[string]string{}
 	for _, entry := range entries {
 		name, _ := entry["name"].(string)
 		if entry["source"] != "builtin" {
@@ -578,13 +574,34 @@ func TestGetTools_CarriesAutoApproveForEveryEntry(t *testing.T) {
 		}
 		str, ok := raw.(string)
 		if !ok || !validValues[str] {
-			t.Errorf("tool %q auto_approve = %v, want one of runs|runs_if_args|asks", name, raw)
+			t.Errorf("tool %q auto_approve = %v, want one of runs|asks|asks_in_chats", name, raw)
+			continue
 		}
+		got[name] = str
 		checked++
 	}
 	if checked == 0 {
 		t.Fatal("no non-bash builtin entries were checked — the fixture produced no usable entries")
 	}
+	// #2305 part one §2: the two email tools carry the third value; every
+	// section 2 tool the shipped catalog holds carries "asks".
+	var inChats, asks []string
+	for name, value := range got {
+		switch value {
+		case "asks_in_chats":
+			inChats = append(inChats, name)
+		case "asks":
+			asks = append(asks, name)
+		}
+	}
+	assert.ElementsMatch(t, goldenAsksInChatsList, inChats, "tools reporting asks_in_chats on the wire")
+	var wantAsks []string
+	for _, name := range goldenAskList {
+		if _, ok := got[name]; ok {
+			wantAsks = append(wantAsks, name)
+		}
+	}
+	assert.ElementsMatch(t, wantAsks, asks, "tools reporting asks on the wire")
 }
 
 // TestGetTools_MCPAutoApproveMapsFromAnnotations proves the coordinator's
@@ -593,7 +610,7 @@ func TestGetTools_CarriesAutoApproveForEveryEntry(t *testing.T) {
 // AutoVerdict.Class — so AutoVerdictClassMCPNotDestructive (the Class an
 // annotated-safe MCP tool's verdict carries, per
 // pkg/tools/mcp_tool.go::MCPTool.AutoApproveVerdict) correctly surfaces as
-// "runs" on the wire, and an unannotated tool correctly surfaces as "asks".
+// "runs" on the wire, and an unannotated tool also surfaces as "runs" (#2305 FR-003).
 func TestGetTools_MCPAutoApproveMapsFromAnnotations(t *testing.T) {
 	api := newTestRestAPIWithHome(t)
 
@@ -644,8 +661,8 @@ func TestGetTools_MCPAutoApproveMapsFromAnnotations(t *testing.T) {
 	if !ok {
 		t.Fatalf("response is missing the unannotated MCP tool %q", unannotatedTool.Name())
 	}
-	if got := unannotatedEntry["auto_approve"]; got != "asks" {
-		t.Errorf("unannotated MCP tool auto_approve = %v, want \"asks\"", got)
+	if got := unannotatedEntry["auto_approve"]; got != "runs" {
+		t.Errorf("unannotated MCP tool auto_approve = %v, want \"runs\" (#2305 FR-003)", got)
 	}
 }
 
@@ -653,7 +670,7 @@ func TestGetTools_MCPAutoApproveMapsFromAnnotations(t *testing.T) {
 // AS-3 / S-6.3 / FR-027 (read-boundary-consistency-spec.md): GET
 // /api/v1/tools — the payload the Tools & Permissions marker renders —
 // serves auto_approve "runs" for read_file, list_directory and grep, and
-// keeps "runs_if_args" for the write/send tools (MV-5). Same wiring as
+// also serves "runs" for the write/send tools (#2305 FR-001). Same wiring as
 // TestGetTools_CarriesAutoApproveForEveryEntry.
 func TestGetTools_ReadToolsServeAutoRuns(t *testing.T) {
 	api := newTestRestAPIWithHome(t)
@@ -681,7 +698,7 @@ func TestGetTools_ReadToolsServeAutoRuns(t *testing.T) {
 	}
 	want := map[string]string{
 		"read_file": "runs", "list_directory": "runs", "grep": "runs",
-		"write_file": "runs_if_args", "edit_file": "runs_if_args", "append_file": "runs_if_args", "send_file": "runs_if_args",
+		"write_file": "runs", "edit_file": "runs", "append_file": "runs", "send_file": "runs",
 	}
 	for name, wantClass := range want {
 		if got[name] != wantClass {

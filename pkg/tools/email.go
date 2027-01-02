@@ -399,7 +399,8 @@ func (t *SendEmailTool) Name() string           { return "send_email" }
 func (t *SendEmailTool) Scope() ToolScope       { return ScopeGeneral }
 func (t *SendEmailTool) Category() ToolCategory { return CategoryCommunication }
 func (t *SendEmailTool) Description() string {
-	return "Send a new email from your mailbox. Provide to (a list of addresses — a single address string also works), subject, and body (Markdown; rendered to HTML + plain text server-side). Optional: cc, bcc (lists of addresses; bcc addresses all receive the mail but no recipient sees the bcc list), in_reply_to (Message-ID to thread under), and attachments (workspace file paths — files anywhere except protected credential files; at most 10 files, 25 MiB total). Attaching files carries NO separate approval: this tool's own permission governs the whole call. If subject is left empty, the sent message uses the literal subject \"(no subject)\" rather than failing."
+	return "Send a new email from your mailbox. Provide to (a list of addresses — a single address string also works), subject, and body (Markdown; rendered to HTML + plain text server-side). Optional: cc, bcc (lists of addresses; bcc addresses all receive the mail but no recipient sees the bcc list), in_reply_to (Message-ID to thread under), and attachments (workspace file paths — files anywhere except protected credential files; at most 10 files, 25 MiB total). Attaching files carries NO separate approval: this tool's own permission governs the whole call. If subject is left empty, the sent message uses the literal subject \"(no subject)\" rather than failing." +
+		GodModeSettingNote
 }
 
 func (t *SendEmailTool) Parameters() map[string]any {
@@ -530,7 +531,8 @@ func (t *ReplyTool) Name() string           { return "reply" }
 func (t *ReplyTool) Scope() ToolScope       { return ScopeGeneral }
 func (t *ReplyTool) Category() ToolCategory { return CategoryCommunication }
 func (t *ReplyTool) Description() string {
-	return "Reply to an email by its uid (from read_inbox or search_email). The reply goes to the address the sender wants replies sent to (the message's Reply-To header, when the sender set one; otherwise the original From address), threads correctly (In-Reply-To), and uses a 'Re:' subject. Provide the uid and the reply body (Markdown; rendered server-side). Optional: cc and bcc lists, reply_all (true adds the original's To/Cc recipients, minus your own address), and attachments (workspace file paths, max 10 files / 25 MiB total). This does NOT quote the original message in the reply body — only your body text is sent."
+	return "Reply to an email by its uid (from read_inbox or search_email). The reply goes to the address the sender wants replies sent to (the message's Reply-To header, when the sender set one; otherwise the original From address), threads correctly (In-Reply-To), and uses a 'Re:' subject. Provide the uid and the reply body (Markdown; rendered server-side). Optional: cc and bcc lists, reply_all (true adds the original's To/Cc recipients, minus your own address), and attachments (workspace file paths, max 10 files / 25 MiB total). This does NOT quote the original message in the reply body — only your body text is sent." +
+		GodModeSettingNote
 }
 
 func (t *ReplyTool) Parameters() map[string]any {

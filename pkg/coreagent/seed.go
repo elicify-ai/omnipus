@@ -89,15 +89,13 @@ var allStaticToolNames = []string{
 	// agents. Lands with the ceiling entry in pkg/config/defaults.go.
 	"preview_document",
 	"create_image",
-	// request_mount (ADR-063 FR-7.2): seeded "ask" everywhere — the whole
-	// point is that the operator approves each folder.
+	// request_mount (ADR-063 FR-7.2): seeded "ask" everywhere. Ask asks the
+	// operator for each folder while Auto-approve is off; Deny forbids it.
 	"request_mount",
 	// list_mounts (ADR-068 §4): the read-only counterpart to request_mount —
-	// it enumerates folders the operator has ALREADY approved and mutates
-	// nothing, so it is seeded "allow", not "ask". An "ask" here would
-	// re-introduce a human prompt for reading back a grant the human just
-	// made. This name MUST stay in this literal: validateOverrideKeys panics
-	// on an override key absent from it.
+	// it enumerates folders that are already connected and mutates nothing, so
+	// it is seeded "allow", not "ask". This name MUST stay in this literal:
+	// validateOverrideKeys panics on an override key absent from it.
 	"list_mounts",
 	"search_web", "fetch_url",
 	"send_message", "answer_request", "send_file",

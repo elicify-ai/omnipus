@@ -80,7 +80,8 @@ func (t *MCPAddTool) Description() string {
 		"This is not a general server update or an in-place secret-value edit. The initial save is provisional when credentials are needed. " +
 		"If a later setup or connection step fails after commit, report \"saved but not working\" with the reason, " +
 		"not working or nothing saved. Connection status and tool count do not prove its tools can be called; " +
-		"operator assignment and tool policy still apply. Creation enables MCP globally if it was off and no other server was enabled; attachment never does."
+		"operator assignment and tool policy still apply. Creation enables MCP globally if it was off and no other server was enabled; attachment never does." +
+		tools.GodModeSettingNote
 }
 
 func (t *MCPAddTool) Parameters() map[string]any {
@@ -513,7 +514,8 @@ func (t *MCPRemoveTool) Scope() tools.ToolScope { return tools.ScopeCore }
 func (t *MCPRemoveTool) Description() string {
 	return "Remove an MCP server from the configuration (tools.mcp.servers) and persist the change. " +
 		"expected_revision is the server's revision from list_mcp_servers; the removal is refused if the server changed since.\n" +
-		"Parameters: name (required), confirm (bool, must be true), expected_revision (required)."
+		"Parameters: name (required), confirm (bool, must be true), expected_revision (required)." +
+		tools.GodModeSettingNote
 }
 
 func (t *MCPRemoveTool) Parameters() map[string]any {

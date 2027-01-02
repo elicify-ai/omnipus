@@ -170,33 +170,31 @@ func resolveEffectivePolicyWith(
 ) config.ToolPolicy {
 	g := resolveFromMap(toolName, cfg.GlobalPolicies, globalWildcards)
 	a := resolveFromMap(toolName, cfg.Policies, agentWildcards)
-	// God-mode override (O14): the global "bypass-permissions" switch floors
-	// the GLOBAL layer at "allow" for every tool — it lifts the operator's
-	// global ceiling and removes global permission prompting — and then lets
-	// the normal global×agent merge below run UNCHANGED. It does NOT grant an
-	// agent a tool its own per-agent policy denies, and does not downgrade a
-	// per-agent "ask" to "allow": a system agent's deliberately narrow ceiling
-	// (the Judge's "mcp_*": deny, PlanSupervisor's, and so on) survives god
-	// mode intact. That is the intended contract — god mode relaxes the
-	// OPERATOR's restrictions, never an agent's own. With the merge unchanged
-	// that gives: global allow × agent deny → deny; × agent ask → ask; × agent
-	// allow → allow; × no agent entry → allow (the global side alone decides).
-	// Because the global side is never empty under god mode, neither the
-	// no-coverage Error/fail-closed branch nor the g == "" branch below can
-	// fire here, except for an always-ask tool, which never receives the
-	// floor (the exception below). This is the single resolution-time hook
-	// for the tool-policy half of god mode, so both ResolveEffectivePolicy
-	// and FilterToolsByPolicy honor it identically. The override stays non-destructive: only the local
-	// g is replaced — cfg.Policies / cfg.GlobalPolicies are NOT mutated, so
-	// clearing cfg.GodMode restores the prior decision exactly.
-	//
 	// Always-ask exception (channels FR-036, T-10, founder Q22 B): a tool in
-	// AlwaysAskTools never receives the floor. Its stored layers are merged
-	// deny-first exactly as below, and an allow verdict then becomes ask, so
-	// the verdict is always ask or deny and a stored deny survives God Mode.
+	// AlwaysAskTools never receives the God Mode floor. Its stored layers are
+	// merged deny-first exactly as below, and an allow verdict then becomes
+	// ask, so the verdict is always ask or deny and a stored deny survives
+	// God Mode.
 	alwaysAsk := IsAlwaysAsk(toolName)
-	if cfg.GodMode && !alwaysAsk {
-		g = config.ToolPolicyAllow
+	// God-Mode-list exception: a tool in GodModeAskToolList also never
+	// receives the God Mode floor — its stored settings count exactly as
+	// without God Mode, so Ask asks, Deny refuses and a person's own Allow
+	// runs (no allow-to-ask floor here, unlike the always-ask list above).
+	godListed := AsksInGodMode(toolName)
+	// God Mode in force lifts every permission except the agent's own Deny,
+	// written by name or as a wildcard: the global value (Ask and Deny) and
+	// the agent's own Ask no longer count. An agent's deliberately narrow
+	// list (the Judge's "mcp_*": deny, and so on) therefore survives, and the
+	// tools on the two lists above keep their stored verdicts. This is
+	// the single place where God Mode enters the tool policy, so
+	// ResolveEffectivePolicy and FilterToolsByPolicy honor it identically. The
+	// stored maps are never changed, so clearing cfg.GodMode restores the
+	// earlier decision exactly.
+	if cfg.GodMode && !alwaysAsk && !godListed {
+		if a == config.ToolPolicyDeny {
+			return config.ToolPolicyDeny
+		}
+		return config.ToolPolicyAllow
 	}
 	verdict := mergeStoredPolicyLayers(toolName, g, a)
 	if alwaysAsk && verdict == config.ToolPolicyAllow {
@@ -272,9 +270,10 @@ func ResolveEffectivePolicyIfCovered(cfg *ToolPolicyCfg, toolName string) (strin
 	if cfg == nil {
 		return "", false
 	}
-	// God Mode covers every tool except an always-ask one, which never
-	// receives the floor (FR-036) and so is covered only by a stored layer.
-	if (!cfg.GodMode || IsAlwaysAsk(toolName)) &&
+	// God Mode covers every tool except one on the always-ask list (FR-036)
+	// or the God-Mode list, which never receive the floor and so are covered
+	// only by a stored layer.
+	if (!cfg.GodMode || IsAlwaysAsk(toolName) || AsksInGodMode(toolName)) &&
 		resolveFromMap(toolName, cfg.GlobalPolicies, buildWildcardIndex(cfg.GlobalPolicies)) == "" &&
 		resolveFromMap(toolName, cfg.Policies, buildWildcardIndex(cfg.Policies)) == "" &&
 		policyDefault(toolName) == "" {

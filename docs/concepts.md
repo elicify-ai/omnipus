@@ -41,7 +41,7 @@ Agents are who does the work. Three chat colleagues ship with Omnipus. There is 
 |---|---|---|
 | Mia | Assistant | You want an everyday starting point. She answers and connects you with the right specialist. |
 | Jim | Planner and Orchestrator | A job has many steps. He breaks it into tasks, hands them out, and tracks them to done. |
-| Omnipus | System agent | You want to set up or change agents, teams, skills, connectors, providers or channels. It is instructed to show one plan summary and ask Go / Change / Cancel outside God Mode. In God Mode, it shows the summary as a message and skips approval questions and global tool-policy prompts. |
+| Omnipus | System agent | You want to set up or change agents, teams, skills, connectors, providers or channels. It is instructed to show one plan summary and ask Go / Change / Cancel outside God Mode. In God Mode, it shows the summary as a message and goes on. Only the actions that say **Asks** in the God Mode column of the table in [security](security.md#what-asks-in-auto-mode-and-god-mode) still ask. |
 
 You can also create your own agents, in three kinds. A **Main** agent is a chat colleague. A **Subagent** is a worker that other agents hand work to. An **external worker** runs on a command-line agent tool you already have. Workers never chat with you. See [agents](agents.md).
 
