@@ -72,9 +72,9 @@ vi.mock('@/store/ui', () => ({
 
 import * as api from '@/lib/api'
 
-const BOX_NAME = 'Ask me before steps that need approval'
+const BOX_NAME = 'Auto'
 const HELP_TEXT =
-  'Off: the task runs by itself, even if Auto-approve is off, and waits only before it destroys something, for example deletes a task. On: it waits before every step that is set to Ask.'
+  'On: the task works by itself and waits only before it changes the setup or destroys something. Off: it waits before every step that is set to Ask.'
 
 function makeTask(overrides: Partial<Task> = {}): Task {
   const item = { kind: 'prose' as const, judgment: 'boolean' as const, text: 'Done', author: { kind: 'user' as const, id: 'alice' }, status: 'pending' as const }
@@ -204,11 +204,13 @@ beforeEach(() => {
 })
 
 
-describe('#2305 ask-before-steps rows', () => {
-  it('CreateTaskSlideOver shows the box, its label and its exact help text', async () => {
+const autoSwitch = () => screen.findByRole('switch', { name: new RegExp(`^${BOX_NAME}$`, 'i') })
+
+describe('#2305 Auto switch rows', () => {
+  it('CreateTaskSlideOver shows the Auto switch, its label and its exact help text, on by default', async () => {
     renderCreate()
-    const box = await screen.findByRole('checkbox', { name: new RegExp(`^${BOX_NAME}$`, 'i') })
-    expect(box).not.toBeChecked()
+    const box = await autoSwitch()
+    expect(box).toBeChecked()
     const helpId = box.getAttribute('aria-describedby')
     expect(helpId).toBeTruthy()
     const help = document.getElementById(helpId!)
@@ -216,39 +218,38 @@ describe('#2305 ask-before-steps rows', () => {
     expect(help?.textContent?.replace(/\s+/g, ' ').trim()).toBe(HELP_TEXT)
   })
 
-  it('CreateTaskSlideOver sends ask_before_approval_steps only when the box is on', async () => {
+  it('CreateTaskSlideOver sends ask_before_approval_steps false when Auto is on', async () => {
     renderCreate()
-    const box = await screen.findByRole('checkbox', { name: new RegExp(`^${BOX_NAME}$`, 'i') })
-    expect(box).not.toBeChecked()
-    fillCreateRequired()
-    fireEvent.click(screen.getByRole('button', { name: /^create$/i }))
-    await waitFor(() => expect(api.createTask).toHaveBeenCalledTimes(1))
-    const offBody = vi.mocked(api.createTask).mock.calls[0][0] as unknown as Record<string, unknown>
-    expect(Object.prototype.hasOwnProperty.call(offBody, 'ask_before_approval_steps')).toBe(false)
-  })
-
-  it('CreateTaskSlideOver sends ask_before_approval_steps true when the box is on', async () => {
-    renderCreate()
-    const box = await screen.findByRole('checkbox', { name: new RegExp(`^${BOX_NAME}$`, 'i') })
-    fireEvent.click(box)
+    const box = await autoSwitch()
     expect(box).toBeChecked()
     fillCreateRequired()
     fireEvent.click(screen.getByRole('button', { name: /^create$/i }))
     await waitFor(() => expect(api.createTask).toHaveBeenCalledTimes(1))
-    const onBody = vi.mocked(api.createTask).mock.calls[0][0] as unknown as Record<string, unknown>
-    expect(onBody.ask_before_approval_steps).toBe(true)
+    const body = vi.mocked(api.createTask).mock.calls[0][0] as unknown as Record<string, unknown>
+    expect(body.ask_before_approval_steps).toBe(false)
   })
 
-  it('TaskDetailPanel saves the box click and locks the box while the save runs', async () => {
+  it('CreateTaskSlideOver sends ask_before_approval_steps true when Auto is off', async () => {
+    renderCreate()
+    const box = await autoSwitch()
+    fireEvent.click(box)
+    expect(box).not.toBeChecked()
+    fillCreateRequired()
+    fireEvent.click(screen.getByRole('button', { name: /^create$/i }))
+    await waitFor(() => expect(api.createTask).toHaveBeenCalledTimes(1))
+    const body = vi.mocked(api.createTask).mock.calls[0][0] as unknown as Record<string, unknown>
+    expect(body.ask_before_approval_steps).toBe(true)
+  })
+
+  it('TaskDetailPanel saves the switch click and locks the switch while the save runs', async () => {
     let resolveSave!: (value: unknown) => void
     const save = new Promise((resolve) => { resolveSave = resolve })
     vi.mocked(api.updateTask).mockReturnValueOnce(save as never)
     renderPanel(makeTask())
-    const box = await screen.findByRole('checkbox', { name: new RegExp(`^${BOX_NAME}$`, 'i') })
-    expect(box).not.toBeChecked()
-    fireEvent.click(box)
+    const box = await autoSwitch()
     expect(box).toBeChecked()
-    // React Query starts the request after the click; keep its response held until the lock is checked.
+    fireEvent.click(box)
+    expect(box).not.toBeChecked()
     await waitFor(() => expect(api.updateTask).toHaveBeenCalledExactlyOnceWith('task-ask-1', { ask_before_approval_steps: true }))
     expect(
       box.hasAttribute('disabled'),
@@ -257,27 +258,26 @@ describe('#2305 ask-before-steps rows', () => {
     expect(box).toBeDisabled()
     await act(async () => { resolveSave({}) })
     await waitFor(() => expect(box).not.toBeDisabled())
-    expect(box).toBeChecked()
+    expect(box).not.toBeChecked()
   })
 
-  it('TaskDetailPanel refused save restores the saved value, says why, and returns keyboard focus to the box', async () => {
+  it('TaskDetailPanel refused save restores the saved value, says why, and returns keyboard focus to the switch', async () => {
     let rejectSave!: (reason: Error) => void
     const save = new Promise((_resolve, reject) => { rejectSave = reject })
     vi.mocked(api.updateTask).mockReturnValueOnce(save as never)
     renderPanel(makeTask())
-    const box = await screen.findByRole('checkbox', { name: new RegExp(`^${BOX_NAME}$`, 'i') })
+    const box = await autoSwitch()
     box.focus()
     expect(
       document.activeElement,
       'TaskDetailPanel td-ask-before-steps must take keyboard focus before the save',
     ).toBe(box)
     fireEvent.click(box)
-    expect(box).toBeChecked()
+    expect(box).not.toBeChecked()
     expect(
       box.hasAttribute('disabled'),
       'TaskDetailPanel td-ask-before-steps must be locked while the save runs',
     ).toBe(true)
-    // A browser removes focus from a control that becomes disabled.
     box.blur()
     expect(document.activeElement).toBe(document.body)
     await act(async () => { rejectSave(new Error('The disk is full.')) })
@@ -289,9 +289,9 @@ describe('#2305 ask-before-steps rows', () => {
     )
     expect(
       box.getAttribute('aria-checked'),
-      'TaskDetailPanel td-ask-before-steps must go back to the stored false after a refused save',
-    ).toBe('false')
-    expect(box).not.toBeChecked()
+      'TaskDetailPanel td-ask-before-steps must go back to the stored Auto on after a refused save',
+    ).toBe('true')
+    expect(box).toBeChecked()
     const alert = await screen.findByRole('alert')
     expect(
       alert.textContent ?? '',
@@ -305,8 +305,8 @@ describe('#2305 ask-before-steps rows', () => {
     fireEvent.click(box)
     expect(
       box.getAttribute('aria-checked'),
-      'TaskDetailPanel td-ask-before-steps second click after a refused save must tick the box again',
-    ).toBe('true')
+      'TaskDetailPanel td-ask-before-steps second click after a refused save must switch Auto off again',
+    ).toBe('false')
     await waitFor(() => expect(api.updateTask).toHaveBeenCalledTimes(2))
     const retry = vi.mocked(api.updateTask).mock.calls[1]?.[1] as unknown as Record<string, unknown>
     expect(
@@ -314,15 +314,14 @@ describe('#2305 ask-before-steps rows', () => {
       'TaskDetailPanel td-ask-before-steps second click after a refused save must send true again',
     ).toBe(true)
   })
-
 })
 
-describe('#2305 ask-before-steps calendar and task updates', () => {
+describe('#2305 Auto switch calendar and task updates', () => {
   it('CalendarEventSlideOver closes without a write when nothing changed', async () => {
     const onOpenChange = vi.fn()
     renderCalendar(calendarTask(true), onOpenChange)
-    const box = await screen.findByRole('checkbox', { name: new RegExp(`^${BOX_NAME}$`, 'i') })
-    expect(box).toBeChecked()
+    const box = await autoSwitch()
+    expect(box).not.toBeChecked()
     const saveButton = screen.getByRole('button', { name: /^save$/i })
     expect(saveButton).toBeEnabled()
     expect(onOpenChange).not.toHaveBeenCalled()
@@ -332,82 +331,77 @@ describe('#2305 ask-before-steps calendar and task updates', () => {
     expect(api.createTask).not.toHaveBeenCalled()
   })
 
-  it('CalendarEventSlideOver saves only the new title when the box is unchanged', async () => {
+  it('CalendarEventSlideOver saves only the new title when the switch is unchanged', async () => {
     const onOpenChange = vi.fn()
     renderCalendar(calendarTask(true), onOpenChange)
-    const box = await screen.findByRole('checkbox', { name: new RegExp(`^${BOX_NAME}$`, 'i') })
-    expect(box).toBeChecked()
+    const box = await autoSwitch()
+    expect(box).not.toBeChecked()
     const title = 'Revised weekly report'
     fireEvent.change(screen.getByLabelText(/title/i), { target: { value: title } })
-    expect(box).toBeChecked()
+    expect(box).not.toBeChecked()
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false))
     expect(vi.mocked(api.updateTask).mock.calls).toStrictEqual([['task-cal-1', { title }]])
     expect(api.createTask).not.toHaveBeenCalled()
   })
 
-  it('CalendarEventSlideOver sends ask_before_approval_steps true when ticked before saving', async () => {
+  it('CalendarEventSlideOver sends ask_before_approval_steps true when Auto is switched off before saving', async () => {
     renderCalendar(calendarTask(false))
-    const box = await screen.findByRole('checkbox', { name: new RegExp(`^${BOX_NAME}$`, 'i') })
-    expect(box).not.toBeChecked()
-    fireEvent.click(box)
+    const box = await autoSwitch()
     expect(box).toBeChecked()
+    fireEvent.click(box)
+    expect(box).not.toBeChecked()
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
     await waitFor(() => expect(vi.mocked(api.updateTask).mock.calls).toStrictEqual([
       ['task-cal-1', { ask_before_approval_steps: true }],
     ]))
   })
 
-  it('TaskDetailPanel sends ask_before_approval_steps false when the box is ticked off', async () => {
+  it('TaskDetailPanel sends ask_before_approval_steps false when Auto is switched back on', async () => {
     renderPanel(makeTask({ ask_before_approval_steps: true }))
-    const box = await screen.findByRole('checkbox', { name: new RegExp(`^${BOX_NAME}$`, 'i') })
+    const box = await autoSwitch()
     expect(
       box.getAttribute('aria-checked'),
-      'TaskDetailPanel td-ask-before-steps must start ticked when the task asks before steps',
-    ).toBe('true')
+      'TaskDetailPanel td-ask-before-steps must start off when the task asks before steps',
+    ).toBe('false')
     fireEvent.click(box)
     expect(
       box.getAttribute('aria-checked'),
-      'TaskDetailPanel td-ask-before-steps must show unticked at once after the click',
-    ).toBe('false')
+      'TaskDetailPanel td-ask-before-steps must show on at once after the click',
+    ).toBe('true')
     await waitFor(() => expect(api.updateTask).toHaveBeenCalledTimes(1))
     const sent = vi.mocked(api.updateTask).mock.calls[0][1] as unknown as Record<string, unknown>
     expect(
       sent.ask_before_approval_steps,
-      'TaskDetailPanel td-ask-before-steps must send ask_before_approval_steps false when ticked off',
+      'TaskDetailPanel td-ask-before-steps must send ask_before_approval_steps false when Auto is switched back on',
     ).toBe(false)
   })
 
-  it('CalendarEventSlideOver sends ask_before_approval_steps false when the box is ticked off', async () => {
+  it('CalendarEventSlideOver sends ask_before_approval_steps false when Auto is switched back on', async () => {
     renderCalendar(calendarTask(true))
-    const box = await screen.findByRole('checkbox', { name: new RegExp(`^${BOX_NAME}$`, 'i') })
+    const box = await autoSwitch()
     expect(
       box.getAttribute('aria-checked'),
-      'Calendar ces-ask-before-steps must start ticked when the stored task asks before steps',
-    ).toBe('true')
+      'Calendar ces-ask-before-steps must start off when the stored task asks before steps',
+    ).toBe('false')
     fireEvent.click(box)
     expect(
       box.getAttribute('aria-checked'),
-      'Calendar ces-ask-before-steps must show unticked at once after the click',
-    ).toBe('false')
+      'Calendar ces-ask-before-steps must show on at once after the click',
+    ).toBe('true')
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
     await waitFor(() => expect(
       vi.mocked(api.updateTask).mock.calls,
-      'Calendar ces-ask-before-steps must send ask_before_approval_steps false when ticked off',
+      'Calendar ces-ask-before-steps must send ask_before_approval_steps false when Auto is switched back on',
     ).toStrictEqual([['task-cal-1', { ask_before_approval_steps: false }]]))
   })
 
-  it('CalendarEventSlideOver new entry with the box sends ask_before_approval_steps true', async () => {
+  it('CalendarEventSlideOver new entry starts with Auto on and sends ask_before_approval_steps false', async () => {
     renderCalendar(null)
-    const box = await screen.findByRole('checkbox', { name: new RegExp(`^${BOX_NAME}$`, 'i') })
+    const box = await autoSwitch()
     expect(
       box.getAttribute('aria-checked'),
-      'Calendar new entry ces-ask-before-steps must start unticked',
-    ).toBe('false')
-    fireEvent.click(box)
-    expect(
-      box.getAttribute('aria-checked'),
-      'Calendar new entry ces-ask-before-steps must show ticked at once after the click',
+      'Calendar new entry ces-ask-before-steps must start on',
     ).toBe('true')
     await fillCalendarCreateRequired()
     const createButton = screen.getByRole('button', { name: /^create$/i })
@@ -417,28 +411,46 @@ describe('#2305 ask-before-steps calendar and task updates', () => {
     const sent = vi.mocked(api.createTask).mock.calls[0][0] as unknown as Record<string, unknown>
     expect(
       sent.ask_before_approval_steps,
-      'Calendar new entry ces-ask-before-steps must send ask_before_approval_steps true',
-    ).toBe(true)
+      'Calendar new entry ces-ask-before-steps must send ask_before_approval_steps false when Auto stays on',
+    ).toBe(false)
   })
-
 })
 
-describe('#2305 ask-before-steps save recovery', () => {
-  it('CalendarEventSlideOver refused save keeps the error line and the ticked box, and a second Save sends true again', async () => {
+  it('CalendarEventSlideOver new entry sends ask_before_approval_steps true when Auto is switched off', async () => {
+    renderCalendar(null)
+    const box = await autoSwitch()
+    expect(box).toBeChecked()
+    fireEvent.click(box)
+    expect(box).not.toBeChecked()
+    await fillCalendarCreateRequired()
+    const createButton = screen.getByRole('button', { name: /^create$/i })
+    await waitFor(() => expect(createButton).not.toBeDisabled())
+    fireEvent.click(createButton)
+    await waitFor(() => expect(api.createTask).toHaveBeenCalledTimes(1))
+    const sent = vi.mocked(api.createTask).mock.calls[0][0] as unknown as Record<string, unknown>
+    expect(
+      sent.ask_before_approval_steps,
+      'Calendar new entry ces-ask-before-steps must send ask_before_approval_steps true when Auto is off',
+    ).toBe(true)
+  })
+})
+
+describe('#2305 Auto switch save recovery', () => {
+  it('CalendarEventSlideOver refused save keeps the error line and the switched-off state, and a second Save sends true again', async () => {
     let rejectSave!: (reason: Error) => void
     const save = new Promise((_resolve, reject) => { rejectSave = reject })
     vi.mocked(api.updateTask).mockReturnValueOnce(save as never)
     renderCalendar(calendarTask(false))
-    const box = await screen.findByRole('checkbox', { name: new RegExp(`^${BOX_NAME}$`, 'i') })
+    const box = await autoSwitch()
     expect(
       box.getAttribute('aria-checked'),
-      'Calendar ces-ask-before-steps must start unticked for a task stored unticked',
-    ).toBe('false')
+      'Calendar ces-ask-before-steps must start on for a task stored with Auto on',
+    ).toBe('true')
     fireEvent.click(box)
     expect(
       box.getAttribute('aria-checked'),
-      'Calendar ces-ask-before-steps must show ticked at once after the click',
-    ).toBe('true')
+      'Calendar ces-ask-before-steps must show off at once after the click',
+    ).toBe('false')
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
     await waitFor(() => expect(api.updateTask).toHaveBeenCalledTimes(1))
     const first = vi.mocked(api.updateTask).mock.calls[0][1] as unknown as Record<string, unknown>
@@ -472,9 +484,9 @@ describe('#2305 ask-before-steps save recovery', () => {
     )
     expect(
       box.getAttribute('aria-checked'),
-      'Calendar ces-ask-before-steps must stay ticked after a refused save',
-    ).toBe('true')
-    expect(box).toBeChecked()
+      'Calendar ces-ask-before-steps must stay off after a refused save',
+    ).toBe('false')
+    expect(box).not.toBeChecked()
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
     await waitFor(() => expect(api.updateTask).toHaveBeenCalledTimes(2))
     const second = vi.mocked(api.updateTask).mock.calls[1]?.[1] as unknown as Record<string, unknown>
@@ -483,14 +495,13 @@ describe('#2305 ask-before-steps save recovery', () => {
       'Calendar ces-ask-before-steps second Save without another click must send true again',
     ).toBe(true)
   })
-
 })
 
-describe('#2305 ask-before-steps keyboard and help', () => {
-  it('TaskDetailPanel space key switches the ask-before-steps box', async () => {
+describe('#2305 Auto switch keyboard and help', () => {
+  it('TaskDetailPanel space key switches the Auto switch', async () => {
     const user = userEvent.setup()
     renderPanel(makeTask())
-    const box = await screen.findByRole('checkbox', { name: new RegExp(`^${BOX_NAME}$`, 'i') })
+    const box = await autoSwitch()
     box.focus()
     expect(
       document.activeElement,
@@ -501,7 +512,7 @@ describe('#2305 ask-before-steps keyboard and help', () => {
       expect(
         box.getAttribute('aria-checked'),
         'the space key must switch td-ask-before-steps',
-      ).toBe('true')
+      ).toBe('false')
     )
     await waitFor(() => expect(api.updateTask).toHaveBeenCalledTimes(1))
     const sent = vi.mocked(api.updateTask).mock.calls[0][1] as unknown as Record<string, unknown>
@@ -511,29 +522,29 @@ describe('#2305 ask-before-steps keyboard and help', () => {
     ).toBe(true)
   })
 
-  it('TaskDetailPanel shows the exact help text for the box', async () => {
+  it('TaskDetailPanel shows the exact help text for the switch', async () => {
     renderPanel(makeTask())
-    const box = await screen.findByRole('checkbox', { name: new RegExp(`^${BOX_NAME}$`, 'i') })
+    const box = await autoSwitch()
     const helpId = box.getAttribute('aria-describedby')
     expect(helpId, 'TaskDetailPanel td-ask-before-steps must point at its help text').toBeTruthy()
     const help = document.getElementById(helpId!)
     expect(help, 'TaskDetailPanel td-ask-before-steps help element must exist').not.toBeNull()
     expect(
       help?.textContent?.replace(/\s+/g, ' ').trim(),
-      'TaskDetailPanel td-ask-before-steps help text must match the section 7 wording',
+      'TaskDetailPanel td-ask-before-steps help text must match the section 6 wording',
     ).toBe(HELP_TEXT)
   })
 
-  it('CalendarEventSlideOver shows the exact help text for the box', async () => {
+  it('CalendarEventSlideOver shows the exact help text for the switch', async () => {
     renderCalendar(calendarTask())
-    const box = await screen.findByRole('checkbox', { name: new RegExp(`^${BOX_NAME}$`, 'i') })
+    const box = await autoSwitch()
     const helpId = box.getAttribute('aria-describedby')
     expect(helpId, 'Calendar ces-ask-before-steps must point at its help text').toBeTruthy()
     const help = document.getElementById(helpId!)
     expect(help, 'Calendar ces-ask-before-steps help element must exist').not.toBeNull()
     expect(
       help?.textContent?.replace(/\s+/g, ' ').trim(),
-      'Calendar ces-ask-before-steps help text must match the section 7 wording',
+      'Calendar ces-ask-before-steps help text must match the section 6 wording',
     ).toBe(HELP_TEXT)
   })
 })

@@ -358,6 +358,7 @@ describe('AutoApprovePicker — God Mode is a stronger floor than this chat’s 
     const tooltip = screen.getByRole('tooltip')
     expect(tooltip).toHaveTextContent(/god mode/i)
     expect(tooltip).toHaveTextContent(/does not apply/i)
+    expect(tooltip).toHaveTextContent(/almost every tool runs without asking/i)
   })
 
   it('flipping does nothing under God Mode — the disabled Switch never fires sendSessionModeUpdate or records a pending choice', async () => {
