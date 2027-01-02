@@ -324,14 +324,6 @@ func lrpReplayFrames(t *testing.T, entries []session.TranscriptEntry, terminal *
 	return out
 }
 
-func lrpReloadResultFrame(t *testing.T, turn *effortProductionTurn, callID string, terminal *askuser.PendingSet) map[string]any {
-	t.Helper()
-	entries, err := turn.al.GetSessionStore().ReadTranscript(turn.sid)
-	require.NoError(t, err)
-	frames := lrpReplayFrames(t, entries, terminal)
-	return lrpResultFrameFromFrames(t, frames, callID, "reload")
-}
-
 // lrpAssertSameResult asserts the reload frame shows the same finished result
 // as the live frame: status success (never error), the same text, and the same
 // duration. A zero saved duration must leave duration_ms out of the frame.
@@ -357,7 +349,7 @@ func lrpAssertSameResult(t *testing.T, phase string, live, reload map[string]any
 	assert.Equal(t, liveDuration, reloadDuration, "%s: reload duration_ms equals live duration_ms", phase)
 	if liveDuration == 0 {
 		lrpRequireDurationAbsent(t, reload,
-			"%s: a saved duration of 0 carries no duration_ms, so the chip reads Done and never 0ms", phase)
+			phase+": a saved duration of 0 carries no duration_ms, so the chip reads Done and never 0ms")
 	}
 }
 
