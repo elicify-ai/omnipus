@@ -100,6 +100,7 @@ import { useSessionStore } from '@/store/session'
 import { forceLogout } from '@/lib/authLogout'
 import { humanizeToolName } from '@/lib/humanizeToolName'
 import { browserActivityLine } from '@/lib/browserActivityLine'
+import { isAlwaysAskTool, ONE_REQUEST_APPROVAL_NOTICE } from '@/lib/alwaysAskTools'
 import { queryClient } from '@/lib/queryClient'
 import { TOOL_APPROVAL_PREVIEWS } from './approvalPreviews/registry'
 import type { ToolApprovalPreviewContext } from './approvalPreviews/types'
@@ -354,8 +355,10 @@ function ToolApprovalCard({
   const titleId = `tool-approval-title-${approvalId}`
   const descId = `tool-approval-desc-${approvalId}`
 
-  // C-24/C-26: the card offers exactly the server's choices. Exact-action
-  // tools (request_mount among them) never get a time choice.
+  // C-24/C-26: the card offers exactly the server's choices. An always-ask
+  // tool answers one request (channels FR-038); exact-action tools
+  // (request_mount among them) never get a time choice.
+  const alwaysAsk = isAlwaysAskTool(toolName)
   const offered = offeredActions
   const timeChoicesOffered = offered.includes('allow_for') || offered.includes('approve_version_allow_for')
 
@@ -578,6 +581,13 @@ function ToolApprovalCard({
             className="px-[var(--space-3)] pb-[var(--space-2)] text-[length:var(--type-utility-xs-size)] text-[var(--color-secondary)]"
           >
             {reachNotice.text}
+          </p>
+        )}
+
+        {/* Channels FR-038 / S-29: an always-ask tool's approval covers only this call. */}
+        {!hasExpired && alwaysAsk && (
+          <p className="px-[var(--space-3)] pb-[var(--space-2)] text-[length:var(--type-utility-xs-size)] text-[var(--color-secondary)]">
+            {ONE_REQUEST_APPROVAL_NOTICE}
           </p>
         )}
 
