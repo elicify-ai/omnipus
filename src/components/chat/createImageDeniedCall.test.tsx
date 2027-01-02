@@ -770,12 +770,13 @@ describe('#2310 refused create_image approval shows the plain refusal once, live
         startFrame(callId),
         resultFrame(callId, null, 'cancelled'),
       ])
-      await screen.findByText(STOPPED_TEXT, { exact: true })
+      const visibleLine = await screen.findByTestId('create-image-line')
+      await within(visibleLine).findByText(STOPPED_TEXT, { exact: true })
+      const line = onlyOutcomeLine()
+      expect(within(line).getByText(STOPPED_TEXT, { exact: true })).toBeVisible()
+      expect(line.textContent ?? '').toContain('may still be charged')
+      expect(line.querySelectorAll('button, a[href]')).toHaveLength(0)
     })
-    const line = onlyOutcomeLine()
-    expect(within(line).getByText(STOPPED_TEXT, { exact: true })).toBeVisible()
-    expect(line.textContent ?? '').toContain('may still be charged')
-    expect(line.querySelectorAll('button, a[href]')).toHaveLength(0)
   })
 
   it('control: a broken picture result still shows "I couldn\'t read the picture result."', async () => {
@@ -787,7 +788,8 @@ describe('#2310 refused create_image approval shows the plain refusal once, live
         startFrame(callId),
         resultFrame(callId, '{"truncated":', 'error'),
       ])
-      await screen.findByText(UNREADABLE_TEXT, { exact: true })
+      const visibleLine = await screen.findByTestId('create-image-line')
+      await within(visibleLine).findByText(UNREADABLE_TEXT, { exact: true })
       const line = onlyOutcomeLine()
       expect(within(line).getByText(UNREADABLE_TEXT, { exact: true })).toBeVisible()
       expect(line.querySelectorAll('button, a[href]')).toHaveLength(0)
@@ -804,11 +806,12 @@ describe('#2310 refused create_image approval shows the plain refusal once, live
         startFrame(callId),
         resultFrame(callId, resultText, 'error'),
       ])
-      await screen.findByText(UNREADABLE_TEXT, { exact: true })
+      const visibleLine = await screen.findByTestId('create-image-line')
+      await within(visibleLine).findByText(UNREADABLE_TEXT, { exact: true })
+      const line = onlyOutcomeLine()
+      expect(within(line).getByText(UNREADABLE_TEXT, { exact: true })).toBeVisible()
+      expect(document.body.textContent ?? '', 'the mid-sentence result is not shown as a refusal').not.toContain(resultText)
+      expect(line.querySelectorAll('button, a[href]')).toHaveLength(0)
     })
-    const line = onlyOutcomeLine()
-    expect(within(line).getByText(UNREADABLE_TEXT, { exact: true })).toBeVisible()
-    expect(document.body.textContent ?? '', 'the mid-sentence result is not shown as a refusal').not.toContain(resultText)
-    expect(line.querySelectorAll('button, a[href]')).toHaveLength(0)
   })
 })
