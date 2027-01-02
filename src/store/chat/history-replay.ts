@@ -3,6 +3,7 @@
 import type { ServerFrame, SessionSnapshotFrame } from '@/lib/api/generated/asyncapi-types'
 import type { HistorySliceContext } from './types'
 import type { SessionHistoryEntry, SessionHistoryPage } from '@/lib/api/history-types'
+import { retainToolCallMetadata } from '@/lib/api/sessions'
 import type { ChatMessage, PositionedToolCall, SessionChatState } from './types'
 import { isProgressiveAttachFrame, isSupersededAttachFrame } from '@/lib/attach-replay'
 import { detachedLivePatch, liveProjectionBucket, withLiveHistoryBucket } from './history-live'
@@ -45,7 +46,12 @@ function sourceProjection(groups: Stage['groups'], cancellations: ReadonlySet<st
   for (const [position, group] of groups) {
     for (const row of getMessages(group)) {
       const tools = new Map<string, PositionedToolCall>(row.tool_calls?.map(call => [call.id, call]) ?? [])
-      for (const call of Object.values(group.toolCalls)) tools.set(call.id, { ...call, textOffset: group.textAtToolCallStart[call.id]?.length })
+      for (const call of Object.values(group.toolCalls)) {
+        tools.set(call.id, retainToolCallMetadata(
+          { ...call, textOffset: group.textAtToolCallStart[call.id]?.length },
+          tools.get(call.id),
+        ))
+      }
       // #1452 S11d: the source's own recorded turn (history_origin.turn_id);
       // a cancellation source ends its turn segment (S11a).
       const turnId = row.role === 'user' ? row.turnId : turns.get(position) ?? row.turnId

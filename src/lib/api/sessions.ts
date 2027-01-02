@@ -449,7 +449,27 @@ export interface SystemMessage extends MessageBase { // not-wire-format: SPA-int
 /** Union of all SPA-internal message shapes. Discriminate on `role`. */ // not-wire-format
 export type Message = UserMessage | AssistantMessage | SystemMessage
 
-export interface ToolCall { // not-wire-format: SPA-internal tool call shape. Uses 'params' for the input parameters while the wire ToolCall schema uses 'parameters'. The status enum also differs (SPA adds 'running'; wire uses 'pending'/'denied'). This type is intentionally different from the generated ToolCall schema.
+export type ToolCallMetadata = Pick<WireToolCall, 'started_at' | 'activity_description'> // not-wire-format: SPA projection of optional wire metadata.
+
+/** Copy only present values. A fallback must describe the same call occurrence. */
+export function toolCallMetadata(source: ToolCallMetadata, fallback?: ToolCallMetadata): ToolCallMetadata {
+  const started_at = source.started_at ?? fallback?.started_at
+  const activity_description = source.activity_description ?? fallback?.activity_description
+  return {
+    ...(started_at !== undefined ? { started_at } : {}),
+    ...(activity_description !== undefined ? { activity_description } : {}),
+  }
+}
+
+/** Fill gaps without changing the winning copy's other fields or identity if unchanged. */
+export function retainToolCallMetadata<T extends ToolCallMetadata>(winner: T, fallback?: ToolCallMetadata): T {
+  const metadata = toolCallMetadata(winner, fallback)
+  return metadata.started_at === winner.started_at && metadata.activity_description === winner.activity_description
+    ? winner
+    : { ...winner, ...metadata }
+}
+
+export interface ToolCall extends ToolCallMetadata { // not-wire-format: SPA-internal tool call shape. Uses 'params' for the input parameters while the wire ToolCall schema uses 'parameters'. The status enum also differs (SPA adds 'running'; wire uses 'pending'/'denied'). This type is intentionally different from the generated ToolCall schema.
   id: string
   tool: string
   params: Record<string, unknown>
@@ -566,7 +586,7 @@ export interface RunInWorkspaceResult { // not-wire-format: parsed from ToolCall
 // the generated Message/ToolCall wire shape used only in the transform layer.
 // They carry a `// not-wire-format` marker as adapter aliases per CLAUDE.md #8.
 
-interface RawToolCall { // not-wire-format: adapter alias over the generated ToolCall wire schema. Used only in rawToToolCall() to rename `parameters`→`params` before the SPA consumer sees it. The wire name is `parameters` (Go json tag); the SPA-internal name is `params` (ToolCall interface above). Never sent to or received as a standalone type from the gateway.
+interface RawToolCall extends ToolCallMetadata { // not-wire-format: adapter alias over the generated ToolCall wire schema. Used only in rawToToolCall() to rename `parameters`→`params` before the SPA consumer sees it. The wire name is `parameters` (Go json tag); the SPA-internal name is `params` (ToolCall interface above). Never sent to or received as a standalone type from the gateway.
   id: string
   tool: string
   status: WireToolCall['status']
@@ -741,6 +761,7 @@ function rawToToolCall(raw: RawToolCall): ToolCall {
     tool: raw.tool,
     status,
     params: raw.parameters ?? {},
+    ...toolCallMetadata(raw),
     result: raw.result,
     duration_ms: raw.duration_ms,
     error: typeof raw.error === 'string' ? displayToolResultText(raw.error) : raw.error,

@@ -372,8 +372,8 @@ describe('ChatScreen thinking indicator — hidden delegate status poll falls th
   })
 })
 
-describe('ChatScreen thinking indicator — ToolSearch falls through to the generic pool', () => {
-  it('shows a generic rotating phrase, not a ToolSearch-specific label', async () => {
+describe('ChatScreen thinking indicator — a running ToolSearch names its own action', () => {
+  it('shows the running ToolSearch action copy, not the generic pool', async () => {
     const sid = 'sess_thinking_toolsearch'
     seedStreamingAssistantWithToolCall(
       sid,
@@ -394,6 +394,10 @@ describe('ChatScreen thinking indicator — ToolSearch falls through to the gene
     })
 
     const bubble = container.querySelector('[data-testid="assistant-message"]') as HTMLElement
-    expect(within(bubble).getByText(GENERIC_THINKING_RE)).toBeInTheDocument()
+    // #2313 AC-3–6: the working line shares the running Step's action copy,
+    // so a running generic call names its own action ("Find & load tools")
+    // instead of the generic pool.
+    expect(within(bubble).getByText('Find & load tools')).toBeInTheDocument()
+    expect(within(bubble).queryByText(GENERIC_THINKING_RE)).not.toBeInTheDocument()
   })
 })

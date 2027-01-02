@@ -39,6 +39,7 @@ export function observeTraffic(page: Page, onReceived?: (frame: unknown) => void
   const failures: string[] = [];
   const pages: { url: string; status: number; body: unknown }[] = [];
   const sends: Extract<WsFrame, { type: 'message' }>[] = [];
+  const cancels: Extract<WsFrame, { type: 'cancel' }>[] = [];
   page.on('websocket', (socket) => {
     // A development build also opens Vite's HMR socket. Validate every real
     // gateway socket, not unrelated development-server protocol messages.
@@ -55,6 +56,7 @@ export function observeTraffic(page: Page, onReceived?: (frame: unknown) => void
       const frame = WsFrame.parse(JSON.parse(payload.toString()));
       if (frame.type === 'attach_session') attaches.push(frame);
       if (frame.type === 'message') sends.push(frame);
+      if (frame.type === 'cancel') cancels.push(frame);
     });
   });
   // In-flight history requests and their body reads. A document reload discards
@@ -91,7 +93,7 @@ export function observeTraffic(page: Page, onReceived?: (frame: unknown) => void
     while (historyInFlight.size > 0) await Promise.all([...historyInFlight]);
     if (trackerErrors.length > 0) throw new Error(`history request tracking failed: ${trackerErrors.join('; ')}`);
   }
-  return { frames, attaches, failures, pages, sends, historyIdle };
+  return { frames, attaches, failures, pages, sends, cancels, historyIdle };
 }
 
 /** CI prebuilds this test-tree appender once, just like the session test driver.

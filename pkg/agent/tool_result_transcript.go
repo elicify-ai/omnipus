@@ -55,6 +55,11 @@ func (ex *agentLoopRunTurnToolsExecute) recordAdmittedTranscript() error {
 
 func (ex *agentLoopRunTurnToolsExecute) writeAdmittedTranscript() error {
 	ts := ex.rx.rr.rq.ri.rf.rt.ts
+	if ex.started != nil {
+		// Settlement replaces the receipt, so carry its display metadata forward.
+		ex.tcRecord.StartedAt = ex.started.call.StartedAt
+		ex.tcRecord.ActivityDescription = ex.started.call.ActivityDescription
+	}
 	var line []int
 	if !ts.opts.NoHistory && ex.admitted.ArchiveLine >= 0 {
 		line = append(line, ex.admitted.ArchiveLine)

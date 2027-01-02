@@ -7,6 +7,7 @@ package agent
 import (
 	"encoding/json"
 
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -19,12 +20,13 @@ import (
 // log, event and frame carries, and a refusal. A redaction failure refuses
 // the call before anything is written (fail closed): the arguments are
 // dropped from the call exactly like a value-free refusal.
-func admittedToolCall(registry *tools.ToolRegistry, call providers.ToolCall) (providers.ToolCall, map[string]any, *tools.ToolResult) {
+func admittedToolCall(registry *tools.ToolRegistry, call providers.ToolCall, cfg *config.Config) (providers.ToolCall, map[string]any, *tools.ToolResult) {
 	call, refusal := valueFreeRefusedToolCall(registry, call)
 	if refusal != nil {
 		return call, call.Arguments, refusal
 	}
-	tool, exists := registry.Get(registry.UnsanitizeToolName(call.Name))
+	name := registry.UnsanitizeToolName(call.Name)
+	tool, exists := registry.Get(name)
 	if !exists {
 		return call, call.Arguments, nil
 	}
@@ -32,7 +34,7 @@ func admittedToolCall(registry *tools.ToolRegistry, call providers.ToolCall) (pr
 	if err != nil {
 		return withoutArguments(call), map[string]any{}, tools.RedactionRefusal(tool, err)
 	}
-	return call, recorded, nil
+	return call, bashDisplayArguments(name, recorded, cfg), nil
 }
 
 // withoutArguments keeps call identity and removes every argument value.
@@ -60,7 +62,7 @@ func (ex *agentLoopRunTurnToolsExecute) recordArgsAfterHook() *tools.ToolResult 
 		ex.recordArgs = map[string]any{}
 		return tools.RedactionRefusal(tool, err)
 	}
-	ex.recordArgs = recorded
+	ex.recordArgs = bashDisplayArguments(ex.toolName, recorded, ex.rx.rr.rq.ri.cfg)
 	return nil
 }
 

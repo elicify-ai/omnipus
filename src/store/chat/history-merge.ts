@@ -7,7 +7,7 @@ import { mediaRefURL } from '@/lib/library-attachment'
 import { mergeRecordedSessionTokens } from './session-usage'
 import { applySpanFrame } from './slices/span-frames'
 import { emptySessionState } from './session'
-import type { HistorySpanFrame } from '@/lib/api/sessions'
+import { retainToolCallMetadata, type HistorySpanFrame } from '@/lib/api/sessions'
 import { fallbackNoteKey } from './slices/provider-frames'
 import { compatibleSource, currentCallOffsets, joinParts, localHistoryKey, partTexts, recordPartAnchors, rowSourceIds, singlePart, stampPartAnchors } from './history-parts'
 import { reportDuplicateMessageId } from './messages'
@@ -465,17 +465,18 @@ function callsById(rows: Iterable<ChatMessage>): Map<string, SavedToolCall> {
  */
 function keepLiveSettlements(rows: ChatMessage[], bucket: SessionChatState): ChatMessage[] {
   const live = callsById(Object.values(bucket.messagesById))
-  for (const [id, call] of Object.entries(bucket.toolCalls)) live.set(id, call)
-  const heldSettlement = (call: SavedToolCall): SavedToolCall | undefined => {
-    const current = live.get(call.id)
-    return call.status === 'running' && current && current.status !== 'running' ? current : undefined
-  }
+  for (const [id, call] of Object.entries(bucket.toolCalls)) live.set(id, retainToolCallMetadata(call, live.get(id)))
   return rows.map(row => {
-    if (!row.tool_calls?.some(call => heldSettlement(call))) return row
-    return { ...row, tool_calls: row.tool_calls.map(call => {
-      const current = heldSettlement(call)
-      return current ? { ...call, status: current.status, result: current.result, error: current.error, duration_ms: current.duration_ms } : call
-    }) }
+    const existing = row.tool_calls
+    if (!existing?.length) return row
+    const calls = existing.map(call => {
+      const current = live.get(call.id)
+      const retained = retainToolCallMetadata(call, current)
+      return call.status === 'running' && current && current.status !== 'running'
+        ? { ...retained, status: current.status, result: current.result, error: current.error, duration_ms: current.duration_ms }
+        : retained
+    })
+    return calls.some((call, index) => call !== existing[index]) ? { ...row, tool_calls: calls } : row
   })
 }
 

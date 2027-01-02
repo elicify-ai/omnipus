@@ -119,6 +119,9 @@ type JudgeCriteriaInput struct {
 	// on-disk EvidenceStore path; set the one matching Scope.
 	TaskID string
 	PlanID string
+	// planGeneration is captured by the PlanEngine when it launches the round.
+	// Nil means no engine-owned round; zero is the first real generation.
+	planGeneration *int
 	// AssigneeAgentID is whose bash-tool machinery runs machine checks (D2
 	// rule 1) — for a task this is the task's own AgentID.
 	AssigneeAgentID string

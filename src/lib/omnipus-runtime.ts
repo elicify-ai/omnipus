@@ -7,12 +7,41 @@ import { useChatStore } from "@/store/chat";
 import { useSessionStore } from "@/store/session";
 import type { ChatMessage } from "@/store/chat";
 import type { AssistantMessage, ToolCall } from "@/lib/api";
+import { retainToolCallMetadata, type ToolCallMetadata } from "@/lib/api/sessions";
 import { useUiStore } from "@/store/ui";
 import { omnipusAttachmentAdapter } from "@/lib/attachment-adapter";
 import { submitText } from "@/lib/bound-send";
 import { isCancelledTurn, type StatusSuffixInput } from "@/lib/truncation";
 
 type StoreToolCall = ToolCall & { call_id: string }; // not-wire-format: internal Zustand store type enriching ToolCall with a required call_id; never emitted to the backend
+
+type ToolCallTiming = Pick<ToolCall, "status" | "started_at" | "duration_ms">; // not-wire-format: UI-only projection for a Step's time
+
+function toolCallArtifact(call: ToolCall, metadata: ToolCallMetadata) {
+  const timing: ToolCallTiming = {
+    status: call.status, started_at: metadata.started_at, duration_ms: call.duration_ms,
+  };
+  return {
+    omnipusToolStatus: call.status,
+    omnipusToolError: call.error,
+    omnipusActivityDescription: metadata.activity_description,
+    omnipusToolTiming: timing,
+  };
+}
+
+export function toolPartTiming(artifact: unknown): ToolCallTiming | undefined {
+  return artifact && typeof artifact === "object" && "omnipusToolTiming" in artifact
+    ? artifact.omnipusToolTiming as ToolCallTiming
+    : undefined;
+}
+
+export function toolPartActivityDescription(artifact: unknown): string | undefined {
+  if (artifact && typeof artifact === "object" && "omnipusActivityDescription" in artifact
+    && typeof artifact.omnipusActivityDescription === "string") {
+    return artifact.omnipusActivityDescription;
+  }
+  return undefined;
+}
 
 // ── Message conversion ────────────────────────────────────────────────────────
 
@@ -58,6 +87,8 @@ function pushHistoryParts(
   // parameter required turns that invariant into a type-checked fact instead
   // of a runtime one.
   textAtToolCallStart: Record<string, string>,
+  messageId: string,
+  toolCallOwnerMessageId?: Record<string, string>,
 ): void {
   if (historyToolCalls.length === 0) {
     parts.push({ type: "text", text });
@@ -88,7 +119,14 @@ function pushHistoryParts(
       parts.push({ type: "text", text: text.slice(prevTextEnd, segmentEnd) });
       prevTextEnd = segmentEnd;
     }
-    const resolved: ToolCall = toolCalls[tc.id] ?? tc;
+    const live = toolCalls[tc.id];
+    const resolved = live ?? tc;
+    const owner = toolCallOwnerMessageId?.[tc.id];
+    // Keep the existing status, result and argument sources. Only join
+    // display metadata when the live copy can belong to this occurrence.
+    const displayCall = live && live.tool === tc.tool && (owner === undefined || owner === messageId)
+      ? retainToolCallMetadata(live, tc)
+      : tc;
     parts.push({
       type: "tool-call",
       toolCallId: tc.id,
@@ -104,7 +142,7 @@ function pushHistoryParts(
       // Cancellation is a per-call fact, independent of the enclosing answer.
       // The native UI adapter reads it from AssistantUI's UI-only artifact.
       isError: resolved.status === "error",
-      artifact: { omnipusToolStatus: resolved.status, omnipusToolError: resolved.error },
+      artifact: toolCallArtifact(resolved, displayCall),
     });
   }
   if (prevTextEnd < text.length) {
@@ -131,7 +169,7 @@ function buildContentParts(
     // segments using the global `textAtToolCallStart` snapshots so previously-baked
     // turns keep their original streamed order across new turns.
     if (!isLastAssistant || msg.role !== "assistant") {
-      pushHistoryParts(parts, msg.content, historyTCs, toolCalls, textAtToolCallStart);
+      pushHistoryParts(parts, msg.content, historyTCs, toolCalls, textAtToolCallStart, msg.id, toolCallOwnerMessageId);
       return parts;
     }
 
@@ -154,7 +192,7 @@ function buildContentParts(
     );
 
     if (liveIds.length === 0) {
-      pushHistoryParts(parts, msg.content, historyTCs, toolCalls, textAtToolCallStart);
+      pushHistoryParts(parts, msg.content, historyTCs, toolCalls, textAtToolCallStart, msg.id, toolCallOwnerMessageId);
       return parts;
     }
 
@@ -165,7 +203,7 @@ function buildContentParts(
 
     // Emit history tool calls (if any) interleaved with the text using snapshots.
     if (historyTCs.length > 0) {
-      pushHistoryParts(parts, fullText, historyTCs, toolCalls, textAtToolCallStart);
+      pushHistoryParts(parts, fullText, historyTCs, toolCalls, textAtToolCallStart, msg.id, toolCallOwnerMessageId);
       prevTextEnd = fullText.length;
     }
 
@@ -186,7 +224,7 @@ function buildContentParts(
         result: tc.result,
         // Issue #617 — same derivation as pushHistoryParts above.
         isError: tc.status === "error",
-        artifact: { omnipusToolStatus: tc.status, omnipusToolError: tc.error },
+        artifact: toolCallArtifact(tc, tc),
       });
     }
 

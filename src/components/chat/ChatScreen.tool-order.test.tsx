@@ -28,7 +28,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, act } from '@testing-library/react'
+import { render, act, fireEvent } from '@testing-library/react'
 import * as React from 'react'
 import { useChatStore, makeBucketMessages } from '@/store/chat'
 import type { ChatMessage, PositionedToolCall } from '@/store/chat'
@@ -154,8 +154,24 @@ function expectBefore(a: Element, b: Element): void {
  * a live web_search call was invisible to this net and the core case saw 2
  * nodes instead of 3.
  */
+/**
+ * The Normal Step disclosure toggles in this container, in DOM order.
+ *
+ * #2313: at the default Normal level a run of adjacent generic calls is
+ * grouped into ONE collapsed Step (ChatToolStep.tsx::groupToolSteps; spec
+ * AC-1/7/8), whose disclosure is a button labelled "Step" (or "Step · <label>"
+ * while running). The grouped badge lives in the collapsed body, so it is
+ * absent from the DOM until the Step is expanded — the ordering net below
+ * therefore matches the Step toggle in place of the raw badge.
+ */
+function stepToggles(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>('button[aria-expanded]')).filter(
+    (button) => /^step\b/i.test((button.textContent ?? '').trim()),
+  )
+}
+
 function orderedPartNodes(container: HTMLElement): Element[] {
-  return Array.from(
+  const direct = Array.from(
     container.querySelectorAll(
       [
         '[data-testid="historical-markdown"]',
@@ -168,6 +184,14 @@ function orderedPartNodes(container: HTMLElement): Element[] {
       ].join(', '),
     ),
   )
+  // A collapsed Step stands where its grouped call stood, so it joins the
+  // ordered list; merge both sets in document order.
+  return [...direct, ...stepToggles(container)].sort((a, b) => {
+    const position = a.compareDocumentPosition(b)
+    if (position & Node.DOCUMENT_POSITION_FOLLOWING) return -1
+    if (position & Node.DOCUMENT_POSITION_PRECEDING) return 1
+    return 0
+  })
 }
 
 // ── Bucket-seeding helper (for the offset-less fallback case, which needs a
@@ -210,13 +234,13 @@ function seedBucket(messages: ChatMessage[]): void {
 // describe blocks under their grandfathered function budgets
 // (scripts/budgets/functions.txt) — pure extraction, no assertion changed.
 
-async function renderAndCollectNodes(): Promise<Element[]> {
+async function renderAndCollectNodes(): Promise<{ container: HTMLElement; nodes: Element[] }> {
   let container!: HTMLElement
   await act(async () => {
     const result = render(<ChatScreen />)
     container = result.container
   })
-  return orderedPartNodes(container)
+  return { container, nodes: orderedPartNodes(container) }
 }
 
 // ── Shared frame helpers ─────────────────────────────────────────────────────
@@ -302,7 +326,7 @@ describe('ChatScreen — tool-call/text DOM ordering (interleaving regression ne
     sendToken('The answer is 42.')
     sendDone()
 
-    const nodes = await renderAndCollectNodes()
+    const { nodes } = await renderAndCollectNodes()
     expect(nodes).toHaveLength(3)
     expect(nodes[0]).toHaveAttribute('data-testid', 'historical-markdown')
     expect(nodes[0].textContent).toContain('Let me check.')
@@ -322,30 +346,27 @@ describe('ChatScreen — tool-call/text DOM ordering (interleaving regression ne
     expectBefore(nodes[1], nodes[2])
   })
 
-  it('interleaves a delegate tool call (no dedicated block — generic badge shape) between two streamed text segments', async () => {
-    // Same interleave contract as the core case above, but via the OTHER
-    // render shape: delegate has no dedicated block on either path (absent
-    // from VirtualAssistantMessageRow's replay dispatch and from
-    // OmnipusRuntimeProvider's live registrations), so it renders through
-    // GenericToolCall — the original tool-call-badge + data-tool shape. This
-    // pins that the ordering net covers the generic-badge path too, not just
-    // the dedicated-block path.
+  it('hides a delegate tool call at Normal (no badge; the delegation event line is its surface) between two streamed text segments', async () => {
+    // #2313 Normal: a `delegate` call is NOT a Step member — it is hidden
+    // entirely (toolVisibility.ts::shouldRenderToolCall; spec §12.2 row L7:
+    // the grey delegation event line is the delegation surface). So only the
+    // two text segments remain, still in stream order. The generic-badge path
+    // this case originally exercised is covered by the Step-expansion
+    // assertions in the two-calls case below.
     sendToken('Delegating now. ')
     startToolCall('tc_delegate', 'delegate', { task: 'summarize the log' })
     resolveToolCall('tc_delegate', 'delegate', { text: 'done' })
     sendToken('Delegation finished.')
     sendDone()
 
-    const nodes = await renderAndCollectNodes()
-    expect(nodes).toHaveLength(3)
+    const { nodes } = await renderAndCollectNodes()
+    expect(nodes).toHaveLength(2)
     expect(nodes[0]).toHaveAttribute('data-testid', 'historical-markdown')
     expect(nodes[0].textContent).toContain('Delegating now.')
-    expect(nodes[1]).toHaveAttribute('data-testid', 'tool-call-badge')
-    expect(nodes[1]).toHaveAttribute('data-tool', 'delegate')
-    expect(nodes[2]).toHaveAttribute('data-testid', 'historical-markdown')
-    expect(nodes[2].textContent).toContain('Delegation finished.')
+    expect(nodes[1]).toHaveAttribute('data-testid', 'historical-markdown')
+    expect(nodes[1].textContent).toContain('Delegation finished.')
     expectBefore(nodes[0], nodes[1])
-    expectBefore(nodes[1], nodes[2])
+    expect(nodes.some((node) => node.getAttribute('data-tool') === 'delegate')).toBe(false)
   })
 
   it('interleaves two tool calls with three distinct text segments, in true stream order', async () => {
@@ -358,15 +379,28 @@ describe('ChatScreen — tool-call/text DOM ordering (interleaving regression ne
     sendToken('C')
     sendDone()
 
-    const nodes = await renderAndCollectNodes()
+    const { container, nodes } = await renderAndCollectNodes()
+    // #2313 Normal: each adjacent generic call groups into its own collapsed
+    // Step (ChatToolStep.tsx::groupToolSteps; spec AC-1/7/8), so the parts
+    // render text → Step → text → Step → text. The grouped badge is in the
+    // collapsed body and is absent from the DOM until the Step is expanded.
     expect(nodes).toHaveLength(5)
     expect(nodes[0].textContent).toBe('A')
-    expect(nodes[1]).toHaveAttribute('data-tool', 'tool_a')
+    expect(nodes[1]).toHaveAttribute('aria-expanded', 'false')
     expect(nodes[2].textContent).toContain('B')
-    expect(nodes[3]).toHaveAttribute('data-tool', 'tool_b')
+    expect(nodes[3]).toHaveAttribute('aria-expanded', 'false')
     expect(nodes[4].textContent).toContain('C')
 
     for (let i = 0; i < nodes.length - 1; i++) expectBefore(nodes[i], nodes[i + 1])
+
+    // Expanding each Step reveals the call it grouped, in the same order.
+    fireEvent.click(nodes[1])
+    fireEvent.click(nodes[3])
+    const badgeA = container.querySelector('[data-tool="tool_a"]')
+    const badgeB = container.querySelector('[data-tool="tool_b"]')
+    expect(badgeA).not.toBeNull()
+    expect(badgeB).not.toBeNull()
+    expectBefore(badgeA!, badgeB!)
   })
 
   it('a tool call with no recorded textOffset (reconnect edge) falls back to rendering after all text — pins the legacy fallback', async () => {
@@ -386,13 +420,18 @@ describe('ChatScreen — tool-call/text DOM ordering (interleaving regression ne
     }
     seedBucket([assistantMsg])
 
-    const nodes = await renderAndCollectNodes()
+    const { container, nodes } = await renderAndCollectNodes()
+    // #2313 Normal: `shell` is a generic call, so it groups into one
+    // collapsed Step after the text — the offset-less fallback placement
+    // (after all text) is unchanged; only the badge now sits behind the
+    // Step's disclosure.
     expect(nodes).toHaveLength(2)
     expect(nodes[0]).toHaveAttribute('data-testid', 'historical-markdown')
     expect(nodes[0].textContent).toContain('reconnected text')
-    expect(nodes[1]).toHaveAttribute('data-testid', 'tool-call-badge')
-    expect(nodes[1]).toHaveAttribute('data-tool', 'shell')
+    expect(nodes[1]).toHaveAttribute('aria-expanded', 'false')
     expectBefore(nodes[0], nodes[1])
+    fireEvent.click(nodes[1])
+    expect(container.querySelector('[data-tool="shell"]')).not.toBeNull()
   })
 
   it('a WS-replay same-turn merge (segment A -> tool call -> segment B) renders A, tool, B in that DOM order', async () => {
@@ -428,13 +467,17 @@ describe('ChatScreen — tool-call/text DOM ordering (interleaving regression ne
     expect(assistantMsgs).toHaveLength(1)
     expect(assistantMsgs[0].content).toBe('A\n\nB')
 
-    const nodes = await renderAndCollectNodes()
+    const { container, nodes } = await renderAndCollectNodes()
+    // #2313 Normal: the shell call groups into a collapsed Step between the
+    // two text segments; expand it to see the grouped call.
     expect(nodes).toHaveLength(3)
     expect(nodes[0].textContent).toBe('A')
-    expect(nodes[1]).toHaveAttribute('data-tool', 'shell')
+    expect(nodes[1]).toHaveAttribute('aria-expanded', 'false')
     expect(nodes[2].textContent).toContain('B')
     expectBefore(nodes[0], nodes[1])
     expectBefore(nodes[1], nodes[2])
+    fireEvent.click(nodes[1])
+    expect(container.querySelector('[data-tool="shell"]')).not.toBeNull()
   })
 
   // F2 (test hardening, gate 6): the two SPECIALIZED replay branches
@@ -452,7 +495,7 @@ describe('ChatScreen — tool-call/text DOM ordering (interleaving regression ne
     sendToken('Clicked it.')
     sendDone()
 
-    const nodes = await renderAndCollectNodes()
+    const { nodes } = await renderAndCollectNodes()
     expect(nodes).toHaveLength(3)
     expect(nodes[0]).toHaveAttribute('data-testid', 'historical-markdown')
     expect(nodes[0].textContent).toContain('Let me click.')
@@ -471,7 +514,7 @@ describe('ChatScreen — tool-call/text DOM ordering (interleaving regression ne
     sendToken('It is live now.')
     sendDone()
 
-    const nodes = await renderAndCollectNodes()
+    const { nodes } = await renderAndCollectNodes()
     expect(nodes).toHaveLength(3)
     expect(nodes[0]).toHaveAttribute('data-testid', 'historical-markdown')
     expect(nodes[0].textContent).toContain('Starting the preview.')
@@ -520,15 +563,18 @@ describe('ChatScreen — REST cold-load ordering (F4)', () => {
       ])
     })
 
-    const nodes = await renderAndCollectNodes()
+    const { container, nodes } = await renderAndCollectNodes()
+    // #2313 Normal: the shell call groups into a collapsed Step between the
+    // two text segments; expand it to see the grouped call.
     expect(nodes).toHaveLength(3)
     expect(nodes[0]).toHaveAttribute('data-testid', 'historical-markdown')
     expect(nodes[0].textContent).toContain('Restored answer part A.')
-    expect(nodes[1]).toHaveAttribute('data-testid', 'tool-call-badge')
-    expect(nodes[1]).toHaveAttribute('data-tool', 'shell')
+    expect(nodes[1]).toHaveAttribute('aria-expanded', 'false')
     expect(nodes[2]).toHaveAttribute('data-testid', 'historical-markdown')
     expect(nodes[2].textContent).toContain('Restored answer part B.')
     expectBefore(nodes[0], nodes[1])
     expectBefore(nodes[1], nodes[2])
+    fireEvent.click(nodes[1])
+    expect(container.querySelector('[data-tool="shell"]')).not.toBeNull()
   })
 })

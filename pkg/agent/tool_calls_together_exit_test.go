@@ -1673,7 +1673,7 @@ func togetherFailedEndWriteKeepsPrefix(t *testing.T) {
 
 func togetherOrphanStartInterrupted(t *testing.T) {
 	f := newUAT6cTranscriptFixture(t)
-	f.begin(t)
+	f.begin(t, time.Now().UTC())
 	beforeStatus, beforeN := togetherSavedStatus(t, f.store, f.sid, string(uat6cCall))
 	require.Equal(t, 1, beforeN, "SETUP: one saved start record")
 	require.Equal(t, "running", beforeStatus, "SETUP: the saved start is running")

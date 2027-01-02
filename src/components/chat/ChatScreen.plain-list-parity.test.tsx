@@ -28,6 +28,7 @@ import { useChatStore, makeBucketMessages } from '@/store/chat'
 import type { ChatMessage } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
 import { useConnectionStore } from '@/store/connection'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 
 vi.mock('@assistant-ui/react', async () => (await import('@/test/assistantUiMock')).createAssistantUiMock())
 
@@ -153,6 +154,9 @@ describe('VirtualAssistantMessageRow (PlainMessageList fallback)', () => {
     vi.unstubAllGlobals()
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     ;(globalThis as any).ResizeObserver = undefined
+    // The delegate case below raises the level to Verbose; keep every other
+    // case at the default Normal.
+    useChatPreferencesStore.getState().setDetailLevel('normal')
   })
 
   afterEach(() => {
@@ -241,14 +245,20 @@ describe('VirtualAssistantMessageRow (PlainMessageList fallback)', () => {
       expect(container.textContent).toContain('Watch live')
     })
 
-    it('still uses GenericToolCall for a non-browser tool (no regression to unrelated tools)', async () => {
-      // `delegate` is the example tool: it has NO dedicated block on either
-      // render path — absent from ChatScreen.tsx::VirtualAssistantMessageRow's
-      // replay dispatch (falls through to GenericToolCall) and absent from
+    it('hides a non-browser `delegate` at Normal, and routes it through GenericToolCall at Verbose (no regression to unrelated tools)', async () => {
+      // `delegate` has NO dedicated block on either render path — absent from
+      // ChatScreen.tsx::VirtualAssistantMessageRow's replay dispatch (falls
+      // through to GenericToolCall) and absent from
       // OmnipusRuntimeProvider.tsx's live-path registrations (verified by grep
       // 2026-09-26). read_file can no longer serve as this example: since the
       // chat-tool-ui-collapse landing it renders FileReadBlock unconditionally
       // (covered by the next test).
+      //
+      // #2313 Normal: a `delegate` call is hidden entirely
+      // (toolVisibility.ts::shouldRenderToolCall; spec §12.2 row L7 — the grey
+      // delegation event line is the surface), so no badge renders at Normal.
+      // The renderer-routing parity this case pins is asserted at Verbose,
+      // where every non-browser tool call renders through GenericToolCall.
       const assistantMsg: ChatMessage = {
         id: 'msg_assistant',
         role: 'assistant',
@@ -267,6 +277,13 @@ describe('VirtualAssistantMessageRow (PlainMessageList fallback)', () => {
         container = result.container
       })
 
+      // Normal: hidden — no GenericToolCall badge.
+      expect(container.querySelector('[data-testid="generic-tool-call-badge"]')).toBeNull()
+
+      // Verbose: the same call renders through GenericToolCall.
+      await act(async () => {
+        useChatPreferencesStore.getState().setDetailLevel('verbose')
+      })
       expect(container.querySelector('[data-testid="generic-tool-call-badge"]')?.textContent).toBe('delegate')
     })
 

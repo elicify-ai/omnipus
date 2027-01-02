@@ -214,7 +214,11 @@ func (al *AgentLoop) sentToolSurfaceTokens(agent *AgentInstance, transcriptID, s
 		}
 	}
 
-	total := estimateToolDefsTokens(tools.ToolsToProviderDefs(sent))
+	// The request carries the activity-description field on every advertised
+	// tool, so this estimate must count the same list the turn sends — #2501's
+	// test pins the counted surface equal to the real request surface.
+	advertised, _ := advertiseActivityDescriptions(tools.ToolsToProviderDefs(sent))
+	total := estimateToolDefsTokens(advertised)
 	// The compact block for the lazy tools that are NOT loaded. Measured with
 	// the real builder: same input shape the turn passes, same filtering.
 	if note := surface.BuildManifest(offered, loaded); note != "" {

@@ -9,6 +9,7 @@ import { blockSendForWorkspaceEntry } from '@/store/session/workspaceSendGate'
 import { recipientAddressHoldsQueue, setRosterReleaseDrain } from './recipientSend'
 import { registerWorkspaceEntryQueueResume } from '@/store/session/workspaceEntryFlow'
 import type { Message } from '@/lib/api'
+import { toolCallMetadata } from '@/lib/api/sessions'
 import { logDiagnostic } from '@/lib/telemetry'
 import { endTurnState, findLastAssistantMessageId, findOpenAssistantMessageId, getMessages } from './messages'
 import { EMPTY_BUCKET, replayingClearTimers, replayingStartedAt, sawReplayMessageThisTurn } from './runtime-state'
@@ -659,7 +660,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
         return {
           toolCalls: {
             ...b.toolCalls,
-            [callId]: { id: callId, call_id: callId, tool, params, status: 'running' },
+            [callId]: { id: callId, call_id: callId, tool, params, status: 'running', ...toolCallMetadata(b.toolCalls[callId] ?? {}) },
           },
           toolCallOrder: [...b.toolCallOrder, callId],
           textAtToolCallStart: { ...b.textAtToolCallStart, [callId]: textSnapshot },
