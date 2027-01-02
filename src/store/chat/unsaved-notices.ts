@@ -32,15 +32,21 @@ function chatOrder(bucket: SessionChatState): ChatMessage[] {
 }
 
 /**
- * The notices that are still true, each with the unsent message it stands
- * under. A notice about one message lasts as long as that message is unsent; a
- * notice about the chat lasts until a later message or reply was accepted.
+ * A notice with the unsent message it stands under. `after` is the last
+ * accepted row above a notice about the chat.
  */
-function currentNotices(bucket: SessionChatState): { notice: ChatMessage; under?: string }[] {
+interface CurrentNotice { notice: ChatMessage; under?: string; after?: ChatMessage }
+
+/**
+ * The notices that are still true. A notice about one message lasts as long as
+ * that message is unsent; a notice about the chat lasts until a later message
+ * or reply was accepted.
+ */
+function currentNotices(bucket: SessionChatState): CurrentNotice[] {
   const rows = chatOrder(bucket)
   const lastAccepted = rows.reduce((last, row, index) => isUnsavedNotice(row) || isPendingTailMessage(row) ||
     isUnstartedPlaceholder(bucket, row.id) || (row.role === 'system' && !row.historyPosition) ? last : index, -1)
-  const kept: { notice: ChatMessage; under?: string }[] = []
+  const kept: CurrentNotice[] = []
   let unsentAbove: string | undefined
   rows.forEach((row, index) => {
     if (isPendingTailMessage(row)) unsentAbove = row.id
@@ -49,7 +55,7 @@ function currentNotices(bucket: SessionChatState): { notice: ChatMessage; under?
     const message = messageId ? rows.find(item => isPendingTailMessage(item) && (item.clientMessageId ?? item.id) === messageId) : undefined
     if (messageId ? !message : index < lastAccepted) return
     if (kept.some(({ notice }) => notice.content === row.content && notice.unsavedNotice?.clientMessageId === messageId)) return
-    kept.push({ notice: row, under: message?.id ?? unsentAbove })
+    kept.push({ notice: row, under: message?.id ?? unsentAbove, ...(messageId ? {} : { after: rows[lastAccepted] }) })
   })
   return kept
 }
@@ -61,13 +67,34 @@ function savedNow(notice: ChatMessage, read: ChatMessage[], before: SessionChatS
     (row.content === notice.content || (!!notice.turnId && row.turnId === notice.turnId)))
 }
 
+/** The same message or reply, before and after a read gave it its saved identity. */
+function sameRow(a: ChatMessage, b: ChatMessage): boolean {
+  return a.id === b.id || (!!a.historyPosition && a.historyPosition === b.historyPosition) ||
+    (a.role === 'user' && b.role === 'user' && (a.clientMessageId ?? a.id) === (b.clientMessageId ?? b.id))
+}
+
+/**
+ * True when the read itself brought a later message, or the reply of a later
+ * turn, so a notice about the chat is over. Rows known before don't count, and
+ * neither does what was saved of the turn the notice is about.
+ */
+function overtaken({ notice, after }: CurrentNotice, rows: ChatMessage[], before: SessionChatState): boolean {
+  if (notice.unsavedNotice?.clientMessageId) return false
+  const start = after ? rows.findIndex(row => sameRow(row, after)) : -1
+  const known: ChatMessage[] = [...Object.values(before.messagesById).filter(row => !isPendingTailMessage(row)), ...before.history.tailEntries]
+  return rows.slice(start + 1).some(row => !!row.historyPosition && !known.some(item => sameRow(item, row)) &&
+    (row.role === 'user' || (start !== -1 && row.role === 'assistant' && !!row.turnId && !!notice.turnId && row.turnId !== notice.turnId)))
+}
+
 /** Carry the notices of `before` that are still true over into the rows a page read produced. */
 export function keepUnsavedNotices(before: SessionChatState, patch: Partial<SessionChatState>): Partial<SessionChatState> {
   const drawn = patch.messagesById ?? {}
   const live = [...(patch.historyLiveOrder ?? [])]
   const read = (patch.messageOrder ?? []).flatMap(id => drawn[id] ?? [])
-  const notices = currentNotices(before).filter(({ notice, under }) => !live.includes(notice.id) && !savedNow(notice, read, before) &&
-    (!notice.unsavedNotice?.clientMessageId || (!!under && !!drawn[under])))
+  const shown = [...read, ...live.flatMap(id => drawn[id] ?? [])]
+  const notices = currentNotices(before).filter(current => !live.includes(current.notice.id) && !savedNow(current.notice, read, before) &&
+    (patch.history?.hasLater || !overtaken(current, shown, before)) &&
+    (!current.notice.unsavedNotice?.clientMessageId || (!!current.under && !!drawn[current.under])))
   if (!notices.length) return patch
   const messagesById = { ...drawn }
   const moved = new Set(notices.map(({ notice }) => notice.id).filter(id => drawn[id]?.status === 'error'))
