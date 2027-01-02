@@ -23,7 +23,9 @@ func (s *noteScanner) scanLinks(seg []byte, base int64, cut int) {
 		escaped := s.linkEscaped
 		s.linkEscaped = false
 		start := i
-		embed := seg[i] == '!' && i+1 < len(seg) && seg[i+1] == '['
+		// A backslash before the "!" makes only that character plain text; the
+		// "[" after it still opens an ordinary link.
+		embed := !escaped && seg[i] == '!' && i+1 < len(seg) && seg[i+1] == '['
 		if embed {
 			start++
 		}
