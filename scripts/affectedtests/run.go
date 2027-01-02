@@ -152,7 +152,7 @@ func (p *plan) judge(output string, jobExit int) int {
 	}
 
 	fmt.Println("affected-tests: RESULT")
-	red, skippedScreens, reallyRan := false, false, 0
+	red, skippedScreens, reallyRan, skippedGo := false, false, 0, 0
 	for _, g := range p.packages {
 		if len(g.tests) == 0 {
 			fmt.Printf("  %s: 0 tests, nothing tested\n", g.dir)
@@ -182,6 +182,7 @@ func (p *plan) judge(output string, jobExit int) int {
 			fmt.Printf("      picked but never started: %s\n", strings.Join(absent, ", "))
 		}
 		reallyRan += len(started) - len(skipped)
+		skippedGo += len(skipped)
 	}
 	if len(p.screenTests) > 0 {
 		code, ended := parts["screens"]
@@ -230,7 +231,7 @@ func (p *plan) judge(output string, jobExit int) int {
 		fmt.Println("affected-tests: NOT COMPLETE, picked screen tests were skipped. This is not a pass.")
 		return exitNoTests
 	}
-	fmt.Printf("affected-tests: PASSED, %d tests ran.%s Effects on other packages and screens only show up in the full run.\n", reallyRan, p.untested())
+	fmt.Printf("affected-tests: PASSED, %d tests ran, %d skipped.%s Effects on other packages and screens only show up in the full run.\n", reallyRan, skippedGo, p.untested())
 	return exitPassed
 }
 
