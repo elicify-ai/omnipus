@@ -20,6 +20,10 @@ import (
 // freeTextNotice is printed on every export (Security and User Promises; L6).
 const freeTextNotice = "SOUL.md and AGENT.md are copied as they are; check them for pasted secrets before sharing."
 
+// memoryNotice is printed on every export: this command never asks for the
+// memory option, so an agent's saved notes stay behind.
+const memoryNotice = "Memory is not included; to take an agent's memory along, export the agent in the web app."
+
 // NewExportCommand returns `omnipus export` (FR-050, slice B2 B2A-08):
 // export --agent <id|name> [--agent <id|name> ...] -o <file> [--force].
 // --agent is given 1 to 500 times (founder Q125); every agent goes into one bundle.
@@ -134,6 +138,7 @@ func runExport(cmd *cobra.Command, opts Options, agentRefs []string, out string,
 	fmt.Fprintf(stdout, "Exported %s (%s, %d files, %s) to %s\n",
 		quotedNames(names), countAgents(m.Counts[omnpkg.ElementTypeAgent]), len(m.Files), humanSize(size), out)
 	fmt.Fprintln(stdout, freeTextNotice)
+	fmt.Fprintln(stdout, memoryNotice)
 	return nil
 }
 

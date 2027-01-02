@@ -131,9 +131,15 @@ func (a *restAPI) applyPackageImport(w http.ResponseWriter, r *http.Request) {
 		jsonErrField(w, http.StatusBadRequest, packageDecisionActionMsg, "decisions")
 		return
 	}
-	reg := a.packageRegistry()
 	actor, mode := a.packageActor(r), string(req.Mode)
-	if err := reg.BeginApply(stagingID); err != nil {
+	if !packageUndoMu.TryLock() {
+		err := packageErr(omnpkg.CodeImportInProgress)
+		a.auditApplyRefused(actor, stagingID, mode, nil, err)
+		writePackageErr(w, "apply", err)
+		return
+	}
+	defer packageUndoMu.Unlock()
+	if err := a.packageRegistry().BeginApply(stagingID); err != nil {
 		a.auditApplyRefused(actor, stagingID, mode, nil, err)
 		writePackageErr(w, "apply", err)
 		return
@@ -148,6 +154,9 @@ func (a *restAPI) applyPackageImport(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = run.checkPlanDigest(req.PlanDigest)
 	}
+	if err == nil {
+		err = run.refuseNothingToImport()
+	}
 	if err != nil {
 		run.close()
 		a.abortPackageApply(stagingID)
@@ -158,6 +167,22 @@ func (a *restAPI) applyPackageImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	run.execute(w)
+}
+
+// refuseNothingToImport refuses an import whose plan is empty because all the
+// file holds are memories of built-in agents this import leaves out: it would
+// end as a success that added nothing. The staging stays ready, so the person
+// can choose another way to import the same file.
+func (p *packageApplyRun) refuseNothingToImport() error {
+	if len(p.agents) > 0 || !p.kinds.empty() || p.kinds == nil {
+		return nil
+	}
+	for _, kp := range p.kinds.plan.Kinds {
+		if pe := omnpkg.BuiltInMemoryOnlyRefusal(kp.Plan.Warnings); pe != nil {
+			return pe
+		}
+	}
+	return nil
 }
 
 // auditApplyRefused writes the one package_import entry of an apply refused
@@ -386,8 +411,15 @@ func (p *packageApplyRun) prepare(workspaceID *string, decisions []omnpkg.Decisi
 	if p.packageSHA, err = fileSHA256(path); err != nil {
 		return err
 	}
+	// No default workspace is only a refusal when something of the file has
+	// to join it (needsTargetWorkspace, checked once the plan is known).
+	var noDefault error
 	if !p.replan {
-		if p.workspaceID, err = p.a.packageTargetWorkspace(workspaceID); err != nil {
+		p.workspaceID, err = p.a.packageTargetWorkspace(workspaceID)
+		if omnpkg.CodeOf(err) == packageCodeDefaultWSMissing {
+			noDefault, err = err, nil
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -469,7 +501,23 @@ func (p *packageApplyRun) prepare(workspaceID *string, decisions []omnpkg.Decisi
 		g.workspaceID = p.kinds.joinTarget(el.SourceID, p.workspaceID)
 		p.agents = append(p.agents, g)
 	}
+	if noDefault != nil && p.needsTargetWorkspace() {
+		return noDefault
+	}
 	return nil
+}
+
+// needsTargetWorkspace reports that an agent of the plan has no workspace to
+// join: no bundled workspace takes it in and no destination is known.
+func (p *packageApplyRun) needsTargetWorkspace() bool {
+	for _, g := range p.agents {
+		if g.workspaceID == "" {
+			return true
+		}
+	}
+	// A replaced or merged agent that no workspace of the file names joins
+	// the destination workspace.
+	return p.kinds.joinsDestination() && p.kinds.host.Run().DestinationWorkspaceID == ""
 }
 
 // addAgentRowFacts puts on every added agent's row, in every mode, the
@@ -572,15 +620,25 @@ func onlyIn(a, b []string) []string {
 // the workspace, no secret and no file content (B2A-15). Once the import is
 // committed every write carries its commit time (committed_at).
 func (p *packageApplyRun) journal(state omnpkg.JournalState) error {
+	return omnpkg.WriteJournal(p.stagingDir, p.importJournal(state))
+}
+
+func (p *packageApplyRun) importJournal(state omnpkg.JournalState) omnpkg.JournalFile {
 	j := omnpkg.NewImportJournal(state, p.stagingID, p.workspaceID, p.ids())
 	j.AgentSources = p.agentSources()
+	if len(p.agents) > 0 {
+		j.AgentWorkspaces = make(map[string]string, len(p.agents))
+		for _, g := range p.agents {
+			j.AgentWorkspaces[g.id()] = g.workspaceID
+		}
+	}
 	j.CommittedAt = p.committedAt
 	if items := p.kinds.items(); len(items) > 0 {
 		// Base S8: a bundle with other kinds writes the version-2 journal
 		// with every item and its state; agents only keeps B2's (J6).
 		j.Version, j.Mode, j.Items, j.UndoPolicy = omnpkg.JournalVersionItems, p.mode, items, omnpkg.UndoAutomatic
 	}
-	return omnpkg.WriteJournal(p.stagingDir, j)
+	return j
 }
 
 // execute runs the apply and writes the answer (B2A-12, base S9): the
@@ -843,6 +901,7 @@ const packageUndoStepRemove = "remove"
 // packageUndo is the outcome of undoing an import.
 type packageUndo struct {
 	removed    []gen.PackageImportRemovedAgent // published agents removed, manifest order
+	agentRows  []gen.PackageItemRow            // fully removed published agents, newest first
 	leftovers  []string
 	failedStep string
 	agentID    string // the agent of the first failed step
@@ -961,6 +1020,8 @@ func (p *packageApplyRun) undoAgents(u *packageUndo, failed int, leave *systools
 			}
 			if err != nil {
 				u.fail(packageUndoStepRemove, g.id(), fmt.Errorf("remove agent %s: %w", g.id(), err), omnpkg.LeftoverAgentRecord)
+			} else if ok {
+				u.agentRows = append(u.agentRows, packageRemovedAgentRow(packageAgentRef(g.sourceID), g.sourceID, row.Name, row.NewId))
 			}
 		case i == failed:
 			p.compensate(u, g, leave)
@@ -1049,6 +1110,40 @@ func (p *packageApplyRun) removePublished(g *packageApplyAgent) (row gen.Package
 	return row, true, nil
 }
 
+// rollbackItemRows reports completed inverses, newest first. A ref may span
+// several phases: do not claim it was undone if a phase was kept or still
+// needs undo. Standalone agents were published before the kind joins.
+func (p *packageApplyRun) rollbackItemRows(u *packageUndo) []gen.PackageItemRow {
+	if p.kinds.empty() || p.kinds.loop == nil {
+		return u.agentRows
+	}
+	items := p.kinds.loop.ItemsNewestFirst()
+	seen := make(map[string]bool)
+	for _, it := range items {
+		switch it.State {
+		case omnpkg.ItemStateKept, omnpkg.ItemStateApplying, omnpkg.ItemStateWritten, omnpkg.ItemStatePublished:
+			seen[it.Ref] = true
+		}
+	}
+	labels := make(map[string]omnpkg.ItemRow, len(p.kinds.plan.Rows))
+	for _, row := range p.kinds.plan.Rows {
+		labels[row.Ref] = row
+	}
+	var rows []gen.PackageItemRow
+	join := 0
+	for _, it := range items {
+		if it.State != omnpkg.ItemStateUndone || seen[it.Ref] {
+			continue
+		}
+		seen[it.Ref] = true
+		rows = append(rows, packageUndoneItemRow(it, labels[it.Ref]))
+		if it.Phase >= packagePhaseJoin {
+			join++
+		}
+	}
+	return slices.Insert(rows, join, u.agentRows...)
+}
+
 // answerUndo writes the undo's audit entry, journal and answer.
 func (p *packageApplyRun) answerUndo(w http.ResponseWriter, u *packageUndo) {
 	p.close()
@@ -1078,6 +1173,9 @@ func (p *packageApplyRun) answerUndo(w http.ResponseWriter, u *packageUndo) {
 		removed = []gen.PackageImportRemovedAgent{}
 	}
 	details := gen.PackageImportUndoneDetails{StagingId: p.stagingID, RemovedWithWork: &removed}
+	if items := p.rollbackItemRows(u); len(items) > 0 {
+		details.RemovedItems = &items
+	}
 	if !p.kinds.empty() {
 		reason := u.undoneReason()
 		details.Reason = &reason
@@ -1143,6 +1241,9 @@ func packageUndoneDetails(d gen.PackageImportUndoneDetails) map[string]any {
 	out := map[string]any{"staging_id": d.StagingId}
 	if d.RemovedWithWork != nil {
 		out["removed_with_work"] = *d.RemovedWithWork
+	}
+	if d.RemovedItems != nil {
+		out["removed_items"] = *d.RemovedItems
 	}
 	if d.Leftovers != nil {
 		out["leftovers"] = *d.Leftovers

@@ -190,6 +190,12 @@ func decodeAnswer(resp *http.Response, okStatus int, out any) error {
 	if err != nil {
 		return fmt.Errorf("reading the gateway answer: %w", err)
 	}
+	// An answer repeats names and texts from a package file, and everything
+	// decoded here may be printed: its strings are made safe for a terminal
+	// first. A body that is not JSON stays as it is for the handling below.
+	if cleaned, cleanErr := terminalJSON(raw); cleanErr == nil {
+		raw = cleaned
+	}
 	if resp.StatusCode != okStatus {
 		ae := &apiError{status: resp.StatusCode}
 		// A non-JSON error body leaves the generic HTTP-status message.

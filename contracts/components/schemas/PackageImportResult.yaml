@@ -88,6 +88,10 @@ properties:
       runtime_settings_removed: a worker's environment overrides and extra
       CLI arguments were not imported;
       memory_kept_yours: memory files already here were kept as they are;
+      memory_folder_blocked: memory files were not added because something
+      that is no folder stands where their folder belongs;
+      memory_summary_too_long: end-of-chat summaries over the size limit
+      were left out;
       member_not_available: team members not on this install were left out
       with their delegation lines;
       member_not_allowed: team members not allowed on this workspace's team

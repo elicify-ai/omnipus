@@ -1,6 +1,7 @@
 package pkgcmd
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -23,6 +24,9 @@ func runInspect(cmd *cobra.Command, path string) error {
 	m, err := omnpkg.Inspect(f)
 	if err != nil {
 		return fail(cmd, exitFailed, "%s: %s", filepath.Base(path), describePackageError(err))
+	}
+	if m, err = terminalManifest(m); err != nil {
+		return fail(cmd, exitFailed, "%s: %v", filepath.Base(path), err)
 	}
 
 	out := cmd.OutOrStdout()
@@ -64,12 +68,18 @@ func runVerify(cmd *cobra.Command, path string) error {
 	report, err := omnpkg.Verify(f)
 	if err != nil {
 		var pe *omnpkg.PackageError
-		if errors.As(err, &pe) && pe.Detail["file"] != "" {
+		if errors.As(err, &pe) {
+			// A note over its limit is said in the words of the upload.
+			if text, ok := omnpkg.MemoryFileTooLargeText(pe); ok {
+				return failLine(cmd, terminalText(fmt.Sprintf("FAILED: %s (%s)", text, pe.Code)))
+			}
+		}
+		if pe != nil && pe.Detail["file"] != "" {
 			reason := pe.Detail["reason"]
 			if reason == "" {
 				reason = pe.Code
 			}
-			return failLine(cmd, fmt.Sprintf("FAILED: %s: %s (%s)", pe.Detail["file"], reason, pe.Code))
+			return failLine(cmd, terminalText(fmt.Sprintf("FAILED: %s: %s (%s)", pe.Detail["file"], reason, pe.Code)))
 		}
 		return failLine(cmd, "FAILED: "+describePackageError(err))
 	}
@@ -80,9 +90,34 @@ func runVerify(cmd *cobra.Command, path string) error {
 // describePackageError turns an engine refusal into a plain sentence; the
 // offline commands have no gateway message to show, only the engine's code.
 func describePackageError(err error) string {
+	// The refusal can repeat a name from the file.
+	return terminalText(packageErrorSentence(err))
+}
+
+// terminalManifest is m with every text in it made safe for a terminal
+// (terminalText), for printing.
+func terminalManifest(m *omnpkg.Manifest) (*omnpkg.Manifest, error) {
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return nil, fmt.Errorf("the manifest could not be prepared for printing: %w", err)
+	}
+	if raw, err = terminalJSON(raw); err != nil {
+		return nil, fmt.Errorf("the manifest could not be prepared for printing: %w", err)
+	}
+	out := &omnpkg.Manifest{}
+	if err = json.Unmarshal(raw, out); err != nil {
+		return nil, fmt.Errorf("the manifest could not be prepared for printing: %w", err)
+	}
+	return out, nil
+}
+
+func packageErrorSentence(err error) string {
 	var pe *omnpkg.PackageError
 	if !errors.As(err, &pe) {
 		return err.Error()
+	}
+	if text, ok := omnpkg.MemoryFileTooLargeText(pe); ok {
+		return fmt.Sprintf("%s (%s)", text, pe.Code)
 	}
 	switch pe.Code {
 	case omnpkg.CodePackageTooNew:
