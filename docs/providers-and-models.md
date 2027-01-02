@@ -183,7 +183,7 @@ Before this change, a provider that answered "not found" was reported as an inte
 
 ## Limits and things to watch
 
-A fallback is not used for every error. Omnipus moves to the next model after temporary failures such as timeouts, connection drops, overload, or rate limits, after a `bad_model` answer when a backup model is configured, and after the provider rejects the request (see below). It skips a model that is cooling down after recent failures. A dropped connection (for example an internet outage) keeps that pause short — at most one minute — while repeated rate limits and other errors stretch it in steps up to one hour. A successful request clears that model's cooldown.
+A fallback is not used for every error. Omnipus moves to the next model after temporary failures such as timeouts, connection drops, overload, or rate limits, after a `bad_model` answer when a backup model is configured, and after the provider rejects the request (see below). It skips a model that is cooling down after recent failures. After a lost connection (for example an internet outage), the pause is one minute. Repeated rate limits and other errors make it longer in steps, up to one hour. An error that arrives while a model is already paused does not change the pause. A successful request clears that model's cooldown.
 
 If a provider connection drops before a response starts streaming, Omnipus may retry within the same chat turn. In web chat, that recovery does not create a separate completed assistant reply: the chat stays active and **Stop** remains available until the turn genuinely finishes. Provider rate-limit countdowns and fallback notices are separate from this transport recovery.
 
