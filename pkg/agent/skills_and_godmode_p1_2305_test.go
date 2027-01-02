@@ -428,9 +428,15 @@ func TestP12305AskEmailRunsUnderAutoAndGodMode(t *testing.T) {
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			withGodModeAvailable(t, row.god)
-			provider := testutil.NewScenario().WithToolCalls([]providers.ToolCall{
+			scenario := testutil.NewScenario().WithToolCalls([]providers.ToolCall{
 				autoToolCall("mail", "send_email", mailArgs),
-			}).WithText("fixture turn settled")
+			})
+			if row.task {
+				scenario = scenario.WithToolCalls([]providers.ToolCall{
+					autoToolCall("claim", "goal_claim", `{"status":"met","evidence":"the fixture email was sent"}`),
+				})
+			}
+			provider := scenario.WithText("fixture turn settled")
 			al := newAutoTestLoop(t, provider, !row.god, func(cfg *config.Config) {
 				if row.task {
 					cfg.Agents.List = append(cfg.Agents.List, judgeAgentConfigForTaskTests(t))

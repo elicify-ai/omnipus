@@ -667,7 +667,7 @@ func TestWU6RemoveSecret_AutoRemovesOnlyTheTarget(t *testing.T) {
 // TestWU6RemoveSecret_AutoRespectsAgentDeny covers #2305 §1's unchanged Deny.
 func TestWU6RemoveSecret_AutoRespectsAgentDeny(t *testing.T) {
 	w := newWU6AutoRemovalFixture(t, config.ToolPolicyDeny)
-	result := w.runAutoRemovalTurn()
+	result := w.runAutoRemovalTurnFor("omnipus", wu6AutoRemovalRef)
 
 	var refusal gen.PermissionDenied
 	require.NoError(t, json.Unmarshal([]byte(result), &refusal), "the removal call must return a structured policy refusal")

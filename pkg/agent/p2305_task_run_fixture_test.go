@@ -30,6 +30,10 @@ func p2305RunTaskOnce(t *testing.T, al *AgentLoop, taskID string, askBeforeAppro
 	require.NotEmpty(t, home, "fixture: the loop's install home is exported")
 	_, err := workspace.EnsureWorkDir(home, testHarnessWorkspaceMembershipID)
 	require.NoError(t, err, "fixture: the task's workspace has a work folder")
+	if al.GetSessionLifecycleStore() == nil {
+		installTestSessionLauncher(t, al)
+	}
+	require.NotNil(t, al.GetSessionLifecycleStore(), "fixture: the loop has a session lifecycle store")
 	bindMetSoftTierJudge(t, al)
 	// A task can only report itself done through goal_claim; the plain auto
 	// test loop has no config file, so give mia that policy in the fixture
@@ -46,7 +50,9 @@ func p2305RunTaskOnce(t *testing.T, al *AgentLoop, taskID string, askBeforeAppro
 				policies[name] = v
 			}
 			policies["goal_claim"] = config.ToolPolicyAllow
-			inst.StoreToolPolicy(&tools.ToolPolicyCfg{GlobalPolicies: policy.GlobalPolicies, Policies: policies})
+			next := *policy
+			next.Policies = policies
+			inst.StoreToolPolicy(&next)
 		}
 	}
 	one := 1

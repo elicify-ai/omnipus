@@ -17,7 +17,9 @@ import (
 func p12305AutoSkillEntry(t *testing.T) (*epWorld, string) {
 	t.Helper()
 	w := newEPWorld(t, epRow{granted: true, global: "allow", trust: "ask", trustOpen: true}, epOptions{})
-	w.provider.WithText("done")
+	for range 10 {
+		w.provider.WithText("done")
+	}
 	verified, rev, err := skills.SkillVerified(filepath.Join(w.home, "skills"), w.slug)
 	require.NoError(t, err)
 	require.False(t, verified)
