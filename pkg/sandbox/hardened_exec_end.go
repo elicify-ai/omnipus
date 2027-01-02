@@ -29,7 +29,8 @@ const waitDelay = 5 * time.Second
 // Wait collects its result.
 const endedByItselfGrace = 500 * time.Millisecond
 
-// endedByStop remembers each command whose cmd.Cancel really reached something.
+// endedByStop remembers each command whose cmd.Cancel found something to end,
+// also when it could not end all of it.
 // os/exec watches the context too and can call cmd.Cancel first, so that the
 // result of cmd.Wait is there before WaitForCommand has seen the stop. Asking
 // cmd.Cancel again would tell, but it would signal a group that may be gone if
@@ -52,7 +53,7 @@ func wasEndedByStop(cmd *exec.Cmd) bool {
 //     SysProcAttr is kept, and the later God Mode floor steps
 //     (ApplyChildKernelPolicy, StartLockedWithPolicy) keep the group.
 //   - cmd.Cancel ends that group, and does so at most once, however many
-//     callers ask, and endedByStop remembers that it reached something.
+//     callers ask, and endedByStop remembers it unless nothing was left to end.
 //     Windows has no process groups in os/exec: there it ends only the shell.
 //   - cmd.WaitDelay bounds the wait for output.
 //   - Stdout and Stderr remember whether that limit cut them off. They must
@@ -67,7 +68,7 @@ func PrepareCommandForTermination(cmd *exec.Cmd) {
 	end := cmd.Cancel
 	cmd.Cancel = sync.OnceValue(func() error {
 		err := end()
-		if err == nil {
+		if !errors.Is(err, os.ErrProcessDone) {
 			endedByStop.Store(cmd.Process, struct{}{})
 		}
 		return err
