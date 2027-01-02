@@ -247,7 +247,7 @@ func (w *sessionWorker) enqueueOrRetry(msg bus.InboundMessage) (handled, retry b
 	if w.deferClearUntilStopped(msg) {
 		return true, false
 	}
-	if w.trySteerIntoLiveTurn(msg) {
+	if w.parent.joinWaitingInputs(msg) || w.trySteerIntoLiveTurn(msg) {
 		w.parent.personWroteDuringTurn(msg)
 		return true, false
 	}

@@ -837,20 +837,24 @@ func (al *AgentLoop) reviveInactiveInbound(route routing.ResolvedRoute, msg bus.
 	// visible error — false, nil would send the caller to enqueue the
 	// message into the dying turn's steering queue, and falling through
 	// would revive a session whose turn has not exited yet.
-	if lifecycleInFlightStopFence(rec) {
+	if (lifecycleInFlightStopFence(rec) || al.hasWaitingInputs(sessionID)) && strings.TrimSpace(msg.TranscriptEntryID) != "" {
 		// #1512 (CA ruling option A): a person's message the sender already
 		// stored (TranscriptEntryID) never runs on the dying turn; it is
 		// dropped and reported like the queued input the Stop discarded, and
-		// handled here so the caller does not run it either. Without a stored
-		// entry there is nothing to label: the visible retry refusal below
-		// stays, so the message is never lost silently.
-		if entryID := strings.TrimSpace(msg.TranscriptEntryID); entryID != "" {
-			if derr := al.discardStoppingInput(sessionID, entryID, al.stopDiscardHook(sessionID)); derr != nil {
-				logger.WarnCF("agent", "#1512: message dropped while a Stop was in flight; its discarded label failed",
-					map[string]any{"session_id": sessionID, "error": derr.Error()})
-			}
+		// handled here so the caller does not run it either. Once the turn's
+		// end was sent, it waits for the landing instead.
+		taken, now, terr := al.takeStoppingInput(sessionID, msg)
+		if terr != nil {
+			return false, fmt.Errorf("enqueueSteeringFromMessage: %w", terr)
+		}
+		if taken {
 			return true, nil
 		}
+		rec = now // the Stop landed in between: continue the chat
+	}
+	if lifecycleInFlightStopFence(rec) {
+		// Without a stored entry there is nothing to label: the visible retry
+		// refusal stays, so the message is never lost silently.
 		// curatedTurnError: Omnipus-authored refusal text, publishable as
 		// written (translate_error.go::userVisibleTurnError).
 		return false, &curatedTurnError{text: fmt.Sprintf("enqueueSteeringFromMessage: session %q is stopping (a stop is in flight for its current generation); retry once the stop has landed", sessionID)}
