@@ -517,7 +517,7 @@ export function CalendarEventSlideOver({
         dod,
         trigger,
         run_isolated: runIsolated,
-        ...(askBeforeSteps ? { ask_before_approval_steps: true } : {}),
+        ask_before_approval_steps: askBeforeSteps,
         ...approvedLogins,
         // Fold the buffered create-mode checklist into the new task; omit when
         // empty to keep the request minimal.
