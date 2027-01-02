@@ -249,42 +249,58 @@ func breadcrumbForWindow(ctx context.Context, slots slotsBefore, floor, skip int
 	return buildArchiveBreadcrumbFrom(ctx, slots, floor, skip)
 }
 
-func (p *windowCheckpoint) rebuildBreadcrumb(ctx context.Context) error {
-	if p.state.Skip == p.snapshot.State.Skip || len(p.messages) == 0 || p.messages[0].Role != "system" {
+func isEarlierConversationBlock(text string) bool {
+	return strings.HasPrefix(text, "## Earlier in this conversation (evicted from the live window)\n")
+}
+
+func (p *windowCheckpoint) rebuildBreadcrumb(ctx context.Context, al *AgentLoop, refreshSkills bool) error {
+	if len(p.messages) == 0 || p.messages[0].Role != "system" {
 		return nil
 	}
+	moved := p.state.Skip != p.breadcrumbSkip
+	if !moved && !refreshSkills && p.skillRecovery.text == p.breadcrumbSkillText {
+		return nil
+	}
+	if moved {
+		next, err := p.evicted.breadcrumb(ctx, p.state.ClearFloor, p.state.Skip)
+		if err != nil {
+			return err
+		}
+		p.breadcrumbBase, p.breadcrumbSkip = next, p.state.Skip
+	}
+	if moved || refreshSkills {
+		next, err := al.restoreWindowSkills(ctx, p.ts, p.snapshot, p.state.Skip, p.evicted, p.skillRecovery.dropped)
+		if err != nil {
+			return err
+		}
+		p.skillRecovery = next
+	}
 	old := p.breadcrumb
-	next, err := breadcrumbForWindow(ctx, p.slots, p.state.ClearFloor, p.state.Skip)
-	if err != nil {
-		return err
+	p.breadcrumbSkillText = p.skillRecovery.text
+	next := earlierConversationBlock(p.breadcrumbBase, p.skillRecovery.text, p.snapshot.ExpiryNote, p.ts.opts.IsTaskRun)
+	if next == old {
+		return nil
 	}
 	m := p.messages[0]
 	m.SystemParts = append([]providers.ContentBlock(nil), m.SystemParts...)
 	found := false
 	for i, part := range m.SystemParts {
-		if strings.HasPrefix(part.Text, "## Earlier in this conversation") {
-			m.SystemParts[i].Text = strings.Replace(part.Text, old, next, 1)
+		if isEarlierConversationBlock(part.Text) || (old != "" && part.Text == old) {
+			m.SystemParts[i].Text = next
+			old = part.Text
 			found = true
+			break
 		}
 	}
 	if old != "" && strings.Contains(m.Content, old) {
 		m.Content = strings.Replace(m.Content, old, next, 1)
-	} else {
-		// Subsequent staged cuts replace the last staged breadcrumb rather
-		// than generating another copy of archive framing.
-		at := strings.Index(m.Content, "\n\n---\n\n## Earlier in this conversation")
-		if at >= 0 {
-			m.Content = m.Content[:at]
-		}
+	} else if next != "" {
 		m.Content += "\n\n---\n\n" + next
 	}
-	if !found && len(m.SystemParts) > 0 {
+	if !found && len(m.SystemParts) > 0 && next != "" {
 		m.SystemParts = append(m.SystemParts, providers.ContentBlock{Type: "text", Text: next})
 	}
-	// A plain-Content system prompt must stay plain here. Creating structured
-	// parts for only the breadcrumb would hide its original instructions from
-	// adapters that prefer SystemParts over Content.
-	p.messages[0] = m
-	p.breadcrumb = next
+	// Never introduce a partial structured representation into a plain prompt.
+	p.messages[0], p.breadcrumb = m, next
 	return nil
 }

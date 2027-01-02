@@ -29,6 +29,12 @@ func (t *SkillTool) pageLoadedSkill(ctx context.Context, name string, offset int
 	return skillPage(name, prefix, body, suffix, offset, ToolTextLimits(ctx))
 }
 
+// SkillPart identifies the by-name load that returned archived instructions.
+type SkillPart struct {
+	Name   string
+	Offset int
+}
+
 // skillPage frames one contiguous slice of the resolved, filtered text. Offsets
 // count Unicode code points and are independent of the current result limit.
 func skillPage(name, prefix, text, suffix string, offset int, limits TextLimits) *ToolResult {
@@ -37,9 +43,16 @@ func skillPage(name, prefix, text, suffix string, offset int, limits TextLimits)
 		return ErrorResult(fmt.Sprintf("Skill: offset %d is past the end. This skill has %d characters; use an offset from 0 to %d.", offset, total, total))
 	}
 	remaining := total - offset
+	page := func(content string, around int, cut bool) *ToolResult {
+		result := skillPageResult(content, around, cut)
+		if remaining > 0 {
+			result.SkillPart = &SkillPart{Name: name, Offset: offset}
+		}
+		return result
+	}
 	frame := utf8.RuneCountInString(prefix) + utf8.RuneCountInString(suffix)
 	if offset == 0 && skillPageFits(limits, remaining, frame) {
-		return skillPageResult(prefix+text+suffix, frame, false)
+		return page(prefix+text+suffix, frame, false)
 	}
 	text = text[skillByteOffset(text, offset):]
 	const endNotice = "End of skill."
@@ -47,7 +60,7 @@ func skillPage(name, prefix, text, suffix string, offset int, limits TextLimits)
 		return skillPageResult(endNotice, len(endNotice), true)
 	}
 	if around := frame + len(endNotice) + 1; skillPageFits(limits, remaining, around) {
-		return skillPageResult(prefix+text+suffix+"\n"+endNotice, around, true)
+		return page(prefix+text+suffix+"\n"+endNotice, around, true)
 	}
 
 	// Reserve space for both notices using the widest possible offset, and
@@ -64,7 +77,7 @@ func skillPage(name, prefix, text, suffix string, offset int, limits TextLimits)
 		return ErrorResult("Skill: the result limit is too small to return a part. Increase the tool result limit or use a model with a larger context window.")
 	}
 	notice := skillContinuation(name, offset, offset+body, total)
-	return skillPageResult(notice+"\n"+prefix+text[:skillByteOffset(text, body)]+suffix+"\n"+notice, frame+2*(len(notice)+1), true)
+	return page(notice+"\n"+prefix+text[:skillByteOffset(text, body)]+suffix+"\n"+notice, frame+2*(len(notice)+1), true)
 }
 
 func skillPageFits(limits TextLimits, body, around int) bool {
