@@ -167,7 +167,7 @@ function deletedRow(item: UnsentItem, workspaceName: (id: string) => string): Ro
   return {
     id: item.id,
     title: 'Deleted chat',
-    text: item.text,
+    text: hasText ? item.text : '',
     lines: [SEND_TEXT.upload404, ...fileLines(item, workspaceName)],
     actions: [...(hasText ? ['copy' as const] : []), 'discard', ...(hasText || hasFiles ? ['move' as const] : [])],
     moveLabel: !hasFiles ? 'Move text here' : hasText ? 'Move text and files here' : 'Move files here',
@@ -283,8 +283,7 @@ function discardRow(row: Row): void {
 
 function moveHere(row: Row, openKey: string): void {
   if (!row.item) return
-  const { text } = row.item
-  moveIntoDraft(openKey, text.trim() ? text : '', pageFiles(row.item))
+  moveIntoDraft(openKey, row.text, pageFiles(row.item))
   removeUnsentItem(row.item.id)
   mirrorOpenDraft('restore')
 }
@@ -348,7 +347,7 @@ export function UnsentNotice({ focusComposer }: { focusComposer: () => void }) {
     const onClick = action === 'discard'
       ? () => setDiscarding(row)
       : action === 'move'
-        ? () => moveHere(row, openKey)
+        ? () => { moveHere(row, openKey); setFocusAfter('composer') }
         : () => { openRow(row, sessionOf); focusComposer() }
     return (
       <Button key={action} ref={ref as never} size="sm" variant={action === 'discard' ? 'ghost' : 'outline'} onClick={onClick}>

@@ -21,7 +21,7 @@ import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmente
 import { MagnifyingGlass, Calendar, X } from '@phosphor-icons/react'
 import { fetchAgents, fetchSessions, renameSession, deleteSession, getErrorMessage, readSessionFetchCoverage } from '@/lib/api'
 import type { Session, Workspace, Agent } from '@/lib/api'
-import { ApiError } from '@/lib/api-error'
+import { ApiError, parseServerErrorField } from '@/lib/api-error'
 import { useUiStore } from '@/store/ui'
 import { useSessionStore } from '@/store/session'
 import { useWorkspacesStore } from '@/store/workspacesStore'
@@ -232,9 +232,12 @@ export function SearchModal() {
     onError: (error) => addToast({ message: getErrorMessage(error, 'Rename failed'), variant: 'error' }),
   })
   const deleteMut = useMutation({
-    // 404: the chat is already gone (an earlier answer was lost), so it is cleaned up like a success.
+    // The chat is already gone (an earlier answer was lost), so it is cleaned up like a success. Only
+    // this exact 404 says so (pkg/gateway/rest_sessions.go::deleteSession). After any other 404, such
+    // as a proxy page, the chat may still exist.
     mutationFn: (id: string) => deleteSession(id).catch((error: unknown) => {
-      if (!(error instanceof ApiError && error.status === 404)) throw error
+      const gone = error instanceof ApiError && error.status === 404 && parseServerErrorField(error.body) === 'session not found'
+      if (!gone) throw error
     }),
     // #1832 rule 3: one attempt at the click. Without this the browser's offline signal holds the
     // delete and sends it on reconnect, with the chat's waiting messages, and no error is shown.
