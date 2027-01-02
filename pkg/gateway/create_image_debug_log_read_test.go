@@ -55,7 +55,7 @@ func TestImageGatewayLogReadFailsOnALineNeverFinished(t *testing.T) {
 		reads++
 		return os.ReadFile(path)
 	}, limit, time.Millisecond)
-	require.EqualError(t, err, `the last log line was still unfinished after 30ms: "{\"message\":\"sec"`)
+	require.EqualError(t, err, `the last log line was still unfinished after 1s: "{\"message\":\"sec"`)
 	assert.Empty(t, got, "no shortened log is handed to the caller")
 	assert.GreaterOrEqual(t, time.Since(began), limit)
 	assert.Greater(t, reads, 1, "the file was read again before giving up")
