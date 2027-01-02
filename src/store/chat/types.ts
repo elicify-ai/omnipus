@@ -384,6 +384,12 @@ export type ChatMessage = Message & {
    */
   refusalNotice?: boolean
   /**
+   * Set on the empty "thinking" bubble a send adds for its answer: the client
+   * message id of that send. A refused send finds its own bubble by it,
+   * wherever the two rows ended up in the list. Local only, never on the wire.
+   */
+  placeholderFor?: string
+  /**
    * ADR-070 §2.4 — true when this assistant bubble was closed because a
    * mid-turn steer (a follow-up sent while it was still streaming) landed
    * after it, rather than because the reply/turn fully finished. Debugging/

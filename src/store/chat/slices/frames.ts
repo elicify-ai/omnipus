@@ -22,7 +22,7 @@ import {
   readLLMErrorFromFrame,
   sanitizeLegacyErrorMessage,
 } from '@/lib/llm-error'
-import { advanceEventTime, busyFlagIsUnbacked, clampToolResult, endTurnState, evictMessageFromBucket, findLastAssistantMessageId, findOpenAssistantMessageId, getMessages } from '../messages'
+import { advanceEventTime, busyFlagIsUnbacked, clampToolResult, endTurnState, evictMessageFromBucket, findLastAssistantMessageId, findOpenAssistantMessageId, getMessages, isUnstartedPlaceholder } from '../messages'
 import { markTurnFinished, endChatAnswer, noteMissedChangeInChatAnswer, openingReadCoversChatAnswer, refreshSessionListIfStillMarked, scheduleLibraryChangedInvalidate, scheduleSessionListRefresh } from '../routing'
 import { mergeRecordedSessionTokens } from '../session-usage'
 import { CANCEL_ACK_FRAME_TYPES, EMPTY_BUCKET, GAP_REATTACH_BASE_DELAY_MS, GAP_REATTACH_MAX_DELAY_MS, GAP_REATTACH_TOAST_THRESHOLD, REPLAY_ERROR_BASE_DELAY_MS, REPLAY_ERROR_MAX_DELAY_MS, SESSION_SCOPED_FRAME_TYPES, UNKNOWN_FRAME_TOAST_THRESHOLD, gapReattachRetryAttempts, gapReattachRetryTimers, inFlightReattachSids, pendingCancelAckSids, pendingRedirectSids, replayErrorRetryAttempts, replayErrorRetryTimers, replayingClearTimers, replayingStartedAt, sawReplayMessageThisTurn } from '../runtime-state'
@@ -171,23 +171,18 @@ function appendMessageScopedRefusal(
 // discarded clear can never write.
 /**
  * A send the server failed or discarded never starts a turn. Drop the empty
- * optimistic "thinking" placeholder sendMessage put right after the user row,
+ * optimistic "thinking" placeholder sendMessage added for it (found by its
+ * send: while the reader is scrolled up, an unsent message moves behind it),
  * then release the busy flag only if nothing else backs it (another running
  * turn, a streaming bubble, a running tool). A mid-turn steer has no
  * placeholder, so its discard removes nothing and never stops the running turn.
  */
-function releaseUnstartedSend(draft: SessionChatState, userMessageId: string): void {
+function releaseUnstartedSend(draft: SessionChatState, userMessageId: string, clientMessageId: string): void {
   const idx = draft.messageOrder.indexOf(userMessageId)
-  const nextId = idx === -1 ? undefined : draft.messageOrder[idx + 1]
-  const next = nextId ? draft.messagesById[nextId] : undefined
-  const ownsLiveTool = !!nextId && Object.values(draft.toolCallOwnerMessageId ?? {}).includes(nextId)
-  const isOptimisticPlaceholder =
-    !!next && next.role === 'assistant' && (next.isStreaming || next.status === 'streaming') &&
-    !next.content && !next.turnId && !next.agentId && !next.tool_calls?.length && !next.spans?.length && !next.media?.length && !ownsLiveTool
-  if (nextId && isOptimisticPlaceholder) {
-    delete draft.messagesById[nextId]
-    draft.messageOrder.splice(idx + 1, 1)
-  }
+  const placeholderId = draft.messageOrder.find(id => draft.messagesById[id]?.placeholderFor === clientMessageId)
+    ?? (idx === -1 ? undefined : draft.messageOrder[idx + 1])
+  const claimedBy = placeholderId ? draft.messagesById[placeholderId]?.placeholderFor : undefined
+  if (placeholderId && (!claimedBy || claimedBy === clientMessageId) && isUnstartedPlaceholder(draft, placeholderId)) evictMessageFromBucket(draft, placeholderId)
   if (busyFlagIsUnbacked(draft)) draft.isStreaming = false
 }
 
@@ -195,7 +190,7 @@ function applyMessageStatusFrame(bucket: SessionChatState, frame: MessageStatusF
   return produce(bucket, (draft) => {
     const message = draft.messagesById[frame.client_message_id] ?? findFirstSendMessage(draft, frame.client_message_id)
     if (!message || message.role !== 'user') return
-    if (frame.state === 'failed' || frame.state === 'discarded') releaseUnstartedSend(draft, message.id)
+    if (frame.state === 'failed' || frame.state === 'discarded') releaseUnstartedSend(draft, message.id, frame.client_message_id)
     // Only the IN-FLIGHT states early-return for a /clear row — the founder
     // ruling pins the queued look while the clear is in flight, not after it
     // has settled. failed and discarded are settle outcomes: the row must

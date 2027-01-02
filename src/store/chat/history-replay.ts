@@ -1,5 +1,6 @@
 // Snapshot projection staging, not a second transport/replay-frame buffer.
 // The socket's render-once buffer still owns delivery through catch_up_complete.
+import { produce } from 'immer'
 import type { ServerFrame, SessionSnapshotFrame } from '@/lib/api/generated/asyncapi-types'
 import type { HistorySliceContext } from './types'
 import type { SessionHistoryEntry, SessionHistoryPage } from '@/lib/api/history-types'
@@ -9,7 +10,7 @@ import { sanitizeLegacyErrorMessage } from '@/lib/llm-error'
 import { appendSystemErrorNotice } from './slices/error-notice-frames'
 import { detachedLivePatch, liveProjectionBucket, withLiveHistoryBucket } from './history-live'
 import { bakeToolCallsByOwner, emptySessionState } from './session'
-import { clampToolResult, getMessages } from './messages'
+import { busyFlagIsUnbacked, clampToolResult, evictMessageFromBucket, getMessages, isUnstartedPlaceholder } from './messages'
 import { applyToolCallResultFrame } from './slices/frames'
 import { refreshRosterAfterAgentMutation } from './agentMutationRefresh'
 import { historyMetadata, historyRowsPatch, mergeHistoryEntry, retainedPending } from './history-state'
@@ -154,6 +155,19 @@ function dropDeadWitnessedStreams(bucket: SessionChatState, page: SessionHistory
   const stillStreaming = !!bucket.activeTurnId || Object.values(messagesById).some(row => row.isStreaming || row.status === 'streaming')
   return { ...bucket, messagesById, isStreaming: bucket.isStreaming && stillStreaming,
     messageOrder: bucket.messageOrder.filter(id => !dead.has(id)), historyLiveOrder: bucket.historyLiveOrder?.filter(id => !dead.has(id)) }
+}
+
+/**
+ * The server refuses to save this chat and runs no turn in it, so a send that
+ * still waits for its first answer waits for nothing (its refusal was lost
+ * with the connection). A turn that really runs is left alone.
+ */
+function releaseRefusedSends(bucket: SessionChatState): SessionChatState {
+  if (bucket.activeTurnId) return bucket
+  return produce(bucket, draft => {
+    for (const id of [...draft.messageOrder]) if (isUnstartedPlaceholder(draft, id)) evictMessageFromBucket(draft, id)
+    if (busyFlagIsUnbacked(draft)) draft.isStreaming = false
+  })
 }
 
 function settleCompletedSnapshot(bucket: SessionChatState, page: SessionHistoryPage, baseline: Record<string, ChatMessage>, bootChanged: boolean): { bucket: SessionChatState; page: SessionHistoryPage } {
@@ -543,7 +557,8 @@ export function createHistoryFrameOwner(context: HistorySliceContext) {
       // Publish behind the confirmed page, not as part of the active answer or
       // a saved source. A replacement snapshot rebuilds this local notice.
       withLiveHistoryBucket(context.withBucket, sid, b => b.history.viewGeneration === stage.generation && b.history.historyLoaded
-        ? appendSystemErrorNotice(b, message, undefined) : {})
+        ? releaseRefusedSends({ ...b, ...appendSystemErrorNotice(b, message, undefined) }) : {})
+      answerEnded ||= !!before?.isStreaming && !context.get().sessionsById[sid]?.isStreaming
     }
     // While older messages are shown, the frame is worked on a copy. The drain
     // at the answer's end then still read the store's busy flag and took
