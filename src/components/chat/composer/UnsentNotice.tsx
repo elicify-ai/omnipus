@@ -119,7 +119,9 @@ function pageFiles(item: UnsentItem): DraftFile[] {
 
 /**
  * A file rebuilt from a sent message (first-send.ts::uploadedFilesOf): the message kept only its
- * ref, so nothing tells an upload from a Library pick.
+ * ref, so nothing tells an upload from a Library pick. An id equal to the ref is not enough: the
+ * browser panel builds that too (browserAnnotate.ts, the sendToChat call), but it passes its
+ * workspaceId on. A rebuilt file always has null there; that separates them.
  */
 function isRebuiltFromMessage(file: DraftFile): boolean {
   return file.kind === 'uploaded' && file.workspaceId === null && file.id === file.ref
