@@ -20,11 +20,17 @@ export function savedResultText(result: unknown): unknown {
   return envelope ? record.text : result
 }
 
-/** Preview metadata feeds the thumbnail group, not the tool row's result text. */
+/**
+ * Preview metadata feeds the thumbnail group, not the tool row's result text.
+ * A record without `text` had an empty result: pkg/agent/document_preview_display.go::
+ * previewToolRecord leaves the key out then. Live, that result is ''.
+ */
 export function savedDocumentPreviewText(toolName: string, result: unknown): string | undefined {
   if (toolName !== 'preview_document' || !result || typeof result !== 'object' || Array.isArray(result)) return undefined
   const record = result as Record<string, unknown>
-  return record.presentation === 'page_thumbnails' && typeof record.text === 'string' ? record.text : undefined
+  if (record.presentation !== 'page_thumbnails') return undefined
+  if (record.text === undefined) return ''
+  return typeof record.text === 'string' ? record.text : undefined
 }
 
 /**
