@@ -15,10 +15,11 @@
 // (CHECK F04 round 2).
 import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, act, fireEvent } from '@testing-library/react'
+import { render, screen, act, fireEvent, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { shouldRetryMutation, mutationRetryDelay } from '@/lib/queryClient'
-import { PackageImportPreviewSchema, type PackageImportPreview } from '@/lib/api/packages'
+import { PackageImportPreviewSchema, type PackageImportPreview, type PackageImportResult } from '@/lib/api/packages'
+import { makeAgent } from '@/test/factories'
 
 const RECORD_KEY = 'omnipus.exportImport.import'
 
@@ -131,6 +132,8 @@ interface Row {
   // #1094 B8R-16: the GET /packages/import/S read-back of a lost Import answer.
   // Unset, it answers 404 staging_not_found (nothing definite to show).
   readback?: () => Response | Promise<Response>
+  replan?: () => Response
+  get?: (url: string) => Response
 }
 
 // LIVE counters (CHECK F01): the fetch double mutates this object; assertions
@@ -159,6 +162,9 @@ function installFetch(row: Row): { counts: Counters; applyDispatched: Promise<vo
       return jsonResponse(200, { onboarding_complete: true, dev_mode_bypass: false })
     }
     if (u.includes('/packages/')) {
+      if (u.endsWith('/api/v1/packages/import/S/preview') && method === 'POST' && row.replan) {
+        return row.replan()
+      }
       if (u.endsWith('/api/v1/packages/import') && method === 'POST') {
         counts.upload += 1
         if (!row.upload) throw new Error('an upload request must never be sent on a reload row')
@@ -186,6 +192,7 @@ function installFetch(row: Row): { counts: Counters; applyDispatched: Promise<vo
       counts.other += 1
       throw new Error(`unexpected package call in test: ${method} ${u}`)
     }
+    if (method === 'GET' && row.get) return row.get(u)
     throw new Error(`unexpected fetch in test: ${u}`)
   })
   return { counts, applyDispatched }
@@ -223,6 +230,33 @@ const doneRecord = {
   workspace_name: 'Marketing',
   written_at: new Date().toISOString(),
   result: { name: 'Writer (imported)', new_id: 'a-new', workspace_name: 'Marketing', activation: 'active' },
+}
+
+// Explicit ordinary fixtures for the completed-Result readback and its
+// failed-read/Check again retry: literal expected values, never helpers from
+// the production observer under test.
+const RELOADED_RESULT_UNDO_UNTIL = '2030-01-15T12:00:00Z'
+const RELOADED_RESULT_UNTIL_TEXT = 'You can undo this import until 15 Jan 2030.'
+const RELOADED_RESULT_EMBEDDED_UNTIL = '2029-12-31T12:00:00Z'
+const RELOADED_RESULT_EMBEDDED_UNTIL_TEXT = 'You can undo this import until 31 Dec 2029.'
+const reloadedResult: PackageImportResult = {
+  mode: 'new',
+  created: [{ type: 'agent', source_id: 'a-writer', new_id: 'a-new', name: 'Writer (imported)', workspace_id: 'ws-marketing' }],
+  warnings: [],
+  needs_secrets: [],
+  activation: 'active',
+  // Deliberately different from the authoritative state.undo_until: choosing
+  // the embedded prior result must fail the literal 15 Jan 2030 assertion.
+  undo_until: RELOADED_RESULT_EMBEDDED_UNTIL,
+  items: [
+    { ref: 'agent:a-writer', source_id: 'a-writer', kind: 'agent', kind_label: 'Agents', name: 'Writer (imported)', action: 'add' },
+    { ref: 'agent_memory:workspace:ws-marketing', source_id: 'ws-marketing', owner: 'workspace:ws-marketing', kind: 'agent_memory', kind_label: 'Memory', name: 'Shared memory', action: 'add', counts: { notes: 2 }, details: ['Added: 2 notes.'] },
+  ],
+}
+
+function getReloadedResultAgent(url: string): Response {
+  if (url.endsWith('/agents/a-new')) return jsonResponse(200, makeAgent({ id: 'a-new', name: 'Writer (imported)' }))
+  throw new Error(`unexpected fetch after reload: ${url}`)
 }
 
 interface ReloadRow {
@@ -314,213 +348,227 @@ afterEach(() => {
   sessionStorage.clear()
 })
 
-describe('Reload mid-import (US-5, D3 rows 9–10c)', () => {
-  const rows: ReloadRow[] = [
-    {
-      label: 'preview + previewed + S ready: one cancel 204, File with the reload notice, record cleared',
-      search: { wizard: 'import', step: 'preview', staging_id: 'S' },
-      record: previewedRecord(),
-      cancel: { cancel: () => noContent() },
-      cancelCount: 1,
-      assert: async () => {
-        expect(await screen.findByText(RELOAD_NOTICE)).toBeInTheDocument()
-        expect(screen.getByRole('button', { name: 'Choose a bundle file' })).toBeInTheDocument()
-        expect(readRecord()).toBeNull()
-      },
+const reloadRows: ReloadRow[] = [
+  {
+    label: 'preview + previewed + S ready: one cancel 204, File with the reload notice, record cleared',
+    search: { wizard: 'import', step: 'preview', staging_id: 'S' },
+    record: previewedRecord(),
+    cancel: { cancel: () => noContent() },
+    cancelCount: 1,
+    assert: async () => {
+      expect(await screen.findByText(RELOAD_NOTICE)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Choose a bundle file' })).toBeInTheDocument()
+      expect(readRecord()).toBeNull()
     },
-    {
-      label: 'confirm + previewed + S ready: same as the preview row',
-      search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
-      record: previewedRecord(),
-      cancel: { cancel: () => noContent() },
-      cancelCount: 1,
-      assert: async () => {
-        expect(await screen.findByText(RELOAD_NOTICE)).toBeInTheDocument()
-        expect(readRecord()).toBeNull()
-      },
+  },
+  {
+    label: 'confirm + previewed + S ready: same as the preview row',
+    search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
+    record: previewedRecord(),
+    cancel: { cancel: () => noContent() },
+    cancelCount: 1,
+    assert: async () => {
+      expect(await screen.findByText(RELOAD_NOTICE)).toBeInTheDocument()
+      expect(readRecord()).toBeNull()
     },
-    {
-      label: 'confirm + apply_sent + S applying: no cancel, Outcome-unknown with Open Team',
-      search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
-      record: applySentRecord,
-      cancel: { cancel: () => noContent(), readback: () => jsonResponse(200, { state: 'applying' }) },
-      cancelCount: 0,
-      readbackCount: 1,
-      assert: async () => {
-        expect(await screen.findByText(OUTCOME_UNKNOWN)).toBeInTheDocument()
-        expect(await screen.findByText('The import is still running. Check again in a moment.')).toBeInTheDocument()
-        expect(screen.getByRole('button', { name: 'Open Team' })).toBeInTheDocument()
-        expect(readRecord()?.phase).toBe('apply_sent')
-      },
+  },
+  {
+    label: 'confirm + apply_sent + S applying: no cancel, Outcome-unknown with Open Team',
+    search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
+    record: applySentRecord,
+    cancel: { cancel: () => noContent(), readback: () => jsonResponse(200, { state: 'applying' }) },
+    cancelCount: 0,
+    readbackCount: 1,
+    assert: async () => {
+      expect(await screen.findByText(OUTCOME_UNKNOWN)).toBeInTheDocument()
+      expect(await screen.findByText('The import is still running. Check again in a moment.')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Open Team' })).toBeInTheDocument()
+      expect(readRecord()?.phase).toBe('apply_sent')
     },
-    {
-      label: 'confirm + apply_sent + S done (answer lost): no cancel, Outcome-unknown',
-      search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
-      record: applySentRecord,
-      cancel: { cancel: () => jsonResponse(404, { code: 'staging_not_found' }) },
-      cancelCount: 0,
-      readbackCount: 1,
-      assert: async () => {
-        expect(await screen.findByText(OUTCOME_UNKNOWN)).toBeInTheDocument()
-        expect(await screen.findByRole('button', { name: 'Check again' })).toBeInTheDocument()
-      },
+  },
+  {
+    label: 'confirm + apply_sent + S done (answer lost): no cancel, Outcome-unknown',
+    search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
+    record: applySentRecord,
+    cancel: { cancel: () => jsonResponse(404, { code: 'staging_not_found' }) },
+    cancelCount: 0,
+    readbackCount: 1,
+    assert: async () => {
+      expect(await screen.findByText(OUTCOME_UNKNOWN)).toBeInTheDocument()
+      expect(await screen.findByRole('button', { name: 'Check again' })).toBeInTheDocument()
     },
-    {
-      label: 'confirm + apply_sent, GET says committed with its result (#1094 B8R-16): the Result, never resent',
-      search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
-      record: applySentRecord,
-      cancel: {
-        readback: () =>
-          jsonResponse(200, {
-            state: 'committed',
-            result: { mode: 'new', created: [], warnings: [], needs_secrets: [], activation: 'active' },
-          }),
-      },
-      cancelCount: 0,
-      readbackCount: 1,
-      assert: async () => {
-        expect(await screen.findByRole('heading', { name: 'Result' })).toBeInTheDocument()
-        expect(screen.queryByText(OUTCOME_UNKNOWN)).toBeNull()
-        expect(readRecord()?.phase).toBe('done')
-      },
+  },
+  {
+    label: 'confirm + apply_sent, GET says committed with its result (#1094 B8R-16): the Result, never resent',
+    search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
+    record: applySentRecord,
+    cancel: {
+      readback: () =>
+        jsonResponse(200, {
+          state: 'committed',
+          result: { mode: 'new', created: [], warnings: [], needs_secrets: [], activation: 'active' },
+        }),
     },
-    {
-      label: 'confirm + apply_sent with stored places (#1094 GB-14): no cancel, the stored places named, Open Team',
-      search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
-      record: { ...applySentRecord, places: [{ place: 'team', workspace: 'Marketing' }, { place: 'skills' }] },
-      cancel: { cancel: () => noContent() },
-      cancelCount: 0,
-      readbackCount: 1,
-      assert: async () => {
-        expect(await screen.findByText(OUTCOME_UNKNOWN_PLACES)).toBeInTheDocument()
-        expect(screen.getByRole('button', { name: 'Open Team' })).toBeInTheDocument()
-        expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
-        expect(readRecord()?.phase).toBe('apply_sent')
-      },
+    cancelCount: 0,
+    readbackCount: 1,
+    assert: async () => {
+      expect(await screen.findByRole('heading', { name: 'Result' })).toBeInTheDocument()
+      expect(screen.queryByText(OUTCOME_UNKNOWN)).toBeNull()
+      expect(readRecord()?.phase).toBe('done')
     },
-    {
-      label: 'confirm + no record + S ready: one cancel 204, File with the reload notice',
-      search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
-      record: null,
-      cancel: { cancel: () => noContent() },
-      cancelCount: 1,
-      assert: async () => {
-        expect(await screen.findByText(RELOAD_NOTICE)).toBeInTheDocument()
-      },
+  },
+  {
+    label: 'confirm + apply_sent with stored places (#1094 GB-14): no cancel, the stored places named, Open Team',
+    search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
+    record: { ...applySentRecord, places: [{ place: 'team', workspace: 'Marketing' }, { place: 'skills' }] },
+    cancel: { cancel: () => noContent() },
+    cancelCount: 0,
+    readbackCount: 1,
+    assert: async () => {
+      expect(await screen.findByText(OUTCOME_UNKNOWN_PLACES)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Open Team' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
+      expect(readRecord()?.phase).toBe('apply_sent')
     },
-    {
-      label: 'confirm + no record + folder removal fails: cancel 500, File with the reload notice and the later-upload text',
-      search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
-      record: null,
-      cancel: { cancel: () => jsonResponse(500, { code: 'staging_cleanup_failed' }) },
-      cancelCount: 1,
-      assert: async () => {
-        expect(await screen.findByText(RELOAD_NOTICE)).toBeInTheDocument()
-        expect(screen.getByText(LATER_UPLOAD)).toBeInTheDocument()
-        expect(readRecord()).toBeNull()
-      },
+  },
+  {
+    label: 'confirm + no record + S ready: one cancel 204, File with the reload notice',
+    search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
+    record: null,
+    cancel: { cancel: () => noContent() },
+    cancelCount: 1,
+    assert: async () => {
+      expect(await screen.findByText(RELOAD_NOTICE)).toBeInTheDocument()
     },
-    {
-      label: 'confirm + no record + S applying: cancel 409, Uncertain without a workspace link',
-      search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
-      record: null,
-      cancel: { cancel: () => jsonResponse(409, { code: 'staging_busy' }) },
-      cancelCount: 1,
-      assert: async () => {
-        expect(await screen.findByText(UNCERTAIN)).toBeInTheDocument()
-        expect(screen.getByText('check the Team of the workspace you chose')).toBeInTheDocument()
-        expect(screen.queryByRole('button', { name: 'Open Team' })).toBeNull()
-        expect(screen.getByRole('button', { name: 'Start over' })).toBeInTheDocument()
-      },
+  },
+  {
+    label: 'confirm + no record + folder removal fails: cancel 500, File with the reload notice and the later-upload text',
+    search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
+    record: null,
+    cancel: { cancel: () => jsonResponse(500, { code: 'staging_cleanup_failed' }) },
+    cancelCount: 1,
+    assert: async () => {
+      expect(await screen.findByText(RELOAD_NOTICE)).toBeInTheDocument()
+      expect(screen.getByText(LATER_UPLOAD)).toBeInTheDocument()
+      expect(readRecord()).toBeNull()
     },
-    {
-      label: 'confirm + no record + S done (another tab): cancel 404, Uncertain without a link',
-      search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
-      record: null,
-      cancel: { cancel: () => jsonResponse(404, { code: 'staging_not_found' }) },
-      cancelCount: 1,
-      assert: async () => {
-        expect(await screen.findByText(UNCERTAIN)).toBeInTheDocument()
-        expect(screen.queryByRole('button', { name: 'Open Team' })).toBeNull()
-      },
+  },
+  {
+    label: 'confirm + no record + S applying: cancel 409, Uncertain without a workspace link',
+    search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
+    record: null,
+    cancel: { cancel: () => jsonResponse(409, { code: 'staging_busy' }) },
+    cancelCount: 1,
+    assert: async () => {
+      expect(await screen.findByText(UNCERTAIN)).toBeInTheDocument()
+      expect(screen.getByText('check the Team of the workspace you chose')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Open Team' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Start over' })).toBeInTheDocument()
     },
-    {
-      label: 'confirm + previewed + S done (another tab imported it): cancel 404, Uncertain WITH Open Team',
-      search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
-      record: previewedRecord(true),
-      cancel: { cancel: () => jsonResponse(404, { code: 'staging_not_found' }) },
-      cancelCount: 1,
-      assert: async () => {
-        expect(await screen.findByText(UNCERTAIN)).toBeInTheDocument()
-        expect(screen.getByRole('button', { name: 'Open Team' })).toBeInTheDocument()
-      },
+  },
+  {
+    label: 'confirm + no record + S done (another tab): cancel 404, Uncertain without a link',
+    search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
+    record: null,
+    cancel: { cancel: () => jsonResponse(404, { code: 'staging_not_found' }) },
+    cancelCount: 1,
+    assert: async () => {
+      expect(await screen.findByText(UNCERTAIN)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Open Team' })).toBeNull()
     },
-    {
-      label: 'cancel answer lost: Uncertain and no second cancel',
-      search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
-      record: previewedRecord(true),
-      cancel: { cancelThrows: () => { throw new TypeError('connection cut') } },
-      cancelCount: 1,
-      assert: async () => {
-        expect(await screen.findByText(UNCERTAIN)).toBeInTheDocument()
-        await settle()
-      },
+  },
+  {
+    label: 'confirm + previewed + S done (another tab imported it): cancel 404, Uncertain WITH Open Team',
+    search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
+    record: previewedRecord(true),
+    cancel: { cancel: () => jsonResponse(404, { code: 'staging_not_found' }) },
+    cancelCount: 1,
+    assert: async () => {
+      expect(await screen.findByText(UNCERTAIN)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Open Team' })).toBeInTheDocument()
     },
-    {
-      // GREEN CHECK P01: a proxy's readable 200 is an unexpected SUCCESSFUL
-      // answer — it proves nothing and must end in Uncertain with the record
-      // kept, not in the confirmed reload notice.
-      label: 'reload + a 200 readable JSON cancel answer: Uncertain, record kept, one cancel',
-      search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
-      record: previewedRecord(true),
-      cancel: { cancel: () => jsonResponse(200, { done: true }) },
-      cancelCount: 1,
-      assert: async () => {
-        expect(await screen.findByText(UNCERTAIN)).toBeInTheDocument()
-        expect(readRecord()?.staging_id, 'an unproven answer keeps the record').toBe('S')
-        await settle()
-      },
+  },
+  {
+    label: 'cancel answer lost: Uncertain and no second cancel',
+    search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
+    record: previewedRecord(true),
+    cancel: { cancelThrows: () => { throw new TypeError('connection cut') } },
+    cancelCount: 1,
+    assert: async () => {
+      expect(await screen.findByText(UNCERTAIN)).toBeInTheDocument()
+      await settle()
     },
-    {
-      // GREEN CHECK P01: a 205 reset-content resolves in the transport today
-      // but proves nothing either — the same Uncertain outcome.
-      label: 'reload + a 205 cancel answer: Uncertain, record kept, one cancel',
-      search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
-      record: previewedRecord(true),
-      cancel: { cancel: () => new Response(null, { status: 205 }) },
-      cancelCount: 1,
-      assert: async () => {
-        expect(await screen.findByText(UNCERTAIN)).toBeInTheDocument()
-        expect(readRecord()?.staging_id, 'an unproven answer keeps the record').toBe('S')
-        await settle()
-      },
+  },
+  {
+    // GREEN CHECK P01: a proxy's readable 200 is an unexpected SUCCESSFUL
+    // answer — it proves nothing and must end in Uncertain with the record
+    // kept, not in the confirmed reload notice.
+    label: 'reload + a 200 readable JSON cancel answer: Uncertain, record kept, one cancel',
+    search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
+    record: previewedRecord(true),
+    cancel: { cancel: () => jsonResponse(200, { done: true }) },
+    cancelCount: 1,
+    assert: async () => {
+      expect(await screen.findByText(UNCERTAIN)).toBeInTheDocument()
+      expect(readRecord()?.staging_id, 'an unproven answer keeps the record').toBe('S')
+      await settle()
     },
-    {
-      label: 'result + done record: the stored summary under Import finished, no package request',
-      search: { wizard: 'import', step: 'result', staging_id: 'S' },
-      record: doneRecord,
-      cancel: { cancel: () => noContent() },
-      cancelCount: 0,
-      assert: async () => {
-        expect(await screen.findByText('Import finished')).toBeInTheDocument()
-        expect(screen.getByText('Writer (imported) was added to Marketing.')).toBeInTheDocument()
-        expect(readRecord()).not.toBeNull()
-      },
+  },
+  {
+    // GREEN CHECK P01: a 205 reset-content resolves in the transport today
+    // but proves nothing either — the same Uncertain outcome.
+    label: 'reload + a 205 cancel answer: Uncertain, record kept, one cancel',
+    search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
+    record: previewedRecord(true),
+    cancel: { cancel: () => new Response(null, { status: 205 }) },
+    cancelCount: 1,
+    assert: async () => {
+      expect(await screen.findByText(UNCERTAIN)).toBeInTheDocument()
+      expect(readRecord()?.staging_id, 'an unproven answer keeps the record').toBe('S')
+      await settle()
     },
-    {
-      label: 'result + no record: landing, no completion claim',
-      search: { wizard: 'import', step: 'result', staging_id: 'S' },
-      record: null,
-      cancel: { cancel: () => noContent() },
-      cancelCount: 0,
-      assert: async () => {
-        expect(await screen.findByText('Save one or more of your agents as a bundle file.')).toBeInTheDocument()
-        expect(screen.queryByText('Import finished')).toBeNull()
-      },
+  },
+  {
+    label: 'result + done record: one read shows the full Result with the original Undo deadline',
+    search: { wizard: 'import', step: 'result', staging_id: 'S' },
+    record: doneRecord,
+    cancel: {
+      cancel: () => noContent(),
+      readback: () => jsonResponse(200, {
+        state: 'committed',
+        result: reloadedResult,
+        undo_until: RELOADED_RESULT_UNDO_UNTIL,
+      }),
+      get: getReloadedResultAgent,
     },
-  ]
+    cancelCount: 0,
+    readbackCount: 1,
+    assert: async () => {
+      expect(await screen.findByRole('heading', { name: 'Result' })).toBeVisible()
+      expect(screen.getByText('Writer (imported) was added to Marketing.')).toBeVisible()
+      expect(screen.getByText('Added: 2 notes.')).toBeVisible()
+      expect(screen.getByText(RELOADED_RESULT_UNTIL_TEXT)).toBeVisible()
+      expect(screen.queryByText(RELOADED_RESULT_EMBEDDED_UNTIL_TEXT)).toBeNull()
+      expect(screen.getByRole('button', { name: 'Undo this import' })).toBeEnabled()
+      expect(screen.queryByText('Import finished')).toBeNull()
+      expect(readRecord()).not.toBeNull()
+    },
+  },
+  {
+    label: 'result + no record: landing, no completion claim',
+    search: { wizard: 'import', step: 'result', staging_id: 'S' },
+    record: null,
+    cancel: { cancel: () => noContent() },
+    cancelCount: 0,
+    assert: async () => {
+      expect(await screen.findByText('Save one or more of your agents as a bundle file.')).toBeInTheDocument()
+      expect(screen.queryByText('Import finished')).toBeNull()
+    },
+  },
+]
 
-  for (const row of rows) {
+describe('Reload mid-import (US-5, D3 rows 9–10c)', () => {
+  for (const row of reloadRows) {
     it(row.label, async () => {
       const { counts } = installFetch(row.cancel)
       seedRecord(row.record)
@@ -538,6 +586,55 @@ describe('Reload mid-import (US-5, D3 rows 9–10c)', () => {
       }
     })
   }
+
+  it('failed read: saved summary, no Undo and Check again; one explicit Check again restores the full Result', async () => {
+    let readCount = 0
+    let resolveFailedRead!: (response: Response) => void
+    const failedRead = new Promise<Response>((resolve) => {
+      resolveFailedRead = resolve
+    })
+    const { counts } = installFetch({
+      cancel: () => noContent(),
+      readback: () => {
+        readCount += 1
+        return readCount === 1
+          ? failedRead
+          : Promise.resolve(jsonResponse(200, { state: 'committed', result: reloadedResult, undo_until: RELOADED_RESULT_UNDO_UNTIL }))
+      },
+      get: getReloadedResultAgent,
+    })
+    seedRecord(doneRecord)
+    renderAt({ wizard: 'import', step: 'result', staging_id: 'S' })
+    resolveFailedRead(jsonResponse(500, { error: 'import read failed' }))
+    expect(await screen.findByText('Omnipus could not read whether this import can still be undone.')).toBeInTheDocument()
+    expect(screen.getByText('Writer (imported) was added to Marketing.')).toBeVisible()
+    expect(screen.queryByRole('heading', { name: 'Result' })).toBeNull()
+    expect(screen.queryByText('Added: 2 notes.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Undo this import' })).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled())
+    const checkAgain = screen.getByRole('button', { name: 'Check again' })
+    expect(counts.readback, 'one read on the initial mount, with no automatic retry').toBe(1)
+    expect(counts.upload).toBe(0)
+    expect(counts.apply).toBe(0)
+    expect(counts.cancel).toBe(0)
+    expect(counts.other, 'no Undo or other package write').toBe(0)
+    expect(counts.list).toBe(0)
+
+    fireEvent.click(checkAgain)
+
+    expect(await screen.findByRole('heading', { name: 'Result' })).toBeVisible()
+    expect(screen.getByText('Writer (imported) was added to Marketing.')).toBeVisible()
+    expect(screen.getByText('Added: 2 notes.')).toBeVisible()
+    expect(screen.getByText(RELOADED_RESULT_UNTIL_TEXT)).toBeVisible()
+    expect(screen.queryByText(RELOADED_RESULT_EMBEDDED_UNTIL_TEXT)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Undo this import' })).toBeEnabled()
+    await waitFor(() => expect(counts.readback, 'Check again adds exactly one read').toBe(2))
+    expect(counts.upload).toBe(0)
+    expect(counts.apply).toBe(0)
+    expect(counts.cancel).toBe(0)
+    expect(counts.other, 'no Undo or other package write').toBe(0)
+    expect(counts.list).toBe(0)
+  })
 })
 
 // ── Fresh-flow rows (CHECK F06 round 2): a LEAVE is a fresh wizard driven to
@@ -659,6 +756,66 @@ describe('Expired upload at confirm returns to File (US-5.4/D4-5 — route-level
     expect(await screen.findByRole('button', { name: 'Choose a bundle file' })).toBeInTheDocument()
     expect(counts.apply, 'no second apply').toBe(1)
     expect(readRecord(), 'a rolled-back import clears the record').toBeNull()
+  })
+
+  it.each([1, 50])('a rolled-back import lists %i kept files and reports any additional files', async (listed) => {
+    const paths = Array.from({ length: listed }, (_, i) => `memories/observatory-${i + 1}.md`)
+    const { counts } = await driveToConfirm({
+      upload: () => jsonResponse(200, validPreviewBody()),
+      apply: () => jsonResponse(500, {
+        code: 'import_rolled_back',
+        details: {
+          staging_id: 'S',
+          removed_with_work: [],
+          leftovers: paths.map((path) => `unverified_addition:memory:agent:mia/${path}`),
+          leftover_count: listed === 1 ? 1 : 52,
+        },
+      }),
+    })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Import' }))
+    })
+    expect(await screen.findByRole('button', { name: 'Start over' })).toBeInTheDocument()
+    const warning = listed === 1
+      ? `This file was kept too: ${paths[0]}. Check it, and delete it yourself if you don't need it.`
+      : `These files were kept too: ${paths.join(', ')} and 2 more. Check them, and delete the ones you don't need yourself.`
+    expect(screen.getByText(warning, { exact: true })).toBeInTheDocument()
+    expect(screen.getByText('The import failed and was undone.', { exact: true })).toBeInTheDocument()
+    expect(screen.queryByText('Nothing was added.', { exact: false })).not.toBeInTheDocument()
+    expect(counts.apply).toBe(1)
+    expect(readRecord()).toBeNull()
+  })
+
+  it('a rolled-back import names kept files using removed_items display names when available', async () => {
+    const { counts } = await driveToConfirm({
+      upload: () => jsonResponse(200, validPreviewBody()),
+      apply: () => jsonResponse(500, {
+        code: 'import_rolled_back',
+        details: {
+          staging_id: 'S',
+          removed_with_work: [],
+          leftovers: [
+            'unverified_addition:skill:pdf/notes/plan.md',
+            'unverified_addition:agent:w/notes/writer.md',
+          ],
+          leftover_count: 2,
+          removed_items: [
+            { ref: 'skill:pdf', kind: 'skill', kind_label: 'Skills', source_id: 'pdf', name: 'PDF Reader', action: 'removed' },
+            { ref: 'agent:w', kind: 'agent', kind_label: 'Agents', source_id: 'w', name: 'Writer', action: 'restore' },
+          ],
+        },
+      }),
+    })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Import' }))
+    })
+    expect(await screen.findByRole('button', { name: 'Start over' })).toBeInTheDocument()
+    expect(screen.getByText(
+      `These files were kept too: notes/plan.md (PDF Reader), notes/writer.md (Writer). Check them, and delete the ones you don't need yourself.`,
+      { exact: true },
+    )).toBeInTheDocument()
+    expect(counts.apply).toBe(1)
+    expect(readRecord()).toBeNull()
   })
 })
 
@@ -814,4 +971,146 @@ describe('Browser Back after a lost apply answer (US-5, FR-024a, GREEN CHECK P02
     expect(counts.apply, 'still exactly one apply after Back and Forward').toBe(1)
     expect(counts.cancel, 'still zero DELETE after Back and Forward').toBe(0)
   })
+})
+
+const restoredWorkspace = 'ws-restored'
+const resultAddress = { wizard: 'import', step: 'result', staging_id: 'S' }
+const restoredName = 'Cedarwatch Observatory'
+const writer = { type: 'agent', source_id: 'a-writer', new_id: 'new-writer', name: 'Writer', workspace_id: restoredWorkspace }
+const reviewer = { type: 'agent', source_id: 'a-reviewer', new_id: 'new-reviewer', name: 'Reviewer', workspace_id: restoredWorkspace }
+
+function importResult(created: PackageImportResult['created'], mode: PackageImportResult['mode'] = 'new'): PackageImportResult {
+  return { mode, created, warnings: [], needs_secrets: [], activation: 'active' }
+}
+
+function placementDetails(url: string): Response {
+  if (url.endsWith('/agents/new-writer')) return jsonResponse(200, makeAgent({ id: 'new-writer', name: 'Writer' }))
+  if (url.endsWith(`/workspaces/${restoredWorkspace}`)) {
+    const date = '2026-12-30T00:00:00Z'
+    return jsonResponse(200, {
+      id: restoredWorkspace, name: restoredName, revision: '0'.repeat(64), status: 'active', pinned: false,
+      pin_order: 0, task_count: 0, created_at: date, updated_at: date,
+      member_configs: { 'new-writer': { main_session_id: 'restored-chat' } },
+    })
+  }
+  if (url.endsWith('/workspaces/ws-missing')) return jsonResponse(404, { code: 'not_found' })
+  throw new Error(`unexpected placement request: ${url}`)
+}
+
+async function applyWithPlacement(result: PackageImportResult, loseAnswer = false) {
+  const changed = {
+    ref: 'agent:a-editor', kind: 'agent', kind_label: 'Agents', source_id: 'a-editor', name: 'Editor',
+    action: result.mode, target_name: 'Existing editor', target_id: 'local-editor',
+  } as const
+  const mode = result.mode
+  const reply = mode === 'new' ? result : { ...result, items: [changed] }
+  const flow = await driveToConfirm({
+    upload: () => jsonResponse(200, validPreviewBody()),
+    apply: () => loseAnswer ? Promise.reject(new TypeError('connection closed')) : jsonResponse(200, reply),
+    readback: () => jsonResponse(200, { state: 'committed', result: reply }),
+    replan: () => jsonResponse(200, { ...validPreviewBody(), mode, items: [changed] }),
+    get: placementDetails,
+  })
+  if (mode !== 'new') fireEvent.click(await screen.findByRole('radio', { name: mode === 'replace' ? /Replace/ : /Merge/ }))
+  const button = await screen.findByRole('button', { name: mode === 'replace' ? 'Replace 1' : 'Import' })
+  await waitFor(() => expect(button).toBeEnabled())
+  fireEvent.click(button)
+  expect(await screen.findByRole('heading', { name: 'Result' })).toBeVisible()
+  return flow
+}
+
+const placements = [
+  { label: 'the bundled workspace', created: [writer], sentence: 'Writer was added to Cedarwatch Observatory.' },
+  { label: 'one workspace shared by several agents', created: [writer, reviewer], sentence: '2 agents were added to Cedarwatch Observatory.' },
+  { label: 'distinct workspaces', created: [writer, { ...reviewer, workspace_id: 'ws-general' }], sentence: '2 agents were added to 2 workspaces.' },
+  { label: 'an unavailable workspace name', created: [{ ...writer, workspace_id: 'ws-missing' }], sentence: 'Writer was added.' },
+]
+
+describe.each(['Result', 'Import finished'])('Added agent placement on %s', (heading) => {
+  it.each(placements)('reports $label, not the Confirm default', async ({ created, sentence }) => {
+    const { view, counts } = await applyWithPlacement(importResult(created))
+    const reloaded = heading === 'Import finished'
+    if (reloaded) {
+      view.unmount()
+      renderAt(resultAddress)
+      // WARN 3: wait for the one read-back to settle the screen, never assert
+      // the heading on the transient pending-summary view.
+      await waitFor(() => expect(counts.readback, 'one read for the reloaded Result').toBe(1))
+    }
+    expect(await screen.findByRole('heading', { name: reloaded ? 'Result' : heading })).toBeVisible()
+    if (reloaded) {
+      expect(screen.queryByRole('heading', { name: 'Import finished' }), 'the settled Result replaces the reload screen').toBeNull()
+    }
+    expect(await screen.findByText(sentence)).toBeVisible()
+    expect(screen.queryByText(/was added to General|were added to General|was added to ws-missing/)).toBeNull()
+    expect(counts.apply).toBe(1)
+    if (reloaded) {
+      expect(counts.upload, 'only the initial upload, no replay').toBe(1)
+      expect(counts.cancel, 'no cancel on a Result reload').toBe(0)
+      expect(counts.other, 'no Undo or other package write').toBe(0)
+    }
+    if (created.length > 1) expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Open Team' }))
+    expect(navigateSpy).toHaveBeenLastCalledWith({
+      to: '/workspaces/$workspaceId/chat', params: { workspaceId: created[0]?.workspace_id }, search: { panel: 'team' },
+    })
+  })
+
+  it.each(['replace', 'merge'] as const)('reports only added agents in a mixed %s', async (mode) => {
+    const { view, counts } = await applyWithPlacement(importResult([writer], mode))
+    const reloaded = heading === 'Import finished'
+    if (reloaded) {
+      view.unmount()
+      renderAt(resultAddress)
+      await waitFor(() => expect(counts.readback, 'one read for the reloaded Result').toBe(1))
+    }
+    expect(await screen.findByRole('heading', { name: reloaded ? 'Result' : heading })).toBeVisible()
+    if (reloaded) {
+      expect(screen.queryByRole('heading', { name: 'Import finished' }), 'the settled Result replaces the reload screen').toBeNull()
+    }
+    expect(await screen.findByText('Writer was added to Cedarwatch Observatory.')).toBeVisible()
+    expect(screen.queryByText(/Editor was added|2 agents were added/)).toBeNull()
+  })
+})
+
+it('takes Open chat to the added agent’s chat in the bundled workspace', async () => {
+  await applyWithPlacement(importResult([writer]))
+  fireEvent.click(await screen.findByRole('button', { name: 'Open chat' }))
+  await waitFor(() => expect(navigateSpy).toHaveBeenLastCalledWith({
+    to: '/workspaces/$workspaceId/chat', params: { workspaceId: restoredWorkspace }, search: { open: 'restored-chat' },
+  }))
+})
+
+it('uses actual placement when Confirm reads back a lost answer', async () => {
+  const { counts } = await applyWithPlacement(importResult([writer]), true)
+  expect(await screen.findByText('Writer was added to Cedarwatch Observatory.')).toBeVisible()
+  expect(counts.apply).toBe(1)
+  expect(counts.readback).toBe(1)
+})
+
+it('uses actual placement when the same tab reloads before reading the lost answer', async () => {
+  const { counts } = installFetch({
+    readback: () => jsonResponse(200, { state: 'committed', result: importResult([writer]) }),
+    get: placementDetails,
+  })
+  seedRecord(applySentRecord)
+  const view = renderAt({ wizard: 'import', step: 'confirm', staging_id: 'S' })
+  expect(await screen.findByRole('heading', { name: 'Result' })).toBeVisible()
+  expect(await screen.findByText('Writer was added to Cedarwatch Observatory.')).toBeVisible()
+  expect(counts.readback, 'one read recovers the lost answer').toBe(1)
+  expect(counts.upload).toBe(0)
+  expect(counts.apply).toBe(0)
+  expect(counts.cancel).toBe(0)
+  expect(counts.other, 'no Undo or other package write').toBe(0)
+  expect(counts.list).toBe(0)
+  view.unmount()
+  renderAt(resultAddress)
+  expect(await screen.findByRole('heading', { name: 'Result' })).toBeVisible()
+  expect(await screen.findByText('Writer was added to Cedarwatch Observatory.')).toBeVisible()
+  await waitFor(() => expect(counts.readback, 'one more read on the Result reload').toBe(2))
+  expect(counts.upload).toBe(0)
+  expect(counts.apply).toBe(0)
+  expect(counts.cancel).toBe(0)
+  expect(counts.other, 'no Undo or other package write').toBe(0)
+  expect(counts.list).toBe(0)
 })

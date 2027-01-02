@@ -69,6 +69,10 @@ func packageCatalogWire(c omnpkg.Catalog) gen.PackageCatalog {
 		o.Reason = optString(it.Reason)
 		o.Owner = optString(it.Owner)
 		o.ExcludeEffect = optString(it.ExcludeEffect)
+		if it.EverythingOnly {
+			only := true
+			o.EverythingOnly = &only
+		}
 		if it.AgentKind != "" {
 			ak := gen.PackageCatalogItemsAgentKind(it.AgentKind)
 			o.AgentKind = &ak

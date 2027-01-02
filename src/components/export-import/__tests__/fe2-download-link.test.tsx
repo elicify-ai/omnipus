@@ -14,9 +14,11 @@
  *   file**, **Change choice**, the box "Left out of the file", and "If nothing
  *   appears in your browser's download list after a few minutes, press Download
  *   file again."
- * - FE1's prop shape (lead, D1 = A): planId; onStale (plan_stale, plan expired
- *   or gone, AND the Back button = Change choice: one way back to the pick
- *   screen); onExportAnother; onDone.
+ * - FE1's prop shape (lead, D1 = A) with #2257's split: planId; onStale
+ *   (plan_stale, plan expired or gone — the parent shows the stale notice on
+ *   this path only); onChangeChoice (the Back button = Change choice, on the
+ *   ready page and on the read-error page: the way back without the stale
+ *   notice); onExportAnother; onDone.
  *
  * The network edge is mocked: getPackageExportPlan (FE1's packages.ts). The
  * file address comes from FE1's real exportPlanFileUrl, so the link is checked
@@ -77,15 +79,22 @@ function plan(over: Partial<PackageExportPlan> = {}): PackageExportPlan {
 
 function renderStep() {
   const onStale = vi.fn()
+  const onChangeChoice = vi.fn()
   const onExportAnother = vi.fn()
   const onDone = vi.fn()
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <ExportDownloadStep planId={PLAN_ID} onStale={onStale} onExportAnother={onExportAnother} onDone={onDone} />
+      <ExportDownloadStep
+        planId={PLAN_ID}
+        onStale={onStale}
+        onChangeChoice={onChangeChoice}
+        onExportAnother={onExportAnother}
+        onDone={onDone}
+      />
     </QueryClientProvider>,
   )
-  return { onStale, onExportAnother, onDone }
+  return { onStale, onChangeChoice, onExportAnother, onDone }
 }
 
 let fetchSpy: ReturnType<typeof vi.spyOn>
@@ -153,11 +162,14 @@ describe('Download step: ready', () => {
     expect(screen.queryByRole('region', { name: 'Left out of the file' })).not.toBeInTheDocument()
   })
 
-  it('Change choice goes back to the pick screen; Export another and Done reach the page', async () => {
+  it('Change choice goes back to the pick screen without the stale path; Export another and Done reach the page', async () => {
     mockPlanRead.mockResolvedValue(plan())
-    const { onStale, onExportAnother, onDone } = renderStep()
+    const { onStale, onChangeChoice, onExportAnother, onDone } = renderStep()
     fireEvent.click(await screen.findByRole('button', { name: 'Change choice' }))
-    expect(onStale).toHaveBeenCalledTimes(1)
+    // #2257: a Change choice press is the person's own way back, never a stale
+    // detection — the wizard shows EXPORT_STALE_NOTICE only from onStale.
+    expect(onChangeChoice).toHaveBeenCalledTimes(1)
+    expect(onStale).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Export another' }))
     expect(onExportAnother).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', { name: 'Done' }))
@@ -200,7 +212,13 @@ describe('Download step: the plan is no longer good', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const step = (onStale: () => void) => (
       <QueryClientProvider client={client}>
-        <ExportDownloadStep planId={PLAN_ID} onStale={onStale} onExportAnother={vi.fn()} onDone={vi.fn()} />
+        <ExportDownloadStep
+          planId={PLAN_ID}
+          onStale={onStale}
+          onChangeChoice={vi.fn()}
+          onExportAnother={vi.fn()}
+          onDone={vi.fn()}
+        />
       </QueryClientProvider>
     )
     const { rerender } = render(step(first))
@@ -213,9 +231,16 @@ describe('Download step: the plan is no longer good', () => {
 
   it('any other failed read says so, keeps Change choice, and Retry reads once more', async () => {
     mockPlanRead.mockRejectedValueOnce(new ApiError(500, 'boom')).mockResolvedValueOnce(plan())
-    const { onStale } = renderStep()
+    const { onStale, onChangeChoice } = renderStep()
     const alert = await screen.findByRole('alert')
     expect(screen.getByRole('button', { name: 'Change choice' })).toBeInTheDocument()
+    expect(onStale).not.toHaveBeenCalled()
+    // #2257: the read-error page's Change choice is the same way back — a 500
+    // proves nothing about the plan, so it must not fire onStale either. The
+    // button stands outside the alert (next to QueryErrorState), so it is
+    // queried on the screen, not within the alert.
+    fireEvent.click(screen.getByRole('button', { name: 'Change choice' }))
+    expect(onChangeChoice).toHaveBeenCalledTimes(1)
     expect(onStale).not.toHaveBeenCalled()
     fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
     expect(await screen.findByRole('link', { name: 'Download file' })).toHaveAttribute('href', FILE_HREF)

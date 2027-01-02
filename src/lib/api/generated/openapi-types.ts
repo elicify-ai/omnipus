@@ -15690,7 +15690,7 @@ export interface components {
         };
         /**
          * PackageManifest
-         * @description The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection. Format 3 (epic #1094 landing 1, base S1 and S2) adds ref, owner, requires and executable on each element and the kinds skill, connector, agent_memory, workspace, work_files and knowledge. Readers check ref, owner and requires on format 3 only (manifest_mismatch with details.reason ref_mismatch, duplicate_ref, dangling_owner, owner_not_allowed or dangling_requires).
+         * @description The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection. Format 3 (epic #1094 landing 1, base S1 and S2) adds ref, owner, requires and executable on each element and the kinds skill, connector, agent_memory, workspace, work_files and knowledge. Readers check ref, owner and requires on formats 3 and 4 (manifest_mismatch with details.reason ref_mismatch, duplicate_ref, dangling_owner, owner_not_allowed or dangling_requires). Format 4 is format 3 with one rule relaxed: a full backup carries the memory of built-in agents without the agents, so the owner of an agent_memory element may be a built-in agent that is not in the bundle. Every other missing owner is still dangling_owner. A bundle without such a memory stays at format 3.
          */
         PackageManifest: {
             /**
@@ -15700,7 +15700,7 @@ export interface components {
              */
             format: "omnpkg";
             /**
-             * @description Package format version, 1, 2 or 3. Format 3 (items of every kind) is written and read once the landing-1 writer and reader switch together; until then this build writes 2. Readers refuse a version higher than they know (package_too_new).
+             * @description Package format version, 1, 2, 3 or 4. This build writes 3 (items of every kind) and reads 1 to 4. Format 4 is written only when the bundle carries the memory or an end-of-chat summary of a built-in agent without the agent. Readers refuse a version higher than they know (package_too_new).
              * @example 3
              */
             format_version: number;
@@ -15750,7 +15750,7 @@ export interface components {
                  * @example agent:5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c
                  */
                 ref?: string;
-                /** @description Format 3. Ref of the owning element, for owned kinds; the owner's type must be one the kind allows. */
+                /** @description Format 3. Ref of the owning element, for owned kinds; the owner's type must be one the kind allows. In format 4 the owner of an agent_memory element may be a built-in agent that is not in the bundle. */
                 owner?: string;
                 /** @description Format 3. Refs of the elements of this bundle that this element uses. */
                 requires?: string[];
@@ -15834,7 +15834,7 @@ export interface components {
                 /** @description Format 3. Ref of the item the row is about; absent on bundle-wide rows. */
                 ref?: string;
             }[];
-            /** @description Format 2 and 3: what was selected for export, written as scope and agent_ids (in element order); format 3 adds roots, exclude and types (the request's values). Readers ignore it. */
+            /** @description Format 2 and 3: what was selected for export, written as scope and agent_ids (in element order); format 3 adds roots and types (the request's values). What the request excluded is not written. Readers ignore it. */
             selection?: {
                 /**
                  * @description The selection scope (agents, pick, workspace or everything).
@@ -15845,7 +15845,7 @@ export interface components {
                 agent_ids?: string[];
                 /** @description Format 3. The chosen roots as "<type>:<id>" refs. */
                 roots?: string[];
-                /** @description Format 3. The items left out on purpose as refs. */
+                /** @description Format 3. Written by earlier builds, the items left out on purpose as refs. No longer written. */
                 exclude?: string[];
                 /** @description Format 3. The owned parts turned on (memory, knowledge, files). */
                 types?: string[];
@@ -15976,7 +15976,7 @@ export interface components {
                  */
                 bytes: number;
             }[];
-            /** @description What does not travel, and why, in a fixed order: the bundle-wide rows first (agent_memory, session, work_files, team; no source_id), then each agent's rows in element order (skill, connector, agent_setting; with source_id). type and reason are open strings because later slices add values. Types: skill, connector, agent_memory, session, work_files, team, agent_setting, workspace, knowledge, workspace_data. Reasons: type_not_exportable, host_path, secret_value, not_carried, not_restored, excluded_by_user, builtin_skill, builtin_agent, not_installed, not_configured, query_removed, path_segment_removed, arg_removed, chat_history_not_chosen, version_history, link, special_file, too_large, unreadable, wrong_format, agent_not_in_bundle, member_unaccounted. A row about one item carries its ref. */
+            /** @description What does not travel, and why, in a fixed order: the bundle-wide rows first (agent_memory, session, work_files, team; no source_id), then each agent's rows in element order (skill, connector, agent_setting; with source_id). type and reason are open strings because later slices add values. Types: skill, connector, agent_memory, session, work_files, team, agent_setting, workspace, knowledge, workspace_data. Reasons: type_not_exportable, host_path, secret_value, not_carried, not_restored, excluded_by_user, builtin_skill, builtin_agent, not_installed, not_configured, query_removed, path_segment_removed, arg_removed, chat_history_not_chosen, version_history, link, special_file, too_large, unreadable, wrong_format, agent_not_in_bundle, summary_too_large, member_unaccounted. A row about one item carries its ref. */
             left_out: {
                 /**
                  * @description What is left out.
@@ -16129,7 +16129,7 @@ export interface components {
             }[];
             /** @description Every item of every kind (action add, replace, merge or skip), agents first in manifest order, then the other kinds in display order, owned parts right after their owner. Optional in the schema; always written by this build. */
             items?: components["schemas"]["PackageItemRow"][];
-            /** @description Whether at least one agent is taken in by no bundled workspace, so the Confirm step asks for a workspace. Optional in the schema; always written by this build. */
+            /** @description Whether at least one agent is taken in by no bundled workspace, so the Confirm step asks for a workspace. Written on every plan. The first preview of a file with agents leaves it out; missing means "not planned yet", not "no". */
             needs_target_workspace?: boolean;
             /** @description Notices about what the bundle carries (same item shape as the export review's disclosures). */
             disclosures?: {
@@ -16201,7 +16201,7 @@ export interface components {
                 /** @description The workspace the agent joined. */
                 workspace_id: string;
             }[];
-            /** @description Items the import changed or left out. code is a free string; each warning carries a plain-language message written by the server. Codes emitted today - changed_since_preview: the install changed after the preview, the import used the current state; main_chat_pending: an imported agent's main chat could not be created yet; audit_off: audit logging was switched off when the import ran, so nothing was written to the audit log; audit_failed: audit logging was on but the write failed (never both, CA ruling 70); skill_bound_local: an agent uses the skill of the same name already installed here; skill_dropped: an agent's skill is neither in the package nor installed here, so it is left out; skill_renamed: a skill was added under a new name because the name was taken here; skill_kept_yours: the skill installed here differs from the package and is kept as it is; connector_renamed: a connector was added under a new name because the name was taken here; mcp_binding_dropped: connector assignments are not imported; tool_policy_dropped: tool policies for tools this install does not have were left out; tool_policy_tightened: an allow on an always-ask tool became ask; provider_not_configured: the agent's model provider is not set up here; field_not_carried: a legacy field was left out; runtime_settings_removed: a worker's environment overrides and extra CLI arguments were not imported; memory_kept_yours: memory files already here were kept as they are; member_not_available: team members not on this install were left out with their delegation lines; member_not_allowed: team members not allowed on this workspace's team were left out with their delegation lines; member_unaccounted: team members not part of this import were left out with their delegation lines; heartbeats_off: team members' heartbeats arrive turned off; delegation_depth_lowered: delegation lines deeper than this install allows were shortened to its limit; after_commit_failed: the import is complete but a finishing step for an item did not run; result_unavailable: an item's result could not be read, the list shows the plan. */
+            /** @description Items the import changed or left out. code is a free string; each warning carries a plain-language message written by the server. Codes emitted today - changed_since_preview: the install changed after the preview, the import used the current state; main_chat_pending: an imported agent's main chat could not be created yet; audit_off: audit logging was switched off when the import ran, so nothing was written to the audit log; audit_failed: audit logging was on but the write failed (never both, CA ruling 70); skill_bound_local: an agent uses the skill of the same name already installed here; skill_dropped: an agent's skill is neither in the package nor installed here, so it is left out; skill_renamed: a skill was added under a new name because the name was taken here; skill_kept_yours: the skill installed here differs from the package and is kept as it is; connector_renamed: a connector was added under a new name because the name was taken here; mcp_binding_dropped: connector assignments are not imported; tool_policy_dropped: tool policies for tools this install does not have were left out; tool_policy_tightened: an allow on an always-ask tool became ask; provider_not_configured: the agent's model provider is not set up here; field_not_carried: a legacy field was left out; runtime_settings_removed: a worker's environment overrides and extra CLI arguments were not imported; memory_kept_yours: memory files already here were kept as they are; memory_folder_blocked: memory files were not added because something that is no folder stands where their folder belongs; memory_summary_too_long: end-of-chat summaries over the size limit were left out; member_not_available: team members not on this install were left out with their delegation lines; member_not_allowed: team members not allowed on this workspace's team were left out with their delegation lines; member_unaccounted: team members not part of this import were left out with their delegation lines; heartbeats_off: team members' heartbeats arrive turned off; delegation_depth_lowered: delegation lines deeper than this install allows were shortened to its limit; after_commit_failed: the import is complete but a finishing step for an item did not run; result_unavailable: an item's result could not be read, the list shows the plan. */
             warnings: {
                 /**
                  * @description Machine-readable warning code.
@@ -16533,6 +16533,8 @@ export interface components {
                 owner?: string;
                 /** @description Plain text saying what happens on the other install when this item is left out. */
                 exclude_effect?: string;
+                /** @description True for an owned part that only a full backup (scope "everything") carries, today the shared memory of a workspace that holds nothing but end-of-chat summaries of built-in agents. The full backup's overview counts it under its part and leaves it out with that part; picking single items does not offer it. Absent means false. */
+                everything_only?: boolean;
                 /**
                  * Format: int64
                  * @description Size in bytes, when cheap to know.
@@ -16609,7 +16611,7 @@ export interface components {
         PackageImportUndoResult: {
             /** @description The staged upload the import was applied from (the import's ID). */
             staging_id: string;
-            /** @description Optional (CA ruling 70). Warnings about the undo, with the same item shape as the apply result: audit_off (audit logging was switched off, so nothing was written to the audit log) or audit_failed (audit logging was on but the write failed); never both. reload_failed (CA ruling 225): the undo removed agents from storage but the gateway reload after it failed or was not confirmed; the agents stay in removed_items and the message is the normal agent delete's activation message. reload_failed (CA ruling 229): the undo removed no agent but changed stored agents (put back, or a skill grant removed), and the gateway reload after it failed or was not confirmed; the message asks to restart Omnipus to see the final state. skill_grant_not_removed (CA ruling 226): the undo removed the skills in items, but removing their grant from an agent the undo kept failed, so that agent may still list them. */
+            /** @description Optional (CA ruling 70). Warnings about the undo, with the same item shape as the apply result: audit_off (audit logging was switched off, so nothing was written to the audit log) or audit_failed (audit logging was on but the write failed); never both. reload_failed (CA ruling 225): the undo removed agents from storage but the gateway reload after it failed or was not confirmed; the agents stay in removed_items and the message is the normal agent delete's activation message. reload_failed (CA ruling 229): the undo removed no agent but changed stored agents (put back, or a skill grant removed), and the gateway reload after it failed or was not confirmed; the message asks to restart Omnipus to see the final state. skill_grant_not_removed (CA ruling 226): the undo removed the skills in items, but removing their grant from an agent the undo kept failed, so that agent may still list them. result_unavailable: the saved result of the import could not be read, so some imported names could not be loaded; an item whose name is not known is listed by its kind. The undo itself is not affected. */
             warnings?: {
                 /**
                  * @description Machine-readable warning code.

@@ -94,7 +94,7 @@ func testUndoGapsRecoveryRecords(t *testing.T) {
 	assert.Equal(t, 1, *reloads, "CA229 / mutant F: pass 2 reloads once even when it only wrote agent records")
 	// Durable state is checked before either live GET; no manual reload here.
 	undoLiveViewFinal(t, f, id, []string{}, soul, "")
-	require.NoDirExists(t, dir, "J3: the settled recovery retires its staging")
+	requireBackupPersonUndoJournalOnly1094(t, dir)
 }
 
 func testUndoGapsReloadText(t *testing.T) {

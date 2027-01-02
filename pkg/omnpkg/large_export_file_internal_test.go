@@ -10,11 +10,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -233,7 +235,16 @@ func TestLJExportToFile(t *testing.T) {
 		}
 		require.NotNil(t, row, "one excluded_by_user row")
 		require.Equal(t, "skill:s1", row.Ref)
-		require.Equal(t, []string{"skill:s1"}, m.Selection.Exclude)
+		require.Empty(t, m.Selection.Exclude)
+		raw, err := os.ReadFile(got.Path)
+		require.NoError(t, err)
+		decoder, err := zstd.NewReader(bytes.NewReader(raw))
+		require.NoError(t, err)
+		defer decoder.Close()
+		plain, readErr := io.ReadAll(decoder)
+		require.NoError(t, readErr)
+		require.True(t, bytes.Contains(plain, []byte("omnipus/test/skill/s2/data.txt")), "the scan sees the retained skill's tar entry")
+		require.False(t, bytes.Contains(bytes.ToLower(plain), []byte("s1")), "the removed skill's name is absent from every tar header and payload")
 		require.Empty(t, got.AgentIDs)
 	})
 

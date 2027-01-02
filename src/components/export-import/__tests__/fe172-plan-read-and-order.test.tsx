@@ -160,7 +160,7 @@ describe('CA ruling 172: replacement frontend responsibilities', () => {
       throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${pathOf(url)}`)
     })
     const onStale = vi.fn()
-    renderReal(<ExportDownloadStep planId={PLAN_ID} onStale={onStale} onExportAnother={vi.fn()} onDone={vi.fn()} />)
+    renderReal(<ExportDownloadStep planId={PLAN_ID} onStale={onStale} onChangeChoice={vi.fn()} onExportAnother={vi.fn()} onDone={vi.fn()} />)
 
     const alert = await screen.findByRole('alert')
     expect(within(alert).getByText('Omnipus could not be reached. Check the connection and try again.')).toBeInTheDocument()

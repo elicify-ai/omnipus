@@ -277,7 +277,7 @@ describe('The Undo result (B8R-27)', () => {
       { ref: 'connector:db', kind: 'connector', name: 'db-bridge', reason: 'unverified_item' as const },
     ]
     render(wrap(<ImportUndoOutcome result={undoResult({ kept_items })} onStartOver={vi.fn()} />))
-    const text = undoOutcomeText(2, ['Researcher', 'db-bridge'])
+    const text = undoOutcomeText(2, ['Researcher (Agent)', 'db-bridge (MCP server)'])
     const callout = screen.getByText(text).closest('[data-variant]') as HTMLElement | null
     expect(callout?.getAttribute('data-variant')).toBe('warning')
     expect(callout?.getAttribute('role')).toBe('alert')

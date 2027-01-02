@@ -224,9 +224,10 @@ func (a *restAPI) forgetPreview(stagingID string) {
 
 // registerPackageRoutes registers the package routes. It is called from the
 // local-mode block of registerAdditionalEndpoints only (FR-045; B1 FR-009):
-// withAuth and RequireNotBypass on every route, the upload with a 64 MiB body
-// limit, export, review, apply and cancel with the 1 MiB JSON limit. The
-// /import/ subtree carries both apply (POST .../apply) and cancel (DELETE).
+// withAuth and RequireNotBypass on every route, the upload with a body limit
+// backed by the package engine's bundle cap, and export, review, apply and
+// cancel with the 1 MiB JSON limit. The /import/ subtree carries both apply
+// (POST .../apply) and cancel (DELETE).
 func (a *restAPI) registerPackageRoutes(cm httpHandlerRegistrar) {
 	// Long routes (LJ-37) are wrapped from the longOpRoutes table; apply and
 	// undo are wrapped where the import subtree dispatches them
@@ -267,7 +268,7 @@ var packageMessages = map[string]string{
 	omnpkg.CodeAgentFileUnreadable:        "an agent file could not be read safely",
 	omnpkg.CodeAgentPromptMissing:         "the agent has no prompt",
 	omnpkg.CodeExportSelectionInvalid:     "select 1 to 50 different agents to export",
-	omnpkg.CodeExportTooLarge:             "the bundle would be larger than 64 MB; export fewer agents at a time",
+	omnpkg.CodeExportTooLarge:             "the bundle would be larger than 8 GB; export fewer agents at a time",
 	omnpkg.CodeStagingNotFound:            "the staged import was not found or has expired; upload the package again",
 	omnpkg.CodeTooManyStagedImports:       "too many staged imports; apply or wait for one to expire",
 	omnpkg.CodeImportInProgress:           "another import is being applied; try again when it has finished",
@@ -286,6 +287,7 @@ var packageMessages = map[string]string{
 	omnpkg.CodeImportNotFound:             "this import was not found; it may have been undone or cleaned up",
 	omnpkg.CodeImportAlreadyUndone:        "this import was already undone",
 	omnpkg.CodeInsufficientDisk:           "there is not enough free disk space for this package; nothing was written",
+	omnpkg.CodePlanDigestMismatch:         "this install changed since the plan was shown, so nothing was imported; review the new plan and confirm again",
 }
 
 func packageMessage(code string) string {
@@ -331,11 +333,37 @@ func packageStatus(pe *omnpkg.PackageError) int {
 // details carries extra values (failed_step, leftovers …) next to the
 // error's own detail entries. A reason detail is added to the message.
 func writePackageError(w http.ResponseWriter, pe *omnpkg.PackageError, details map[string]any) {
-	code := pe.Code
-	resp := gen.ErrorResponse{Error: packageMessage(code), Code: &code}
-	if reason := pe.Detail["reason"]; reason != "" {
-		resp.Error += ": " + reason
+	if text, ok := memoryFileTooLargeText(pe); ok {
+		writePackageErrorText(w, pe, text, details)
+		return
 	}
+	if text, ok := omnpkg.MemoryNoteRefusedText(pe); ok {
+		writePackageErrorText(w, pe, text, details)
+		return
+	}
+	text := packageMessage(pe.Code)
+	if reason := pe.Detail["reason"]; reason != "" {
+		text += ": " + reason
+	}
+	writePackageErrorText(w, pe, text, details)
+}
+
+// memoryFileTooLargeText is the sentence for a package refused because one
+// memory file in it is over the limit for a single note: it names the file
+// and that limit, which is not the limit of the whole package.
+func memoryFileTooLargeText(pe *omnpkg.PackageError) (string, bool) {
+	text, ok := omnpkg.MemoryFileTooLargeText(pe)
+	if !ok {
+		return "", false
+	}
+	return text + "; nothing was imported", true
+}
+
+// writePackageErrorText is writePackageError with text as the whole
+// sentence, for a refusal that the code's fixed message would not explain.
+func writePackageErrorText(w http.ResponseWriter, pe *omnpkg.PackageError, text string, details map[string]any) {
+	code := pe.Code
+	resp := gen.ErrorResponse{Error: text, Code: &code}
 	if pe.Field != "" {
 		field := pe.Field
 		resp.Field = &field
@@ -351,6 +379,17 @@ func writePackageError(w http.ResponseWriter, pe *omnpkg.PackageError, details m
 		resp.Details = &merged
 	}
 	writeJSON(w, packageStatus(pe), resp)
+}
+
+// writeExportErr is writePackageErr for an export: a memory that could not
+// be exported is named, with what happened to it.
+func (a *restAPI) writeExportErr(w http.ResponseWriter, op string, err error) {
+	var pe *omnpkg.PackageError
+	if errors.As(err, &pe) && pe.Code == omnpkg.CodeMemoryNotExportable {
+		writePackageErrorText(w, pe, omnpkg.MemoryNotExportableText(a.newPackageHost("", nil), pe), nil)
+		return
+	}
+	writePackageErr(w, op, err)
 }
 
 // writePackageErr writes err: a coded package error with its status, a body
@@ -566,6 +605,10 @@ func sameWarning(a, b packageWarning) bool {
 	switch {
 	case a.Code != b.Code:
 		return false
+	case b.Code == omnpkg.WarnBuiltInMemoryAdded:
+		// One item can add to several built-in agents (a workspace's
+		// summaries): each agent keeps its own line.
+		return a.Ref == b.Ref && a.Message == b.Message
 	case b.Ref != "" && a.Ref == b.Ref:
 		return true
 	case b.Code == omnpkg.WarnSkillRenamed || b.Code == omnpkg.WarnConnectorRenamed:

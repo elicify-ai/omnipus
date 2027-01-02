@@ -3,20 +3,22 @@
 // cleans up silently", "What a cancel answer proves").
 //
 // The step lives in the address (`wizard=import&step=…&staging_id=…`) and the
-// per-tab record (importRecord.ts) is the only evidence a reload has:
+// per-tab record (importRecord.ts) tells a reload which import it can read:
 //   - Preview/Confirm address, record `apply_sent` → Outcome-unknown, no cancel;
 //   - Preview/Confirm address, record `previewed` or none → exactly one cancel,
 //     its answer read by what it proves;
-//   - Result address with a `done` record → the stored summary.
+//   - Result address with a matching `done` record → read the server's result.
 // Leaving the wizard while the record is `previewed` sends one silent cancel;
 // after Import was sent it sends none. A cancel is sent at most once per
 // upload unless the session refused it (then it never ran).
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
-import { fetchWorkspace } from '@/lib/api'
+import { skipToken, useQuery } from '@tanstack/react-query'
+import { fetchWorkspace, workspacesQueryKeys } from '@/lib/api'
 import { isApiError } from '@/lib/api-error'
 import {
   cancelPackageImport,
+  getPackageImport,
   isSessionRefusal,
   listPackageImports,
   undoPackageImport,
@@ -24,20 +26,23 @@ import {
   PACKAGE_TEXT,
   refreshSession,
   type PackageImportPreview,
-  type PackageImportRemovedAgent,
   type PackageImportResult,
   type PackageImportUndoResult,
+  type PackageImportUndoneDetails,
 } from '@/lib/api/packages'
 import { mainSessionIdOfMember } from '@/lib/nav/sessionCoreSeam'
 import { Button } from '@/components/ui/button'
+import { Callout, CalloutDescription } from '@/components/ui/callout'
 import { Spinner } from '@/components/ui/spinner'
 import type { ExportImportSearch } from '@/routes/_app/export-import'
 import {
   clearImportRecord,
   readImportRecord,
+  updateImportRecord,
   writeImportRecord,
   type ImportRecordResult,
 } from './importRecord'
+import { addedAgentsText, addedWorkspaceCount } from './importPlacement'
 import { ExportImportLanding } from './landing'
 import { ImportApplyReadback } from './ImportApplyReadback'
 import {
@@ -55,7 +60,8 @@ import { ImportPreviewStep } from './ImportPreviewStep'
 import { ImportConfirmStep } from './ImportConfirmStep'
 import { ImportUndoneResult, ImportUndoOutcome } from './ImportResultStep'
 import { EarlierImportsBox } from './EarlierImportsBox'
-import { ImportResultWithUndo } from './ImportResultUndo'
+import { ImportResultWithUndo, UNDO_READBACK_TEXT } from './ImportResultUndo'
+import { importErrorText } from './importErrors'
 
 export const RELOAD_NOTICE = 'The page was reloaded. Choose the file again.'
 export const RESULT_ADDRESS_NOTICE = 'This link shows an import result only in the tab where the import ran.'
@@ -65,9 +71,9 @@ type ImportView =
   | { kind: 'reloading'; stagingId: string }
   | { kind: 'preview'; preview: PackageImportPreview }
   | { kind: 'confirm'; preview: PackageImportPreview }
-  | { kind: 'result'; result: PackageImportResult; workspaceName: string; stagingId: string }
-  | { kind: 'undone'; removed: PackageImportRemovedAgent[] }
-  | { kind: 'finished'; summary: ImportRecordResult; workspaceId?: string }
+  | { kind: 'result'; result: PackageImportResult; summary: ImportRecordResult; stagingId: string }
+  | { kind: 'undone'; details: PackageImportUndoneDetails | undefined }
+  | { kind: 'finished'; summary: ImportRecordResult; stagingId: string; workspaceId?: string }
   | { kind: 'uncertain'; workspaceId?: string }
   | { kind: 'unknown'; stagingId: string; workspaceId?: string }
   | { kind: 'landing'; notice?: string }
@@ -92,6 +98,20 @@ function recordedWorkspace(stagingId: string | undefined): string | undefined {
   return record && record.staging_id === stagingId ? record.workspace_id : undefined
 }
 
+/** Use the remembered name only when it belongs to the actual destination. */
+function summarizeResult(result: PackageImportResult, knownWorkspaceId?: string, knownWorkspaceName?: string): ImportRecordResult {
+  const first = result.created[0]
+  const workspaceCount = addedWorkspaceCount(result.created)
+  return {
+    name: first?.name ?? '',
+    new_id: first?.new_id ?? '',
+    workspace_name: workspaceCount === 1 && first?.workspace_id === knownWorkspaceId ? knownWorkspaceName ?? '' : '',
+    activation: result.activation,
+    count: result.created.length,
+    workspace_count: workspaceCount,
+  }
+}
+
 const FILE_ADDRESS: ExportImportSearch = { wizard: 'import', step: 'file' }
 
 export function ImportWizard({ search }: { search: ExportImportSearch }) {
@@ -106,8 +126,8 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
   const seed = (s: ExportImportSearch): ImportView => {
     if (s.step === 'result') {
       const record = readImportRecord()
-      if (record?.phase === 'done' && record.result) {
-        return { kind: 'finished', summary: record.result, workspaceId: record.workspace_id }
+      if (record?.phase === 'done' && record.staging_id === s.staging_id && record.result) {
+        return { kind: 'finished', summary: record.result, stagingId: record.staging_id, workspaceId: record.workspace_id }
       }
       // No finished record in this tab: the landing, with a notice saying why
       // no result is shown (claims nothing, sends nothing). The notice rides
@@ -130,6 +150,51 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
     return { kind: 'file', notices: [] }
   }
   const { view, go, show } = useAddressView(search, seed)
+
+  const reload = view.kind === 'finished' ? view : undefined
+  const reloadId = reload?.stagingId
+  const readback = useQuery({
+    queryKey: ['package-import-readback', reloadId],
+    queryFn: reloadId ? () => getPackageImport(reloadId) : skipToken,
+    // Attempt the read now rather than queuing it for reconnect.
+    networkMode: 'always',
+    retry: false,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+  // Only a fresh, settled answer can authorize Undo on this Result address.
+  const reading = readback.fetchStatus !== 'idle'
+  const state = !reading && readback.isFetchedAfterMount && readback.isSuccess ? readback.data : undefined
+  const restored = state?.state === 'committed' && state.result
+    ? { ...state.result, undo_until: state.undo_until }
+    : undefined
+  const undone = state?.state === 'undone'
+  const partlyUndone = state?.state === 'partly_undone'
+  const expired = state?.state === 'expired'
+  const needsCheck = !restored && !undone && !partlyUndone && !expired
+  const resultView = view.kind === 'result' ? view : reload && restored
+    ? { result: restored, stagingId: reload.stagingId, summary: summarizeResult(restored, reload.workspaceId, reload.summary.workspace_name) }
+    : undefined
+  const firstWorkspace = resultView?.result.created[0]?.workspace_id
+  const lookupId = resultView?.summary.workspace_count === 1 && !resultView.summary.workspace_name ? firstWorkspace : undefined
+  const { data: resultWorkspace } = useQuery({
+    queryKey: workspacesQueryKeys.detail(lookupId ?? ''),
+    queryFn: lookupId ? () => fetchWorkspace(lookupId) : skipToken,
+    retry: false,
+  })
+  const resolvedName = resultWorkspace?.id === lookupId ? resultWorkspace?.name : undefined
+  const workspaceName = resultView?.summary.workspace_name || resolvedName || ''
+  const completedId = resultView?.stagingId
+  useEffect(() => {
+    if (!completedId || !resolvedName) return
+    const record = readImportRecord()
+    if (record?.phase !== 'done' || record.staging_id !== completedId || record.workspace_id !== lookupId || !record.result) return
+    updateImportRecord(completedId, {
+      workspace_name: resolvedName,
+      result: { ...record.result, workspace_name: resolvedName },
+    })
+  }, [completedId, lookupId, resolvedName])
 
   // An earlier import undone from the Earlier imports box: its outcome replaces the file step.
   const [earlierUndone, setEarlierUndone] = useState<PackageImportUndoResult | null>(null)
@@ -223,24 +288,20 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
 
   // The import finished (its answer, or the read-back of a lost one, B8R-16):
   // the record says done with the summary, then the Result.
-  function finishImport(stagingId: string, result: PackageImportResult, workspaceName: string) {
+  function finishImport(stagingId: string, result: PackageImportResult) {
     const created = result.created[0]
     const record = readImportRecord()
+    const selection = record?.staging_id === stagingId && record.phase === 'apply_sent' ? record : undefined
+    const summary = summarizeResult(result, selection?.workspace_id, selection?.workspace_name)
     writeImportRecord({
       staging_id: stagingId,
       phase: 'done',
-      workspace_id: created?.workspace_id ?? record?.workspace_id,
-      workspace_name: workspaceName,
-      result: {
-        name: created?.name ?? '',
-        new_id: created?.new_id ?? '',
-        workspace_name: workspaceName,
-        activation: result.activation,
-        count: result.created.length,
-      },
+      workspace_id: created?.workspace_id ?? selection?.workspace_id,
+      workspace_name: summary.workspace_name,
+      result: summary,
     })
     held.current = null
-    go({ kind: 'result', result, workspaceName, stagingId }, { wizard: 'import', step: 'result', staging_id: stagingId })
+    go({ kind: 'result', result, summary, stagingId }, { wizard: 'import', step: 'result', staging_id: stagingId })
   }
 
   function importAnother() {
@@ -266,6 +327,16 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
 
   if (view.kind === 'landing') return <ExportImportLanding notice={view.notice} />
 
+  const finishedText = view.kind === 'finished' && !undone && !partlyUndone
+    ? addedAgentsText(view.summary.name, view.summary.count ?? (view.summary.name ? 1 : 0), view.summary.workspace_count ?? 1, view.summary.workspace_name)
+    : ''
+  const reloadNotice = undone
+    ? UNDO_READBACK_TEXT.undone
+    : partlyUndone
+      ? 'This import was partly undone. Some items were kept because they changed after the import.'
+      : expired
+        ? importErrorText.import_not_found
+        : 'Omnipus could not read whether this import can still be undone.'
   const stepIndex =
     view.kind === 'file'
       ? 0
@@ -345,48 +416,54 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
             held.current = null
             show({ kind: 'file', notices: notice ? [notice] : [] }, FILE_ADDRESS)
           }}
-          onUndone={(removed) => {
+          onUndone={(details) => {
             // The record is already cleared: a reload of this Result address
             // finds no finished import and shows the landing.
             held.current = null
-            go({ kind: 'undone', removed }, { wizard: 'import', step: 'result', staging_id: view.preview.staging_id })
+            go({ kind: 'undone', details }, { wizard: 'import', step: 'result', staging_id: view.preview.staging_id })
           }}
-          onApplied={(result, workspaceName) => finishImport(view.preview.staging_id, result, workspaceName)}
+          onApplied={(result) => finishImport(view.preview.staging_id, result)}
         />
       )}
-      {view.kind === 'result' && (
+      {resultView && (
         <ImportResultWithUndo
-          result={view.result}
-          stagingId={view.stagingId}
-          workspaceName={view.workspaceName}
+          key={resultView.stagingId}
+          result={resultView.result}
+          stagingId={resultView.stagingId}
+          workspaceName={workspaceName}
+          listImports={listPackageImports}
           onOpenTeam={() => {
-            const workspaceId = view.result.created[0]?.workspace_id
-            if (workspaceId) openTeam(workspaceId)
+            if (firstWorkspace) openTeam(firstWorkspace)
           }}
           onImportAnother={importAnother}
           onOpenChat={(agentId) => {
-            const workspaceId = view.result.created[0]?.workspace_id
-            if (workspaceId) void openChat(workspaceId, agentId)
+            if (firstWorkspace) void openChat(firstWorkspace, agentId)
           }}
           onStartOver={startOver}
-          // The import is undone: a reload of this Result address must not show the finished summary.
-          onUndone={clearImportRecord}
+          // A late answer from this Result must not clear a newer import's record.
+          onUndone={() => {
+            if (readImportRecord()?.staging_id === resultView.stagingId) clearImportRecord()
+          }}
         />
       )}
-      {view.kind === 'undone' && <ImportUndoneResult removed={view.removed} onStartOver={startOver} />}
-      {view.kind === 'finished' && (
+      {view.kind === 'undone' && <ImportUndoneResult details={view.details} onStartOver={startOver} />}
+      {view.kind === 'finished' && !resultView && (
         <section className="flex flex-col gap-[var(--space-3)]">
-          <StepHeading>Import finished</StepHeading>
-          {/* A skill-only import adds no agent (created is agents only): no name, so no sentence (CA ruling 230). */}
-          {((view.summary.count ?? 1) > 1 || view.summary.name !== '') && (
-            <p className="text-[length:var(--type-body-size)] text-[var(--color-secondary)]">
-              {(view.summary.count ?? 1) > 1
-                ? `${view.summary.count} agents were added to ${view.summary.workspace_name}.`
-                : `${view.summary.name} was added to ${view.summary.workspace_name}.`}
-            </p>
+          <StepHeading>{undone ? 'Import undone' : partlyUndone ? 'Import partly undone' : 'Import finished'}</StepHeading>
+          {finishedText && (
+            <p className="text-[length:var(--type-body-size)] text-[var(--color-secondary)]">{finishedText}</p>
           )}
+          <Callout variant={needsCheck && !reading ? 'warning' : 'info'}>
+            <CalloutDescription>{reloadNotice}</CalloutDescription>
+          </Callout>
           <div className="flex flex-wrap gap-[var(--space-2)]">
-            {view.workspaceId && (
+            {needsCheck && (
+              // Join a running read even if another click arrives before the button is disabled.
+              <Button variant="outline" disabled={reading} onClick={() => void readback.refetch({ cancelRefetch: false })}>
+                {UNDO_READBACK_TEXT.checkAgain}
+              </Button>
+            )}
+            {view.workspaceId && !undone && !partlyUndone && (
               <Button variant="outline" onClick={() => openTeam(view.workspaceId as string)}>
                 Open Team
               </Button>
@@ -410,7 +487,7 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
             stagingId={view.stagingId}
             places={readImportRecord()?.places}
             onOpenTeam={view.workspaceId ? () => openTeam(view.workspaceId as string) : undefined}
-            onResult={(result) => finishImport(view.stagingId, result, readImportRecord()?.workspace_name ?? '')}
+            onResult={(result) => finishImport(view.stagingId, result)}
             onStartOver={startOver}
           />
         </section>
