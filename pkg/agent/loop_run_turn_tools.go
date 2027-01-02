@@ -205,6 +205,11 @@ func (ex *agentLoopRunTurnToolsExecute) validateCall(i int, tc providers.ToolCal
 	if i < len(ex.rx.rr.recordToolArgs) {
 		ex.recordArgs = cloneStringAnyMap(ex.rx.rr.recordToolArgs[i])
 	}
+	// The sanitized activity description for this call's response index is
+	// looked up before every refusal that can announce the call, so a start
+	// event, its receipt and its terminal publication all carry the model's
+	// description (started_tool_outcome.go::reserveStartedTool).
+	ex.activityDescription = ex.rx.rr.activityDescriptions.forCall(ex.rx.rr.rq.ri.rf.response, i)
 
 	// pkg/agent/verifier_budget.go::VerifierBudget (JUDGE-FR-051/
 	// FR-052): once a verifier adjudication's tool-call or byte cap
