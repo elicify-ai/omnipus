@@ -34,7 +34,8 @@ type ModelSlot struct {
 	// Origin is the record's CONV provenance marker (ModelOriginConvArchive /
 	// ModelOriginConvRebuilt); empty for a record written live. A rebuilt record
 	// has no provable original tool-result bytes.
-	Origin string
+	Origin    string
+	SkillPart *SkillPart
 }
 
 // WindowView is the bounded snapshot of one session's model window.
@@ -135,6 +136,7 @@ type ModelAppend struct {
 	// the assistant record that issued the call. The backend reads that record
 	// and refuses an append whose issuer does not declare the call.
 	ToolResultFor *ArchiveAddress
+	SkillPart     *SkillPart
 	// AgentID attributes the record when known.
 	AgentID string
 }

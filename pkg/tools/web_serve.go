@@ -28,12 +28,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"os/exec"
 	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
@@ -88,10 +86,6 @@ func normalisePort(v any) (int32, error) {
 	}
 	return 0, fmt.Errorf("port must be a number, got %T", v)
 }
-
-// webServeDevServerStartupGrace is how long to wait after spawning the child
-// before registering it. Long enough for the child to bind its port.
-const webServeDevServerStartupGrace = 3 * time.Second
 
 // WebServeDevConfig is the runtime config snapshot for web_serve dev mode.
 // It replaces the RunInWorkspaceConfig that lived in the now-removed
@@ -159,6 +153,13 @@ type WebServeTool struct {
 	// minDuration / maxDuration clamp static-mode registration lifetimes.
 	minDuration time.Duration
 	maxDuration time.Duration
+
+	// devPostStartFault runs at the step that sets the limits after the
+	// dev-server program has started (launchDevChild). devBeforePublish runs
+	// after the port has answered and before the last look that hands out the
+	// link. Both are nil unless a test build sets them.
+	devPostStartFault func() error
+	devBeforePublish  func()
 }
 
 // NewWebServeTool constructs the unified web_serve tool for a given agent.
@@ -233,7 +234,7 @@ func previewDisabledResult() *ToolResult {
 	return &ToolResult{
 		IsError: true,
 		ForLLM:  "preview disabled: gateway.preview_enabled is false (or unavailable); web_serve cannot mint a working /preview/ URL",
-		ForUser: "Preview is disabled in this gateway configuration. Enable the Preview toggle in Settings → Gateway.",
+		ForUser: "Preview is off; turn it on in Settings → Gateway.",
 	}
 }
 
@@ -254,8 +255,7 @@ func previewOriginUnresolvedResult() *ToolResult {
 		ForLLM: "web_serve: cannot resolve the gateway's public origin — gateway.host is bound to a " +
 			"wildcard address (0.0.0.0/::) and gateway.public_url is unset, so no usable /preview/ URL " +
 			"can be minted; set gateway.public_url to the gateway's externally-reachable https:// URL",
-		ForUser: "Preview cannot generate a working link because the gateway is bound to a wildcard address " +
-			"with no public URL configured. Set Settings → Gateway → Public URL to the gateway's reachable address.",
+		ForUser: "Set Public URL in Settings → Gateway so I can create a preview link.",
 	}
 }
 
@@ -272,8 +272,7 @@ func previewOriginRefusedResult(origin string) *ToolResult {
 		ForLLM: "web_serve: refusing to mint a preview URL from the configured gateway origin " +
 			"(wildcard or trailing-dot hosts name hosts this gateway does not own); fix " +
 			"gateway.public_url / gateway.host to a single concrete origin — refused value: " + origin,
-		ForUser: "Preview cannot generate a working link because the gateway's public URL uses a wildcard " +
-			"or malformed host. Set Settings → Gateway → Public URL to one concrete address.",
+		ForUser: "I couldn’t use the public address for a preview; check Public URL in Settings → Gateway.",
 	}
 }
 
@@ -610,7 +609,7 @@ func validateTier3Command(command string, operatorExtensions []string) error {
 func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, args map[string]any) *ToolResult {
 	// Linux gate.
 	if runtime.GOOS != "linux" {
-		return ErrorResult(Tier3UnsupportedMessage)
+		return devErrorResult(Tier3UnsupportedMessage, "Development previews are only available on Linux.", "")
 	}
 
 	// FR-006/US-3 AS-4: gateway.preview_enabled is read LIVE on every call —
@@ -640,7 +639,7 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 	}
 
 	if t.devReg == nil {
-		return ErrorResult("web_serve: dev-server registry not configured")
+		return devErrorResult("web_serve: dev-server registry not configured", "The development preview service isn’t available.", "")
 	}
 
 	// Validate command against Tier 3 allow-list BEFORE any other work.
@@ -655,7 +654,7 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 	// absDir (governed by sandbox.Limits.WorkspaceDir, not this handle).
 	policy, err := ResolveTurnFSPolicy(ctx, t.agentHome, true)
 	if err != nil {
-		return ErrorResult(fmt.Sprintf("failed to resolve filesystem policy: %v", err))
+		return devErrorResult(fmt.Sprintf("failed to resolve filesystem policy: %v", err), "I couldn’t check access to the preview folder.", "")
 	}
 	handle, err := ResolvePath(ctx, policy, ToolNameWebServe, "", FSOpServe, rawPath)
 	if err != nil {
@@ -664,7 +663,7 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 	defer handle.Close()
 	absDir, err := handle.RealPath()
 	if err != nil {
-		return ErrorResult(fmt.Sprintf("failed to resolve served directory: %v", err))
+		return devErrorResult(fmt.Sprintf("failed to resolve served directory: %v", err), "I couldn’t open the preview folder.", "")
 	}
 
 	// Resolve the port: an explicit port (validated against the range) or 0 to
@@ -673,13 +672,12 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 	if portRaw, ok := args["port"]; ok && portRaw != nil {
 		p, parseErr := normalisePort(portRaw)
 		if parseErr != nil {
-			return ErrorResult(fmt.Sprintf("invalid port: %v", parseErr))
+			return devErrorResult(fmt.Sprintf("invalid port: %v", parseErr), "A preview port must be a whole number.", "")
 		}
 		if p < t.devCfg.PortRange[0] || p > t.devCfg.PortRange[1] {
-			return ErrorResult(fmt.Sprintf(
-				"port out of allowed range [%d, %d]",
-				t.devCfg.PortRange[0], t.devCfg.PortRange[1],
-			))
+			lo, hi := t.devCfg.PortRange[0], t.devCfg.PortRange[1]
+			return devErrorResult(fmt.Sprintf("port out of allowed range [%d, %d]", lo, hi),
+				fmt.Sprintf("Choose a preview port between %d and %d.", lo, hi), "")
 		}
 		wantPort = p
 	}
@@ -689,34 +687,44 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 		agentID = ToolAgentID(ctx)
 	}
 	if agentID == "" {
-		return ErrorResult("web_serve: missing agent id in context")
+		return devErrorResult("web_serve: missing agent id in context", "I couldn’t identify the agent for this preview.", "")
 	}
 
 	// Atomically reserve a free port (and a registry slot) BEFORE spawning so
 	// concurrent dev servers can never collide on one port (#255 — the old code
 	// always auto-picked PortRange[0]). The reservation is confirmed with the
 	// child PID on success, or released via Unregister on any failure below.
-	token, exposePort, reserveErr := t.devReg.ReservePort(
-		agentID, wantPort, t.devCfg.PortRange[0], t.devCfg.PortRange[1], int(t.devCfg.MaxConcurrent),
+	token, exposePort, reserveErr := t.devReg.ReserveWorkspaceStart(
+		agentID, previewWorkspaceID(ctx), wantPort, t.devCfg.PortRange[0], t.devCfg.PortRange[1], int(t.devCfg.MaxConcurrent),
 	)
 	if reserveErr != nil {
 		var capErr sandbox.GatewayCapError
 		if errors.As(reserveErr, &capErr) {
-			return ErrorResult(fmt.Sprintf(
+			return devErrorResult(fmt.Sprintf(
 				"too many concurrent dev servers (%d/%d); earliest expiry at %s",
 				capErr.Current, capErr.Max, capErr.EarliestExpiry.UTC().Format(time.RFC3339),
-			))
+			), "All development preview slots are in use.", "")
 		}
 		if errors.Is(reserveErr, sandbox.ErrPerAgentCap) {
-			return ErrorResult("dev server already running on this agent")
+			return devErrorResult("dev server already running on this agent", "This agent already has a development preview running.", "")
 		}
-		return ErrorResult(fmt.Sprintf("web_serve: %v", reserveErr))
+		if errors.Is(reserveErr, sandbox.ErrRegistryClosed) {
+			return devErrorResult(devStartClosingText, "The app is closing, so I couldn’t start the preview.", "")
+		}
+		if errors.Is(reserveErr, sandbox.ErrDevServerWorkspaceGone) {
+			return devErrorResult(reserveErr.Error(), "I couldn’t start the preview because the workspace was deleted.", "")
+		}
+		if wantPort != 0 {
+			return devErrorResult(fmt.Sprintf("web_serve: %v", reserveErr),
+				fmt.Sprintf("Port %d isn’t available for this preview.", wantPort), "")
+		}
+		return devErrorResult(fmt.Sprintf("web_serve: %v", reserveErr), "I couldn’t reserve a port for the preview.", "")
 	}
 	startedAt := time.Now()
 
 	// HIGH-6: audit BEFORE spawning (fail-closed option).
 	if auditErr := t.auditDevStart(ctx, agentID, command, exposePort); auditErr != nil {
-		t.devReg.Unregister(token)
+		t.devReg.ReleaseReservation(token)
 		return auditErr
 	}
 
@@ -726,8 +734,8 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 	// from one decision rather than two.
 	tempEnv, kernelPolicy, prepErr := prepareDevServer(policy, t.proxy)
 	if prepErr != nil {
-		t.devReg.Unregister(token)
-		return ErrorResult(fmt.Sprintf("web_serve: %v", prepErr))
+		t.devReg.ReleaseReservation(token)
+		return devErrorResult(fmt.Sprintf("web_serve: %v", prepErr), "I couldn’t prepare the development server.", "")
 	}
 	// Build env: PORT + HOST force the dev server to bind loopback only.
 	envSlice := append([]string{
@@ -735,65 +743,47 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 		"HOST=127.0.0.1",
 	}, tempEnv...)
 
-	// Spawn the background child. Release the reservation if the spawn fails.
-	cmd, spawnErr := t.spawnDevChild(command, absDir, envSlice, exposePort, kernelPolicy)
+	// Start the program. Release the reservation if the start fails. From
+	// its start on the program has one owner (child): nobody else waits for
+	// it or signals it. devLog reads back only what this start writes,
+	// through the handle its output was opened with. The log is opened below
+	// the allowed root the served folder was resolved in (devLogRoot) without
+	// following a link; without such a root there is no log.
+	logRoot, releaseLogRoot := devLogRoot(handle)
+	child, devLog, spawnErr := t.startDevChild(command, absDir, logRoot, envSlice, exposePort, kernelPolicy)
+	releaseLogRoot()
 	if spawnErr != nil {
-		t.devReg.Unregister(token)
-		return ErrorResult(fmt.Sprintf("web_serve: failed to start dev server: %v", spawnErr))
+		t.devReg.ReleaseReservation(token)
+		return devErrorResult(fmt.Sprintf("web_serve: failed to start dev server: %v", spawnErr), "I couldn’t start the development command.", "")
 	}
+	started := devStarted{token: token, port: exposePort, child: child, out: newDevOutput(devLog, child.LogIssue())}
 
-	// Attach the child PID to the reservation.
-	t.devReg.ConfirmReservation(token, cmd.Process.Pid, command)
-
-	// Reap goroutine: log exit outcome and clean up registration.
-	bgPid := cmd.Process.Pid
+	// When the program has been collected its output is complete: keep its
+	// end and give the log back.
 	go func() {
-		waitErr := cmd.Wait()
-		exitCode := -1
-		if waitErr == nil {
-			exitCode = 0
-		} else {
-			var ee *exec.ExitError
-			if errors.As(waitErr, &ee) {
-				exitCode = ee.ExitCode()
-			}
-		}
+		<-child.Collected()
+		started.out.finish()
+		state, waitErr := child.State()
 		// The preview token grants access to the served app; never log it (#914).
 		slog.Info("web_serve: dev server exited",
-			"agent_id", agentID, "pid", bgPid,
-			"exit_code", exitCode, "error", waitErr)
-		t.devReg.Unregister(token)
+			"agent_id", agentID, "pid", child.PID(), "state", state, "error", waitErr)
 	}()
 
-	// Brief startup grace so the dev server binds before the first request.
-	select {
-	case <-ctx.Done():
-	case <-time.After(webServeDevServerStartupGrace):
+	// Hand the program to the registry, which stops it with its whole process
+	// group when the registration ends, and collects it. When the reservation
+	// has ended meanwhile (its agent was removed, or the registry is closed),
+	// nothing tracks the program, so it is stopped here and the start is an
+	// error.
+	if !t.devReg.ConfirmStart(token, child, command) {
+		stopErr := t.devReg.StopUntrackedChild(token, child)
+		slog.Warn("web_serve: dev server stopped, its reservation ended during the start",
+			"agent_id", agentID, "pid", child.PID(), "stop_error", stopErr)
+		return started.revokedResult(stopErr)
 	}
 
-	// H7: TCP-probe the bind address after the grace period. If the child
-	// failed to bind (e.g. cross-agent port collision where another process
-	// already holds the port), the probe fails immediately and we surface a
-	// real IsError instead of returning a token URL that points at a corpse.
-	// 50 ms is enough to distinguish "process dead / bind failed" from "bind
-	// in progress" — we already waited 3 s above.
-	probeAddr := fmt.Sprintf("127.0.0.1:%d", exposePort)
-	probeConn, probeErr := net.DialTimeout("tcp", probeAddr, 50*time.Millisecond)
-	if probeErr != nil {
-		// The child spawned but never bound a reachable loopback port. Kill it so
-		// we don't leak an orphaned dev-server process (the reap goroutine logs
-		// its exit; Unregister here is idempotent with the reap's own Unregister).
-		_ = cmd.Process.Signal(syscall.SIGTERM)
-		t.devReg.Unregister(token)
-		return &ToolResult{
-			IsError: true,
-			ForLLM: fmt.Sprintf(
-				"web_serve: dev server on port %d did not bind after %s grace period "+
-					"(TCP probe failed: %v); likely port collision — choose a different port",
-				exposePort, webServeDevServerStartupGrace, probeErr),
-		}
+	if failed := t.awaitDevStart(ctx, started); failed != nil {
+		return failed
 	}
-	_ = probeConn.Close()
 
 	// ADR-094 FR-022: the dev result carries the same dual-URL contract as
 	// the static one — isolated_url on Mode 1 only (S-1.1), absent on Mode 2
@@ -817,7 +807,7 @@ func (t *WebServeTool) checkTier3AllowList(ctx context.Context, command string) 
 			// surface the audit-failure error rather than the normal deny.
 			return auditResult
 		}
-		return ErrorResult(fmt.Sprintf("web_serve: command not permitted: %v", err))
+		return devErrorResult(fmt.Sprintf("web_serve: command not permitted: %v", err), "This command isn’t allowed for development previews.", "")
 	}
 	return nil
 }
@@ -885,7 +875,9 @@ func (t *WebServeTool) proxyAddr() string {
 	return t.proxy.Addr()
 }
 
-// spawnDevChild starts the dev-server background child.
+// spawnDevChild starts the dev-server background child and returns its
+// command; the caller waits for it. Its output goes to the served folder's
+// log and is not read back.
 //
 // kernelPolicy is the turn's per-turn kernel policy (ADR-063 FR-3.5), or nil
 // when no kernel policy is in force — in which case the child runs under the
@@ -901,16 +893,38 @@ func (t *WebServeTool) spawnDevChild(
 	if len(parts) == 0 {
 		return nil, fmt.Errorf("empty command")
 	}
+	return sandbox.SpawnBackgroundChild(parts, workDir, env, port, t.devLimits(workDir, kernelPolicy))
+}
 
-	limits := sandbox.Limits{
+// startDevChild starts the dev-server program for executeDev and returns its
+// owner and its open output (sandbox.BackgroundLog), which the caller closes
+// when the program has ended. logRoot is the allowed folder that contains
+// workDir; below it no link is followed on the way to the log. Empty means no
+// log.
+func (t *WebServeTool) startDevChild(
+	command string,
+	workDir string,
+	logRoot string,
+	env []string,
+	port int32,
+	kernelPolicy *sandbox.SandboxPolicy,
+) (*sandbox.DevServerChild, *sandbox.BackgroundLog, error) {
+	parts := strings.Fields(command)
+	if len(parts) == 0 {
+		return nil, nil, fmt.Errorf("empty command")
+	}
+	return t.launchDevChild(parts, workDir, logRoot, env, port, t.devLimits(workDir, kernelPolicy))
+}
+
+// devLimits are the sandbox limits of a dev-server program.
+func (t *WebServeTool) devLimits(workDir string, kernelPolicy *sandbox.SandboxPolicy) sandbox.Limits {
+	return sandbox.Limits{
 		TimeoutSeconds:   0,
 		MemoryLimitBytes: 0,
 		WorkspaceDir:     workDir,
 		EgressProxyAddr:  t.proxyAddr(),
 		KernelPolicy:     kernelPolicy,
 	}
-
-	return sandbox.SpawnBackgroundChild(parts, workDir, env, port, limits)
 }
 
 // auditDevNilOnce gates the sticky boot warning for a nil auditLogger on the
@@ -943,7 +957,7 @@ func (t *WebServeTool) auditDevDeny(agentID, command, reason string) *ToolResult
 			return &ToolResult{
 				IsError: true,
 				ForLLM:  "audit logger unavailable; command denied and audit trail broken — failing closed",
-				ForUser: "Tier 3 requires audit logging; aborting",
+				ForUser: "I couldn’t start the preview because the activity log is unavailable.",
 			}
 		}
 		// H4-BK: audit explicitly disabled by operator (AuditLog=false).
@@ -975,7 +989,7 @@ func (t *WebServeTool) auditDevDeny(agentID, command, reason string) *ToolResult
 		return &ToolResult{
 			IsError: true,
 			ForLLM:  "audit logger degraded; command denied and audit trail broken — failing closed",
-			ForUser: "Tier 3 requires audit logging; aborting",
+			ForUser: "I couldn’t start the preview because the activity log is unavailable.",
 		}
 	}
 	// B1.2(e): write-failure path with AuditFailClosed=false. Same counter
@@ -1009,7 +1023,7 @@ func (t *WebServeTool) auditDevStart(ctx context.Context, agentID, command strin
 			return &ToolResult{
 				IsError: true,
 				ForLLM:  "audit logger unavailable; dev server start denied — failing closed",
-				ForUser: "Tier 3 requires audit logging; aborting",
+				ForUser: "I couldn’t start the preview because the activity log is unavailable.",
 			}
 		}
 		// H4-BK: audit explicitly disabled by operator (AuditLog=false).
@@ -1038,7 +1052,7 @@ func (t *WebServeTool) auditDevStart(ctx context.Context, agentID, command strin
 		return &ToolResult{
 			IsError: true,
 			ForLLM:  "audit logger degraded; refusing to run trusted-prompt feature without compliance trail",
-			ForUser: "Tier 3 requires audit logging; aborting",
+			ForUser: "I couldn’t start the preview because the activity log is unavailable.",
 		}
 	}
 	// B1.2(e): same counter bump on the allow-side write failure.

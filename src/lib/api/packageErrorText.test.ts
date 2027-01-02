@@ -5,7 +5,18 @@
 // file name from details.
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '../api-error'
-import { packageErrorTextFor, packageServerErrorText } from './packages'
+import { packageErrorMessage, packageErrorTextFor, packageServerErrorText } from './packages'
+
+it('keeps the preview warning alongside the incomplete Undo notice', () => {
+  const reason = 'Workspace deleted, but a development preview is still running. End it on the computer running Omnipus.'
+  const error = new ApiError(500, undefined, {
+    code: 'import_rollback_incomplete',
+    body: JSON.stringify({ details: { reason } }),
+  })
+  expect(packageErrorMessage(error, 'import')).toBe(
+    `The import failed and could not be fully undone. Restart Omnipus to finish the clean-up. ${reason}`,
+  )
+})
 
 // The exact spec texts (the client map's expected content, asserted row by
 // row — RED: the stub map is empty and the function throws).

@@ -86,10 +86,10 @@ func TestReservePort_ConfirmReservationSetsPID(t *testing.T) {
 	if got := r.Lookup(token); got == nil || got.PID != 0 {
 		t.Fatalf("reservation entry = %+v; want PID 0", got)
 	}
-	r.ConfirmReservation(token, 4242, "next dev")
+	r.ConfirmReservation(token, noProcessPID, "next dev")
 	got := r.Lookup(token)
-	if got == nil || got.PID != 4242 || got.Command != "next dev" {
-		t.Fatalf("after confirm = %+v; want PID 4242, command 'next dev'", got)
+	if got == nil || got.PID != noProcessPID || got.Command != "next dev" {
+		t.Fatalf("after confirm = %+v; want PID %d, command 'next dev'", got, noProcessPID)
 	}
 }
 

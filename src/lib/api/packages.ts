@@ -185,6 +185,7 @@ interface ErrorBodyParts { // not-wire-format: fields read out of the ErrorRespo
   file?: string
   check?: string
   error?: string
+  reason?: string
   agentId?: string
   sizeBytes?: number
 }
@@ -200,10 +201,11 @@ function errorBodyParts(err: ApiError): ErrorBodyParts {
     const parsed = JSON.parse(err.body) as {
       field?: unknown
       error?: unknown
-      details?: { file?: unknown; check?: unknown; agent_id?: unknown; size_bytes?: unknown }
+      details?: { file?: unknown; check?: unknown; agent_id?: unknown; size_bytes?: unknown; reason?: unknown }
     }
     if (typeof parsed.field === 'string' && !out.field) out.field = parsed.field
     if (typeof parsed.error === 'string') out.error = parsed.error
+    if (typeof parsed.details?.reason === 'string') out.reason = parsed.details.reason
     if (typeof parsed.details?.file === 'string') out.file = parsed.details.file
     if (typeof parsed.details?.check === 'string') out.check = parsed.details.check
     if (typeof parsed.details?.agent_id === 'string' && parsed.details.agent_id !== '') {
@@ -230,13 +232,16 @@ export function packageErrorMessage(err: unknown, side: 'import' | 'export', ste
   if (err.status === 0) return PACKAGE_TEXT.readFailed
   if (step === 'read' && !err.code) return PACKAGE_TEXT.readFailed
   const parts = errorBodyParts(err)
-  return packageErrorTextFor(err.code ?? '', parts.error ?? err.userMessage, {
+  const message = packageErrorTextFor(err.code ?? '', parts.error ?? err.userMessage, {
     side,
     field: parts.field,
     file: parts.file,
     check: parts.check,
     sizeBytes: parts.sizeBytes,
   })
+  return side === 'import' && err.code === 'import_rollback_incomplete' && parts.reason
+    ? `${message} ${parts.reason}`
+    : message
 }
 
 /**

@@ -339,7 +339,8 @@ type toolResultAdmission struct {
 	// results set it.
 	IsError bool
 	// CutText is the claim of the tool's result that it has cut its text itself.
-	CutText *tools.CutText
+	CutText   *tools.CutText
+	SkillPart *tools.SkillPart
 	// ParallelN is the number of tool calls on the owning assistant message
 	// (FR-011's N). < 1 is treated as 1.
 	ParallelN int

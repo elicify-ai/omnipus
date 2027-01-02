@@ -25,7 +25,7 @@ func TestLookup_PastIdleTimeout_ReturnsNil(t *testing.T) {
 	r := NewDevServerRegistry()
 	defer r.Close()
 
-	reg, err := r.Register("agent-idle-expiry", 18200, 9901, "vite dev", 5)
+	reg, err := r.Register("agent-idle-expiry", 18200, noProcessPID, "vite dev", 5)
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestLookup_PastHardTimeout_ReturnsNil(t *testing.T) {
 	r := NewDevServerRegistry()
 	defer r.Close()
 
-	reg, err := r.Register("agent-hard-expiry", 18201, 9902, "next dev", 5)
+	reg, err := r.Register("agent-hard-expiry", 18201, noProcessPID, "next dev", 5)
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -94,7 +94,7 @@ func TestLookup_NotExpired_StillReturnsRegistration(t *testing.T) {
 	r := NewDevServerRegistry()
 	defer r.Close()
 
-	reg, err := r.Register("agent-fresh-sanity", 18202, 9903, "astro dev", 5)
+	reg, err := r.Register("agent-fresh-sanity", 18202, noProcessPID, "astro dev", 5)
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}

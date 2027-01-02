@@ -199,6 +199,9 @@ type ToolResult struct {
 	// cut to the limit. Nil on every other result.
 	CutText *CutText `json:"-"`
 
+	// SkillPart identifies an instruction-bearing page, not a search or terminal notice.
+	SkillPart *SkillPart `json:"-"`
+
 	// Lead is a short line that also stands in ForLLM. It is kept when the rest of
 	// ForLLM is left out because it looks like encoded data.
 	Lead string `json:"-"`
