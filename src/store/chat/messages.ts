@@ -332,6 +332,17 @@ export function endTurnState(draft: Pick<SessionChatState, 'activeTurnId' | 'act
   draft.providerRetryEvent = null
 }
 
+/** An empty "thinking" bubble a send added, which no turn, agent or tool has taken over yet. */
+export function isUnstartedPlaceholder(
+  b: Pick<SessionChatState, 'messagesById' | 'toolCallOwnerMessageId'>,
+  id: string,
+): boolean {
+  const m = b.messagesById[id]
+  return !!m && m.role === 'assistant' && (m.isStreaming === true || m.status === 'streaming') &&
+    !m.content && !m.turnId && !m.agentId && !m.tool_calls?.length && !m.spans?.length && !m.media?.length &&
+    !Object.values(b.toolCallOwnerMessageId ?? {}).includes(id)
+}
+
 /**
  * True when the bucket's busy flag (`isStreaming`, which draws the composer's
  * Stop button) has nothing behind it: no message is streaming, no tool call is

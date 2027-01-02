@@ -49,6 +49,7 @@ func TestDelegationTree_BuildsValidEdges_AndRootRecord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	closeStoreAtCleanup(t, sessions)
 	lifecycle := session.NewLifecycleStore(filepath.Join(home, "lifecycle"))
 	tree := DelegationTree(t, steer.Deps{
 		LifecycleStore: lifecycle,

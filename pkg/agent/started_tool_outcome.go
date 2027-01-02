@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -20,8 +21,7 @@ const (
 	toolEndFinished
 )
 
-// toolEndSave is the one attempt to save a call's end: when it returned, and
-// with which error.
+// toolEndSave records a terminal write attempt's failure or confirmation.
 type toolEndSave struct {
 	at  time.Time
 	err error
@@ -31,17 +31,19 @@ type toolEndSave struct {
 // result are owned under ts.mu. Neither that lock nor the Stop admission lock
 // covers a transcript write, tool body or publication.
 type startedToolOutcome struct {
-	ts        *turnState
-	al        *AgentLoop
-	call      session.ToolCall
-	startedAt time.Time
-	startDone chan struct{}
-	endDone   chan struct{}
-	state     startedToolState
-	endErr    error
-	cutOwned  bool
-	endSave   atomic.Pointer[toolEndSave]
-	picture   *tools.PreparedToolExecution
+	ts           *turnState
+	al           *AgentLoop
+	call         session.ToolCall
+	startedAt    time.Time
+	startDone    chan struct{}
+	endDone      chan struct{}
+	startShown   chan struct{}
+	state        startedToolState
+	endErr       error
+	cutOwned     bool
+	endSave      atomic.Pointer[toolEndSave]
+	confirmation session.ChatWriteConfirmation
+	picture      *tools.PreparedToolExecution
 
 	firstReplyCall bool
 }
@@ -51,6 +53,7 @@ func (ex *agentLoopRunTurnToolsExecute) beginStartedTool(tc providers.ToolCall, 
 	if o == nil {
 		return false
 	}
+	close(o.startShown)
 	o.writeStartedReceipt()
 	return true
 }
@@ -65,13 +68,15 @@ func (ex *agentLoopRunTurnToolsExecute) reserveStartedTool(tc providers.ToolCall
 			Parameters:       cloneEventArguments(ex.recordArgs),
 			ParentToolCallID: session.ToolCallID(ts.parentSpawnCallID),
 		},
-		startDone: make(chan struct{}), endDone: make(chan struct{}), picture: ex.pictureBody,
+		startDone: make(chan struct{}), endDone: make(chan struct{}),
+		startShown: make(chan struct{}), picture: ex.pictureBody,
 	}
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	if ts.hardAbort || ts.abandoned.Load() {
 		return nil
 	}
+	ts.pruneSavedToolEndsLocked()
 	ts.startedTools = append(ts.startedTools, o)
 	ex.started = o
 	return o
@@ -132,30 +137,54 @@ func (o *startedToolOutcome) claimEndWithResultAppend(cancel context.CancelCause
 	return true, nil
 }
 
-// endSaved notes the return of the end's save, at once and before anything is
-// published, so that a cut can tell a save in time from one noticed in time.
+// writeEndTranscript observes this exact addressed write, not a later chat
+// prefix. Normal turns can use its readable result while confirmation runs.
+func (o *startedToolOutcome) writeEndTranscript(ctx context.Context, call session.ToolCall, archiveLine ...int) error {
+	ctx = session.WithChatWriteConfirmation(ctx, &o.confirmation)
+	var err error
+	if o.cutOwned {
+		// The cut owns a previously reserved call, not a late body result.
+		err = o.ts.writeToolCallTranscript(ctx, call, archiveLine...)
+	} else {
+		err = o.ts.appendToolCallTranscriptContext(ctx, call, archiveLine...)
+	}
+	return o.endSaved(err)
+}
+
 func (o *startedToolOutcome) endSaved(err error) error {
-	o.endSave.Store(&toolEndSave{at: time.Now(), err: err})
+	if err != nil || !o.confirmation.Admitted() {
+		o.endSave.Store(&toolEndSave{at: time.Now(), err: err})
+	}
 	return err
 }
 
-// finishEnd publishes the outcome to any joined cut. A failed end stays
-// closed in the live set so a racing cut cannot overlook it or retry it.
+func (o *startedToolOutcome) savedEnd() toolEndSave {
+	if saved := o.endSave.Load(); saved != nil {
+		return *saved
+	}
+	at, err := o.confirmation.Result()
+	return toolEndSave{at: at, err: err}
+}
+
+// Keep accepted but unconfirmed ends visible to a cut. Confirmed successes
+// can be forgotten; an error must stay closed and must not be retried.
+func (ts *turnState) pruneSavedToolEndsLocked() {
+	ts.startedTools = slices.DeleteFunc(ts.startedTools, func(o *startedToolOutcome) bool {
+		if o.state != toolEndFinished || o.endErr != nil {
+			return false
+		}
+		saved := o.savedEnd()
+		return !saved.at.IsZero() && saved.err == nil
+	})
+}
+
+// finishEnd publishes the outcome to any joined cut.
 func (o *startedToolOutcome) finishEnd(err error) {
 	ts := o.ts
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	o.state, o.endErr = toolEndFinished, err
-	if err == nil {
-		for i, call := range ts.startedTools {
-			if call == o {
-				copy(ts.startedTools[i:], ts.startedTools[i+1:])
-				ts.startedTools[len(ts.startedTools)-1] = nil
-				ts.startedTools = ts.startedTools[:len(ts.startedTools)-1]
-				break
-			}
-		}
-	}
+	ts.pruneSavedToolEndsLocked()
 	close(o.endDone)
 }
 

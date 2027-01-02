@@ -125,6 +125,7 @@ func TestS1AskQuestionProvenance_ResumeWithoutStoredOriginStaysUnresolved(t *tes
 func TestS1AskQuestionProvenance_PersistedSetKeepsOriginAcrossRestart(t *testing.T) {
 	store, err := session.NewUnifiedStore(t.TempDir())
 	require.NoError(t, err)
+	closeStoreAtCleanup(t, store)
 	meta, err := store.NewSession(session.SessionTypeChat, "webchat", "mia")
 	require.NoError(t, err)
 

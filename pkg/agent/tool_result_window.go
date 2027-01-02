@@ -55,6 +55,7 @@ func admitResultWindow(ts *turnState, adm toolResultAdmission, archived provider
 		if appendCtx == nil {
 			appendCtx = ctx
 		}
+		appendCtx = ts.modelChatWriteContext(appendCtx, store)
 		slot, appended, err := store.AppendModelMessage(appendCtx, ts.sessionKey, session.ModelAppend{
 			Message: archived, ViewMembership: session.ViewMembershipModel,
 			Source: session.EntrySource{Kind: "tool"}, ToolResultFor: &issuer, AgentID: ts.agent.ID, SkillPart: skillPart,

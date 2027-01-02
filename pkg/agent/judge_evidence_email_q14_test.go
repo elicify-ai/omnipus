@@ -80,6 +80,7 @@ func TestJudgeEvidenceQ14_EmailVisibleSecretsStillHidden(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	closeLoopAndStoreAtCleanup(t, al)
 	al.sharedSessionStore = shared
 	const agentID = "mia"
 	meta, err := shared.NewSession(session.SessionTypeChat, "webchat", agentID)

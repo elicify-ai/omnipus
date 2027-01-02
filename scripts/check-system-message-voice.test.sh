@@ -120,4 +120,22 @@ else
   failed=1
 fi
 
+# §13.4, exact-sentence exception: the real catalogue holds the approved
+# refused-save sentence (the clean case above). With one word added it is an
+# apology and the product as actor again.
+refused="Sorry, I still couldn't save this chat. Repair the storage and restart Omnipus, then send your message again."
+
+plant_sentence changed-refused-save-sentence message "$refused"
+if run_guard "$work/changed-refused-save-sentence"; then
+  echo "FAIL changed-refused-save-sentence: the guard passed a changed sentence: $refused"
+  failed=1
+elif grep -qF -- "product as actor (Omnipus): $refused" "$work/changed-refused-save-sentence/guard.log" &&
+  grep -qF -- "sorry: $refused" "$work/changed-refused-save-sentence/guard.log"; then
+  echo "ok   changed-refused-save-sentence"
+else
+  echo "FAIL changed-refused-save-sentence: rejected for another reason"
+  cat "$work/changed-refused-save-sentence/guard.log"
+  failed=1
+fi
+
 exit "$failed"

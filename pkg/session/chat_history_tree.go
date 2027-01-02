@@ -18,6 +18,7 @@ import (
 
 const historyFrameHeader = 40
 const historyFrameBound = 16 * 1024 * 1024
+const historyHeldNodeLimit = 8 * 1024 * 1024
 
 type historyNode struct { // not-wire-format: private derived metadata codec.
 	Key      string          `json:"key"`
@@ -41,6 +42,8 @@ type chatHistoryIndexTree struct {
 	order      []int64
 	buffer     []byte
 	sid        string
+	// A published read handle can extend its root in memory, never on disk.
+	readOnly bool
 	// planning exists only in the explicitly offline, no-write constructor.
 	planning       map[string]json.RawMessage
 	knownRanks     map[HistoryPosition]uint64
@@ -238,6 +241,9 @@ func (t *chatHistoryIndexTree) stage(n historyNode) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	if t.readOnly && len(b) > historyHeldNodeLimit-len(t.buffer) {
+		return 0, historyUnavailable("catchup_limit", errHistoryNeedsPublishedRoot)
+	}
 	ref := t.end + int64(len(t.buffer)) + 1
 	t.buffer = append(t.buffer, b...)
 	if t.pending == nil {
@@ -303,7 +309,7 @@ func (t *chatHistoryIndexTree) set(key string, value any) error {
 	if err == nil {
 		t.root = root
 	}
-	if err == nil && len(t.buffer) > 1024*1024 {
+	if err == nil && !t.readOnly && len(t.buffer) > 1024*1024 {
 		err = t.flushNodes()
 	}
 	return err
@@ -428,6 +434,9 @@ func (t *chatHistoryIndexTree) walk(fn func(historyNode) error) error {
 	return visit(t.root, 0)
 }
 func (t *chatHistoryIndexTree) flushNodes() error {
+	if t.readOnly {
+		return errors.New("cannot flush a read-only history tree")
+	}
 	if len(t.buffer) == 0 {
 		return nil
 	}
