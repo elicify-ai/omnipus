@@ -5,8 +5,8 @@ import { cn } from '@/lib/utils'
 import { DisclosureRow } from '@/components/ui/disclosure-row'
 import { humanizeToolName } from '@/lib/humanizeToolName'
 import { browserActivityLine } from '@/lib/browserActivityLine'
-import { savedResultText } from '@/lib/savedToolResult'
-import { withoutOmnipusNote } from '@/lib/untrustedToolContent'
+import { savedDocumentPreviewText, savedResultText } from '@/lib/savedToolResult'
+import { displayToolResultText, withoutOmnipusNote } from '@/lib/untrustedToolContent'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { showsDetailRow } from '@/lib/detail-level'
 import { rendersCompactToolLine, shouldRenderToolCall } from '@/lib/toolVisibility'
@@ -65,7 +65,8 @@ export function ToolCallBadge({ toolCall }: ToolCallBadgeProps) {
   const sentinels = detectToolResultSentinels(toolCall.result)
   // A reloaded result is the saved { text } envelope; the Result pane shows its text, as live (#2059).
   const shownResult = withoutOmnipusNote(toolCall.tool, toolCall.result)
-  const resultText = savedResultText(shownResult)
+  const previewText = savedDocumentPreviewText(toolCall.tool, shownResult)
+  const resultText = previewText === undefined ? savedResultText(shownResult) : displayToolResultText(previewText)
   // ADR-082 D9 review S11: a `set_goal` call in this historical list used to
   // fall into shouldRenderToolCall's hide-by-default `set_goal` case and
   // vanish. Route it to the same dedicated UI the top-level thread uses: the
