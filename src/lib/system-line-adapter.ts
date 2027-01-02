@@ -91,7 +91,7 @@ export type SystemLineCarrier =
 
 // §11.2 row 1, action column. Codes not listed get no action ("none otherwise").
 const SWITCH_MODEL_CODES: ReadonlySet<string> = new Set([
-  'provider_rejected', 'rate_limited', 'model_retired', 'bad_model', 'media_unsupported',
+  'provider_rejected', 'rate_limited', 'plan_used_up', 'model_retired', 'bad_model', 'media_unsupported',
   'request_too_large', 'context_too_long', 'content_policy', 'network', 'provider_error', 'unknown',
 ])
 const PROVIDER_SETTINGS_CODES: ReadonlySet<string> = new Set([
