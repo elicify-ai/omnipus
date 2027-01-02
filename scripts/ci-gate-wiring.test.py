@@ -976,9 +976,11 @@ NEEDS_RESULT_SPAN = re.compile(r"\$\{\{\s*needs\.([A-Za-z0-9_-]+)\.result\s*\}\}
 NEEDS_OUTPUT_SPAN = re.compile(r"\$\{\{\s*needs\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_]+)\s*\}\}")
 
 
-def interpolate_needs(text, results, outputs):
+def interpolate_needs(text, results, outputs, facts=None):
     """Fill needs results and changes outputs into a step's env value or bash
-    body; any remaining expression raises instead of being guessed."""
+    body. Any other expression is evaluated only against the event facts the
+    caller passes in; without facts, or with a construct or name the evaluator
+    does not know, it raises instead of being guessed."""
     def result(match):
         if match[1] not in results:
             raise ValueError('unmodelled needs result: ' + match[1])
@@ -991,6 +993,8 @@ def interpolate_needs(text, results, outputs):
 
     text = NEEDS_RESULT_SPAN.sub(result, text)
     text = NEEDS_OUTPUT_SPAN.sub(output, text)
+    if facts is not None:
+        text = render(text, facts)
     if '${{' in text:
         raise ValueError('unmodelled expression remains near: ' + text[text.index('${{'):][:60])
     return text
@@ -1041,6 +1045,17 @@ class EvaluatorControlTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unmodelled'):
             interpolate_needs('x=${{ matrix.shard }}', {}, {})
 
+    def test_interpolate_with_event_facts_fills_them_and_still_rejects_the_rest(self):
+        facts = {'github.event_name': 'push'}
+        self.assertEqual(interpolate_needs(
+            "${{ github.event_name }} ${{ github.event_name != 'pull_request' }} ${{ needs.a-b.result }}",
+            {'a-b': 'skipped'}, {}, facts), 'push true skipped')
+        for text in ('${{ github.actor }}', '${{ needs.absent.result }}', '${{ toJSON(needs) }}',
+                     '${{ needs.changes.outputs.absent }}'):
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(ValueError, '^(unmodelled|unknown)'):
+                    interpolate_needs(text, {}, {'changes': {}}, facts)
+
 
 class FullRunDecisionTest(unittest.TestCase):
     """SPEC 2 as amended by CHANGE A/B: the one `full` step of job `changes`
@@ -1077,7 +1092,8 @@ class FullRunDecisionTest(unittest.TestCase):
         self.assertEqual(self.decision_step()['env'], {
             'EVENT_NAME': '${{ github.event_name }}',
             'IS_DRAFT': '${{ github.event.pull_request.draft }}',
-            'BROWSER_TESTS_BEFORE_LANDING': 'true'})
+            # Decision of 2 January, 10:49Z: not before a landing any more.
+            'BROWSER_TESTS_BEFORE_LANDING': 'false'})
         outputs = self.changes_job().get('outputs') or {}
         self.assertEqual(outputs['full'], '${{ steps.full.outputs.full }}',
                          'SPEC 2: the output must be wired from the new step')
@@ -1210,7 +1226,11 @@ class CollectingJobsSmallRunTest(unittest.TestCase):
                    'browser-e2e-outside': 'skipped', 'design-system-locks': 'success',
                    'design-system-audit': 'skipped', 'test-race-shards': 'skipped',
                    'go-test-plan': 'skipped'}
-        results.update(overrides)
+        for key, value in overrides.items():
+            job_id = key.replace('_', '-')   # job ids have hyphens, keywords cannot
+            if job_id not in results:
+                raise KeyError('not a collected job: ' + job_id)
+            results[job_id] = value
         return results
 
     def outputs(self, full, browser, race_shards=None):
@@ -1244,17 +1264,22 @@ class CollectingJobsSmallRunTest(unittest.TestCase):
             self.assertEqual(code, 0, log)
         for result in ('skipped', 'failure', 'cancelled'):   # strict as today
             with self.subTest(full_run_result=result):
-                code, log = self.drive('test', step, self.results(test_shards=result),
+                code, log = self.drive('test', step,
+                                       self.results(test_shards=result, browser_e2e_outside='success'),
                                        self.outputs('true', 'true'))
                 self.assertNotEqual(code, 0, log)
+                self.assertIn('Go test shards: %s (expected success)' % result, log)
+            with self.subTest(full_run_chrome_result=result):
+                code, log = self.drive('test', step,
+                                       self.results(test_shards='success', browser_e2e_outside=result),
+                                       self.outputs('true', 'true'))
+                self.assertNotEqual(code, 0, log)
+                self.assertIn('Chrome tests outside the browser package: %s (expected success)' % result, log)
         for result in ('failure', 'cancelled'):              # a failed small job is red in both
             with self.subTest(small_run_result=result):
                 code, log = self.drive('test', step, self.results(test_shards=result),
                                        self.outputs('false', 'false'))
                 self.assertNotEqual(code, 0, log)
-        code, log = self.drive('test', step, self.results(browser_e2e_outside='failure'),
-                               self.outputs('false', 'false'))
-        self.assertNotEqual(code, 0, log)                    # a failure is never excused
 
     def test_test_race_is_green_on_a_small_run_and_strict_on_a_full_run(self):
         step = self.step('test-race', 'Require every Go race shard')
@@ -1363,8 +1388,9 @@ class CiRequiredCheckTest(unittest.TestCase):
                          'SPEC 4: FULL is needs.changes.outputs.full')
         for kind, event, draft in RUN_KINDS:
             with self.subTest(kind=kind):
-                due = truthy(evaluate(step['env']['FULL_DUE'], self.event_facts(event, draft)))
-                self.assertEqual(due, self.rendered_name(event, draft) == FULL_CHECK_NAME,
+                due = render(step['env']['FULL_DUE'], self.event_facts(event, draft))
+                self.assertIn(due, ('true', 'false'), 'SPEC 4: FULL_DUE is true or false')
+                self.assertEqual(due == 'true', self.rendered_name(event, draft) == FULL_CHECK_NAME,
                                  'SPEC 4: FULL_DUE is the same expression as for the name')
 
     def drive_refusal(self, kind, constant='true', full=None, browser=None, browser_results=None):
@@ -1377,12 +1403,8 @@ class CiRequiredCheckTest(unittest.TestCase):
         if browser_results is not None:
             results.update(browser_results)
         outputs = {'changes': {'full': full, 'browser': browser}}
-        env = {}
-        for key, value in (step.get('env') or {}).items():
-            value = interpolate_needs(value, results, outputs)
-            if '${{' in value:
-                value = render(value, self.event_facts(event, draft))
-            env[key] = value
+        env = {key: interpolate_needs(value, results, outputs, self.event_facts(event, draft))
+               for key, value in (step.get('env') or {}).items()}
         result = bounded.run(['bash', '-e', '-o', 'pipefail', '-c', step['run']], 120,
                              'the refusal step', cwd=ROOT, env=dict(os.environ, **env))
         return result.returncode, result.stdout + result.stderr
@@ -1416,8 +1438,12 @@ class CiRequiredCheckTest(unittest.TestCase):
         # jobs may be skipped, whatever the constant says.
         code, log = self.drive_refusal('push', browser='false')
         self.assertNotEqual(code, 0, log)
-        code, log = self.drive_refusal('push', browser_results={'playwright': 'skipped'})
-        self.assertNotEqual(code, 0, log)
+        for job_id in BIG_BROWSER_JOBS:
+            if job_id not in self.ci['needs']:
+                continue   # browser-e2e-parts reaches "CI" through its gate browser-e2e
+            with self.subTest(left_out=job_id):
+                code, log = self.drive_refusal('push', browser_results={job_id: 'skipped'})
+                self.assertNotEqual(code, 0, log)
 
     def test_a_small_run_says_why_in_one_summary_line(self):
         lines = [s for s in self.ci['steps']
@@ -1453,10 +1479,17 @@ class CiRequiredCheckTest(unittest.TestCase):
         case = fixtures.QuarantineTest('test_unlisted_job_failure_blocks_alongside_quarantine')
         case.setUp()
         self.addCleanup(case.doCleanups)
-        case.needs = self.results_for_summary()
+        case.needs = {name: {'result': result} for name, result in self.results_for_summary().items()}
         self.assertEqual(case.invoke(), 0, case.output)   # a small run is green
-        case.needs['lint'] = 'failure'                    # a failed small job is red
+        case.needs['lint'] = {'result': 'failure'}        # a failed small job is red
         self.assertEqual(case.invoke(), 1, case.output)
+        self.assertIn('| lint | failure |', case.summary)
+        # The real-Chrome job is left out of a small run, so "failed" is no state
+        # of one. Should it happen all the same, "CI" must not excuse it.
+        case.needs['lint'] = {'result': 'success'}
+        case.needs['browser-e2e-outside'] = {'result': 'failure'}
+        self.assertEqual(case.invoke(), 1, case.output)
+        self.assertIn('| browser-e2e-outside | failure |', case.summary)
 
 
 class OtherWorkflowsSmallRunTest(unittest.TestCase):
@@ -1504,8 +1537,10 @@ class OtherWorkflowsSmallRunTest(unittest.TestCase):
     def test_the_concurrency_group_differs_between_draft_and_ready(self):
         doc = self.load('pr.yml')
         # CHANGE 2 D: pushes to the same pull request still cancel the older
-        # run of the same kind, so cancelling within a group stays on.
-        self.assertEqual(doc['concurrency']['cancel-in-progress'], 'true')
+        # run of the same kind. Chief Architect and PM, 2 January 11:23Z: only a
+        # pull request does; a release run is never cancelled.
+        self.assertEqual(doc['concurrency']['cancel-in-progress'],
+                         "${{ github.event_name == 'pull_request' }}")
         group = doc['concurrency']['group']
         facts = {'github.event_name': 'pull_request', 'github.event.pull_request.draft': True,
                  'github.event.pull_request.number': '42', 'github.ref': 'refs/heads/work/lane'}
@@ -1522,6 +1557,123 @@ class OtherWorkflowsSmallRunTest(unittest.TestCase):
                       'github.event.pull_request.number': None, 'github.ref': 'refs/heads/work/lane'}
         self.assertEqual(render(group, push_facts), render(group, push_facts),
                          'two pushes of the same draft share their own group')
+        self.assertNotIn(render(group, push_facts), (draft_group, ready_group),
+                         'a push has its own group, apart from the pull request')
+
+    def test_only_a_pull_request_cancels_its_older_run(self):
+        value = self.load('pr.yml')['concurrency']['cancel-in-progress']
+        for label, facts, cancels in (
+                ('draft', {'github.event_name': 'pull_request'}, 'true'),
+                ('ready', {'github.event_name': 'pull_request'}, 'true'),
+                ('push to release/v0.1.1', {'github.event_name': 'push',
+                                            'github.ref': 'refs/heads/release/v0.1.1'}, 'false'),
+                ('push to main', {'github.event_name': 'push', 'github.ref': 'refs/heads/main'}, 'false')):
+            with self.subTest(label):
+                self.assertEqual(render(value, facts), cancels)
+
+class BrowserTestsAfterMergeTest(unittest.TestCase):
+    """Decision of 2 January, 10:49Z: the browser tests without a paid model run
+    only on a push to the release. On a pull request, draft or ready, they are
+    left out and "CI" is still green; on a push they run, and a red one turns
+    "CI" red. The checked-in switch and conditions are used, not chosen here."""
+
+    PULL_REQUESTS = ('draft', 'draft-with-run-e2e-label', 'ready')
+
+    def setUp(self):
+        doc = yaml.load((WORKFLOW_DIR / 'pr.yml').read_text(), Loader=yaml.BaseLoader)
+        self.jobs = doc['jobs']
+
+    def shipped_outputs(self, kind):
+        """Run the real `full` step with the constant the file ships."""
+        _, event, draft = [(k, e, d) for k, e, d in RUN_KINDS if k == kind][0]
+        steps = [s for s in self.jobs['changes']['steps'] if s.get('id') == 'full']
+        self.assertEqual(len(steps), 1, 'no `full` step in job changes: nothing leaves the browser tests out')
+        [step] = steps
+        temp = tempfile.TemporaryDirectory(prefix='browser-after-merge-')
+        self.addCleanup(temp.cleanup)
+        written = Path(temp.name) / 'github_output'
+        result = bounded.run(
+            ['bash', '-e', '-o', 'pipefail', '-c', step['run']], 120, 'the full step', cwd=ROOT,
+            env=dict(os.environ, EVENT_NAME=event, IS_DRAFT=draft, GITHUB_OUTPUT=str(written),
+                     BROWSER_TESTS_BEFORE_LANDING=step['env']['BROWSER_TESTS_BEFORE_LANDING']))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return event, draft, dict(line.split('=', 1) for line in written.read_text().splitlines())
+
+    def test_the_six_browser_jobs_run_only_on_a_push(self):
+        for kind, _, _ in RUN_KINDS:
+            event, draft, outputs = self.shipped_outputs(kind)
+            facts = {'github.event_name': event,
+                     'github.event.pull_request.draft': {'true': True, 'false': False}.get(draft),
+                     'needs.changes.outputs.code': 'true', 'needs.changes.outputs.go': 'true',
+                     'needs.changes.outputs.spa': 'true', 'needs.changes.outputs.dispatcher': 'true'}
+            facts.update({'needs.changes.outputs.' + key: value for key, value in outputs.items()})
+            for job_id in BIG_BROWSER_JOBS:
+                with self.subTest(kind=kind, job=job_id):
+                    for needed in self.jobs[job_id].get('needs', []):
+                        facts['needs.%s.result' % needed] = 'success'
+                    self.assertEqual(truthy(evaluate(self.jobs[job_id]['if'], facts)), kind == 'push')
+
+    MAY_NEED_A_BROWSER_JOB = ('test', 'ci-required') + BIG_BROWSER_JOBS
+
+    @classmethod
+    def forbidden_needs(cls, jobs):
+        """Jobs that would be skipped along with a left-out browser job."""
+        found = []
+        for job_id, job in jobs.items():
+            needs = job.get('needs', [])
+            needs = [needs] if isinstance(needs, str) else needs
+            if job_id not in cls.MAY_NEED_A_BROWSER_JOB and set(needs) & set(BIG_BROWSER_JOBS):
+                found.append(job_id)
+        return sorted(found)
+
+    def test_only_test_and_ci_may_need_a_browser_job(self):
+        # GitHub skips a job whose needed job was skipped, and "CI" counts a
+        # skip as passed: a job could then fall away with everything still green.
+        self.assertEqual(self.forbidden_needs(self.jobs), [])
+        for job_id in ('test', 'ci-required'):
+            with self.subTest(always_runs=job_id):
+                self.assertEqual(self.jobs[job_id]['if'], 'always()')
+
+    def test_the_needs_check_finds_a_planted_case(self):
+        for needs in (['changes', 'playwright'], 'browser-e2e'):
+            with self.subTest(needs=needs):
+                planted = dict(self.jobs, lint=dict(self.jobs['lint'], needs=needs))
+                self.assertEqual(self.forbidden_needs(planted), ['lint'])
+        for job_id in BIG_BROWSER_JOBS:
+            with self.subTest(left_out=job_id):
+                planted = dict(self.jobs, security=dict(self.jobs['security'], needs=[job_id]))
+                self.assertEqual(self.forbidden_needs(planted), ['security'])
+
+    def aggregate(self, failed=None, left_out=()):
+        """The real "CI" aggregate over exactly the jobs it declares."""
+        case = fixtures.QuarantineTest('test_unlisted_job_failure_blocks_alongside_quarantine')
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        case.manifest = []   # no open quarantine may excuse anything here
+        needs = self.jobs['ci-required']['needs']
+        case.needs = {name: {'result': 'skipped' if name in left_out else 'success'} for name in needs}
+        case.needs['changes']['outputs'] = {'code': 'true', 'spa': 'true'}
+        # One selected shard, whose job the fake GitHub reports as failed: a red
+        # "playwright" result comes with that evidence.
+        case.needs['e2e-plan']['outputs'] = {'matrix': '{"include": [{"group": "llm-conformance-chat"}]}'}
+        if failed:
+            case.needs[failed]['result'] = 'failure'
+        return case.invoke(), case.output + case.summary
+
+    def test_ci_is_green_on_a_pull_request_that_left_them_out(self):
+        code, log = self.aggregate(left_out=BIG_BROWSER_JOBS)
+        self.assertEqual(code, 0, log)
+
+    def test_a_red_browser_job_turns_ci_red_on_the_push(self):
+        needed = [job for job in BIG_BROWSER_JOBS if job in self.jobs['ci-required']['needs']]
+        # browser-e2e-parts reaches "CI" through its gate browser-e2e, which needs it.
+        self.assertEqual(sorted(set(BIG_BROWSER_JOBS) - set(needed)), ['browser-e2e-parts'])
+        self.assertIn('browser-e2e-parts', self.jobs['browser-e2e']['needs'])
+        for job_id in needed:
+            with self.subTest(red=job_id):
+                code, log = self.aggregate(failed=job_id)
+                self.assertEqual(code, 1, log)
+                self.assertIn(job_id, log)
 
 
 if __name__ == '__main__':
