@@ -149,9 +149,9 @@ func TestL1WU2OmnipusPolicies_ExactSupportSetAndNoPerAgentAsk(t *testing.T) {
 				"select_secret_version",
 			}
 			if slices.Contains(godModeList, name) {
-				godWant = "ask"
+				godWant = want
 			}
-			assert.Equal(t, godWant, tools.ResolveEffectivePolicy(pc, name), "#2305 §2: the God Mode list keeps its stored ceiling Ask; every other supported tool is lifted")
+			assert.Equal(t, godWant, tools.ResolveEffectivePolicy(pc, name), "#2305 §2: a God Mode list tool keeps its stored setting; every other supported tool is lifted")
 			pc.GodMode = false
 		})
 	}
