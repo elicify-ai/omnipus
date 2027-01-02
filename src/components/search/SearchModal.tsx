@@ -232,6 +232,10 @@ export function SearchModal() {
   })
   const deleteMut = useMutation({
     mutationFn: (id: string) => deleteSession(id),
+    // #1832 rule 3: one attempt at the click. Without this the browser's offline signal holds the
+    // delete and sends it on reconnect, with the chat's waiting messages, and no error is shown.
+    networkMode: 'always',
+    retry: false,
     onSuccess: (_data, deletedId) => {
       queryClient.invalidateQueries({ queryKey: ['sessions'] })
       useSessionStore.getState().pruneSessionDescriptor(deletedId)
