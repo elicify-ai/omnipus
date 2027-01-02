@@ -391,6 +391,7 @@ test.describe('S-09 rendered-answer oracle', () => {
   for (const [label, notice] of [
     ['system-error disclosure', '<details data-testid="error-detail-disclosure"><summary>Technical details</summary><pre>Provider request failed</pre></details>'],
     ['system-error alert', '<div role="alert">The answer could not be saved</div>'],
+    ['no-answer notice', '<div role="status" data-testid="no-answer-notice">No answer: the model reached its output limit before it could answer.</div>'],
   ]) {
     test(`rejects an answer with a ${label} outside its body`, async ({ page }) => {
       await renderAnswerRows(page, '<p>The sea keeps its own clock.</p>')

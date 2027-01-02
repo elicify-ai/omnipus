@@ -193,12 +193,14 @@ export function SettingsScreen({
   // One pending announcement at a time; a newer one replaces it, and none
   // may fire after the screen is gone.
   const announceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const announce = useCallback((text: string) => {
+  const draftsNow = useRef<Record<string, number>>({})
+  const announce = useCallback((text: string, opts?: { saved?: boolean }) => {
     setAnnouncement('')
     if (announceTimerRef.current !== null) clearTimeout(announceTimerRef.current)
     announceTimerRef.current = setTimeout(() => {
       announceTimerRef.current = null
-      setAnnouncement(text)
+      // FR-018: "Changes saved." only when no unsaved change is left now.
+      if (!opts?.saved || !Object.values(draftsNow.current).some(Boolean)) setAnnouncement(text)
     }, 30)
   }, [])
   useEffect(
@@ -217,6 +219,7 @@ export function SettingsScreen({
   const draftCount = Object.values(draftsByOwner).reduce((a, b) => a + b, 0)
   const saveBarVisible = Object.values(barsByOwner).some(Boolean)
   const setDraftCount = useCallback((owner: string, count: number) => {
+    draftsNow.current[owner] = count
     setDraftsByOwner((prev) => {
       if ((prev[owner] ?? 0) === count) return prev
       const next = { ...prev }
@@ -248,7 +251,7 @@ export function SettingsScreen({
       offerRestart: (items, opts) => {
         const seq = ++offerSeqRef.current
         const open = (labels: string[]) => {
-          if (opts?.saved) announce('Changes saved. Some need a gateway restart.')
+          if (opts?.saved) announce('Changes saved. Some need a gateway restart.', { saved: true })
           setRestartLabels(labels)
           setRestartOpen(true)
         }

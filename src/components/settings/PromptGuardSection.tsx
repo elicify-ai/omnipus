@@ -1,4 +1,4 @@
-import { ReadErrorCallout } from './ReadErrorCallout'
+import { CHANGES_KEPT_ACTION, ReadErrorCallout } from './ReadErrorCallout'
 import { useQuery } from '@tanstack/react-query'
 import { fetchPromptGuardLevel } from '@/lib/api'
 import type { PromptInjectionLevel } from '@/lib/api'
@@ -46,7 +46,7 @@ export interface PromptGuardDraft { // not-wire-format: React props from Protect
  * the Save bar reports the outcome and any restart.
  */
 export function PromptGuardSection({ draft }: { draft: PromptGuardDraft }): React.ReactElement {
-  const { isLoading, isError, error, refetch, isFetching } = useQuery({
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ['prompt-guard-k'],
     queryFn: fetchPromptGuardLevel,
   })
@@ -58,6 +58,7 @@ export function PromptGuardSection({ draft }: { draft: PromptGuardDraft }): Reac
     return (
       <ReadErrorCallout
         title="Failed to load prompt injection defense"
+        action={data ? CHANGES_KEPT_ACTION : undefined}
         error={error}
         onRetry={() => void refetch()}
         retrying={isFetching}

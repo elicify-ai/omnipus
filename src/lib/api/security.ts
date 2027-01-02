@@ -45,7 +45,7 @@ import type {
   RateLimitsUpdateResponse,
 } from '@/lib/api/generated/openapi-types'
 import { REAUTH_HEADER } from './auth'
-import { ApiSchemaError, _recordApiSchemaError, request } from './http'
+import { ApiSchemaError, _recordApiSchemaError, request, SAVE_BAR_WRITE } from './http'
 
 // ── Credentials ───────────────────────────────────────────────────────────────
 
@@ -284,7 +284,7 @@ export function updatePromptGuardLevel(level: PromptInjectionLevel): Promise<Pro
   return request<PromptGuardUpdateResponse>('/security/prompt-guard', {
     method: 'PUT',
     body: JSON.stringify({ level } satisfies PromptGuardUpdateRequest),
-  }, PromptGuardUpdateResponseSchema)
+  }, PromptGuardUpdateResponseSchema, undefined, SAVE_BAR_WRITE)
 }
 
 // Sandbox config — mode, filesystem model, allowed paths, SSRF controls,
@@ -314,7 +314,7 @@ export function updateSandboxConfig(
     method: 'PUT',
     headers: reAuthToken ? { [REAUTH_HEADER]: reAuthToken } : undefined,
     body: JSON.stringify(body),
-  }, SandboxConfigSchema)
+  }, SandboxConfigSchema, undefined, SAVE_BAR_WRITE)
 }
 
 // ── Per-agent rate limits ─────────────────────────────────────────────────────
@@ -330,7 +330,7 @@ export function updateRateLimits(body: RateLimitsUpdateRequest): Promise<RateLim
   return request<RateLimitsUpdateResponse>('/security/rate-limits', {
     method: 'PUT',
     body: JSON.stringify(body),
-  }, RateLimitsUpdateResponseSchema)
+  }, RateLimitsUpdateResponseSchema, undefined, SAVE_BAR_WRITE)
 }
 
 // ── Exec Proxy ────────────────────────────────────────────────────────────────

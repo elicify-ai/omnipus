@@ -1,4 +1,4 @@
-import { useCallback, useState, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useState, useEffect, useId, useMemo, useRef, useSyncExternalStore } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ShieldCheck,
@@ -19,11 +19,11 @@ import {
   fetchSandboxStatus,
   fetchSandboxConfig,
   updateSandboxConfig,
-  isApiError,
 } from '@/lib/api'
 import type { PendingRestartEntry, SandboxStatus, SandboxConfigResponse } from '@/lib/api'
-import type { components } from '@/lib/api/generated/openapi-types'
 import { Callout, CalloutDescription, CalloutTitle } from '@/components/ui/callout'
+import { setByEnvironmentText } from './environmentLock'
+import { CHANGES_KEPT_ACTION } from './ReadErrorCallout'
 import { PasswordBadge, RestartBadge } from './SaveBar'
 import { checkFormPart, sameValue, toWriteResponse, type PartCheck } from './saveOutcome'
 import type { FormSavePart } from './useFormSaveBar'
@@ -454,21 +454,6 @@ function withStored(
   return next
 }
 
-/**
- * True when the gateway itself answered that the write failed: a 500 with an
- * ErrorResponse. That write has ended. A lost connection, or a 502, 503 or 504
- * from something in front of the gateway, says nothing about it whatever its
- * body holds; the write may still be running.
- */
-function gatewayAnswered(err: unknown): boolean {
-  if (!isApiError(err) || err.status !== 500 || !err.body) return false
-  try {
-    return typeof (JSON.parse(err.body) as Partial<components['schemas']['ErrorResponse']> | null)?.error === 'string'
-  } catch {
-    return false
-  }
-}
-
 /** Card layout on top of the kit RadioGroupItem look: glyph left, text wraps. */
 const SANDBOX_OPTION_LAYOUT = 'items-start gap-[var(--space-2)] whitespace-normal p-[var(--space-2)]'
 
@@ -534,11 +519,25 @@ export function SandboxSection(): React.ReactElement {
       left: withStored(h.left, undefined, stored) ?? h.left,
     }))
   }
+  // How often the list was read or updated, and that number when a mode was
+  // last saved here: a higher one means the list is newer than that Save.
+  const readListCount = () => queryClient.getQueryState(PENDING_RESTART_QUERY_KEY)?.dataUpdateCount ?? 0
+  const listReads = useSyncExternalStore(
+    useCallback((changed: () => void) => queryClient.getQueryCache().subscribe(changed), [queryClient]),
+    readListCount,
+  )
+  const [modeSavedAtRead, setModeSavedAtRead] = useState(-1)
+  // True when that Save's answer does not say that the mode needs a restart:
+  // it asked for none, or it spoke for the mode and other values together.
+  const [modeRestartUnsaid, setModeRestartUnsaid] = useState(false)
   const configData = useMemo(
     () => runningConfig && savedConfigOf(runningConfig, [...waiting, ...held.left]),
     [runningConfig, waiting, held.left],
   )
   const pathsWaiting = waiting.some((e) => e.key === 'sandbox.allowed_paths')
+
+  const configReadFailed = useRef(false)
+  configReadFailed.current = configIsError
 
   // ── Mode state ─────────────────────────────────────────────────────────────
   const [currentMode, setCurrentMode] = useState<'enforce' | 'permissive' | 'off' | undefined>()
@@ -556,6 +555,7 @@ export function SandboxSection(): React.ReactElement {
   const savedWorkspaceLimit = serverWorkspaceLimit?.value
   const workspaceLimitSupported = serverWorkspaceLimit !== undefined
   const workspaceLimitEnvLocked = serverWorkspaceLimit?.envOverride === true
+  const limitLockId = useId()
   const savedPaths = configData?.allowed_paths ?? EMPTY_LIST
   const savedSsrf = configData?.ssrf?.allow_internal ?? EMPTY_LIST
 
@@ -569,12 +569,14 @@ export function SandboxSection(): React.ReactElement {
   // the running one, but the server's pending-restart list (read without
   // error) does not list it, so a restart would not apply it: the --sandbox
   // start option or OMNIPUS_SANDBOX_MODE outranks the saved mode. The note
-  // then says so instead of asking for a restart.
-  const modeOutranked =
-    restartPending &&
-    !pendingRestart.isLoading &&
-    !pendingRestart.isError &&
-    ![...pendingRestart.entries, ...held.left].some((entry) => entry.key === 'sandbox.mode')
+  // then says so instead of asking for a restart. Right after a Save the list
+  // is still the old one, so the note waits for the next read of it.
+  const listRead = !pendingRestart.isLoading && !pendingRestart.isError && listReads > modeSavedAtRead
+  const modeListed = [...pendingRestart.entries, ...held.left].some((entry) => entry.key === 'sandbox.mode')
+  const modeOutranked = restartPending && listRead && !modeListed
+  // Then only a newer list that names the mode asks for a restart: until it is
+  // read the note says which modes differ and asks for nothing.
+  const modeAsksRestart = !modeOutranked && (!modeRestartUnsaid || (listRead && modeListed))
 
   // ── ABI v4 banner state ────────────────────────────────────────────────────
   const [bannerDismissed, setBannerDismissed] = useState(() => {
@@ -645,8 +647,6 @@ export function SandboxSection(): React.ReactElement {
   // The same once that Save is known to be stored. Until then, and after any
   // other outcome, what was sent stays a draft (FR-012, FR-020).
   const storedSentRef = useRef<SandboxUpdateBody | null>(null)
-  // True when the gateway answered the last failed write (gatewayAnswered).
-  const answeredRef = useRef(false)
   // The page's drafts as of the last render, read when the saved
   // configuration changes (FR-010, FR-011, F03).
   const draftsRef = useRef<{
@@ -734,6 +734,8 @@ export function SandboxSection(): React.ReactElement {
   const part: FormSavePart = {
     id: 'sandbox-config',
     count: changedLabels.length,
+    // FR-066: after a failed refresh the form stays, but nothing is sent.
+    blocked: () => configReadFailed.current,
     invalidCount: 0,
     restartLabels,
     // S-15 F8: the sandbox reply's requires_restart says whether a saved
@@ -755,23 +757,16 @@ export function SandboxSection(): React.ReactElement {
       const body = buildBody()
       sentRef.current = body
       storedSentRef.current = null
-      answeredRef.current = false
       sentBeforeRef.current = configData ?? null
       setSaveError(null)
       setPathRowErrors({})
       setSsrfAdvancedErrors({})
-      return toWriteResponse(() =>
-        updateSandboxConfig(body, reauthToken).catch((err: unknown) => {
-          answeredRef.current = gatewayAnswered(err)
-          throw err
-        }),
-      )
+      return toWriteResponse(() => updateSandboxConfig(body, reauthToken))
     },
     // C-6: PUT /security/sandbox-config lists a stored value that is not in
-    // use before it answers. So once the gateway answered, a read equal to
-    // the value before the Save proves "not saved". Without an answer the
-    // write may still be running, and the result stays unknown. A third value
-    // is "changed somewhere else" (FR-020).
+    // use before it answers, so a read equal to the value before the Save can
+    // prove "not saved" (the Save bar asks for the gateway's answer first). A
+    // third value is "changed somewhere else" (FR-020).
     check: async (): Promise<PartCheck> => {
       const sent = sentRef.current
       const before = sentBeforeRef.current
@@ -787,7 +782,6 @@ export function SandboxSection(): React.ReactElement {
         if (!item) throw new Error(`no saved-state read for ${key}`)
         return emptyAsNull(item.pick(read))
       })
-      if (result.kind === 'not-saved' && !answeredRef.current) return { kind: 'unknown' }
       if (result.kind === 'saved' && fresh.read) queryClient.setQueryData(['sandbox-config'], fresh.read)
       if (result.kind !== 'changed-elsewhere') return result
       // "Changed somewhere else": the saved configuration must be refreshed
@@ -829,6 +823,10 @@ export function SandboxSection(): React.ReactElement {
         // Stored but not in use: the running configuration still differs.
         const running = outcome.kind === 'saved-not-in-use' ? queryClient.getQueryData<SandboxConfigResponse>(['sandbox-config']) : undefined
         noteStored(running, stored)
+        if (stored.mode !== undefined) {
+          setModeSavedAtRead(readListCount())
+          setModeRestartUnsaid(Object.keys(stored).length > 1 || (outcome.kind === 'saved' && body?.requires_restart === false))
+        }
         if (sentRef.current?.allowed_paths && (outcome.kind === 'saved-not-in-use' || body?.requires_restart)) {
           setPathRestartedRows(new Set(sentRef.current.allowed_paths.map((_, i) => i)))
         }
@@ -1013,9 +1011,9 @@ export function SandboxSection(): React.ReactElement {
   }
 
   function handleWorkspaceLimitChange(next: boolean) {
-    // Belt and braces: the radios are not rendered at all when the gateway
-    // does not report the setting, or when the environment variable is
-    // overriding it. Guarding here as well means no future refactor can turn
+    // Belt and braces: the radios are not rendered when the gateway does not
+    // report the setting, and locked when the environment variable sets it.
+    // Guarding here as well means no future refactor can turn
     // this into a draft for a key the server ignores.
     if (!serverWorkspaceLimit || workspaceLimitEnvLocked) return
     setCurrentWorkspaceLimit(next)
@@ -1286,7 +1284,8 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
         <Callout variant="error" data-testid="sandbox-config-error">
           <CalloutTitle>The sandbox settings could not be loaded</CalloutTitle>
           <CalloutDescription>
-            {errorCause(configError, 'The gateway did not answer.')} Check that the gateway is running, then retry.
+            {errorCause(configError, 'The gateway did not answer.')}{' '}
+            {configData ? `${CHANGES_KEPT_ACTION} Nothing here can be saved until it loads.` : 'Check that the gateway is running, then retry.'}
           </CalloutDescription>
           <Button variant="outline" size="sm" onClick={() => void configRefetch()}>
             Retry
@@ -1294,7 +1293,7 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
         </Callout>
       )}
 
-      {!configIsError && (
+      {(configData || !configIsError) && (
         <Card className="p-[var(--space-3)] space-y-[var(--space-3)]">
           {/* ── Mode radio — top of config section ── */}
           <div className="space-y-[var(--space-2)]" {...settingsRow('Sandbox mode')}>
@@ -1333,14 +1332,18 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                     </>
                   ) : (
                     <>
-                      <span className="font-semibold" style={{ color: 'var(--color-warning)' }}>
-                        Restart required.
-                      </span>{' '}
+                      {modeAsksRestart && (
+                        <>
+                          <span className="font-semibold" style={{ color: 'var(--color-warning)' }}>
+                            Restart required.
+                          </span>{' '}
+                        </>
+                      )}
                       Saved mode is{' '}
                       <code className="font-mono">{shownMode(configData)}</code> but the gateway is
                       currently running with{' '}
                       <code className="font-mono">{configData?.applied_mode || 'none'}</code>.
-                      Restart the gateway for the change to take effect.
+                      {modeAsksRestart && ' Restart the gateway for the change to take effect.'}
                     </>
                   )}
                 </p>
@@ -1473,6 +1476,8 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                 <RadioGroup
                   orientation="vertical"
                   aria-label="Shell workspace limit"
+                  aria-describedby={workspaceLimitEnvLocked ? limitLockId : undefined}
+                  disabled={workspaceLimitEnvLocked}
                   value={currentWorkspaceLimit === undefined ? '' : currentWorkspaceLimit ? 'on' : 'off'}
                   onValueChange={(v) => handleWorkspaceLimitChange(v === 'on')}
                 >
@@ -1488,6 +1493,11 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                     </RadioGroupItem>
                   ))}
                 </RadioGroup>
+                {workspaceLimitEnvLocked && (
+                  <p id={limitLockId} className="wrap-anywhere text-[length:var(--type-utility-xs-size)] leading-snug text-[var(--color-muted)]">
+                    {setByEnvironmentText(WORKSPACE_LIMIT_ENV_VAR)}
+                  </p>
+                )}
               </fieldset>
             )}
           </div>
