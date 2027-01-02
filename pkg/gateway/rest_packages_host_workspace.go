@@ -33,8 +33,9 @@ import (
 // 110); start-up recovery runs it again once the services run.
 // packageHost.Workspaces builds it from the Host's deps.
 type packageWorkspaceAccess struct {
-	d     packageHostDeps
-	actor string
+	d               packageHostDeps
+	actor           string
+	onDeleteWarning func(string)
 }
 
 var _ omnpkg.WorkspaceAccess = (*packageWorkspaceAccess)(nil)

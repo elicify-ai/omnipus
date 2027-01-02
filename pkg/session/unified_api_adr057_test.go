@@ -21,7 +21,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -229,7 +234,7 @@ func TestCreateSessionWithID_NeverHoldsTwoSessionShards(t *testing.T) {
 	ownerVal := "bob"
 	require.NoError(t, store.SetMeta(parentID, MetaPatch{Owner: &ownerVal}))
 
-	events, restore := installLockRecorder(t)
+	events, restore := installOwnLockRecorder(t, u4ShardFor(parentID), u4ShardFor(childID))
 	t.Cleanup(restore)
 
 	meta, err := store.CreateSessionWithID(childID, parentID, SessionTypeChat, "", "agent-child")
@@ -237,21 +242,29 @@ func TestCreateSessionWithID_NeverHoldsTwoSessionShards(t *testing.T) {
 	require.Equal(t, ownerVal, meta.Owner)
 
 	recorded := *events
-	require.Len(t, recorded, 4,
-		"expected exactly 4 recorded lock events: acquire(parent) release(parent) acquire(child) release(child) — got %+v", recorded)
 
 	parentShard := u4ShardFor(parentID)
 	childShard := u4ShardFor(childID)
+	require.NotEqual(t, parentShard, childShard,
+		"FR-074/BDD-92 fixture: parent and child must lock different shards so a simultaneous hold is observable")
 
-	assert.True(t, recorded[0].acquire && recorded[0].shard == parentShard, "event 0 must be acquire(shard(parent))")
-	assert.True(t, !recorded[1].acquire && recorded[1].shard == parentShard, "event 1 must be release(shard(parent))")
-	assert.True(t, recorded[2].acquire && recorded[2].shard == childShard, "event 2 must be acquire(shard(child))")
-	assert.True(t, !recorded[3].acquire && recorded[3].shard == childShard, "event 3 must be release(shard(child))")
+	// The recorder keeps every lock this test's goroutine takes, whichever
+	// chat it is for, and other goroutines' locks of these two chats only
+	// (installOwnLockRecorder). So a lock on a third chat taken by the call
+	// under test is counted, and other chats' background work is not.
+	own := recorded
+	require.Len(t, own, 4,
+		"expected exactly 4 recorded lock events: acquire(parent) release(parent) acquire(child) release(child) — got %+v", own)
+
+	assert.True(t, own[0].acquire && own[0].shard == parentShard, "event 0 must be acquire(shard(parent))")
+	assert.True(t, !own[1].acquire && own[1].shard == parentShard, "event 1 must be release(shard(parent))")
+	assert.True(t, own[2].acquire && own[2].shard == childShard, "event 2 must be acquire(shard(child))")
+	assert.True(t, !own[3].acquire && own[3].shard == childShard, "event 3 must be release(shard(child))")
 
 	// The core BDD-92 assertion: at NO instant are two session shards held
-	// simultaneously — walk the event log tracking currently-held shards.
+	// simultaneously — walk this test's own event log tracking currently-held shards.
 	held := make(map[uint32]bool)
-	for idx, ev := range recorded {
+	for idx, ev := range own {
 		if ev.acquire {
 			held[ev.shard] = true
 			require.LessOrEqualf(t, len(held), 1, "two session shards held simultaneously at event %d: %+v", idx, held)
@@ -259,4 +272,47 @@ func TestCreateSessionWithID_NeverHoldsTwoSessionShards(t *testing.T) {
 			delete(held, ev.shard)
 		}
 	}
+}
+
+// installOwnLockRecorder records the lock events of the FR-101 seam that
+// belong to the calling test: every one taken on the test's own goroutine, and
+// those of the given shards from any goroutine. The seam is package-global, so
+// work on other chats elsewhere in the process would otherwise land in the log.
+func installOwnLockRecorder(t *testing.T, shards ...uint32) (events *[]lockEvent, restore func()) {
+	t.Helper()
+	self := testGoroutineID(t)
+	var mu sync.Mutex
+	var recorded []lockEvent
+	origAcquire, origRelease := sessionLockAcquireFn, sessionLockReleaseFn
+	record := func(acquire bool, shard uint32) {
+		if !slices.Contains(shards, shard) && testGoroutineID(t) != self {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		recorded = append(recorded, lockEvent{acquire: acquire, shard: shard, at: time.Now()})
+	}
+	sessionLockAcquireFn = func(shard uint32, m *sync.Mutex) {
+		origAcquire(shard, m)
+		record(true, shard)
+	}
+	sessionLockReleaseFn = func(shard uint32, m *sync.Mutex) {
+		record(false, shard)
+		origRelease(shard, m)
+	}
+	return &recorded, func() {
+		sessionLockAcquireFn, sessionLockReleaseFn = origAcquire, origRelease
+	}
+}
+
+// testGoroutineID reads the calling goroutine's number from the first line of
+// its stack trace ("goroutine 12 [running]:").
+func testGoroutineID(t *testing.T) string {
+	buf := make([]byte, 64)
+	fields := strings.Fields(string(buf[:runtime.Stack(buf, false)]))
+	if len(fields) < 2 || fields[0] != "goroutine" {
+		t.Errorf("unreadable goroutine header: %q", fields)
+		return ""
+	}
+	return fields[1]
 }
