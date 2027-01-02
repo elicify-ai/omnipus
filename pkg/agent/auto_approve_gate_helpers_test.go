@@ -149,6 +149,14 @@ func installAutoStubs(t *testing.T, al *AgentLoop, agentID string, names []strin
 	inst, ok := al.GetRegistry().GetAgent(agentID)
 	require.True(t, ok, "agent %s must be registered", agentID)
 	policies := map[string]config.ToolPolicy{}
+	existing := inst.LoadToolPolicy()
+	var next tools.ToolPolicyCfg
+	if existing != nil {
+		next = *existing
+		for name, v := range existing.Policies {
+			policies[name] = v
+		}
+	}
 	stubs := map[string]*autoStubTool{}
 	for _, name := range names {
 		inst.Tools.Unregister(name)
@@ -163,7 +171,8 @@ func installAutoStubs(t *testing.T, al *AgentLoop, agentID string, names []strin
 	for _, name := range extraAsk {
 		policies[name] = config.ToolPolicyAsk
 	}
-	inst.StoreToolPolicy(&tools.ToolPolicyCfg{Policies: policies})
+	next.Policies = policies
+	inst.StoreToolPolicy(&next)
 	offerToolLevels(al.GetConfig(), names...)
 	return stubs
 }

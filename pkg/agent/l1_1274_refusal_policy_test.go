@@ -45,7 +45,8 @@ func TestL11274OmnipusCreatePolicyRidesAndNeverOverridesCeiling(t *testing.T) {
 		agentDeny  bool
 		wantPolicy string
 	}{
-		{"fresh-allow", "", false, "allow"},
+		{"fresh-ask", "", false, "ask"},
+		{"operator-allow", "allow", false, "allow"},
 		{"operator-ask", "ask", false, "ask"},
 		{"operator-deny", "deny", false, "deny"},
 		{"per-agent-deny-tightens", "allow", true, "deny"},

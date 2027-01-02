@@ -72,6 +72,7 @@ func p1MountLoop(t *testing.T, home string, p providers.LLMProvider, auto, taskR
 	t.Cleanup(mb.Close)
 	al := mustNewAgentLoop(t, cfg, mb, p)
 	t.Cleanup(al.Close)
+	installTestSessionLauncher(t, al)
 	ag, ok := al.GetRegistry().GetAgent("mia")
 	require.True(t, ok)
 	mount, ok := ag.Tools.Get("request_mount")

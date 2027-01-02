@@ -38,7 +38,9 @@ func TestLoginInScheduledRun_NotApproved_WaitsAndTypesNothing(t *testing.T) {
 		t.Run(answer, func(t *testing.T) {
 			pages := browserpages.Start(t)
 			model := loginBrowserScript2305(pages)
-			h := loginWaitHarness2305(t, model)
+			// Setup: with the task Auto off, browser_type is Allow so that only
+			// the website-login check asks.
+			h := loginModeHarness2305(t, model, "allow")
 			store := h.api.credStore
 			site, err := credentials.WebsiteOf(pages.MainURL("/login"))
 			require.NoError(t, err)
@@ -130,6 +132,21 @@ func TestLoginInScheduledRun_ApprovalCannotBeBypassed(t *testing.T) {
 			seedWaitLogin2305(t, h.api.credStore, l11263Agent, site, "first")
 			id := fireLoginTask2305(t, h)
 			chat := h.awaitTaskRunSession(t, id)
+			if mode == "god-mode" {
+				// #2305 section 2: God Mode wins over the task Auto off and a
+				// website login runs without a card.
+				requireToolReceipt2305(t, model, "2305-login-fill")
+				requireToolReceipt2305(t, model, "2305-login-submit")
+				assertLoginPageSubmission2305(t, pages, true, 1)
+				h.awaitTaskAnswered(t, id)
+				h.reg.mu.Lock()
+				require.Empty(t, h.reg.entries, "God Mode: no login card is created")
+				h.reg.mu.Unlock()
+				stored, err := h.api.taskStore.Get(id)
+				require.NoError(t, err)
+				require.Empty(t, stored.ApprovedLogins, "God Mode: no login approval is stored with the task")
+				return
+			}
 			card := awaitTaskCard2305(t, h, model, "2305-login-fill", "browser_type")
 			h.requireApprovalFrameTargets(t, card, chat, "login approval is independent of "+mode)
 			requireLoginOffer2305(t, h, chat, card.ApprovalID)
@@ -403,7 +420,9 @@ func TestLoginInScheduledRun_SaveFailureKeepsSameCardAndSavedYesTypesOnce(t *tes
 		return original(path, data, mode)
 	}
 	t.Cleanup(func() { gatewayTaskAtomicWriter = original })
-	h := loginWaitHarness2305(t, model)
+	// Setup: with the task Auto off, browser_type is Allow so that only the
+	// website-login check asks.
+	h := loginModeHarness2305(t, model, "allow")
 	site, err := credentials.WebsiteOf(pages.MainURL("/login"))
 	require.NoError(t, err)
 	version := seedWaitLogin2305(t, h.api.credStore, l11263Agent, site, "fault-control")

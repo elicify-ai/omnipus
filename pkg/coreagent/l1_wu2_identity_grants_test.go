@@ -132,12 +132,26 @@ func TestL1WU2OmnipusPolicies_ExactSupportSetAndNoPerAgentAsk(t *testing.T) {
 			if slices.Contains(support, name) {
 				godWant = "allow"
 			}
-			// Channels FR-033/036, Q22 B: this single tool bypasses the floor;
-			// all previously supported tools retain their original God Mode oracle.
-			if name == "set_channel_outbound" {
+			// #2305 part one section 2: a tool on the God Mode list keeps its
+			// stored setting under God Mode; every other supported tool is lifted.
+			godModeList := []string{
+				"delete_workspace",
+				"connect_channel",
+				"configure_channel",
+				"enable_channel",
+				"set_channel_outbound",
+				"connect_mailbox",
+				"send_email",
+				"reply",
+				"add_mcp_server",
+				"remove_mcp_server",
+				"remove_secret",
+				"select_secret_version",
+			}
+			if slices.Contains(godModeList, name) {
 				godWant = "ask"
 			}
-			assert.Equal(t, godWant, tools.ResolveEffectivePolicy(pc, name), "FR-023 plus channels FR-036: only set_channel_outbound always asks")
+			assert.Equal(t, godWant, tools.ResolveEffectivePolicy(pc, name), "#2305 §2: the God Mode list keeps its stored ceiling Ask; every other supported tool is lifted")
 			pc.GodMode = false
 		})
 	}

@@ -114,15 +114,17 @@ func p2305RegisterAskStub(t *testing.T, al *AgentLoop, toolName string) *autoStu
 	stub := &autoStubTool{name: toolName}
 	inst.Tools.Unregister(toolName)
 	inst.Tools.Register(stub)
-	policy := inst.LoadToolPolicy()
+	var next tools.ToolPolicyCfg
+	if policy := inst.LoadToolPolicy(); policy != nil {
+		next = *policy
+	}
 	policies := map[string]config.ToolPolicy{}
-	if policy != nil {
-		for k, v := range policy.Policies {
-			policies[k] = v
-		}
+	for k, v := range next.Policies {
+		policies[k] = v
 	}
 	policies[toolName] = config.ToolPolicyAsk
-	inst.StoreToolPolicy(&tools.ToolPolicyCfg{Policies: policies})
+	next.Policies = policies
+	inst.StoreToolPolicy(&next)
 	offerToolLevels(al.GetConfig(), toolName)
 	return stub
 }
