@@ -47,6 +47,10 @@ func admitResultWindow(ts *turnState, adm toolResultAdmission, archived provider
 		if !known {
 			return providers.Message{}, -1, "", fmt.Errorf("context admission: tool result %q has no recorded issuing assistant", adm.ToolCallID)
 		}
+		var skillPart *session.SkillPart
+		if !adm.IsError && adm.SkillPart != nil {
+			skillPart = &session.SkillPart{Name: adm.SkillPart.Name, Offset: adm.SkillPart.Offset}
+		}
 		appendCtx := adm.modelAppendCtx
 		if appendCtx == nil {
 			appendCtx = ctx
@@ -54,7 +58,7 @@ func admitResultWindow(ts *turnState, adm toolResultAdmission, archived provider
 		appendCtx = ts.modelChatWriteContext(appendCtx, store)
 		slot, appended, err := store.AppendModelMessage(appendCtx, ts.sessionKey, session.ModelAppend{
 			Message: archived, ViewMembership: session.ViewMembershipModel,
-			Source: session.EntrySource{Kind: "tool"}, ToolResultFor: &issuer, AgentID: ts.agent.ID,
+			Source: session.EntrySource{Kind: "tool"}, ToolResultFor: &issuer, AgentID: ts.agent.ID, SkillPart: skillPart,
 		})
 		if err != nil {
 			// The archive returns ctx.Err() verbatim when it refuses the
@@ -65,6 +69,9 @@ func admitResultWindow(ts *turnState, adm toolResultAdmission, archived provider
 			return providers.Message{}, -1, "", fmt.Errorf("context admission: append tool result: %w", err)
 		}
 		line, view = slot.Ordinal, appended
+		if skillPart != nil {
+			ts.skillWindowDirty = true
+		}
 	}
 	window := archived
 	if utf8.RuneCountInString(archived.Content) <= capChars {

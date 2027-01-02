@@ -21,6 +21,7 @@ package session
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/memory"
 )
@@ -101,6 +102,9 @@ type ArchiveRecord struct {
 	// assistant entry plus the call id, not tool_call_id alone.
 	ToolResultFor *ToolResultFor `json:"tool_result_for,omitempty"`
 
+	// SkillPart attests a successful, instruction-bearing Skill tool result.
+	SkillPart *SkillPart `json:"skill_part,omitempty"`
+
 	// ModelOrigin is the PRIVATE, per-record provenance marker CONV writes on a
 	// converted record (ARCHITECT-ANSWER-CONV-PROVENANCE.md, CONV-P A). Absent
 	// means the record was written live by EncodeModelPayload from an admitted
@@ -118,6 +122,12 @@ type ArchiveRecord struct {
 	// of earlier projection effects. Merged on read, never applied in place. Set
 	// only on an EntryTypeToolCallEffect record, with no model payload.
 	ToolCallEffect *ToolCallEffect `json:"tool_call_effect,omitempty"`
+}
+
+// SkillPart is private archive metadata; it is not part of the model message.
+type SkillPart struct {
+	Name   string `json:"name"`
+	Offset int    `json:"offset"`
 }
 
 // EntryTypeToolCallEffect is the private discriminator of a tool-call effect
@@ -226,6 +236,14 @@ func (r ArchiveRecord) Validate() error {
 		}
 	}
 
+	if part := r.SkillPart; part != nil {
+		if r.ModelMessage == nil || r.ModelMessage.Role != "tool" || r.ModelOrigin != "" {
+			return fmt.Errorf("archive record %s: skill_part requires a live-admitted tool result", r.ID)
+		}
+		if strings.TrimSpace(part.Name) == "" || part.Offset < 0 {
+			return fmt.Errorf("archive record %s: skill_part needs a name and a nonnegative offset", r.ID)
+		}
+	}
 	if err := r.validateToolCallEffect(); err != nil {
 		return err
 	}

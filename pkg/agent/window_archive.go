@@ -64,13 +64,11 @@ func (d denseArchive) turnBefore(line int) int {
 	return n
 }
 
-// slotsBefore reads evicted slots for the breadcrumb. It is the only consumer of
-// the evicted prefix and reads it through the ordinal index, newest first, only
-// as far as the breadcrumb budget needs.
+// slotsBefore reads bounded ranges of evicted slots through the ordinal index.
 type slotsBefore interface {
 	// readSlots calls fn for every ordinal in [from, to] ascending with its
 	// message and the running user-turn count at that ordinal.
-	readSlots(ctx context.Context, from, to int, fn func(idx, turn int, msg memory.ArchivedMessage) error) error
+	readSlots(ctx context.Context, from, to int, fn func(idx, turn int, msg memory.ArchivedMessage, part *session.SkillPart) error) error
 }
 
 // storeSlots reads through ReadModelSlots.
@@ -79,14 +77,14 @@ type storeSlots struct {
 	key   string
 }
 
-func (s storeSlots) readSlots(ctx context.Context, from, to int, fn func(int, int, memory.ArchivedMessage) error) error {
+func (s storeSlots) readSlots(ctx context.Context, from, to int, fn func(int, int, memory.ArchivedMessage, *session.SkillPart) error) error {
 	return s.store.ReadModelSlots(ctx, s.key, from, to, func(slot session.ModelSlot, _ []byte) error {
-		return fn(slot.Ordinal, slot.UserTurn, memory.ArchivedMessage{Message: slot.Message, TS: slot.TS})
+		return fn(slot.Ordinal, slot.UserTurn, memory.ArchivedMessage{Message: slot.Message, TS: slot.TS}, slot.SkillPart)
 	})
 }
 
 // readSlots serves a dense archive (tests, fully loaded stores).
-func (d denseArchive) readSlots(_ context.Context, from, to int, fn func(int, int, memory.ArchivedMessage) error) error {
+func (d denseArchive) readSlots(_ context.Context, from, to int, fn func(int, int, memory.ArchivedMessage, *session.SkillPart) error) error {
 	if from < 0 || to >= len(d) || to < from {
 		return fmt.Errorf("window archive: range [%d,%d] outside %d slots", from, to, len(d))
 	}
@@ -100,7 +98,7 @@ func (d denseArchive) readSlots(_ context.Context, from, to int, fn func(int, in
 		if d[i].Role == "user" {
 			turn++
 		}
-		if err := fn(i, turn, d[i]); err != nil {
+		if err := fn(i, turn, d[i], nil); err != nil {
 			return err
 		}
 	}

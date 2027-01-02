@@ -86,7 +86,8 @@ func (al *AgentLoop) manifestNoteTokens(ts *turnState, cfg *config.Config) int {
 		return 0
 	}
 	loaded := al.manifestLoadedTools(ts)
-	note := ts.toolSurface.BuildManifest(ts.agent.Tools.GetAll(), loaded)
+	offered, _ := offeredTools(ts.agent)
+	note := ts.toolSurface.BuildManifest(offered, loaded)
 	if note == "" {
 		return 0
 	}
