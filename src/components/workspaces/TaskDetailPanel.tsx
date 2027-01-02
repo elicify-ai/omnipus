@@ -414,9 +414,11 @@ export function TaskDetailPanel({ task, onClose, onTaskSelect }: TaskDetailPanel
     if (loginSavesInFlight.current === 0) websiteLogins.adoptSaved()
   }, [approvedOnServer])
 
-  // The box "Ask me before steps that need approval" shows the new value at
-  // once and is locked while it is saved. After a refused save it shows the
-  // stored value again. Null: nothing of ours, show what the task holds.
+  // The switch "Auto" shows the new value at once and is locked while it is
+  // saved. After a refused save it shows the stored value again. The draft
+  // and the switch hold opposite readings: the draft stores the wire field
+  // `ask_before_approval_steps` (true = ask), the switch shows Auto
+  // (on = runs by itself). Null: nothing of ours, show what the task holds.
   const [askDraft, setAskDraft] = useState<boolean | null>(null)
   const [askSaving, setAskSaving] = useState(false)
   useEffect(() => { setAskSaving(false) }, [task?.id])
@@ -1095,12 +1097,12 @@ export function TaskDetailPanel({ task, onClose, onTaskSelect }: TaskDetailPanel
         />
       )}
 
-      {/* A heartbeat never waits for a person, so the box has no meaning there. */}
+      {/* A heartbeat never waits for a person, so the switch has no meaning there. */}
       {task.surface !== 'heartbeat' && (
         <AskBeforeStepsField
           id="td-ask-before-steps"
-          checked={askDraft ?? task.ask_before_approval_steps === true}
-          onCheckedChange={handleAskBeforeStepsChange}
+          checked={!(askDraft ?? task.ask_before_approval_steps === true)}
+          onCheckedChange={(auto) => handleAskBeforeStepsChange(!auto)}
           disabled={askSaving}
         />
       )}

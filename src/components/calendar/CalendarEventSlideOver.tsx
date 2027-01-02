@@ -726,8 +726,8 @@ export function CalendarEventSlideOver({
 
           <AskBeforeStepsField
             id="ces-ask-before-steps"
-            checked={askBeforeSteps}
-            onCheckedChange={setAskBeforeSteps}
+            checked={!askBeforeSteps}
+            onCheckedChange={(auto) => setAskBeforeSteps(!auto)}
             disabled={isPending}
           />
 
