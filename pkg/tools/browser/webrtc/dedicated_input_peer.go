@@ -288,7 +288,11 @@ func (p *DedicatedInputPeer) answerNative(ctx context.Context, sdp string) (stri
 		return "", err
 	}
 	p.pc = pc
-	pc.OnICECandidate(diag.noteLocalCandidate)
+	own := newOwnAddress()
+	pc.OnICECandidate(func(candidate *pion.ICECandidate) {
+		diag.noteLocalCandidate(candidate)
+		own.note(candidate)
+	})
 	pc.OnICEGatheringStateChange(diag.noteGatheringState)
 	pc.OnICEConnectionStateChange(func(state pion.ICEConnectionState) {
 		logf("%s ICE connection state -> %s", prefix, state.String())
@@ -315,11 +319,12 @@ func (p *DedicatedInputPeer) answerNative(ctx context.Context, sdp string) (stri
 		logf("%s SetLocalDescription failed: %v", prefix, err)
 		return "", err
 	}
-	// Wait for ICE gathering to finish, but only up to gatherTimeout — after
+	// Wait for ICE gathering to finish, but no longer than firstAddressWait
+	// after the first own address, and never longer than gatherTimeout — after
 	// that, proceed with whatever candidates are in hand rather than failing
-	// the whole negotiation outright. See waitForGatherOrProceed's doc
+	// the whole negotiation outright. See waitForGatherOrFirstAddress's doc
 	// comment for the full rationale and the sibling behavior this mirrors.
-	if err := waitForGatherOrProceed(ctx, p.ctx, gathered, gatherTimeout, prefix, logf); err != nil {
+	if err := waitForGatherOrFirstAddress(ctx, p.ctx, gathered, own.found, gatherTimeout, prefix, logf); err != nil {
 		return "", err
 	}
 	local := pc.LocalDescription()
@@ -345,26 +350,39 @@ func (p *DedicatedInputPeer) answerNative(ctx context.Context, sdp string) (stri
 }
 
 // waitForGatherOrProceed waits for ICE gathering to finish, up to timeout,
-// then proceeds with the candidates already gathered, as the ingest and
-// viewer legs do (ingest.go::handleIngestOfferOnce, viewer_candidate.go).
-// A slow gather yields a partial answer; caller cancellation or peer close
-// still fails immediately.
+// then proceeds with the candidates already gathered, as the ingest leg does
+// (ingest.go::handleIngestOfferOnce). A slow gather yields a partial answer;
+// caller cancellation or peer close still fails immediately.
 func waitForGatherOrProceed(ctx, peerCtx context.Context, gathered <-chan struct{}, timeout time.Duration, prefix string, logf func(string, ...any)) error {
+	return waitForGatherOrFirstAddress(ctx, peerCtx, gathered, nil, timeout, prefix, logf)
+}
+
+// waitForGatherOrFirstAddress is waitForGatherOrProceed with the rule of the
+// viewer leg (viewer_candidate.go) added: once first reports the server's
+// first own address, the answer waits at most firstAddressWait longer. An
+// address server that cannot be reached, or whose name lookup hangs, then
+// costs that wait and not pion's own 5s or the whole timeout.
+func waitForGatherOrFirstAddress(
+	ctx, peerCtx context.Context, gathered, first <-chan struct{}, timeout time.Duration,
+	prefix string, logf func(string, ...any),
+) error {
 	start := time.Now()
-	select {
-	case <-ctx.Done():
+	switch waitForAnswerAddresses(ctx, peerCtx, gathered, first, timeout) {
+	case answerCallerEnded:
 		logf("%s caller canceled while gathering: %v", prefix, ctx.Err())
 		return ctx.Err()
-	case <-peerCtx.Done():
+	case answerPeerEnded:
 		logf("%s peer closed while gathering: %v", prefix, peerCtx.Err())
 		return peerCtx.Err()
-	case <-gathered:
+	case answerSearchOver:
 		logf("%s gathering complete in %dms, sending answer", prefix, time.Since(start).Milliseconds())
-		return nil
-	case <-time.After(timeout):
+	case answerFirstAddressWaitOver:
+		logf("%s gathering still running %s after the first own address, sending answer with the addresses found so far",
+			prefix, firstAddressWait)
+	case answerSearchLimit:
 		logf("%s WARNING: gathering did not complete within %s, sending partial answer", prefix, timeout)
-		return nil
 	}
+	return nil
 }
 
 func (p *DedicatedInputPeer) bindChannel(dc *pion.DataChannel) {

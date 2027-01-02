@@ -39,8 +39,8 @@ type ViewerHandle struct {
 // external browser (or, in tests, a fake Pion "viewer") creates a recvonly
 // PeerConnection for video/audio and POSTs its offer here, keyed by
 // viewerID (caller-assigned, e.g. the browser WS connection ID). Non-trickle:
-// this call blocks until ICE gathering completes (or times out) and returns
-// a complete answer SDP.
+// this call blocks until ICE gathering completes, or firstAddressWait after
+// the server's first own address, and returns one answer SDP.
 //
 // The relay waits for the shared video track to exist (the encoder may not
 // have connected yet) before answering; the sound track is

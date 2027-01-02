@@ -16,8 +16,9 @@
 // chooses (BrowserInputFrame today).
 //
 // Both signaling legs are non-trickle: HandleIngestOffer/HandleViewerOffer
-// block until ICE gathering completes (or a timeout elapses) and return a
-// complete answer SDP in one shot, matching decision 6 in the wave plan.
+// block until ICE gathering completes (or a timeout elapses; for viewers see
+// firstAddressWait) and return one answer SDP with the addresses found up to
+// then, matching decision 6 in the wave plan.
 //
 // This file has no build tag: Config, InputSink, Stats and ErrUnavailable are
 // the shared, always-compiled surface of the package. It used to be the

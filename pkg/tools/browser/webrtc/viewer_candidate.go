@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"sync/atomic"
-	"time"
 
 	"github.com/pion/webrtc/v4"
 )
@@ -67,7 +66,11 @@ func (s *Session) prepareViewerCandidate(ctx, parent context.Context, request *v
 	// between the peers -- so "-> failed" with no candidate record is, if
 	// anything, LESS diagnosable here than on the loopback leg.
 	diag := newICEDiag(prefix, "viewer", s.logf)
-	pc.OnICECandidate(diag.noteLocalCandidate)
+	own := newOwnAddress()
+	pc.OnICECandidate(func(candidate *webrtc.ICECandidate) {
+		diag.noteLocalCandidate(candidate)
+		own.note(candidate)
+	})
 	pc.OnICEGatheringStateChange(diag.noteGatheringState)
 
 	pc.OnICEConnectionStateChange(func(st webrtc.ICEConnectionState) {
@@ -121,14 +124,18 @@ func (s *Session) prepareViewerCandidate(ctx, parent context.Context, request *v
 		return nil, fmt.Errorf("webrtc: viewer %s: set local description: %w", prefix, err)
 	}
 
-	select {
-	case <-ctx.Done():
+	// The answer does not wait for the whole search: see firstAddressWait.
+	switch waitForAnswerAddresses(ctx, inputCtx, gatherComplete, own.found, gatherTimeout) {
+	case answerCallerEnded:
 		return nil, fmt.Errorf("webrtc: viewer offer: %w", context.Cause(ctx))
-	case <-inputCtx.Done():
+	case answerPeerEnded:
 		return nil, fmt.Errorf("webrtc: viewer offer: %w", inputCtx.Err())
-	case <-gatherComplete:
+	case answerSearchOver:
 		s.logf("%s server gathering complete, sending answer", prefix)
-	case <-time.After(gatherTimeout):
+	case answerFirstAddressWaitOver:
+		s.logf("%s server gathering still running %s after the first own address, sending answer with the addresses found so far (%s)",
+			prefix, firstAddressWait, describeSDPCandidates(descriptionSDP(pc.LocalDescription())))
+	case answerSearchLimit:
 		s.logf("%s WARNING: server gathering did not complete within %s, sending partial answer", prefix, gatherTimeout)
 	}
 

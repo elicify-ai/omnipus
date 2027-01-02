@@ -2,9 +2,11 @@ package gateway
 
 import (
 	"context"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/tools/browser"
+	"github.com/elicify-ai/omnipus/pkg/tools/browser/webrtc"
 )
 
 // browserWebRTCOfferRequest is an immutable server-dispatched operation; the
@@ -90,6 +92,32 @@ func captureRunning(cs *browser.CaptureSession) bool {
 // has a measured size.
 func sameMeasuredFrame(current, confirmed browser.CaptureFrameState) bool {
 	return current.CaptureID == confirmed.CaptureID && current.Generation == confirmed.Generation && current.Width > 0 && current.Height > 0
+}
+
+// newerConfirmedFrame returns the picture an answer names. The connection is
+// the same for every page, so a page change while the answer was prepared does
+// not make it worthless: an offer that named no picture is answered for the
+// current one (live view recovery spec, Q10), once that picture has its
+// measured size. The wait for that size shares the time the preparation may
+// take (webrtc.ViewerAnswerLimit, counted from since): it adds none.
+//
+// In every other case the result is confirmed as it was given: the offer named
+// its picture, nothing changed, or no newer picture was confirmed in time. The
+// check of the current picture that follows in the caller then refuses an
+// answer that is out of date, and the panel is told offer_superseded.
+func newerConfirmedFrame(
+	negotiation context.Context, cs *browser.CaptureSession, confirmed browser.CaptureFrameState, named bool, since time.Time,
+) browser.CaptureFrameState {
+	if named || sameMeasuredFrame(cs.FrameState(), confirmed) {
+		return confirmed
+	}
+	ctx, cancel := context.WithDeadline(negotiation, since.Add(webrtc.ViewerAnswerLimit))
+	defer cancel()
+	newer, err := cs.WaitConfirmedFrame(ctx, "", 0)
+	if err != nil {
+		return confirmed
+	}
+	return newer
 }
 
 func (s *browserConnState) commitWebRTCAttachmentForRequest(r *browserWebRTCOfferRequest, att *webrtcAttachment) bool {

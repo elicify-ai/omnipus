@@ -14,9 +14,15 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-// gatherTimeout bounds how long HandleIngestOffer/HandleViewerOffer wait for
-// ICE gathering to finish before sending a (possibly partial) answer. Both
-// legs are non-trickle per wave-plan decision 6, matching the spike.
+// gatherTimeout is the outer limit on how long an answer waits for ICE
+// gathering to finish before it is sent with the addresses found so far. All
+// legs are non-trickle per wave-plan decision 6, matching the spike. The
+// ingest leg (HandleIngestOffer) asks no address server and finishes within
+// milliseconds. The viewer and dedicated-input answers usually go out sooner:
+// see firstAddressWait. An address server that does not answer ends pion's
+// own search after 5s, so this limit is reached only when the search hangs
+// longer than that, for example in the name lookup, and no own address was
+// found.
 const gatherTimeout = 10 * time.Second
 
 // waitForTracksTimeout bounds how long HandleViewerOffer waits for the
@@ -44,6 +50,12 @@ const gatherTimeout = 10 * time.Second
 // own one-shot automatic retry (see captureGracePeriod's doc comment in
 // capture_session.go for why THAT retry needed its own alignment fix too).
 const waitForTracksTimeout = 15 * time.Second
+
+// ViewerAnswerLimit is how long the preparation of an answer to a viewer may
+// wait: for the capture's tracks, then for the server's addresses. The gateway
+// keeps its own wait for a newer picture inside the same time, which ends
+// before the panel gives up on its first answer (30s, src/lib/browserWebRTC.ts).
+const ViewerAnswerLimit = waitForTracksTimeout + gatherTimeout
 
 // HandleIngestOffer is the signaling entry point for the ENCODER leg: the
 // headless-Chrome tabCapture page (or, in tests, a fake Pion "encoder")

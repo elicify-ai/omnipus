@@ -407,7 +407,7 @@ type BrowserViewportFrame struct {
 	Width int `json:"width"`
 }
 
-// BrowserWebRTCAnswerFrame — Server → client. Pion SDP answer to a browser_webrtc_offer, sent once the gateway's relay has created the viewer PeerConnection and gathered its own ICE candidates (non-trickle — the answer is complete, no separate candidate frames follow). See ADR-047 D1/D4.
+// BrowserWebRTCAnswerFrame — Server → client. Pion SDP answer to a browser_webrtc_offer, sent once the gateway's relay has created the viewer PeerConnection and its search for its own ICE candidates is over, or shortly after it found the first one. Non-trickle: there is one answer, with the addresses found up to then, and no separate candidate frames follow. See ADR-047 D1/D4.
 type BrowserWebRTCAnswerFrame struct {
 	// Server-issued target and CSS geometry generation, scoped to the capture session. Input names the generation actually displayed; stale generations must be rejected. Viewer answers bind the negotiated stream to this value.
 	CaptureGeneration *int `json:"capture_generation,omitempty"`
@@ -415,7 +415,7 @@ type BrowserWebRTCAnswerFrame struct {
 	CaptureId *string `json:"capture_id,omitempty"`
 	// Viewer negotiation attempt identity, unique on this WebSocket connection. The server echoes the offer value in its answer. A client must reject an answer for another attempt even when the capture generation is unchanged.
 	OfferId *int `json:"offer_id,omitempty"`
-	// Complete SDP answer (application/sdp body) from the gateway's Pion viewer PeerConnection, ICE-gathering-complete (non-trickle).
+	// SDP answer (application/sdp body) from the gateway's Pion viewer PeerConnection, with the addresses found up to then (non-trickle).
 	Sdp string `json:"sdp"`
 	// Echoes the session_id from the triggering browser_webrtc_offer, for client-side correlation only.
 	SessionId *string `json:"session_id,omitempty"`

@@ -9427,8 +9427,9 @@ components:
     BrowserWebRTCAnswerFrame:
       title: BrowserWebRTCAnswerFrame
       description: 'Server → client. Pion SDP answer to a browser_webrtc_offer, sent once the gateway''s relay has created
-        the viewer PeerConnection and gathered its own ICE candidates (non-trickle — the answer is complete, no separate candidate
-        frames follow). See ADR-047 D1/D4.
+        the viewer PeerConnection and its search for its own ICE candidates is over, or shortly after it found the first one.
+        Non-trickle: there is one answer, with the addresses found up to then, and no separate candidate frames follow. See
+        ADR-047 D1/D4.
 
         '
       type: object
@@ -9448,8 +9449,8 @@ components:
           type: string
           minLength: 1
           maxLength: 131072
-          description: Complete SDP answer (application/sdp body) from the gateway's Pion viewer PeerConnection, ICE-gathering-complete
-            (non-trickle).
+          description: SDP answer (application/sdp body) from the gateway's Pion viewer PeerConnection, with the addresses found
+            up to then (non-trickle).
         capture_generation:
           type: integer
           minimum: 1

@@ -398,6 +398,7 @@ func (h *BrowserWSHandler) handleWebRTCOffer(
 	}
 	// Media peers never carry input, including before dedicated negotiation.
 	parent = context.WithValue(parent, disabledMediaInputKey{}, true)
+	preparing := time.Now()
 	answer, viewerHandle, offerErr := cs.HandleViewerOfferRequest(negotiation, parent, epoch, viewerID, frame.Sdp)
 	if offerErr != nil {
 		cs.CleanupViewerOffer(viewerHandle)
@@ -414,6 +415,9 @@ func (h *BrowserWSHandler) handleWebRTCOffer(
 		sendState(true, false, reason, offerErr)
 		return
 	}
+	// The page may have changed while the answer was prepared. An offer that
+	// named no picture is then answered for the newer one.
+	confirmed = newerConfirmedFrame(negotiation, cs, confirmed, captureID != "", preparing)
 	frameCurrent := func() bool { return captureRunning(cs) && sameMeasuredFrame(cs.FrameState(), confirmed) }
 	att := &webrtcAttachment{agentID: frame.AgentId, capture: cs, handle: viewerHandle}
 	if negotiation.Err() != nil || !frameCurrent() || !state.commitWebRTCAttachmentForRequest(request, att) ||
