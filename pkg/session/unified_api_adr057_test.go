@@ -237,21 +237,35 @@ func TestCreateSessionWithID_NeverHoldsTwoSessionShards(t *testing.T) {
 	require.Equal(t, ownerVal, meta.Owner)
 
 	recorded := *events
-	require.Len(t, recorded, 4,
-		"expected exactly 4 recorded lock events: acquire(parent) release(parent) acquire(child) release(child) — got %+v", recorded)
 
 	parentShard := u4ShardFor(parentID)
 	childShard := u4ShardFor(childID)
+	require.NotEqual(t, parentShard, childShard,
+		"FR-074/BDD-92 fixture: parent and child must lock different shards so a simultaneous hold is observable")
 
-	assert.True(t, recorded[0].acquire && recorded[0].shard == parentShard, "event 0 must be acquire(shard(parent))")
-	assert.True(t, !recorded[1].acquire && recorded[1].shard == parentShard, "event 1 must be release(shard(parent))")
-	assert.True(t, recorded[2].acquire && recorded[2].shard == childShard, "event 2 must be acquire(shard(child))")
-	assert.True(t, !recorded[3].acquire && recorded[3].shard == childShard, "event 3 must be release(shard(child))")
+	// Count only the locks of this test's own two chats: the FR-101 seam is
+	// package-global, so any other chat locked elsewhere in the process while
+	// the recorder is installed lands in the same event log. The rule under
+	// test is about CreateSessionWithID holding THIS caller's parent and child
+	// shards together; a foreign chat's shard is not part of its trace.
+	own := make([]lockEvent, 0, len(recorded))
+	for _, ev := range recorded {
+		if ev.shard == parentShard || ev.shard == childShard {
+			own = append(own, ev)
+		}
+	}
+	require.Len(t, own, 4,
+		"expected exactly 4 recorded lock events for the two chats under test: acquire(parent) release(parent) acquire(child) release(child) — got %+v (full log %+v)", own, recorded)
+
+	assert.True(t, own[0].acquire && own[0].shard == parentShard, "event 0 must be acquire(shard(parent))")
+	assert.True(t, !own[1].acquire && own[1].shard == parentShard, "event 1 must be release(shard(parent))")
+	assert.True(t, own[2].acquire && own[2].shard == childShard, "event 2 must be acquire(shard(child))")
+	assert.True(t, !own[3].acquire && own[3].shard == childShard, "event 3 must be release(shard(child))")
 
 	// The core BDD-92 assertion: at NO instant are two session shards held
-	// simultaneously — walk the event log tracking currently-held shards.
+	// simultaneously — walk this test's own event log tracking currently-held shards.
 	held := make(map[uint32]bool)
-	for idx, ev := range recorded {
+	for idx, ev := range own {
 		if ev.acquire {
 			held[ev.shard] = true
 			require.LessOrEqualf(t, len(held), 1, "two session shards held simultaneously at event %d: %+v", idx, held)
