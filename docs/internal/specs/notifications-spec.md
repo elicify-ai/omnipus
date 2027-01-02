@@ -1195,7 +1195,7 @@ A unit test fails if any manifest id has no disposition, if a surviving id has n
 | `goal_reached` / `goal_given_up` | Goal reached / Goal given up in {chat} | {goal text, ≤ 160 chars} |
 | `provider_unreachable` | {provider} can't be reached: {reason} | {affected_chat_count} chats waiting |
 | `provider_error` | {provider} returned an error | "{provider_says}" |
-| `provider_quota_exhausted` | {provider}: account out of credit | "{provider_says}" |
+| `provider_quota_exhausted` | {provider}: balance or quota exhausted (**2027-01-02, #2548**; before: "account out of credit") | "{provider_says}" |
 | `provider_rate_limited` | {provider} is limiting requests | {affected_chat_count} chats waiting |
 | `provider_connections_failing` | Connections to AI providers are failing | one line per listed cause: {provider}: {reason}; then "and {n} more" when `causes_omitted` is above 0 |
 | `connection_restored` | {provider} reachable again / Connections to AI providers restored | after {duration} |
@@ -1461,7 +1461,7 @@ One pure function in `pkg/providers` maps a failed, **dispatched** provider atte
 
 Not observed (no class, no log line, no incident): every failure returned before the provider call starts (§14.2) — a candidate skipped by cooldown, a route error before dispatch (`routeErr`), Omnipus's own rate limiter, an inspection-image attachment or document-preview preparation failure (`attachTurnInspectionImagesWithBudget`, `attachTurnDocumentPreviews` in `runProviderAttempt`; round 3), and the request-build refusals `callProviderOnce` returns before calling the provider (the call-accounting error, the context-window checks) — and context cancellation (Stop, shutdown).
 
-**Kind per class** (D71 — FQ-6 in review-revised form): network → `provider_unreachable`; api with code `quota_billing` → `provider_quota_exhausted`; api with a provider 429 → `provider_rate_limited`; api with 401/403 at account level, 408, 5xx or 529 → `provider_error`; model-specific API conditions (`model_retired`, `bad_model`, `context_too_long`, `content_policy`, `request_too_large`, `media_unsupported`, a 400 `context_length_exceeded`) stay chat-only and raise no incident. `unknown` raises no incident.
+**Kind per class** (D71 — FQ-6 in review-revised form): network → `provider_unreachable`; api with code `quota_billing` or `plan_used_up` (**2027-01-02, #2548**) → `provider_quota_exhausted`; api with any other provider 429 → `provider_rate_limited`; api with 401/403 at account level, 408, 5xx or 529 → `provider_error`; model-specific API conditions (`model_retired`, `bad_model`, `context_too_long`, `content_policy`, `request_too_large`, `media_unsupported`, a 400 `context_length_exceeded`) stay chat-only and raise no incident. `unknown` raises no incident.
 
 **Kind and code are separate (round-2 R2-MAJ-013).** The chat error **code** decides the chat line and its action; the incident **kind** decides the centre entry. An authentication rejection (401, or 403 for a bad key) keeps chat code `provider_auth_failed` with its own remedy (Update the key; **Open provider settings**) and, being account-level, raises the `provider_error` incident (D71). 408, 5xx and 529 are chat code `provider_error` and raise the same kind.
 

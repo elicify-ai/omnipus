@@ -466,7 +466,7 @@ Machine-verifiable (constraint IDs used by tests):
 | C-3 | `quota_billing` is in the code enum; the generator's message/attribution bijection hard-fails on any gap (existing generator behaviour). |
 | C-4 | Every code with a templated variant has an `x-user-messages` entry carrying it; the generator's extended hard-fail enforces the bijection (C-3 + C-4 together). |
 | C-5 | The billing rule, stated once and applied by **both** classifiers: HTTP **402**, OR the OpenAI `insufficient_quota` error **code** matched on the structured JSON `code`/`type` field (not free text), OR one of the unambiguous account-state phrases "insufficient credits", "insufficient balance", "credit balance too low", "credit balance is too low" (Anthropic's wording), "payment required" — **on a 4xx status only, never on 5xx**. "billing", "usage limit reached" and "exceeded your current quota" are NOT in the vocabulary (CRIT-001). |
-| C-6 | Every D2-dataset negative row — the Gemini per-minute 429 text, a Codex "usage limit … try again in 3 days" message, an OpenAI 429 whose message links to a billing page, and a plain "too many requests" — classifies `rate_limited`, never `quota_billing`. |
+| C-6 | Every D2-dataset negative row — the Gemini per-minute 429 text, a Codex "usage limit … try again in 3 days" message, an OpenAI 429 whose message links to a billing page, and a plain "too many requests" — never classifies `quota_billing`. **2027-01-02 correction (#2548):** the Codex "usage limit" message now classifies `plan_used_up` (the limit of the plan is used up: one call, then the next model), because trying again within seconds cannot help; the other three stay `rate_limited`. The rule is `pkg/providers/common/plan_used_up.go::IsPlanUsedUp`. |
 | C-7 | A `quota_billing` verdict never produces a billing-specific cooldown or lockout of any length: `calculateBillingCooldown` is deleted and the standard failure path (`calculateStandardCooldown`) is the only curve. The cooldown chosen for each D2 dataset row is pinned by test (D2). |
 | C-8 | `max_attempts` = **3 total provider calls including the first**; a retry frame's `attempt` = the number of the call **about to be made** (2..3); `attempt` ≤ `max_attempts` on every retry frame (MAJ-007, D3). |
 | C-9 | Auto-retry honors the provider's `retry-after` only when it parses to ≤ 120 s (countdown shown). A wait above 120 s, or a malformed/past value, means: no auto-retry of that model — skip its remaining retries, move to the fallback chain, or end the turn with the terminal message when no fallback is configured. `retry-after: 0` is treated exactly like a missing header (MIN-101): both take the backoff schedule, whose first step is whatever §7.4 states (2 s) — no "immediate" special case, no presence-distinguishable wire marker. **Per-turn total-wait cap (D14): the sum of all honored retry-after waits across every candidate in the chain is capped at 10 minutes; when the cap is reached mid-chain, the turn ends with the terminal `rate_limited` line even if a candidate is untried.** (MAJ-003, D3, D14, MIN-003) |
@@ -629,7 +629,7 @@ Order is contract-first (Hard Constraint #8): §7.1 lands as one atomic commit w
 
 1. **Given** a provider response matching the C-5 vocabulary (status 402; or a structured `insufficient_quota` code field; or one of the unambiguous account-state phrases), **When** classified, **Then** the code is `quota_billing`, the line is "{provider} says your account is out of credit.", and `retryable` is false.
 2. **Given** any `quota_billing` verdict, **When** the bubble renders, **Then** no button and no link appear (D6).
-3. **Given** the dataset D2 negative rows (Gemini per-minute 429 text; Codex "usage limit … try again in 3 days"; an OpenAI 429 linking a billing page; plain "too many requests"), **When** classified, **Then** the code stays `rate_limited` (C-6).
+3. **Given** the dataset D2 negative rows (Gemini per-minute 429 text; Codex "usage limit … try again in 3 days"; an OpenAI 429 linking a billing page; plain "too many requests"), **When** classified, **Then** the code stays `rate_limited` (C-6; since 2027-01-02 the Codex row is `plan_used_up`).
 4. **Given** a `quota_billing` verdict, **When** the fallback router records the failure, **Then** the model's cooldown is the standard curve — never the deleted billing curve (C-7).
 
 ### US-3 — Auth line names the provider (P0; PM-1, PM-2)
@@ -793,7 +793,8 @@ Scenario: B-2 — Rate-limit look-alikes stay rate_limited
     message ("You've hit your usage limit… try again in 3 days"), an OpenAI-style 429
     whose message links a billing page, or plain "too many requests"
   When classified
-  Then the code is rate_limited in every case
+  Then the code is rate_limited in every case, except the Codex usage-window message:
+    plan_used_up since 2027-01-02 (#2548)
   And the candidate is NOT disabled for any extended period
   Traces to: US-2 / 3   [C-5, C-6, C-7]
 
@@ -1070,7 +1071,7 @@ Scenario: MR-4 — A retired primary falls back (D12 routing)
 | 429 | JSON `error.code = "insufficient_quota"` (structured field) | quota_billing |
 | 429 | prose "insufficient credits" (no structured marker) | quota_billing |
 | 429 | Gemini per-minute verbatim: "Resource has been exhausted… You exceeded your current quota, please check your plan and billing details…" (no structured billing marker) | rate_limited |
-| 429 | Codex usage window: "You've hit your usage limit… try again in 3 days" | rate_limited |
+| 429 | Codex usage window: "You've hit your usage limit… try again in 3 days" | plan_used_up (since 2027-01-02, #2548; before: rate_limited) |
 | 429 | OpenAI-style 429 linking a billing page (no `insufficient_quota` code field) | rate_limited |
 | 429 | too many requests | rate_limited |
 | 429 | (empty) | rate_limited |
