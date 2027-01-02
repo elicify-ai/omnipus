@@ -7,8 +7,8 @@ package providers
 // Retry-After honoured, and the retry state shown from the first failed
 // attempt. Retried: no connection (DNS, refused, reset, TLS, connection
 // lost), overloaded (429/5xx) and stopped mid-answer. Never retried: access
-// problems (401/402/403) and rejected requests (unknown model, context too
-// long).
+// problems (401/402/403), rejected requests (unknown model, context too long)
+// and a used-up plan (issue #2548, common.IsPlanUsedUp).
 //
 // Where it runs: FallbackChain.Execute applies the plan to the LAST
 // candidate the chain can still try (for a single-model agent, that model).
@@ -70,8 +70,8 @@ func retryPlanWait(attemptNo, retryAfterSeconds int) time.Duration {
 }
 
 // RetryCauseOf reports the #1280 retry cause of a provider failure, or ""
-// when the failure is not part of the retry plan (access problems, rejected
-// requests, deadlines, silence stalls, an empty stream (issue #1664: the
+// when the failure is not part of the retry plan (access problems, a used-up
+// plan, rejected requests, deadlines, silence stalls, an empty stream (issue #1664: the
 // agent loop's silent-call attempt rule owns it), a user Stop, unknown errors).
 func RetryCauseOf(err error) string {
 	if err == nil || errors.Is(err, context.Canceled) ||
@@ -132,7 +132,9 @@ type inPlaceRetryDecision struct {
 // governs the last candidate the chain can still try; earlier candidates
 // keep the provider-messages C-8 rate-limit retry. Both honour the C-9
 // Retry-After ceiling, the D14 wait budget and the C-10 streamed-bytes
-// guard; the caller announces the retry and owns the C-12 cancellable wait.
+// guard. A used-up plan (FailoverPlanUsedUp) has no retry on any candidate:
+// it is marked and the next candidate answers. The caller announces the retry
+// and owns the C-12 cancellable wait.
 func (fc *FallbackChain) inPlaceRetry(
 	ctx context.Context,
 	candidates []FallbackCandidate,

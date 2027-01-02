@@ -27,7 +27,7 @@ const (
 	// retryAfterCeiling is the C-9 ceiling: a Retry-After at or below this
 	// is honored exactly; above it the candidate is skipped to fallback
 	// with NO cooldown mark (A-4).
-	retryAfterCeiling = 120 * time.Second
+	retryAfterCeiling = common.RetryAfterCeilingSeconds * time.Second
 
 	// retryBackoffBase and retryBackoffCap shape the standard backoff for
 	// absent/zero/malformed retry-after: 2 s x 2^(n-1) capped at 30 s,

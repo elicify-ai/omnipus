@@ -281,6 +281,8 @@ func ClassifyError(err error, provider, model string) *FailoverError {
 			reason = FailoverRateLimit
 		case common.StreamErrorBilling:
 			reason = FailoverBilling
+		case common.StreamErrorPlanUsedUp:
+			reason = FailoverPlanUsedUp
 		case common.StreamErrorAuth:
 			reason = FailoverAuth
 		case common.StreamErrorInvalidRequest, common.StreamErrorContentPolicy:
@@ -354,6 +356,19 @@ func ClassifyError(err error, provider, model string) *FailoverError {
 		body = strings.ToLower(cpe.Body)
 	} else {
 		status = extractHTTPStatus(msg)
+	}
+
+	// A used-up plan (issue #2548), before billing and the rate limit: Z.AI's
+	// codes 1316 and 1317 also say "insufficient balance", and the 429 alone
+	// would call it an ordinary rate limit and retry it.
+	if common.IsPlanUsedUp(status, body, retryAfterOf(err)) {
+		return &FailoverError{
+			Reason:   FailoverPlanUsedUp,
+			Provider: provider,
+			Model:    model,
+			Status:   status,
+			Wrapped:  err,
+		}
 	}
 
 	// Try HTTP status classification.

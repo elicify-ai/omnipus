@@ -31,12 +31,15 @@ const (
 	// (context_length_exceeded, "maximum context length"). Recovered by
 	// shortening the conversation, never by another model.
 	StreamErrorContextOverflow
+	// StreamErrorPlanUsedUp: the plan's usage limit is used up
+	// (plan_used_up.go). Not retried: it lasts until the limit resets.
+	StreamErrorPlanUsedUp
 )
 
-// Kind classifies the error by the content-policy rule (content_policy.go)
-// first, then by the provider's own code, then by its message. An empty or
-// generic code ("", "error", "incomplete_stream") is transient: nothing says
-// otherwise.
+// Kind classifies the error by the used-up-plan rule (plan_used_up.go) and the
+// content-policy rule (content_policy.go) first, then by the provider's own
+// code, then by its message. An empty or generic code ("", "error",
+// "incomplete_stream") is transient: nothing says otherwise.
 //
 // Order (review round 4): the status exceptions — a numeric 402, 429 or 5xx,
 // and the named codes that mean the same (a billing quota code, a rate-limit
@@ -56,6 +59,12 @@ func (e *StreamProviderError) Kind() StreamErrorKind {
 	msg := strings.ToLower(e.Message)
 	n, numErr := strconv.Atoi(code)
 	numeric := numErr == nil
+	// Before the status exceptions: a provider's own number such as Z.AI's
+	// 1308 is not an HTTP status, although it is above 500. A stream error
+	// carries no Retry-After.
+	if planUsedUp(streamCodeStatus(code, n, numeric), []string{code, e.ErrorType}, e.Message, 0) {
+		return StreamErrorPlanUsedUp
+	}
 	if k, ok := statusExceptionKind(code, n, numeric); ok {
 		return k
 	}
@@ -137,6 +146,22 @@ func (e *StreamProviderError) IsServerFault() bool {
 		return n == 408 || n >= 500
 	}
 	return namedServerCodes[code]
+}
+
+// streamCodeStatus is the HTTP status a stream error's code stands for: the
+// code itself when it is one, the status a named code means, else 0 (unknown).
+func streamCodeStatus(code string, n int, numeric bool) int {
+	switch {
+	case numeric && n >= 400 && n <= 599:
+		return n
+	case namedBillingCodes[code]:
+		return 402
+	case namedRateLimitCodes[code]:
+		return 429
+	case namedServerCodes[code]:
+		return 500
+	}
+	return 0
 }
 
 // statusExceptionKind reports the kind of a stream error whose code is a

@@ -88,6 +88,7 @@ const (
 	FailoverAuth            FailoverReason = "auth"
 	FailoverRateLimit       FailoverReason = "rate_limit"
 	FailoverBilling         FailoverReason = "billing"
+	FailoverPlanUsedUp      FailoverReason = "plan_used_up" // common.IsPlanUsedUp: one call, then the next candidate
 	FailoverTimeout         FailoverReason = "timeout"
 	FailoverFormat          FailoverReason = "format"
 	FailoverBadModel        FailoverReason = "bad_model"
