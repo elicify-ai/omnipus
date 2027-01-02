@@ -70,6 +70,9 @@ function withDefaultHour(d: Date, hour: number): Date {
   return nd
 }
 
+/** Shared empty set: resetting to it again is no state change. */
+const NO_TASK_IDS: ReadonlySet<string> = new Set()
+
 /** The one value a reschedule writes: saved, shown optimistically, and undone as is. */
 type Reschedule =
   | { kind: 'task-due'; taskId: string; due: string }
@@ -193,7 +196,8 @@ export function CalendarScreen({ workspaceId, focus }: CalendarScreenProps) {
   // the case the Graph/Team/Board tabs already treat as a hard error state.
   const hasQueryError = tasksError
   const isTrulyEmpty = !isLoading && filteredEvents.length === 0
-  const isEmpty = isTrulyEmpty && !hasQueryError
+  // Dates whose task is missing are scheduled items too (#2418): no "No scheduled items".
+  const isEmpty = isTrulyEmpty && !hasQueryError && missingTaskIds.length === 0
   const isBlockingError = isTrulyEmpty && hasQueryError
 
   // Degrade on query failure (FR-016, I-2) — non-blocking toast in the
@@ -204,49 +208,47 @@ export function CalendarScreen({ workspaceId, focus }: CalendarScreenProps) {
   }, [tasksError, addToast])
 
   // ── Dates that arrived without their task (#2418) ────────────────────────────
-  // mapToCalendarEvents drops an occurrence set whose task is missing (never a
-  // phantom event) and reports it through `onMissingTask`; this notice is where
-  // that report becomes visible. It is only considered when BOTH requests have
-  // settled AND succeeded — a refetch still in flight (for example one a task
-  // creation just triggered) would read a just-created task as missing. Before
-  // showing anything, the task list is loaded once more through a direct one-shot
-  // fetch (it writes no query cache, so it cannot re-trigger this effect — no
-  // refetch loop; at most one check is in flight): the notice appears only for a
-  // task that is STILL missing, and it stays visible while that is true and goes
-  // away by itself when the data says otherwise.
-  const [missingTasksNotice, setMissingTasksNotice] = useState(false)
-  const verifyingMissingTasksRef = useRef(false)
+  // The mapping drops an occurrence set whose task isn't in the task list; the
+  // notice below the toolbar says so. A missing task only counts once the task
+  // list was loaded again and still didn't hold it. That second load goes
+  // through the query cache, so it shares a request already running, never
+  // overwrites a newer answer, and shows the task's dates if it did turn up.
+  const [confirmedMissingIds, setConfirmedMissingIds] = useState<ReadonlySet<string>>(NO_TASK_IDS)
+  // Task ids the second load was already started for: one load per missing
+  // task, so a task that stays missing can't cause a refetch loop.
+  const recheckedIdsRef = useRef<ReadonlySet<string>>(NO_TASK_IDS)
+  const bothLoaded =
+    tasksSuccess &&
+    occurrencesSuccess &&
+    tasksFetchStatus === 'idle' &&
+    occurrencesFetchStatus === 'idle'
   useEffect(() => {
+    if (!bothLoaded) return
     if (missingTaskIds.length === 0) {
-      setMissingTasksNotice(false)
+      recheckedIdsRef.current = NO_TASK_IDS
+      setConfirmedMissingIds(NO_TASK_IDS)
       return
     }
-    const bothSettledAndSucceeded =
-      tasksSuccess &&
-      occurrencesSuccess &&
-      tasksFetchStatus === 'idle' &&
-      occurrencesFetchStatus === 'idle'
-    if (!bothSettledAndSucceeded || verifyingMissingTasksRef.current) return
-    verifyingMissingTasksRef.current = true
-    let cancelled = false
-    void (async () => {
-      try {
-        const fresh = await fetchTasks({ workspace_id: workspaceId })
-        if (cancelled) return
-        const knownIds = new Set(fresh.map((t) => t.id))
-        setMissingTasksNotice(missingTaskIds.some((id) => !knownIds.has(id)))
-      } catch {
-        // The re-check itself failed: without a confirmed still-missing task the
-        // notice stays hidden rather than claim a problem it cannot prove.
-        if (!cancelled) setMissingTasksNotice(false)
-      } finally {
-        verifyingMissingTasksRef.current = false
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [missingTaskIds, workspaceId, tasksSuccess, occurrencesSuccess, tasksFetchStatus, occurrencesFetchStatus])
+    if (missingTaskIds.every((id) => recheckedIdsRef.current.has(id))) return
+    recheckedIdsRef.current = new Set(missingTaskIds)
+    queryClient
+      .fetchQuery({
+        queryKey: tasksQueryKeys.list({ workspace_id: workspaceId }),
+        queryFn: () => fetchTasks({ workspace_id: workspaceId }),
+        staleTime: 0,
+      })
+      .then((loaded) => {
+        const loadedIds = new Set(loaded.map((t) => t.id))
+        setConfirmedMissingIds(new Set(missingTaskIds.filter((id) => !loadedIds.has(id))))
+      })
+      .catch(() => {
+        // Nothing is confirmed. The failure shows through the task query itself
+        // (tasksError above); the next successful load starts a new check.
+        recheckedIdsRef.current = NO_TASK_IDS
+      })
+  }, [bothLoaded, missingTaskIds, queryClient, workspaceId])
+  const showMissingTasksNotice =
+    tasksSuccess && occurrencesSuccess && missingTaskIds.some((id) => confirmedMissingIds.has(id))
 
   // ── Toolbar state (driven by FullCalendar's datesSet) ─────────────────────────
   // SP-39: Calendar docks on Week by default — the initial view is Week, both
@@ -626,11 +628,8 @@ export function CalendarScreen({ workspaceId, focus }: CalendarScreenProps) {
         />
       </div>
 
-      {/* #2418 — an occurrence date arrived whose task never made it into the
-          loaded task list (confirmed by a one-shot re-check above). The notice
-          sits in the screen's existing stack between toolbar and grid and is
-          rendered only while the condition is true. */}
-      {missingTasksNotice && (
+      {/* #2418: dates arrived without their task; see confirmedMissingIds. */}
+      {showMissingTasksNotice && (
         <div className="flex-shrink-0 w-full min-w-0 px-[var(--space-2-5)] pt-[var(--space-2-5)]">
           <Callout variant="warning" data-testid="calendar-missing-tasks-notice">
             Some scheduled tasks couldn't be shown. Reload the page to try again.
