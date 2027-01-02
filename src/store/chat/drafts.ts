@@ -336,6 +336,21 @@ export function removeUnsentItem(id: string): void {
   useDraftStore.setState((state) => ({ unsent: state.unsent.filter((item) => item.id !== id) }))
 }
 
+/**
+ * #1832: chat `sessionId` was deleted (the delete succeeded). Its "Not sent"
+ * rows become the existing kind 'deleted' — they show as "Deleted chat" with
+ * Copy / Discard / Move text here and keep no Open button to a chat that is
+ * gone. The text itself stays. Rows of other chats are untouched.
+ */
+export function markChatUnsentDeleted(sessionId: string): void {
+  const pending = useDraftStore.getState().unsent.some((item) => item.key === sessionId && item.kind !== 'deleted')
+  if (!pending) return
+  useDraftStore.setState((state) => ({
+    unsent: state.unsent.map((item) =>
+      item.key === sessionId && item.kind !== 'deleted' ? { ...item, kind: 'deleted' } : item),
+  }))
+}
+
 /** Undoes mergeRestoredText for one restored block; newer text around it stays. */
 function withoutRestoredText(restored: string, text: string): string {
   if (!restored) return text

@@ -527,7 +527,7 @@ From any other chat, the **Unsent list** above the message box shows **N not sen
 | Deleted chat | **Copy**, **Discard**, **Move text here** — moves only the text into the chat you have open; files stay in their own workspace and are not moved |
 | May not have been delivered | **Open** goes to the chat it was typed in, in that chat's own workspace, so you can check what happened there; the item stays in the list and nothing is sent. **Copy**, **Discard**, with the line **This may already have reached the agent. Check that chat before sending it again.** It is never resent automatically |
 
-A chat counts as deleted only when the server confirms it; a failed request alone never marks it. A file that could not be uploaded stays in the draft with the reason (for example **File too large** or **Upload failed. Try again.**).
+A chat counts as deleted only when the server confirms it; a failed request alone never marks it. Deleting a chat also deletes the messages that still wait in its queue for it — the delete dialog says how many — while that chat's text in the **Unsent** list stays and is shown as **Deleted chat**. A file that could not be uploaded stays in the draft with the reason (for example **File too large** or **Upload failed. Try again.**).
 
 **How long drafts last.** Drafts and unsent items are kept only while this page stays open and you stay signed in. They are **lost when you reload or close the page**, and signing out removes them. Reloading, closing this page, or signing out also clears messages still in the waiting queue and their files. Omnipus asks the browser to warn you before you reload or close the page if you have drafts, unsent items, waiting messages, or a send still being prepared, but the browser may not show the warning.
 

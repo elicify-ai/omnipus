@@ -12,6 +12,7 @@ import {
   registerChatAbandonPendingFirstSend,
   registerReadPendingFirstSend,
   registerIsSessionReplaying,
+  registerChatDropQueuedForDeletedChat,
 } from '@/store/session'
 
 import { registerSyncChatForeground } from '@/store/session'
@@ -57,6 +58,10 @@ registerGetSessionCursor((sessionId) => {
 // comment for why this is not folded into setReplaying/resetForReplay.
 registerChatClearPendingAutoApprove(() => useChatStore.getState().setPendingAutoApproveChoice(null))
 registerChatAbandonPendingFirstSend(() => useChatStore.getState().abandonPendingFirstSend())
+// #1832: a successful chat delete (session.ts pruneSessionDescriptor) drops the
+// chat's waiting messages from both queues and marks its "Not sent" rows as a
+// deleted chat. A failed or cancelled delete never calls pruneSessionDescriptor.
+registerChatDropQueuedForDeletedChat((sessionId) => useChatStore.getState().dropQueuedForDeletedChat(sessionId))
 registerReadPendingFirstSend(() => {
   const state = useChatStore.getState()
   const pending = state.pendingFirstSend

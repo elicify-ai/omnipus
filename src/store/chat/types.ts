@@ -1335,6 +1335,15 @@ export interface ChatStore extends HistorySlice {
   /** #1833: remove one queued message (by id) from both queue lists, e.g. a follow-up held because its chat was not saved. */
   discardQueuedMessage: (id: string) => void
   /**
+   * #1832: the chat `sessionId` has just been deleted (the delete succeeded).
+   * Its waiting messages leave BOTH queues (queue-target.ts
+   * withoutQueuedForChat) and its "Not sent" rows become the existing kind
+   * 'deleted' (drafts.ts markChatUnsentDeleted). Called through the
+   * session-store registration from pruneSessionDescriptor, so it runs only
+   * after a successful delete — a failed or cancelled delete touches nothing.
+   */
+  dropQueuedForDeletedChat: (sessionId: string) => void
+  /**
    * BUG FIX (2026-07): messages handed off from `outboundQueue` by
    * `drainOutboundQueue()`, sent ONE AT A TIME. `sendMessage` only allows one
    * in-flight turn (`isStreaming`) — the previous implementation looped over
