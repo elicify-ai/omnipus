@@ -217,7 +217,12 @@ func TestPDFPreview_OutsideOwnRegistrationStillRefused(t *testing.T) {
 
 func TestPDFPreview_UnreadableOwnAncestorKeepsPermissionCause(t *testing.T) {
 	reaimPDFNonRoot(t)
-	home, bin, own, root := reaimPDFWorld(t, true)
+	component.SetStartupGrants(nil)
+	t.Cleanup(func() { component.SetStartupGrants(nil) })
+	home := t.TempDir()
+	_, bin, own := stagePrivateOwnWorld(t)
+	q1bCopyFile(t, resolvedSelfExecutable(t), bin, 0o755)
+	root := t131PlantedRenderer(t, home, own)
 	observe := reaimPDFObserveKnownExec(t, root)
 	reaimPDFGrantedRecord(t, own, root)
 	share := filepath.Dir(own)

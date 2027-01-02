@@ -42,7 +42,8 @@ func TestSFR2_1_UnreadableOwnAncestorKeepsThePermissionCause(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Fatalf("BLOCKED: SF-R2-1 runs as a non-root user — required by the gate round-2 dispatch; as root a mode-000 ancestor is still traversable and the permission failure cannot be produced")
 	}
-	_, bin, own := t131StageProgramWorld(t)
+	_, bin, own := stagePrivateOwnWorld(t)
+	q1bCopyFile(t, resolvedSelfExecutable(t), bin, 0o755)
 	home := t.TempDir()
 	rendererRoot := t131PlantedRenderer(t, home, own)
 
@@ -108,7 +109,7 @@ func TestSFR2_1_UnreadableOwnAncestorKeepsThePermissionCause(t *testing.T) {
 	t.Run("registration-reports-the-cause", func(t *testing.T) {
 		regHome := t.TempDir()
 		_, err := component.RegisterRenderer(component.RegisterOptions{
-			Home: regHome, Folder: registerFolder, Operator: "sf-r2-1", GOOS: "linux",
+			Home: regHome, Folder: registerFolder, Operator: "sf-r2-1", GOOS: "linux", Program: bin,
 		})
 		require.Error(t, err, "SF-R2-1: the registration must be refused while its own folder cannot be resolved")
 		require.True(t, strings.HasPrefix(err.Error(), "could not check Omnipus's own folder "+own+" ("),
@@ -202,7 +203,7 @@ func TestSFR2_1_UnreadableOwnAncestorKeepsThePermissionCause(t *testing.T) {
 		// case a later subtest is ever added after this one).
 		require.NoError(t, os.Chmod(share, 0o700))
 		t.Cleanup(func() { _ = os.Chmod(share, 0o000) })
-		_, ctrlBin, ctrlOwn := t131StageProgramWorld(t)
+		_, ctrlBin, ctrlOwn := stagePrivateOwnWorld(t)
 		ctrlHome := t.TempDir()
 		ctrlRoot := t131PlantedRenderer(t, ctrlHome, ctrlOwn)
 		require.NoError(t, os.RemoveAll(ctrlOwn))
