@@ -22,6 +22,7 @@ import {
   readLLMErrorFromFrame,
   sanitizeLegacyErrorMessage,
 } from '@/lib/llm-error'
+import { unsavedNoticeOf } from '../unsaved-notices'
 import { advanceEventTime, busyFlagIsUnbacked, clampToolResult, endTurnState, evictMessageFromBucket, findLastAssistantMessageId, findOpenAssistantMessageId, getMessages, isUnstartedPlaceholder } from '../messages'
 import { markTurnFinished, endChatAnswer, noteMissedChangeInChatAnswer, openingReadCoversChatAnswer, refreshSessionListIfStillMarked, scheduleLibraryChangedInvalidate, scheduleSessionListRefresh } from '../routing'
 import { mergeRecordedSessionTokens } from '../session-usage'
@@ -146,10 +147,11 @@ function appendMessageScopedRefusal(
   safeMessage: string,
   errorEntryId: string | undefined,
   errorDetail: string | undefined,
+  unsavedNotice: ChatMessage['unsavedNotice'],
 ): Partial<SessionChatState> {
   return llmError
-    ? appendErrorNotice(bucket, translatedMessage, llmError, errorEntryId, errorDetail)
-    : appendSystemErrorNotice(bucket, safeMessage, errorEntryId)
+    ? appendErrorNotice(bucket, translatedMessage, llmError, errorEntryId, errorDetail, unsavedNotice)
+    : appendSystemErrorNotice(bucket, safeMessage, errorEntryId, unsavedNotice)
 }
 
 // Both helpers below are kept at module scope (not inlined in handleFrame)
@@ -1975,7 +1977,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
             // errorEntryId yet — the live frame carries no entry id).
             if (frameSessionId && frame.client_message_id && !frame.first_message_error) {
               const refusalSid = frameSessionId
-              withBucket(refusalSid, (b) => appendMessageScopedRefusal(b, llmError, translatedMessage, safeMessage, errorEntryId, errorDetail))
+              withBucket(refusalSid, (b) => appendMessageScopedRefusal(b, llmError, translatedMessage, safeMessage, errorEntryId, errorDetail, unsavedNoticeOf(frame)))
               logDiagnostic('chatMessageScopedRefusal', { sessionId: refusalSid })
               break
             }
@@ -2118,7 +2120,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
                       ? msg.content
                       : (fallbackContent ?? '')
                     msg.isStreaming = false
-                    msg.status = resolvedStatus
+                    Object.assign(msg, { status: resolvedStatus }, resolvedStatus === 'error' && { unsavedNotice: unsavedNoticeOf(frame) })
                     msg.pendingTextBoundary = false
                     closeEmptyStoppedBubble(msg, draft, id, targetSid, { resolvedStatus, redirectStoppedTurn, isCancelAck, llmError, translatedMessage })
                     // ADR-051 — stamp typed fields on the closed bubble so
@@ -2189,7 +2191,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
                 content: isCancelAck ? '' : (llmError ? translatedMessage : safeMessage),
                 timestamp: new Date().toISOString(),
                 status: isCancelAck ? 'interrupted' : 'error',
-                isStreaming: false,
+                isStreaming: false, ...(isCancelAck ? {} : { unsavedNotice: unsavedNoticeOf(frame) }),
                 // Keep the known turn before settling it; transport acknowledgements are not notices.
                 ...(!isCancelAck && errorTurnId ? { turnId: errorTurnId } : {}),
                 ...(!isCancelAck && llmError

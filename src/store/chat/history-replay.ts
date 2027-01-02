@@ -10,6 +10,7 @@ import { sanitizeLegacyErrorMessage } from '@/lib/llm-error'
 import { appendSystemErrorNotice } from './slices/error-notice-frames'
 import { detachedLivePatch, liveProjectionBucket, withLiveHistoryBucket } from './history-live'
 import { bakeToolCallsByOwner, emptySessionState } from './session'
+import { showsUnsavedNotice, unsavedNoticeIds } from './unsaved-notices'
 import { busyFlagIsUnbacked, clampToolResult, evictMessageFromBucket, getMessages, isUnstartedPlaceholder } from './messages'
 import { applyToolCallResultFrame } from './slices/frames'
 import { refreshRosterAfterAgentMutation } from './agentMutationRefresh'
@@ -416,8 +417,9 @@ export function createHistoryFrameOwner(context: HistorySliceContext) {
   }
   /** committed: the page is published. rejected: the staged page failed
    * validation or commit (failSnapshot restored the prior reader). skipped:
-   * a newer view owns the bucket, or this page is already published. */
-  function finish(sid: string, stage: Stage): 'committed' | 'rejected' | 'skipped' {
+   * a newer view owns the bucket, or this page is already published.
+   * `refused`: the server said with this snapshot that it cannot save the chat. */
+  function finish(sid: string, stage: Stage, refused: boolean): 'committed' | 'rejected' | 'skipped' {
     const bucket = context.get().sessionsById[sid]
     if (!bucket || bucket.history.viewGeneration !== stage.generation || (stage.published && bucket.history.historyLoaded)) return 'skipped'
     let beforeCommit: SessionChatState | undefined
@@ -445,11 +447,16 @@ export function createHistoryFrameOwner(context: HistorySliceContext) {
         const completion = b === original ? {} : { isStreaming: b.isStreaming, wipedOpenTurnIds: b.wipedOpenTurnIds, recoveredFirstSend: b.recoveredFirstSend }
         if (b.history.viewMode === 'historical') {
           const needed = new Set(retainedPending(b).map(row => row.id))
-          const liveOrder = (b.historyLiveOrder ?? []).filter(id => !stage.baseline[id] || needed.has(id))
+          // The latest view is rebuilt without unsaved notices; the reader's
+          // own rows stay, so a chat that is no longer refused drops them here
+          // and a refused one keeps the notices it has.
+          const notices = unsavedNoticeIds(b, stage.baseline)
+          const messageOrder = refused ? b.messageOrder : b.messageOrder.filter(id => !notices.has(id))
+          const liveOrder = (b.historyLiveOrder ?? []).filter(id => !stage.baseline[id] || needed.has(id) || (refused && notices.has(id)))
           const liveIds = new Set(liveOrder)
           const bound = bindHistoryEntries(b, completedPage.entries, baseline) // #1452 D1 S6: bind by part
           const incoming = new Map(bound.map(row => [row.id, row]))
-          const rows = [...new Set([...b.messageOrder, ...liveOrder])].flatMap(id => {
+          const rows = [...new Set([...messageOrder, ...liveOrder])].flatMap(id => {
             const current = b.messagesById[id]
             const fresh = incoming.get(id)
             return current ? [fresh && (liveIds.has(id) || (stage.publishedRows[id] && current.historyPosition === fresh.historyPosition)) ? fresh : current] : []
@@ -457,7 +464,7 @@ export function createHistoryFrameOwner(context: HistorySliceContext) {
           const patch = historyRowsPatch(b, rows, b.history.readerPositions)
           const capacity = Math.max(0, 100 - liveOrder.length)
           const tail = restoreTailCache(b, completedPage.entries.filter((_, i) => !liveIds.has(bound[i].id)), capacity)
-          return { ...patch, ...completion, messageOrder: b.messageOrder, historyLiveOrder: liveOrder, historyNeedsSnapshot: false,
+          return { ...patch, ...completion, messageOrder, historyLiveOrder: liveOrder, historyNeedsSnapshot: false,
             history: { ...patch.history!, tailEntries: capacity ? tail : [], pageMetadata: historyMetadata(completedPage), historyLoaded: true } }
         }
         const live = dropDeadWitnessedStreams(b, completedPage)
@@ -537,9 +544,9 @@ export function createHistoryFrameOwner(context: HistorySliceContext) {
     let refusal: string | undefined
     if (sid && stage && frame.type === 'catch_up_complete') {
       stages.delete(sid)
-      const outcome = finish(sid, stage)
-      if (outcome !== 'committed') { completeUncommittedSnapshot(context, sid, frame, outcome); return }
       refusal = snapshotRefusalMessage(frame)
+      const outcome = finish(sid, stage, refusal !== undefined)
+      if (outcome !== 'committed') { completeUncommittedSnapshot(context, sid, frame, outcome); return }
     }
     const before = sid ? context.get().sessionsById[sid] : undefined
     let answerEnded = false
@@ -557,7 +564,7 @@ export function createHistoryFrameOwner(context: HistorySliceContext) {
       // Publish behind the confirmed page, not as part of the active answer or
       // a saved source. A replacement snapshot rebuilds this local notice.
       withLiveHistoryBucket(context.withBucket, sid, b => b.history.viewGeneration === stage.generation && b.history.historyLoaded
-        ? releaseRefusedSends({ ...b, ...appendSystemErrorNotice(b, message, undefined) }) : {})
+        ? releaseRefusedSends(showsUnsavedNotice(b, message) ? b : { ...b, ...appendSystemErrorNotice(b, message, undefined, {}) }) : {})
       answerEnded ||= !!before?.isStreaming && !context.get().sessionsById[sid]?.isStreaming
     }
     // While older messages are shown, the frame is worked on a copy. The drain

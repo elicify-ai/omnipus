@@ -390,6 +390,12 @@ export type ChatMessage = Message & {
    */
   placeholderFor?: string
   /**
+   * Set on an error notice about saving or delivering that no saved record
+   * repeats (unsaved-notices.ts), with the message it is about, if it is about
+   * one. Page reads carry such a notice over. Local only, never on the wire.
+   */
+  unsavedNotice?: { clientMessageId?: string }
+  /**
    * ADR-070 §2.4 — true when this assistant bubble was closed because a
    * mid-turn steer (a follow-up sent while it was still streaming) landed
    * after it, rather than because the reply/turn fully finished. Debugging/
