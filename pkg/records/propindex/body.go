@@ -104,7 +104,7 @@ var frontmatterTagKeys = []string{"tags", "tag"}
 var inlineTag = regexp.MustCompile(`(^|[^\p{L}\p{N}_/-])#([\p{L}\p{N}_/-]+)`)
 
 // wikilink matches `[[target]]` and `![[target]]` in running text.
-var wikilink = regexp.MustCompile(`(!?)\[\[([^\[\]\n]+)\]\]`)
+var wikilink = regexp.MustCompile(`!?\[\[([^\[\]\n]+)\]\]`)
 
 // codeFence matches an opening or closing fenced-code-block line.
 var codeFence = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
@@ -210,8 +210,26 @@ func ExtractLinks(src []byte) []LinkRow { return wikilinksIn(maskedBody(src)) }
 // Elem is the link's position within that text.
 func wikilinksIn(text string) []LinkRow {
 	var out []LinkRow
-	for _, m := range wikilink.FindAllStringSubmatch(text, -1) {
-		link, ok := records.ParseWikilink("[[" + m[2] + "]]")
+	for _, m := range wikilink.FindAllStringSubmatchIndex(text, -1) {
+		start := m[0]
+		for start > 0 && text[start-1] == '\\' {
+			start--
+		}
+		rawStart := m[0]
+		if (rawStart-start)%2 != 0 {
+			if text[rawStart] != '!' {
+				continue
+			}
+			// The backslash makes only the "!" plain text; the link after it
+			// is an ordinary link, not an embed.
+			rawStart++
+		}
+		inner := text[m[2]:m[3]]
+		// Markdown tables escape the alias bar; the backslash is not part of the target or heading.
+		if bar := strings.IndexByte(inner, '|'); bar > 0 && inner[bar-1] == '\\' {
+			inner = inner[:bar-1] + inner[bar:]
+		}
+		link, ok := records.ParseWikilink("[[" + inner + "]]")
 		if !ok {
 			continue
 		}
@@ -223,8 +241,8 @@ func wikilinksIn(text string) []LinkRow {
 			// The RAW form carries the embed marker, so a report quoting the
 			// link shows what the note wrote rather than a reconstruction that
 			// turns every embed into a plain link.
-			Raw:   m[0],
-			Embed: m[1] == "!",
+			Raw:   text[rawStart:m[1]],
+			Embed: text[rawStart] == '!',
 		})
 	}
 	return out
@@ -257,16 +275,20 @@ func maskedBody(src []byte) string {
 
 	// Fenced code blocks. The closing fence must be at least as long as the
 	// opening one and of the same character, which is what lets a ```` ``` ````
-	// example live inside a ```` ```` ```` block.
+	// example live inside a ```` ```` ```` block, and only blanks may follow it.
+	// Backticks with another backtick behind them on the line are code inside
+	// the line and open no block. Same rules as the note scanner in
+	// pkg/knowledge (handleLineStart).
 	var fence string
 	for i, line := range lines {
-		m := codeFence.FindStringSubmatch(strings.TrimRight(line, " \t\r"))
+		trimmed := strings.TrimRight(line, " \t\r")
+		m := codeFence.FindStringSubmatch(trimmed)
 		switch {
-		case fence == "" && m != nil:
+		case fence == "" && m != nil && (m[1][0] != '`' || !strings.Contains(trimmed[len(m[0]):], "`")):
 			fence = m[1]
 			lines[i] = ""
 		case fence != "":
-			if m != nil && m[1][0] == fence[0] && len(m[1]) >= len(fence) {
+			if m != nil && trimmed == m[0] && m[1][0] == fence[0] && len(m[1]) >= len(fence) {
 				fence = ""
 			}
 			lines[i] = ""
@@ -304,6 +326,17 @@ func maskInlineCode(s string) string {
 		runLen := i - open
 		closeAt := -1
 		for j := i; j < len(b); {
+			if b[j] == '\n' {
+				// An inline span cannot continue into the next paragraph.
+				k := j + 1
+				for k < len(b) && (b[k] == ' ' || b[k] == '\t' || b[k] == '\r') {
+					k++
+				}
+				if k == len(b) || b[k] == '\n' {
+					break
+				}
+				j = k
+			}
 			if b[j] != '`' {
 				j++
 				continue

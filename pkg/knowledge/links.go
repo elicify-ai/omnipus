@@ -40,7 +40,6 @@ package knowledge
 import (
 	"bytes"
 	"io"
-	"net/url"
 	"path"
 	"sort"
 	"strings"
@@ -89,6 +88,10 @@ type Link struct {
 	// the note. Absolute, so a re-read lands correctly regardless of how the
 	// index chose to segment the file (FR-050a(c)).
 	Offset int64
+
+	// The exact target span, relative to Raw. Renaming must not locate it again.
+	targetStart, targetEnd         int
+	angled, uncertain, frontmatter bool
 }
 
 // Heading is one ATX heading found in a note, in document order.
@@ -121,6 +124,10 @@ type NoteScan struct {
 	Links    []Link
 	Headings []Heading
 	Stats    ScanStats
+
+	// Kept out of the graph's ordinary edges. These spellings have a plausible
+	// target, but do not have a target span that is safe to rewrite.
+	uncertainLinks []Link
 }
 
 const (
@@ -172,15 +179,13 @@ func ScanNote(r io.Reader) (NoteScan, error) {
 				buf = buf[nl+1:]
 			}
 			// An unterminated line longer than the bound is processed in
-			// pieces, keeping an overlap so a link straddling the seam is
-			// still found — and found exactly once, because emit() refuses
-			// anything starting at or before the previous link's offset.
+			// pieces. The overlap is lookahead for a token that starts near
+			// the cut; it is not scanned twice.
 			for len(buf) > maxSegmentBytes {
-				cut := maxSegmentBytes
-				s.feed(buf[:cut], bufBase, false)
-				keep := maxLinkBytes
-				bufBase += int64(cut - keep)
-				buf = buf[cut-keep:]
+				cut := maxSegmentBytes - maxLinkBytes
+				s.feedWindow(buf[:maxSegmentBytes], bufBase, false, cut)
+				bufBase += int64(cut)
+				buf = buf[cut:]
 			}
 			// Compact back to the start of the backing array so the window
 			// never walks off the end of it.
@@ -195,14 +200,13 @@ func ScanNote(r io.Reader) (NoteScan, error) {
 			if err == io.EOF {
 				break
 			}
-			return NoteScan{Links: s.links, Headings: s.headings, Stats: s.stats}, err
+			return s.finish(), err
 		}
 	}
 	if len(buf) > 0 {
 		s.feed(buf, bufBase, false)
 	}
-	s.stats.Lines = s.line
-	return NoteScan{Links: s.links, Headings: s.headings, Stats: s.stats}, nil
+	return s.finish(), nil
 }
 
 // ScanNoteBytes is ScanNote over an in-memory note. It exists for callers that
@@ -236,37 +240,71 @@ type noteScanner struct {
 	inFrontmatter bool
 	seenFirstLine bool
 
-	// codeRun is the length of the currently open inline-code backtick run,
-	// or 0 when no span is open. Carried across the pieces of an over-long
-	// line so a split cannot silently close a span.
-	codeRun int
+	// Heading collection reuses block recognition without collecting links.
+	headingsOnly                                         bool
+	bodyParagraph, skipLine, singleLine                  bool
+	quoteDepth, listIndent, fenceIndent, fenceQuoteDepth int
 
-	// offsetFloor is the absolute offset past which a link must start to be
-	// emitted. The overlap between pieces of an over-long line re-scans a
-	// region; this is what stops the same link being emitted twice.
-	offsetFloor int64
+	linkOffset              int64 // resume after a token that consumed lookahead at a window seam
+	linkEscaped, nestedWiki bool
+	inline                  inlineCodeScan
+	paragraphLinkStart      int
 }
 
-// feed processes one piece of the note. complete reports whether the piece
-// ended at a newline (and hence whether the line counter advances). A piece is
-// a true line start unless it is the continuation of an over-long line.
+// feed processes a line (possibly its final piece). complete means there is a newline.
 func (s *noteScanner) feed(seg []byte, base int64, complete bool) {
+	s.feedWindow(seg, base, complete, len(seg))
+}
+
+// feedWindow scans token starts before cut; the rest is bounded lookahead.
+func (s *noteScanner) feedWindow(seg []byte, base int64, complete bool, cut int) {
 	if s.atLineStart {
-		s.codeRun = 0
+		s.skipLine, s.singleLine = false, false
+		s.linkEscaped, s.nestedWiki = false, false
 		s.handleLineStart(seg, base)
 	}
-	if !s.inFence {
-		s.scanLinks(seg, base)
+	if !s.headingsOnly && !s.skipLine {
+		s.inline.feed(seg[:cut], base)
+		s.scanLinks(seg, base, cut)
+		if (s.inFrontmatter || s.singleLine) && cut == len(seg) {
+			s.endParagraph()
+		}
 	}
 	if complete {
+		s.inline.endLine()
 		s.line++
-		s.atLineStart = true
-	} else {
-		s.atLineStart = false
 	}
+	s.atLineStart = complete
+}
+
+func (s *noteScanner) finish() NoteScan {
+	s.endParagraph()
+	var uncertain []Link
+	links := s.links[:0]
+	for _, l := range s.links {
+		if l.uncertain {
+			uncertain = append(uncertain, l)
+		} else {
+			links = append(links, l)
+		}
+	}
+	clear(s.links[len(links):])
+	s.stats.Lines = s.line
+	return NoteScan{Links: links, Headings: s.headings, Stats: s.stats, uncertainLinks: uncertain}
+}
+
+func (s *noteScanner) endParagraph() {
+	s.links = s.inline.filter(s.links, s.paragraphLinkStart)
+	s.paragraphLinkStart = len(s.links)
+	s.bodyParagraph = false
 }
 
 func (s *noteScanner) handleLineStart(seg []byte, base int64) {
+	if !s.seenFirstLine && bytes.HasPrefix(seg, utf8BOM) {
+		// The byte order mark is not part of the first line's text. It stays
+		// in the file, so offsets still count it.
+		seg, base = seg[len(utf8BOM):], base+int64(len(utf8BOM))
+	}
 	trimmed := strings.TrimRight(string(seg), " \t\r")
 
 	if !s.seenFirstLine {
@@ -288,19 +326,58 @@ func (s *noteScanner) handleLineStart(seg []byte, base int64) {
 		return
 	}
 
+	fenceLine, quoteDepth := stripBlockQuotes(trimmed)
+	indent := len(fenceLine) - len(strings.TrimLeft(fenceLine, " "))
+	if s.inFence && (quoteDepth < s.fenceQuoteDepth || fenceLine != "" && indent < s.fenceIndent) {
+		s.inFence = false // left the container that owned the fence
+	}
 	if s.inFence {
-		if char, n, ok := fenceMarker(trimmed); ok && char == s.fenceChar && n >= s.fenceLen {
-			s.inFence = false
+		if indent >= s.fenceIndent && quoteDepth == s.fenceQuoteDepth {
+			line := fenceLine[s.fenceIndent:]
+			// Spaces and tabs at the end are already gone, so anything left
+			// behind the marks, even a no-break space, is text.
+			if char, n, ok := fenceMarker(line); ok && char == s.fenceChar && n >= s.fenceLen &&
+				strings.TrimLeft(line, " ")[n:] == "" {
+				s.inFence = false
+			}
 		}
+		s.skipLine = true
 		return
 	}
-	if char, n, ok := fenceMarker(trimmed); ok {
-		s.inFence = true
-		s.fenceChar = char
-		s.fenceLen = n
+	if quoteDepth != s.quoteDepth {
+		s.endParagraph()
+		s.quoteDepth, s.listIndent = quoteDepth, 0
+	}
+	if fenceLine != "" {
+		if indent < s.listIndent {
+			s.listIndent = 0
+		}
+		fenceLine = fenceLine[s.listIndent:]
+		if start := listContent(fenceLine); start > 0 {
+			s.endParagraph()
+			s.listIndent += start
+			fenceLine = fenceLine[start:]
+		}
+	}
+	if char, n, ok := fenceMarker(fenceLine); ok &&
+		(char != '`' || !strings.ContainsRune(strings.TrimLeft(fenceLine, " ")[n:], '`')) {
+		s.endParagraph()
+		s.inFence, s.skipLine = true, true
+		s.fenceChar, s.fenceLen = char, n
+		s.fenceIndent, s.fenceQuoteDepth = s.listIndent, quoteDepth
+		return
+	}
+	if fenceLine == "" {
+		s.endParagraph()
+		return
+	}
+	if !s.bodyParagraph && codeIndented(fenceLine) {
+		s.skipLine = true
 		return
 	}
 	if level, text, off, ok := atxHeading(seg); ok {
+		s.endParagraph()
+		s.singleLine = true
 		s.headings = append(s.headings, Heading{
 			Level:  level,
 			Text:   text,
@@ -308,6 +385,7 @@ func (s *noteScanner) handleLineStart(seg []byte, base int64) {
 			Offset: base + int64(off),
 		})
 	}
+	s.bodyParagraph = true
 }
 
 // fenceMarker reports an opening or closing code fence: up to three leading
@@ -365,239 +443,6 @@ func atxHeading(line []byte) (level int, text string, offset int, ok bool) {
 		}
 	}
 	return level, body, start, true
-}
-
-func (s *noteScanner) emit(l Link) {
-	if l.Offset < s.offsetFloor {
-		return
-	}
-	s.offsetFloor = l.Offset + 1
-	s.links = append(s.links, l)
-}
-
-func (s *noteScanner) scanLinks(seg []byte, base int64) {
-	i := 0
-	for i < len(seg) {
-		c := seg[i]
-		if c == '`' {
-			j := i
-			for j < len(seg) && seg[j] == '`' {
-				j++
-			}
-			run := j - i
-			switch s.codeRun {
-			case 0:
-				s.codeRun = run
-			case run:
-				s.codeRun = 0
-			}
-			i = j
-			continue
-		}
-		if s.codeRun != 0 {
-			i++
-			continue
-		}
-		if c == '!' && i+1 < len(seg) && seg[i+1] == '[' {
-			if i+2 < len(seg) && seg[i+2] == '[' {
-				if l, next, ok := parseWikilink(seg, i+1, base, true, s.line); ok {
-					s.emit(l)
-					i = next
-					continue
-				}
-			} else if l, next, ok := parseMarkdownLink(seg, i+1, base, true, s.line); ok {
-				s.emit(l)
-				i = next
-				continue
-			}
-			i++
-			continue
-		}
-		if c == '[' {
-			if i+1 < len(seg) && seg[i+1] == '[' {
-				if l, next, ok := parseWikilink(seg, i, base, false, s.line); ok {
-					s.emit(l)
-					i = next
-					continue
-				}
-				i += 2
-				continue
-			}
-			if l, next, ok := parseMarkdownLink(seg, i, base, false, s.line); ok {
-				s.emit(l)
-				i = next
-				continue
-			}
-			i++
-			continue
-		}
-		i++
-	}
-}
-
-// parseWikilink reads "[[target|alias]]" starting at the first "[".
-// embed reports whether a "!" preceded it, which is one byte earlier.
-func parseWikilink(seg []byte, start int, base int64, embed bool, line int) (Link, int, bool) {
-	if start+1 >= len(seg) || seg[start] != '[' || seg[start+1] != '[' {
-		return Link{}, 0, false
-	}
-	limit := start + 2 + maxLinkBytes
-	if limit > len(seg) {
-		limit = len(seg)
-	}
-	closeIdx := -1
-	for i := start + 2; i+1 < limit; i++ {
-		if seg[i] == ']' && seg[i+1] == ']' {
-			closeIdx = i
-			break
-		}
-		if seg[i] == '\n' {
-			return Link{}, 0, false
-		}
-	}
-	if closeIdx < 0 {
-		return Link{}, 0, false
-	}
-	inner := string(seg[start+2 : closeIdx])
-	rawStart := start
-	if embed {
-		rawStart = start - 1
-	}
-	l := Link{
-		Kind:   LinkWikilink,
-		Embed:  embed,
-		Raw:    string(seg[rawStart : closeIdx+2]),
-		Line:   line,
-		Offset: base + int64(rawStart),
-	}
-	target := inner
-	if bar := strings.Index(target, "|"); bar >= 0 {
-		l.Alias = strings.TrimSpace(target[bar+1:])
-		target = target[:bar]
-	}
-	if hash := strings.Index(target, "#"); hash >= 0 {
-		anchor := target[hash+1:]
-		target = target[:hash]
-		if strings.HasPrefix(anchor, "^") {
-			l.BlockID = strings.TrimSpace(anchor[1:])
-		} else {
-			l.Heading = strings.TrimSpace(anchor)
-		}
-	}
-	l.Target = strings.TrimSpace(target)
-	return l, closeIdx + 2, true
-}
-
-// parseMarkdownLink reads "[text](dest \"title\")" starting at "[".
-func parseMarkdownLink(seg []byte, start int, base int64, embed bool, line int) (Link, int, bool) {
-	if start >= len(seg) || seg[start] != '[' {
-		return Link{}, 0, false
-	}
-	limit := start + maxLinkBytes
-	if limit > len(seg) {
-		limit = len(seg)
-	}
-	depth := 0
-	textEnd := -1
-	for i := start; i < limit; i++ {
-		switch seg[i] {
-		case '\\':
-			i++
-		case '[':
-			depth++
-		case ']':
-			depth--
-			if depth == 0 {
-				textEnd = i
-			}
-		case '\n':
-			return Link{}, 0, false
-		}
-		if textEnd >= 0 {
-			break
-		}
-	}
-	if textEnd < 0 || textEnd+1 >= len(seg) || seg[textEnd+1] != '(' {
-		return Link{}, 0, false
-	}
-	depth = 0
-	destEnd := -1
-	for i := textEnd + 1; i < limit; i++ {
-		switch seg[i] {
-		case '\\':
-			i++
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth == 0 {
-				destEnd = i
-			}
-		case '\n':
-			return Link{}, 0, false
-		}
-		if destEnd >= 0 {
-			break
-		}
-	}
-	if destEnd < 0 {
-		return Link{}, 0, false
-	}
-
-	dest := destination(string(seg[textEnd+2 : destEnd]))
-	if dest == "" || isExternalTarget(dest) || strings.HasPrefix(dest, "#") {
-		// A scheme URL leaves the collection and a bare "#anchor" stays in
-		// the same note; neither is an edge in the note graph.
-		return Link{}, 0, false
-	}
-	rawStart := start
-	if embed {
-		rawStart = start - 1
-	}
-	l := Link{
-		Kind:   LinkMarkdown,
-		Embed:  embed,
-		Raw:    string(seg[rawStart : destEnd+1]),
-		Alias:  strings.TrimSpace(string(seg[start+1 : textEnd])),
-		Line:   line,
-		Offset: base + int64(rawStart),
-	}
-	if hash := strings.Index(dest, "#"); hash >= 0 {
-		anchor := dest[hash+1:]
-		dest = dest[:hash]
-		if strings.HasPrefix(anchor, "^") {
-			l.BlockID = strings.TrimSpace(anchor[1:])
-		} else {
-			l.Heading = strings.TrimSpace(anchor)
-		}
-	}
-	// Percent-decoding happens BEFORE containment is ever considered, so an
-	// encoded traversal ("..%2F..%2Fetc") is judged as the path it actually
-	// denotes rather than as an innocent-looking literal.
-	if decoded, err := url.PathUnescape(dest); err == nil {
-		dest = decoded
-	}
-	l.Target = strings.TrimSpace(dest)
-	if l.Target == "" {
-		return Link{}, 0, false
-	}
-	return l, destEnd + 1, true
-}
-
-// destination extracts the target from the parenthesised part of a markdown
-// link, dropping an optional title and unwrapping the <…> form.
-func destination(inner string) string {
-	d := strings.TrimSpace(inner)
-	if strings.HasPrefix(d, "<") {
-		if end := strings.Index(d, ">"); end > 0 {
-			return unescapeMarkdown(d[1:end])
-		}
-		return ""
-	}
-	if sp := strings.IndexAny(d, " \t"); sp >= 0 {
-		d = d[:sp]
-	}
-	return unescapeMarkdown(d)
 }
 
 func unescapeMarkdown(s string) string {

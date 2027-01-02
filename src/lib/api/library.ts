@@ -11,6 +11,7 @@ import {
   // the existing convention — see the comment above ExecutorCommandPreviewResponse).
   LibraryWorkspaceNode as LibraryWorkspaceNodeSchema,
   LibraryEntry as LibraryEntrySchema,
+  LibraryRenameResponse as LibraryRenameResponseSchema,
   HostFolderListing as HostFolderListingSchema,
   WorkspaceMountCreateResponse as WorkspaceMountCreateResponseSchema,
   LibraryContentResponse as LibraryContentResponseSchema,
@@ -65,6 +66,7 @@ import type {
   LibraryContentRequest,
   LibraryMkdirRequest,
   LibraryRenameRequest,
+  LibraryRenameResponse,
   LibraryUploadResponse,
   LibraryTransferRequest,
   // HP-1 fix (defect-list-html-preview-2026-09-08.md) — mint client for the
@@ -1058,11 +1060,11 @@ export async function searchFiles(
 }
 
 /** Rename or move an entry within a single workspace's work tree — same-workspace sugar over /library/move. Rejects (409) if "to" already exists. */
-export function renameLibraryEntry(workspaceId: string, body: LibraryRenameRequest): Promise<LibraryEntry> {
-  return request<LibraryEntry>(
+export function renameLibraryEntry(workspaceId: string, body: LibraryRenameRequest): Promise<LibraryRenameResponse> {
+  return request<LibraryRenameResponse>(
     `/library/${encodeURIComponent(workspaceId)}/rename`,
     { method: 'POST', body: JSON.stringify(body) },
-    LibraryEntrySchema as ZodType<LibraryEntry>,
+    LibraryRenameResponseSchema as ZodType<LibraryRenameResponse>,
   )
 }
 
@@ -1073,11 +1075,11 @@ export function renameLibraryEntry(workspaceId: string, body: LibraryRenameReque
  * dialog step itself; a 409 here is surfaced to the caller as a normal
  * ApiError (never swallowed).
  */
-export function moveLibraryEntry(body: LibraryTransferRequest): Promise<LibraryEntry> {
-  return request<LibraryEntry>(
+export function moveLibraryEntry(body: LibraryTransferRequest): Promise<LibraryRenameResponse> {
+  return request<LibraryRenameResponse>(
     '/library/move',
     { method: 'POST', body: JSON.stringify(body) },
-    LibraryEntrySchema as ZodType<LibraryEntry>,
+    LibraryRenameResponseSchema as ZodType<LibraryRenameResponse>,
   )
 }
 

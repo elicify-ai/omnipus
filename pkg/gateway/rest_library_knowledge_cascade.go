@@ -43,6 +43,7 @@ import (
 	"path"
 	"strings"
 
+	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/knowledge"
 	"github.com/elicify-ai/omnipus/pkg/library"
 	"github.com/elicify-ai/omnipus/pkg/logger"
@@ -301,6 +302,7 @@ func (a *restAPI) renameNoteInCollection(
 	isFolder := note.kind == libraryManagedFolder
 	renamer := &knowledge.Renamer{
 		FS: knowledge.OSLinkFS(), Root: note.root, Lock: note.lock,
+		WorkspaceCollectionPath: note.collRel,
 		Audit: func(ev knowledge.RenameAuditEvent) {
 			a.logLibraryAudit(r, "library."+op+".knowledge", workspaceID, map[string]any{
 				"from": fromRel, "to": toRel, "outcome": ev.Outcome, "reason": ev.Reason,
@@ -367,8 +369,34 @@ func (a *restAPI) renameNoteInCollection(
 		mapLibraryErr(w, op, workspaceID, statErr)
 		return false
 	}
-	jsonOK(w, library.EntryFromInfo(toRel, fi))
+	writeLibraryKnowledgeRename(w, library.EntryFromInfo(toRel, fi), res.NotesWithUncertainLinks)
 	return true
+}
+
+// writeLibraryKnowledgeRename keeps the entry flat and adds only nonempty
+// workspace-relative warning paths to the successful rename or move.
+func writeLibraryKnowledgeRename(w http.ResponseWriter, entry gen.LibraryEntry, notes []string) {
+	res := gen.LibraryRenameResponse{
+		ChatCopy:              entry.ChatCopy,
+		IsDir:                 entry.IsDir,
+		IsHidden:              entry.IsHidden,
+		IsKnowledgeBase:       entry.IsKnowledgeBase,
+		IsTextEditable:        entry.IsTextEditable,
+		IsView:                entry.IsView,
+		Mime:                  entry.Mime,
+		ModifiedAt:            entry.ModifiedAt,
+		Mount:                 entry.Mount,
+		Name:                  entry.Name,
+		Path:                  entry.Path,
+		PreviewProfile:        entry.PreviewProfile,
+		PreviewScriptsAllowed: entry.PreviewScriptsAllowed,
+		Size:                  entry.Size,
+		View:                  entry.View,
+	}
+	if len(notes) > 0 {
+		res.NotesWithUncertainLinks = &notes
+	}
+	jsonOK(w, res)
 }
 
 // trashNoteInCollection performs a Library delete of a note, an attachment or

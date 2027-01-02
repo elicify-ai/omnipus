@@ -167,11 +167,14 @@ type RenamePlan struct {
 	// never rewrite. Reporting it here is what keeps a rename over a
 	// partly-unreadable collection from reading as complete when it is not.
 	Skipped []SkippedEntry
-	// Incomplete is true when Skipped is non-empty. A caller MUST NOT treat
-	// a nil error as proof every citation was found and rewritten when this
-	// is true — the honest reading is "rewrote everything this plan could
-	// see", not "rewrote everything".
+	// Incomplete is true when a note could not be scanned or an uncertain
+	// spelling prevented a safe rewrite. A nil error does not mean every
+	// citation was found and rewritten.
 	Incomplete bool
+	// NotesWithUncertainLinks names notes where a link that might need updating
+	// could not safely be rewritten. These are
+	// workspace-relative when the caller supplied WorkspaceCollectionPath.
+	NotesWithUncertainLinks []string
 	// Moves is every file the rename relocates, sorted by From: the one
 	// subject of a note rename, or each file under a renamed folder.
 	Moves []PathMove
@@ -245,6 +248,8 @@ type RenameResult struct {
 	// is not, by itself, proof the rename saw every citation.
 	Skipped    []SkippedEntry
 	Incomplete bool
+	// NotesWithUncertainLinks carries the plan's warning paths into the result.
+	NotesWithUncertainLinks []string
 	// Moves carries RenamePlan.Moves: every file that changed path.
 	Moves []PathMove
 }
@@ -260,6 +265,10 @@ type Renamer struct {
 	FS LinkFS
 	// Root is the validated collection root.
 	Root CollectionRoot
+	// WorkspaceCollectionPath is the collection's path in the workspace view
+	// (empty for its root or for a stand-alone collection). Used only to name
+	// notes in the result; it never becomes a filesystem path for a write.
+	WorkspaceCollectionPath string
 	// Store is where journals are written. Nil means the collection's default
 	// journal directory.
 	Store *JournalStore
@@ -366,16 +375,17 @@ func (r *Renamer) Rename(req RenameRequest) (*RenameResult, error) {
 
 	rec, applyErr := store.Recover(r.fs(), r.Root, j)
 	res := &RenameResult{
-		From:           j.From,
-		To:             j.To,
-		CaseOnly:       j.CaseOnly,
-		JournalID:      j.ID,
-		LinksRewritten: plan.LinksRewritten,
-		Ambiguity:      plan.Ambiguity,
-		Recovery:       rec,
-		Skipped:        plan.Skipped,
-		Incomplete:     plan.Incomplete,
-		Moves:          plan.Moves,
+		From:                    j.From,
+		To:                      j.To,
+		CaseOnly:                j.CaseOnly,
+		JournalID:               j.ID,
+		LinksRewritten:          plan.LinksRewritten,
+		Ambiguity:               plan.Ambiguity,
+		Recovery:                rec,
+		Skipped:                 plan.Skipped,
+		Incomplete:              plan.Incomplete,
+		NotesWithUncertainLinks: plan.NotesWithUncertainLinks,
+		Moves:                   plan.Moves,
 	}
 	if rec != nil {
 		res.Touched = rec.Touched
@@ -625,30 +635,13 @@ func (r *Renamer) Plan(req RenameRequest) (*RenamePlan, error) {
 		}
 		dirChanged := noteMoves && path.Dir(note) != path.Dir(newNote)
 
-		var edits []LinkEdit
-		for _, rl := range graph.Links(note) {
-			if rl.State != ResolveResolved {
-				continue
+		edits, uncertain := planNoteLinkEdits(graph, note, noteDir, dirChanged, moved, qualify)
+		if uncertain {
+			resultPath := note
+			if noteMoves {
+				resultPath = newNote
 			}
-			newTarget, pointsAtSubject := moved[rl.To]
-			// A markdown link is spelled relative to the note that holds it,
-			// so moving THAT note to another folder changes the correct
-			// spelling of every markdown link in it, even the ones pointing
-			// somewhere else entirely. Wikilinks are collection-relative and
-			// are unaffected by the move.
-			respellForMove := dirChanged && rl.Kind == LinkMarkdown
-			if !pointsAtSubject && !respellForMove {
-				continue
-			}
-			target := rl.To
-			if pointsAtSubject {
-				target = newTarget
-			}
-			newRaw, ok := rewriteLinkRaw(rl, target, noteDir, qualify[target])
-			if !ok || newRaw == rl.Raw {
-				continue
-			}
-			edits = append(edits, LinkEdit{Offset: rl.Offset, Old: rl.Raw, New: newRaw})
+			plan.NotesWithUncertainLinks = append(plan.NotesWithUncertainLinks, path.Join(r.WorkspaceCollectionPath, resultPath))
 		}
 		if len(edits) == 0 {
 			continue
@@ -673,6 +666,8 @@ func (r *Renamer) Plan(req RenameRequest) (*RenamePlan, error) {
 		j.Steps = append(j.Steps, *step)
 		plan.LinksRewritten += len(edits)
 	}
+	plan.NotesWithUncertainLinks = sortedUnique(plan.NotesWithUncertainLinks...)
+	plan.Incomplete = plan.Incomplete || len(plan.NotesWithUncertainLinks) > 0
 	sort.Slice(j.Steps, func(i, k int) bool { return j.Steps[i].RelPath < j.Steps[k].RelPath })
 
 	if err := j.Validate(); err != nil {
@@ -838,10 +833,35 @@ func bareLinkKey(rel string) string {
 // and a rename that reformats links it did not need to change is a rename that
 // produces a large, unreviewable diff over the operator's whole collection.
 func rewriteLinkRaw(rl ResolvedLink, targetRel, noteDir string, qualify bool) (string, bool) {
-	if rl.Kind == LinkWikilink {
-		return rewriteWikilinkRaw(rl.Raw, wikiTargetSpelling(rl.Target, targetRel, qualify))
+	left, right := rl.targetStart, rl.targetEnd
+	if left < 0 || left >= right || right > len(rl.Raw) {
+		return "", false
 	}
-	return rewriteMarkdownRaw(rl.Raw, targetRel, noteDir)
+	old := rl.Raw[left:right]
+	var replacement string
+	switch rl.Kind {
+	case LinkWikilink:
+		replacement = wikiTargetSpelling(rl.Target, targetRel, qualify)
+		if strings.ContainsAny(replacement, "#|[]`\r\n") {
+			return "", false // the new name cannot be written in this link form
+		}
+	case LinkMarkdown:
+		replacement = destinationPath(rl.Target, targetRel, noteDir)
+		if rl.angled {
+			replacement = encodeAngledDestination(replacement)
+		} else {
+			replacement = encodeDestinationPath(replacement, old)
+		}
+	default:
+		return "", false
+	}
+	if replacement == "" || len(rl.Raw)-(right-left)+len(replacement) > maxLinkBytes ||
+		rl.frontmatter && (strings.ContainsAny(replacement, `"',{}\`) || strings.Contains(replacement, ": ")) {
+		// Do not introduce a delimiter into an unknown YAML scalar style or
+		// create a spelling the bounded scanner cannot read again.
+		return "", false
+	}
+	return rl.Raw[:left] + replacement + rl.Raw[right:], true
 }
 
 // wikiTargetSpelling chooses how the new target is written inside a wikilink,
@@ -867,123 +887,10 @@ func wikiTargetSpelling(oldTarget, newRel string, qualify bool) string {
 	return name
 }
 
-// rewriteWikilinkRaw replaces only the target portion of "[[target#anchor|alias]]".
-func rewriteWikilinkRaw(raw, newTarget string) (string, bool) {
-	open := strings.Index(raw, "[[")
-	closeIdx := strings.LastIndex(raw, "]]")
-	if open < 0 || closeIdx < open+2 {
-		return "", false
-	}
-	inner := raw[open+2 : closeIdx]
-	end := len(inner)
-	if i := strings.IndexAny(inner, "#|"); i >= 0 {
-		end = i
-	}
-	head := inner[:end]
-	if strings.TrimSpace(head) == "" {
-		return "", false
-	}
-	lead := head[:len(head)-len(strings.TrimLeft(head, " \t"))]
-	trail := head[len(strings.TrimRight(head, " \t")):]
-	return raw[:open+2] + lead + newTarget + trail + inner[end:] + raw[closeIdx:], true
-}
-
-// rewriteMarkdownRaw replaces only the path portion of "[text](dest#anchor "title")".
-func rewriteMarkdownRaw(raw, targetRel, noteDir string) (string, bool) {
-	head, dest, ok := splitMarkdownRaw(raw)
-	if !ok {
-		return "", false
-	}
-	newDest, ok := rewriteDestination(dest, targetRel, noteDir)
-	if !ok {
-		return "", false
-	}
-	return head + newDest + ")", true
-}
-
-// splitMarkdownRaw cuts "[text](dest)" into everything up to and including the
-// opening parenthesis, and the destination between the parentheses.
-func splitMarkdownRaw(raw string) (head, dest string, ok bool) {
-	i := 0
-	if strings.HasPrefix(raw, "!") {
-		i = 1
-	}
-	if i >= len(raw) || raw[i] != '[' {
-		return "", "", false
-	}
-	depth := 0
-	textEnd := -1
-	for k := i; k < len(raw); k++ {
-		switch raw[k] {
-		case '\\':
-			k++
-		case '[':
-			depth++
-		case ']':
-			depth--
-			if depth == 0 {
-				textEnd = k
-			}
-		}
-		if textEnd >= 0 {
-			break
-		}
-	}
-	if textEnd < 0 || textEnd+1 >= len(raw) || raw[textEnd+1] != '(' {
-		return "", "", false
-	}
-	if raw[len(raw)-1] != ')' {
-		return "", "", false
-	}
-	return raw[:textEnd+2], raw[textEnd+2 : len(raw)-1], true
-}
-
-// rewriteDestination replaces the path inside a markdown destination, keeping
-// its anchor, its optional title and its angle-bracket form.
-func rewriteDestination(dest, targetRel, noteDir string) (string, bool) {
-	lead := dest[:len(dest)-len(strings.TrimLeft(dest, " \t"))]
-	body := dest[len(lead):]
-
-	if strings.HasPrefix(body, "<") {
-		end := strings.Index(body, ">")
-		if end < 0 {
-			return "", false
-		}
-		oldPath, anchor := splitAnchor(body[1:end])
-		newPath := destinationPath(oldPath, targetRel, noteDir)
-		// Inside angle brackets nothing needs escaping except ">" itself,
-		// which cannot appear in a path this package would produce.
-		return lead + "<" + newPath + anchor + ">" + body[end+1:], true
-	}
-
-	cut := len(body)
-	if sp := strings.IndexAny(body, " \t"); sp >= 0 {
-		cut = sp
-	}
-	oldPath, anchor := splitAnchor(body[:cut])
-	rest := body[cut:]
-	newPath := destinationPath(oldPath, targetRel, noteDir)
-	return lead + encodeDestinationPath(newPath, oldPath) + anchor + rest, true
-}
-
-// splitAnchor separates "path#anchor" into its two halves, keeping the "#" with
-// the anchor so an empty anchor round-trips as nothing.
-func splitAnchor(s string) (pathPart, anchor string) {
-	if i := strings.Index(s, "#"); i >= 0 {
-		return s[:i], s[i:]
-	}
-	return s, ""
-}
-
-// destinationPath computes the new relative spelling of a markdown link's
-// target from the directory the containing note will be in, preserving whether
-// the original carried the markdown extension.
-func destinationPath(oldSpelling, targetRel, noteDir string) string {
-	decoded := oldSpelling
-	if d, err := url.PathUnescape(oldSpelling); err == nil {
-		decoded = d
-	}
-	hadMarkdownExt := trimMarkdownExt(decoded) != decoded
+// destinationPath computes the new relative path while keeping the original
+// choice of whether to show the Markdown extension.
+func destinationPath(oldTarget, targetRel, noteDir string) string {
+	hadMarkdownExt := trimMarkdownExt(oldTarget) != oldTarget
 
 	rel := relFromDir(noteDir, targetRel)
 	if IsMarkdownPath(rel) && !hadMarkdownExt {
@@ -1014,44 +921,40 @@ func relFromDir(baseDir, target string) string {
 	return strings.Join(parts, "/")
 }
 
-// encodeDestinationPath percent-encodes the new path when it must be encoded to
-// stay a valid markdown destination, or when the original was encoded.
-//
-// The set is deliberately minimal and fixed: only the characters that would
-// otherwise terminate or reshape the destination, plus "%" itself so an
-// encoding pass is never ambiguous. Everything else — including non-ASCII — is
-// left alone, because a rename that mangles a note's name into percent noise is
-// a rename an operator cannot read.
+// encodeDestinationPath keeps a bare destination parseable without changing
+// the surrounding link syntax or percent-encoding ordinary Unicode letters.
 func encodeDestinationPath(newPath, oldSpelling string) string {
-	mustEncode := strings.ContainsAny(newPath, " ()<>")
-	if !mustEncode {
-		if decoded, err := url.PathUnescape(oldSpelling); err == nil && decoded != oldSpelling {
-			mustEncode = true
+	if decoded, err := url.PathUnescape(oldSpelling); err == nil && decoded == newPath {
+		return oldSpelling
+	}
+	chars := " ()<>#|%`\\\t\r\n"
+	if isExternalTarget(newPath) {
+		chars += ":"
+	}
+	return encodeLinkPath(newPath, chars)
+}
+
+func encodeAngledDestination(newPath string) string {
+	return encodeLinkPath(newPath, "<>#|%`\\\t\r\n")
+}
+
+func encodeLinkPath(p, special string) string {
+	if !strings.ContainsAny(p, special) {
+		return p
+	}
+	const hex = "0123456789ABCDEF"
+	var out strings.Builder
+	for i := 0; i < len(p); i++ {
+		c := p[i]
+		if strings.IndexByte(special, c) >= 0 {
+			out.WriteByte('%')
+			out.WriteByte(hex[c>>4])
+			out.WriteByte(hex[c&15])
+		} else {
+			out.WriteByte(c)
 		}
 	}
-	if !mustEncode {
-		return newPath
-	}
-	var b strings.Builder
-	for i := 0; i < len(newPath); i++ {
-		switch c := newPath[i]; c {
-		case ' ':
-			b.WriteString("%20")
-		case '(':
-			b.WriteString("%28")
-		case ')':
-			b.WriteString("%29")
-		case '<':
-			b.WriteString("%3C")
-		case '>':
-			b.WriteString("%3E")
-		case '%':
-			b.WriteString("%25")
-		default:
-			b.WriteByte(c)
-		}
-	}
-	return b.String()
+	return out.String()
 }
 
 func sliceHasString(list []string, want string) bool {

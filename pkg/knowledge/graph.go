@@ -56,6 +56,9 @@ type LinkGraph struct {
 	unresolved []ResolvedLink
 	ambiguous  []ResolvedLink
 	skipped    []SkippedEntry
+
+	// Only rename needs tentative targets; never present them as graph edges.
+	uncertainLinks map[string][]Link
 }
 
 // BuildLinkGraph walks the collection and resolves every link in it.
@@ -158,6 +161,12 @@ func BuildLinkGraph(fsys LinkFS, root CollectionRoot) (*LinkGraph, error) {
 		}
 		g.notes = append(g.notes, rel)
 		g.headings[rel] = scan.Headings
+		if len(scan.uncertainLinks) > 0 {
+			if g.uncertainLinks == nil {
+				g.uncertainLinks = make(map[string][]Link)
+			}
+			g.uncertainLinks[rel] = scan.uncertainLinks
+		}
 		queue = append(queue, pending{note: rel, links: scan.Links})
 	}
 

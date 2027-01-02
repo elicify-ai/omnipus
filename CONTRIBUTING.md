@@ -93,6 +93,8 @@ make build   # npm ci + npm run build + copy SPA into pkg/gateway/spa + go gener
 
 The output is `build/omnipus-<platform>-<arch>` (plus a `build/omnipus` symlink to it).
 
+For a server-only build without Node.js, run `make build SERVER_ONLY=1`: it keeps existing web assets or adds a placeholder page when the embed folder is missing or empty.
+
 If you need to run the SPA build steps by hand (e.g. iterating on the frontend without re-linking the Go binary), the equivalent sequence is `npm ci && npm run build && rm -rf pkg/gateway/spa && cp -r dist/spa pkg/gateway/spa`. After that, plain `go build ./cmd/omnipus` works.
 
 ### Running Tests
@@ -103,7 +105,7 @@ go test -run TestName -v ./pkg/session/      # Run a single test
 go test -bench=. -benchmem -run='^$' ./...  # Run benchmarks
 ```
 
-The test suite requires the SPA to be built first (see Build section above) because the gateway package embeds it.
+`make test` creates the placeholder if needed. Build the full web interface first for checks that use it.
 
 #### Tests skipped on Windows only because the fix was deferred
 

@@ -336,6 +336,8 @@ components:
       $ref: ./components/schemas/HostFolderEntry.yaml
     LibraryEntry:
       $ref: ./components/schemas/LibraryEntry.yaml
+    LibraryRenameResponse:
+      $ref: ./components/schemas/LibraryRenameResponse.yaml
     LibraryEntryMount:
       $ref: ./components/schemas/LibraryEntryMount.yaml
     LibraryEntryView:
@@ -11933,7 +11935,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/LibraryEntry'
+                $ref: '#/components/schemas/LibraryRenameResponse'
         '400':
           $ref: '#/components/responses/400BadRequest'
         '401':
@@ -12607,7 +12609,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/LibraryEntry'
+                $ref: '#/components/schemas/LibraryRenameResponse'
         '400':
           $ref: '#/components/responses/400BadRequest'
         '401':

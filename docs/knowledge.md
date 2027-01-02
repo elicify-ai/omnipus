@@ -56,11 +56,34 @@ For this bounded load, any of `.omnipus-vault/`, `.omnipus-vault/records/` and `
 
 ## Reading and searching
 
-Selecting a note opens it in the preview pane as a rendered document, not raw markup, with a side rail listing the outline and the linked mentions. Press **Edit** to see and change the source. Renaming or moving a note rewrites every link that pointed to it, in bodies and properties.
+Selecting a note opens it in the preview pane as a rendered document, not raw markup, with a side rail listing the outline and the linked mentions. Press **Edit** to see and change the source.
+
+When you rename a note inside its knowledge base, Omnipus updates links to it in note text and header fields, including nested groups. It changes the target, not the displayed text, heading, or embed marker. In a table, the backslash in `[[Name\|shown]]` stays in place, so the link stays in one cell. Escaped links such as `\[[Name]]` and links in code are left alone. A stray backtick does not start a code span unless there is a matching closer in the same paragraph.
+
+If Omnipus can't safely update a link that might point to the renamed note, it leaves that link unchanged and still updates the clear links in the same note. For example, `[[Name` is missing its closing brackets. If a paragraph has too many backtick markers to tell where code starts and ends, Omnipus leaves that paragraph unchanged and still checks the rest of the note.
+
+Some characters in a new name would break a `[[link]]`. Omnipus then leaves the link unchanged and names the note, so you can change it yourself:
+
+- In note text and in the header: `#`, `|`, `[`, `]` and the backtick.
+- In the header also: quotes, commas, braces, and a colon followed by a space, as in `Meeting: notes`.
+
+When an agent renames or moves a note, its result names the notes whose links you should check, and any notes it could not read. [Rename or move a knowledge-base note](library.md#rename-or-move-a-knowledge-base-note) says which moves update links.
 
 The search bar searches whatever folder you are in. Inside a knowledge base it runs the indexed engine and groups results by **All**, **Notes**, **Records**, **Views**, and **Attachments**; elsewhere it runs a live file search by name and content, with **Type**, **Modified**, **Created** and **Size** filters under the box ([how to search](library.md#how-to-search)). Inside a knowledge base those filters are not shown. Results still indexing say plainly that they are incomplete. Name search matches any file; content search skips binaries. Agents search the same engines through the knowledge tools and a grep tool.
 
 **Notes around a note.** You can ask an agent for the notes around one note, one or two steps away. It follows relations and `[[wikilinks]]`, both in the text and in the header fields, and in both directions: the notes a note links to and the notes that link to it. Pictures and other attachments do not connect notes: two notes that show the same picture are not neighbours because of it. If the knowledge base holds more than 50,000 such links, the question is refused instead of answered in part, and adding filters does not help; ask the agent to read the note and follow its links and backlinks one note at a time, or keep the notes in a smaller knowledge base of their own.
+
+These examples show what counts as a link in nearby-note search and in a view’s link and embed fields:
+
+- `[[Name]]` is a link to the note named `Name`.
+- `\[[Name]]` is plain text because of the backslash.
+- `\![[Name]]` is an ordinary link to `Name` with a plain `!` in front of it, not an embed.
+- In a table, `[[Name\|shown text]]` links to `Name` and shows “shown text”.
+- Inside code, `` `[[Name]]` `` is plain text, not a link.
+
+An odd number of backslashes directly before `[[` turns the link into plain text; an even number leaves it active. Before the `!` of an embed, an odd number turns only the `!` into plain text; an even number leaves the embed active. With a backslash between the `!` and the brackets, as in `!\[[Name]]`, all of it is plain text. Tags inside code do not count either. Code written between backticks in a paragraph cannot cross a blank line.
+
+Nearby-note search also follows links inside groups in the note’s header, if those groups are not fields defined by the record type. Header links do not appear in `file.links` or `file.embeds`. They appear in `file.backlinks` only if the record type defines the field as a relation or a person.
 
 **From chat.** When an agent reads a note for you, its reply can link to the note. Selecting the link opens the note in the Library with its side rail; a link to a `.base` file opens the base preview. [Links from chat](library.md#links-from-chat) explains how these links behave.
 
@@ -96,7 +119,7 @@ There is no import screen in the app.
 
 - **The on-disk folder name still says "vault".** The marker directory is `.omnipus-vault/`; on screen the product says knowledge base.
 - **Concurrent edits are checked, not locked.** If an agent changed a note since you opened it, your save is refused and the fresh content offered for retry. Editors outside Omnipus cannot be locked out; their changes are detected the same way. On Windows, two Omnipus processes sharing one data directory have in-process protection only.
-- **Some file names cannot be opened.** Names containing `:`, `?`, `"`, `|`, `<`, `>`, `*`, or a trailing dot or space are refused.
+- **Some file names do not work on Windows.** There, a name cannot contain `:`, `?`, `"`, `|`, `<`, `>` or `*`, or end with a dot or a space. On macOS and Linux, such names work.
 - **A first index of a large folder takes time.** Progress is stated in words; a failed index is an error, not a quiet empty result.
 - **Printing a dashboard prints what has loaded.** Embeds not yet scrolled into view are absent; the reader says so.
 - **No visual graph view.** Structure appears as backlinks and outlines.

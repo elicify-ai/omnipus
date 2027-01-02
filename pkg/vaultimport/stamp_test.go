@@ -112,9 +112,8 @@ func messyVault(t *testing.T) string {
 	// An empty `type:` — TypeName() returns "", so it is an ordinary note.
 	writeFixture(t, filepath.Join(root, "empty-type.md"), "---\ntype:\nname: Nothing\n---\n\nEmpty type value.\n")
 
-	// A UTF-8 BOM. records.ParseRecord skips it and sees a record;
-	// knowledge.fmParse does NOT skip it and would otherwise prepend a SECOND
-	// frontmatter block.
+	// A UTF-8 BOM. records.ParseRecord and knowledge.fmParse both skip it; a
+	// reader that did not would prepend a SECOND frontmatter block.
 	writeFixture(t, filepath.Join(root, "bom.md"), "\xef\xbb\xbf---\ntype: company\nname: Umbrella\n---\n\nBOM note.\n")
 
 	// CRLF line endings throughout.
@@ -233,10 +232,10 @@ func TestStamp_WriteIsASpliceAndIsByteIdenticalOutsideTheInsertedLine(t *testing
 }
 
 // TestStamp_PreservesCRLFAndBOM covers the two file-level encodings that a
-// naive splice corrupts. The BOM case is the dangerous one: records.ParseRecord
-// skips a BOM and sees a record, while knowledge.fmParse does not skip it and
-// reports "no frontmatter" — so an unguarded SetProperty PREPENDS a second
-// frontmatter block and the note stops parsing altogether.
+// naive splice corrupts. The BOM case is the dangerous one: a header reader
+// that did not skip the BOM would report "no frontmatter", SetProperty would
+// PREPEND a second frontmatter block and the note would stop parsing
+// altogether.
 func TestStamp_PreservesCRLFAndBOM(t *testing.T) {
 	root := messyVault(t)
 	stampFixture(t, root, true)

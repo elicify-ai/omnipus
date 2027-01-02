@@ -341,7 +341,8 @@ func (t *RestructureTool) execRenameMove(
 	}
 	renamer := &Renamer{
 		FS: OSLinkFS(), Root: root, AgentID: target.agentID,
-		Audit: restructureRenameAuditFunc(t.deps, target), Lock: target.lock,
+		WorkspaceCollectionPath: renameWorkspaceCollectionPath(t.deps.Home, target),
+		Audit:                   restructureRenameAuditFunc(t.deps, target), Lock: target.lock,
 	}
 	res, err := renamer.Rename(RenameRequest{
 		From: from, To: to, AllowAmbiguity: boolArg(args["allow_ambiguity"]), Folder: folder,
@@ -379,7 +380,8 @@ func (t *RestructureTool) execRenameMove(
 		Op: restructureOpFor(isMove), From: res.From, To: res.To, NoOp: res.NoOp,
 		FilesRewritten: res.FilesRewritten, LinksRewritten: res.LinksRewritten,
 		Ambiguity: res.Ambiguity, Skipped: res.Skipped, Incomplete: res.Incomplete,
-		IndexWarning: indexWarning, FolderCreated: folderCreated,
+		NotesWithUncertainLinks: res.NotesWithUncertainLinks,
+		IndexWarning:            indexWarning, FolderCreated: folderCreated,
 		Folder: folder, FolderFiles: len(res.Moves),
 	}))
 }
@@ -624,6 +626,7 @@ type RestructureRenameData struct {
 	Ambiguity                      *AmbiguityReport
 	Skipped                        []SkippedEntry
 	Incomplete                     bool
+	NotesWithUncertainLinks        []string
 	// FolderCreated is the destination folder a move brought into being
 	// (D-53), "" when it already existed or this was a rename.
 	FolderCreated string
@@ -661,10 +664,16 @@ func RenderRestructureRename(d RestructureRenameData) string {
 		fmt.Fprintf(&b, "AMBIGUITY: %q is now shared with %d note(s): %s\n",
 			d.Ambiguity.Basename, len(d.Ambiguity.Candidates), strings.Join(d.Ambiguity.Candidates, ", "))
 	}
-	if d.Incomplete {
+	if d.Incomplete && len(d.Skipped) > 0 {
 		b.WriteString("INCOMPLETE: this collection has unreadable notes this change could not see:\n")
 		for _, s := range d.Skipped {
 			fmt.Fprintf(&b, "  %s (%s)\n", s.RelPath, s.Reason)
+		}
+	}
+	if n := len(d.NotesWithUncertainLinks); n > 0 {
+		fmt.Fprintf(&b, "INCOMPLETE: %s\n", uncertainRenameWarning(n))
+		for _, note := range d.NotesWithUncertainLinks {
+			fmt.Fprintf(&b, "  %q\n", note)
 		}
 	}
 	if d.IndexWarning != "" {

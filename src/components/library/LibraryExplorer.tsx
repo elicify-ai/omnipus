@@ -233,6 +233,18 @@ export interface LibraryExplorerProps {
   allowWorkspaceRoot?: boolean
 }
 
+function renameNotice(message: 'Renamed.' | 'Moved.', notes?: readonly string[]) {
+  if (!notes?.length) return { message, variant: 'success' as const }
+
+  const warning = notes.length === 1
+    ? '1 note may still use the old name. Check the link in that note.'
+    : `${notes.length} notes may still use the old name. Check the links in those notes.`
+  const names = notes.slice(0, 3).map((note) => `“${note}”`).join(', ')
+  const remaining = notes.length - 3
+  const rest = remaining > 0 ? ` and ${remaining} more` : ''
+  return { message: `${message} ${warning} ${names}${rest}.`, variant: 'warning' as const, duration: 0 }
+}
+
 function sortEntries(entries: LibraryEntry[]): LibraryEntry[] {
   return [...entries].sort((a, b) => {
     if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1
@@ -876,7 +888,7 @@ export function LibraryExplorer({
     },
     onSuccess: (updated, vars) => {
       invalidateEntries(vars.wsId)
-      addToast({ message: 'Renamed.', variant: 'success' })
+      addToast(renameNotice('Renamed.', updated.notes_with_uncertain_links))
       setRenameTarget(null)
       setRenameError(undefined)
       // Renaming the open file follows it to its new path — which in
@@ -901,16 +913,19 @@ export function LibraryExplorer({
   })
 
   const transferMutation = useMutation({
-    mutationFn: ({ mode, body }: { mode: 'move' | 'copy'; body: LibraryTransferRequest }) =>
-      mode === 'move' ? moveLibraryEntry(body) : copyLibraryEntry(body),
+    mutationFn: async ({ mode, body }: { mode: 'move' | 'copy'; body: LibraryTransferRequest }) => {
+      if (mode === 'move') return (await moveLibraryEntry(body)).notes_with_uncertain_links
+      await copyLibraryEntry(body)
+      return undefined
+    },
     onMutate: () => {
       setTransferError(undefined)
     },
-    onSuccess: (_data, vars) => {
+    onSuccess: (notes, vars) => {
       invalidateEntries(vars.body.from_workspace_id)
       invalidateEntries(vars.body.to_workspace_id)
       invalidateWorkspaces()
-      addToast({ message: vars.mode === 'move' ? 'Moved.' : 'Copied.', variant: 'success' })
+      addToast(vars.mode === 'move' ? renameNotice('Moved.', notes) : { message: 'Copied.', variant: 'success' })
       if (vars.mode === 'move' && selectedPath === vars.body.from_path) {
         goTo(workspaceId, null)
       }

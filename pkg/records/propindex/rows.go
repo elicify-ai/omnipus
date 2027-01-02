@@ -79,6 +79,9 @@ type PropRow struct {
 	// Quoted records whether the scalar was written in quotes, so the fallback
 	// decode reconstructs the same records.Node the parser first saw.
 	Quoted bool
+
+	// Only HeaderLinks reads this projection; nested scalars are not property values.
+	nestedHeader nestedHeaderText
 }
 
 // RelationRow is one row of the note_relations child table — one edge, stored
@@ -462,10 +465,11 @@ func rawFrontmatterRows(rec records.Record, schema *records.Schema) []PropRow {
 			state = records.StateAbsent
 		}
 		out = append(out, PropRow{
-			Prop:  key,
-			Elem:  StateRowElem,
-			State: state,
-			Type:  RawPropertyType,
+			Prop:         key,
+			Elem:         StateRowElem,
+			State:        state,
+			Type:         RawPropertyType,
+			nestedHeader: nestedHeaderScalars(n),
 		})
 
 		elements := []records.Node{n}
@@ -490,6 +494,56 @@ func rawFrontmatterRows(rec records.Record, schema *records.Schema) []PropRow {
 		}
 	}
 	return out
+}
+
+// nestedHeaderText keeps occurrence order without copying the text of repeated YAML aliases.
+type nestedHeaderText struct {
+	Values []string `json:"Values"`
+	Order  []int    `json:"Order"`
+}
+
+func nestedHeaderScalars(n records.Node) nestedHeaderText {
+	var nested nestedHeaderText
+	var seen map[string]int
+	var visit func(records.Node)
+	visit = func(node records.Node) {
+		switch node.Kind {
+		case records.KindMapping:
+			for _, key := range node.Keys {
+				visit(node.Fields[key])
+			}
+		case records.KindSequence:
+			for _, item := range node.Items {
+				visit(item)
+			}
+		case records.KindScalar:
+			if !strings.Contains(node.Text, "[[") {
+				return
+			}
+			index, ok := seen[node.Text]
+			if !ok {
+				if seen == nil {
+					seen = make(map[string]int)
+				}
+				index = len(nested.Values)
+				seen[node.Text] = index
+				nested.Values = append(nested.Values, node.Text)
+			}
+			nested.Order = append(nested.Order, index)
+		}
+	}
+	// Direct scalar elements already have property rows; only descend into groups.
+	switch n.Kind {
+	case records.KindMapping:
+		visit(n)
+	case records.KindSequence:
+		for _, item := range n.Items {
+			if item.Kind == records.KindMapping || item.Kind == records.KindSequence {
+				visit(item)
+			}
+		}
+	}
+	return nested
 }
 
 // nonConformingEvidence extracts what the file held and what was expected, from
