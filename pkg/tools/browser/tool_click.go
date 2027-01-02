@@ -660,6 +660,11 @@ func (c *clickRun) dragBetween(page *pageFrame, start, target dragEnd, grabbed *
 		return err
 	}
 	if !fits {
+		for _, end := range []dragEnd{start, target} {
+			if endErr := end.checkReachable(c.tool, page); endErr != nil {
+				return endErr
+			}
+		}
 		return fmt.Errorf("%s: start and target don't fit on the screen together. Set a larger view with "+
 			"browser_navigate and view, or drag in two steps.", c.tool)
 	}

@@ -27,7 +27,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/chromedp/cdproto/dom"
 	"github.com/chromedp/chromedp"
 )
 
@@ -64,8 +63,13 @@ const hitTestIndeterminate = "indeterminate"
 // element.
 const hitOccluded = "occluded"
 
+// hitOutside is what the hit test says when the middle of the element lies
+// outside the visible part, so that nothing can be hit there.
+const hitOutside = "outside"
+
 // switchedOffLimit is how long a tool waits for an element that is only
-// disabled. The time of the call ends the wait earlier when it is shorter.
+// disabled, or only outside the visible part. The time of the call ends the wait
+// earlier when it is shorter.
 const switchedOffLimit = 5 * time.Second
 
 // ErrNotActionable is the ONLY error type the gate returns on timeout.
@@ -92,9 +96,31 @@ type ErrNotActionable struct {
 	Detail string
 	// Tool is the calling tool, e.g. "browser_click".
 	Tool string
+
+	// outside is the element when scrolling could not bring it into the visible
+	// part, nil for every other reason.
+	outside *foundElement
+	// inView lists the other matches that are in the visible part, "" without any.
+	inView string
+}
+
+// outsideErr refuses an element that scrolling could not bring into the visible
+// part.
+func outsideErr(el *foundElement, tool string) error {
+	noteGateFailure(CondHitTestable)
+	return &ErrNotActionable{Failed: CondHitTestable, Display: displayLocator(el.loc), Tool: tool, outside: el}
 }
 
 func (e *ErrNotActionable) Error() string {
+	if e.outside != nil {
+		text := fmt.Sprintf("%s: element %q is outside the visible part of the page (its middle counts), and scrolling "+
+			"does not bring it into view. Nothing was done to it. ", e.Tool, e.Display)
+		if e.inView != "" {
+			return text + "Other matches are visible: " + e.inView + ". To use one of them, set index to its number."
+		}
+		return text + "It may be in a closed menu or side bar: open that first. " +
+			"Or set a larger view with browser_navigate and view."
+	}
 	if e.Failed == CondEnabled {
 		return fmt.Sprintf("%s: element %q is switched off (disabled). Nothing was done to it. "+
 			"Read the page to see what it still needs. If it only needs time, try again.", e.Tool, e.Display)
@@ -362,7 +388,9 @@ const elementProbeJS = `function(afterFrame) {
     var enabled = !(el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true');
     var hit = 'indeterminate', occluder = '';
     var cx = r.x + r.width / 2, cy = r.y + r.height / 2;
-    if (visible && cx >= 0 && cy >= 0 && cx <= win.innerWidth && cy <= win.innerHeight) {
+    if (visible && (cx < 0 || cy < 0 || cx >= win.innerWidth || cy >= win.innerHeight)) {
+      hit = 'outside';
+    } else if (visible) {
       var node = doc.elementFromPoint(cx, cy);
       while (node && node.shadowRoot) {
         var inner = node.shadowRoot.elementFromPoint(cx, cy);
@@ -390,14 +418,15 @@ const elementProbeJS = `function(afterFrame) {
 }`
 
 // coverProbeJS runs on the <iframe> around an element. x and y are a point in
-// the embedded page. It returns that point in the page around it and what lies
-// over the embedded page there, "" for nothing.
+// the embedded page. It returns that point in the page around it, whether it is
+// outside the visible part there, and what lies over the embedded page there, ""
+// for nothing.
 const coverProbeJS = `function(x, y) {` + namedJS + `
   var doc = this.ownerDocument, win = doc.defaultView, r = this.getBoundingClientRect();
   var px = r.left + (this.clientLeft + x) * (r.width / (this.offsetWidth || 1));
   var py = r.top + (this.clientTop + y) * (r.height / (this.offsetHeight || 1));
-  var over = '';
-  if (px >= 0 && py >= 0 && px <= win.innerWidth && py <= win.innerHeight) {
+  var over = '', outside = px < 0 || py < 0 || px >= win.innerWidth || py >= win.innerHeight;
+  if (!outside) {
     var node = doc.elementFromPoint(px, py);
     while (node && node.shadowRoot) {
       var inner = node.shadowRoot.elementFromPoint(px, py);
@@ -406,7 +435,7 @@ const coverProbeJS = `function(x, y) {` + namedJS + `
     }
     if (node && node !== this) { over = named(node); }
   }
-  return {x: px, y: py, over: over};
+  return {x: px, y: py, outside: outside, over: over};
 }`
 
 // probe reads the state of the element once.
@@ -423,14 +452,18 @@ func (el *foundElement) probe(afterFrame bool) (gateProbe, error) {
 	x, y := p.X+p.W/2, p.Y+p.H/2
 	for f := el.page; afterFrame && f.parent != nil && (p.Hit == "self" || p.Hit == "descendant"); f = f.parent {
 		var at struct {
-			X    float64 `json:"x"`
-			Y    float64 `json:"y"`
-			Over string  `json:"over"`
+			X       float64 `json:"x"`
+			Y       float64 `json:"y"`
+			Outside bool    `json:"outside"`
+			Over    string  `json:"over"`
 		}
 		if err := callOn(f.parent.ctx, f.owner, coverProbeJS, &at, x, y); err != nil {
 			return p, err
 		}
-		if at.Over != "" {
+		switch {
+		case at.Outside:
+			p.Hit = hitOutside
+		case at.Over != "":
 			p.Hit, p.Occluder = hitOccluded, at.Over
 		}
 		x, y = at.X, at.Y
@@ -438,13 +471,14 @@ func (el *foundElement) probe(afterFrame bool) (gateProbe, error) {
 	return p, nil
 }
 
-// waitElementActionable waits until the element is visible, rests, is enabled
-// and is not covered. Tools that act call it before they send anything; tools
-// that only read, and browser_handle_dialog, don't.
+// waitElementActionable scrolls the element into view and waits until it is
+// visible, rests, is enabled and is not covered. Tools that act call it before they
+// send anything; tools that only read, and browser_handle_dialog, don't.
 //
 // It returns at once when the page has removed the element, and after
-// switchedOffLimit when nothing is missing except that the element is enabled:
-// what it needs is then most likely up to the agent.
+// switchedOffLimit when the only thing missing is that the element is enabled, or
+// that its middle is in the visible part: what it needs is then most likely up to
+// the agent.
 func waitElementActionable(el *foundElement, tool string) (gateOutcome, error) {
 	gateEvalActive.Store(true)
 	defer gateEvalActive.Store(false)
@@ -462,19 +496,26 @@ func waitElementActionable(el *foundElement, tool string) (gateOutcome, error) {
 		}
 	}
 
-	if el.page.parent != nil {
-		// The browser doesn't draw an embedded page that is out of view.
-		if _, err := ask(ctx, dom.ScrollIntoViewIfNeeded, dom.ScrollIntoViewIfNeededParams{ObjectID: el.id}); isPageGone(err) {
-			return gateOutcome{}, err
-		}
+	// The browser doesn't draw an embedded page that is out of view. Any other error
+	// shows in the checks below: what can't be scrolled to has no box, or stays
+	// outside.
+	if err := el.show(nil); isPageGone(err) {
+		return gateOutcome{}, err
 	}
 
 	everTrue := map[ActionCondition]bool{}
 	lastDetail := map[ActionCondition]string{}
-	answered := false
-	var offSince time.Time // since when nothing but "enabled" is missing
+	answered, outside := false, false
+	refusal := func(failed ActionCondition, detail string) error {
+		if failed == CondHitTestable && outside {
+			return outsideErr(el, tool)
+		}
+		noteGateFailure(failed)
+		return &ErrNotActionable{Failed: failed, Display: display, Detail: detail, Tool: tool}
+	}
+	var onlySince time.Time // since when only one thing is missing that waiting rarely brings
 	for {
-		onlyOff := false
+		var only ActionCondition // that one thing, "" when something else is missing
 		first, err := el.probe(false)
 		if isPageGone(err) {
 			return gateOutcome{}, err
@@ -486,6 +527,9 @@ func waitElementActionable(el *foundElement, tool string) (gateOutcome, error) {
 		if err == nil && first.Visible {
 			everTrue[CondVisible] = true
 			second, serr := el.probe(true)
+			if serr == nil {
+				outside = second.Hit == hitOutside
+			}
 			switch {
 			case isPageGone(serr):
 				return gateOutcome{}, serr
@@ -495,7 +539,18 @@ func waitElementActionable(el *foundElement, tool string) (gateOutcome, error) {
 			case !second.Enabled:
 				everTrue[CondStable] = true
 				lastDetail[CondEnabled] = "the element is disabled"
-				onlyOff = second.Hit != hitOccluded
+				if second.Hit != hitOccluded {
+					only = CondEnabled
+				}
+			case outside:
+				everTrue[CondStable], everTrue[CondEnabled] = true, true
+				only = CondHitTestable
+				// An element larger than the visible part counts as shown while its
+				// middle is not, and the page can have moved it since the last time. Any
+				// other error shows in the next look.
+				if showErr := el.show(&position{X: second.W / 2, Y: second.H / 2}); isPageGone(showErr) {
+					return gateOutcome{}, showErr
+				}
 			case second.Hit == "self" || second.Hit == "descendant":
 				return gateOutcome{HitTest: second.Hit}, nil
 			case second.Hit == hitTestIndeterminate:
@@ -507,15 +562,12 @@ func waitElementActionable(el *foundElement, tool string) (gateOutcome, error) {
 			}
 		}
 		switch {
-		case !onlyOff:
-			offSince = time.Time{}
-		case offSince.IsZero():
-			offSince = time.Now()
-		case time.Since(offSince) >= switchedOffLimit:
-			noteGateFailure(CondEnabled)
-			return gateOutcome{}, &ErrNotActionable{
-				Failed: CondEnabled, Display: display, Detail: lastDetail[CondEnabled], Tool: tool,
-			}
+		case only == "":
+			onlySince = time.Time{}
+		case onlySince.IsZero():
+			onlySince = time.Now()
+		case time.Since(onlySince) >= switchedOffLimit:
+			return gateOutcome{}, refusal(only, lastDetail[only])
 		}
 
 		select {
@@ -523,9 +575,7 @@ func waitElementActionable(el *foundElement, tool string) (gateOutcome, error) {
 			if !answered {
 				return gateOutcome{}, &TabNotAnsweringError{Tool: tool, Display: display}
 			}
-			failed, detail := firstUnmet(everTrue, lastDetail)
-			noteGateFailure(failed)
-			return gateOutcome{}, &ErrNotActionable{Failed: failed, Display: display, Detail: detail, Tool: tool}
+			return gateOutcome{}, refusal(firstUnmet(everTrue, lastDetail))
 		case <-time.After(textResolvePollInterval):
 		}
 	}

@@ -770,6 +770,29 @@ func (e dragEnd) spotFor(page *pageFrame) (s spot, visible bool, err error) {
 	return s, visible, err
 }
 
+// checkReachable refuses an element, or a point of it, that stays outside the
+// visible part also when nothing else has to be in view.
+func (e dragEnd) checkReachable(tool string, page *pageFrame) error {
+	if e.el == nil {
+		return nil
+	}
+	if err := e.el.show(e.from); err != nil {
+		return err
+	}
+	at, err := e.el.pointIn(e.from)
+	if err != nil {
+		return err
+	}
+	_, view, visible, err := spotIn(page, at)
+	switch {
+	case err != nil || visible:
+		return err
+	case e.from != nil:
+		return pointOutsideErr(tool, *e.from, view)
+	}
+	return outsideErr(e.el, tool)
+}
+
 // nearestJS scrolls an element into view by the shortest way, so that another
 // one stays in view if there is room for both.
 const nearestJS = `function() {
