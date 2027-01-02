@@ -42,9 +42,9 @@ type turnSkillAuthority struct {
 // is readable this turn and every skill path is refused by the predicate.
 // The cause is logged with the agent id; it never widens access and it does
 // not break the agent's ordinary file access outside skills. asksSettled says
-// that this run settles every Ask about a skill without a person
-// (skillAsksSettled); left out, it does not.
-func resolveTurnSkillAuthority(home, agentID string, asksSettled ...bool) turnSkillAuthority {
+// which questions about a skill this run settles without a person
+// (skillAsksSettled); left out, none.
+func resolveTurnSkillAuthority(home, agentID string, asksSettled ...SkillAsksSettled) turnSkillAuthority {
 	if home == "" || agentID == "" {
 		return turnSkillAuthority{}
 	}
@@ -86,7 +86,10 @@ func resolveTurnSkillAuthority(home, agentID string, asksSettled ...bool) turnSk
 	if rec.Tools != nil {
 		agentSkills = rec.Tools.Skills
 	}
-	settled := len(asksSettled) > 0 && asksSettled[0]
+	settled := SkillAsksNone
+	if len(asksSettled) > 0 {
+		settled = asksSettled[0]
+	}
 	usable, refused := filterLoadableByOutcome(home, agentID, settings, agentSkills, rec.Skills, settled)
 	folders, err := skills.LoadableFolders(filepath.Join(home, "skills"), usable, rec.SkillGrants)
 	if err != nil {

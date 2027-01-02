@@ -114,7 +114,8 @@ type LoginApprovalAsk struct {
 // none: it is read from the session, because a turn that goes on after a
 // helper reported carries no running-task id. What can't be read refuses too.
 //
-// This is the one place that decides it, apart from the tool's own permission.
+// The caller answers first for a task whose Auto is on and for God Mode
+// (agentLoopBrowserResolver.LoginUse); this function decides for all others.
 // It relies on ToolScheduledRun meaning "nobody is there in this run"; a
 // change to when that is set has to be reflected here. It does not ask:
 // whether the run waits for an approval is up to the caller.

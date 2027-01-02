@@ -48,6 +48,15 @@ func (c *skillCard) trustOpen() bool {
 	return c != nil && slices.Contains(c.facts.OpenChecks, skillCheckTrust)
 }
 
+// settlePermission removes the permission check, which Auto-approve has
+// settled; the trust check stays open (C-12 row 14).
+func (c *skillCard) settlePermission() {
+	if c == nil {
+		return
+	}
+	c.facts.OpenChecks = slices.DeleteFunc(c.facts.OpenChecks, func(s string) bool { return s == skillCheckPermission })
+}
+
 type skillCardKey struct{}
 
 func withSkillCard(ctx context.Context, c *skillCard) context.Context {
@@ -177,18 +186,14 @@ func (ex *agentLoopRunTurnToolsExecute) installSkillCard(facts map[string]any, p
 // Allow before it runs (C-12 row 8): an unverified copy whose revision has
 // no approval under trust Ask still needs a person's trust approval, so
 // the call asks with a trust card. Otherwise the staged copy is what the
-// call publishes. Where this run settles questions about a skill without a
-// person (skillAsksSettled) no card is needed and the version stays
+// call publishes. God Mode in force needs no card, and the version stays
 // unapproved. It reports whether the call now asks.
 func (ex *agentLoopRunTurnToolsExecute) stageInstallOnAllow(tc providers.ToolCall) bool {
 	rt := ex.rx.rr.rq.ri.rf.rt
 	if ex.toolName != "install_skill" || ex.toctouPolicy != string(config.ToolPolicyAllow) {
 		return false
 	}
-	if cfg := rt.al.GetConfig(); cfg == nil || cfg.Sandbox.EffectiveSkillTrust() != config.SkillTrustAsk {
-		return false
-	}
-	if rt.al.skillAsksSettled(rt.ts.transcriptSessionID) {
+	if cfg := rt.al.GetConfig(); cfg == nil || cfg.Sandbox.EffectiveSkillTrust() != config.SkillTrustAsk || GodModeActive(cfg) {
 		return false
 	}
 	args, refused := ex.prepareApprovalRequest(tc, ex.recordArgs)

@@ -29,14 +29,23 @@ func (r *agentLoopBrowserResolver) LoginStore() (*credentials.Store, bool, error
 	return r.al.CardSecretStore()
 }
 
-// LoginUse says whether this run may type the login named reference.
+// LoginUse says whether this run may type the login named reference. A task
+// whose Auto is on, or while God Mode is in force, may use the agent's saved
+// logins, its helpers too. Everywhere else the approvals of the task decide. A
+// turn that refuses approvals at once, such as a finished run that is woken, is
+// no running task.
 func (r *agentLoopBrowserResolver) LoginUse(ctx context.Context, reference string) tools.LoginUse {
+	sessionID := tools.ToolTranscriptSessionID(ctx)
+	if !tools.ToolAutoDenyAsk(ctx) && r.al.inTaskRun(sessionID) &&
+		(GodModeActive(r.al.GetConfig()) || r.al.SessionAutoApprove(sessionID)) {
+		return tools.LoginUsable
+	}
 	return tools.LoginUseForRun(ctx, r.al.taskStore, r.al.taskOfSession, reference)
 }
 
 // AskLoginApproval asks in the chat of the task run whether the task may use the
-// login, and waits for the answer. No allowance, no Auto-approve and no God Mode
-// answers for the person. Where approvals are refused at once it doesn't ask.
+// login, and waits for the answer. No allowance answers for the person. Where
+// approvals are refused at once it doesn't ask.
 func (r *agentLoopBrowserResolver) AskLoginApproval(ctx context.Context, ask tools.LoginApprovalAsk) bool {
 	if tools.ToolAutoDenyAsk(ctx) {
 		return false

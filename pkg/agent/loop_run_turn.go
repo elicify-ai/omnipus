@@ -271,11 +271,11 @@ func (rc *agentLoopRunTurnConductor) registerTurnContext() {
 	// The session key is a routing key; the transcript session ID is the
 	// real session directory (e.g., "session_01KP30THP63YFESKGECYYHYQWY").
 	rc.rx.rr.rq.ri.rf.rt.turnCtx = tools.WithTranscriptSessionID(rc.rx.rr.rq.ri.rf.rt.turnCtx, rc.rx.rr.rq.ri.rf.rt.ts.opts.TranscriptSessionID)
-	// The files of a skill that asks are open while this run settles such
+	// The files of a skill that asks are open while this run settles the open
 	// questions without a person; asked again for every tool call.
 	skillLoop, skillSession := rc.rx.rr.rq.ri.rf.rt.al, rc.rx.rr.rq.ri.rf.rt.ts.transcriptSessionID
 	rc.rx.rr.rq.ri.rf.rt.turnCtx = tools.WithSkillAsksSettled(rc.rx.rr.rq.ri.rf.rt.turnCtx,
-		func() bool { return skillLoop.skillAsksSettled(skillSession) })
+		func() tools.SkillAsksSettled { return skillLoop.skillAsksSettled(skillSession) })
 	// Delegate-session-id carrier (ADR-053): the session's OWN durable id
 	// for a steered/delegated turn, sourced from
 	// processOptions.SteeredSessionID (steer_reconstruct.go::

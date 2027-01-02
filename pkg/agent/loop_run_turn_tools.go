@@ -738,9 +738,7 @@ func (ex *agentLoopRunTurnToolsExecute) resolveAskPolicy(tc providers.ToolCall) 
 	// kernel sandbox cannot confine (shellModePin carries this decision onto
 	// the tool's context, guardAndDispatch). Every other tool asks the
 	// Auto-approve table (autoApproveFor); a RUNS verdict never reads or
-	// records a grant. For a skill it settles the open checks of the skill
-	// too, also for a version nobody has approved, and it records no
-	// approval of that version. D3 operator rules that
+	// records a grant. D3 operator rules that
 	// already settle a bash call (all segments allowed, or any denied) skip
 	// the prompt too.
 	//
@@ -748,6 +746,12 @@ func (ex *agentLoopRunTurnToolsExecute) resolveAskPolicy(tc providers.ToolCall) 
 	// §3.4), so it must NOT write a pending placeholder — that would render
 	// an "awaiting approval" card for a call nobody was asked about.
 	ex.autoPin = ex.autoApproveFor()
+	if ex.skillTrustOpen {
+		if ex.autoPin.Run {
+			ex.skillCard.settlePermission() // Auto settles only the permission check (C-12)
+		}
+		ex.autoPin = tools.AutoVerdict{Class: tools.AutoVerdictClassAsks, Reason: "an unapproved skill version needs a person's trust approval"}
+	}
 	rules := bashCommandRuleVerdict(rt.ts, ex.toolName, ex.toolArgs)
 	ruleSettled := rules.settlesPrompt()
 	// §5.7 fix: the standing-grant lookup MUST fingerprint against the same

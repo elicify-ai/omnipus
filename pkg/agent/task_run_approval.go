@@ -36,6 +36,17 @@ func (al *AgentLoop) taskRunOfSession(sessionID string) (string, error) {
 	return taskID, err
 }
 
+// inTaskRun reports whether sessionID belongs to a task run, itself or through
+// the helpers above it. If that can't be read, it counts as a chat.
+func (al *AgentLoop) inTaskRun(sessionID string) bool {
+	taskID, err := al.taskRunOfSession(sessionID)
+	if err != nil {
+		logger.WarnCF("agent", "could not tell whether the chat belongs to a task run; it counts as an ordinary chat",
+			map[string]any{"session_id": sessionID, "error": err.Error()})
+	}
+	return err == nil && taskID != ""
+}
+
 // taskRunChatOfSession is taskRunOfSession that also returns the run's own
 // chat: sessionID itself, or the chat at the end of a helper's chain of
 // parents. Both are "" when the chat belongs to no task run.

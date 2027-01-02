@@ -57,15 +57,20 @@ func (al *AgentLoop) autoApproveActiveFor(ts *turnState) bool {
 	return al.autoApproveActive(ts.transcriptSessionID)
 }
 
-// skillAsksSettled reports whether every question about a skill is settled in
-// sessionID without a person: God Mode is in force, or Auto-approve is on.
-// One answer for loading a skill and for the files in its folder. A Deny is
-// never settled by it, and nothing is recorded as approved.
-func (al *AgentLoop) skillAsksSettled(sessionID string) bool {
-	if al == nil {
-		return false
+// skillAsksSettled says which questions about a skill are settled in sessionID
+// without a person: all of them while God Mode is in force, the permission of
+// the skill while Auto-approve is on. Nothing is recorded as approved.
+func (al *AgentLoop) skillAsksSettled(sessionID string) tools.SkillAsksSettled {
+	switch {
+	case al == nil:
+		return tools.SkillAsksNone
+	case GodModeActive(al.GetConfig()):
+		return tools.SkillAsksAll
+	case al.autoApproveActive(sessionID):
+		return tools.SkillAsksPermission
+	default:
+		return tools.SkillAsksNone
 	}
-	return GodModeActive(al.GetConfig()) || al.autoApproveActive(sessionID)
 }
 
 // autoApproveFor returns the Auto verdict for a call whose effective policy
@@ -76,15 +81,11 @@ func (ex *agentLoopRunTurnToolsExecute) autoApproveFor() tools.AutoVerdict {
 	if ex.toolName == "bash" {
 		return tools.AutoVerdict{Class: tools.AutoVerdictClassAsks, Reason: "bash is decided by its own shell permission mode"}
 	}
-	// The two email tools (class AutoAsksInChats) ask in a chat and run in
-	// the run of a task whose Auto is on. God Mode leaves the stored settings
-	// of a listed tool alone, so here the chat-or-task question decides, not
-	// autoApproveActive (which is always false in God Mode). A task that
-	// cannot be read counts as a chat and asks; a task whose Auto is off has
-	// a stored per-chat Auto-approve off, so SessionAutoApprove answers it.
+	// The two email tools ask in a chat and run in a task whose Auto is on,
+	// also while God Mode is in force. A turn that refuses approvals at once,
+	// such as a finished run that is woken, is no running task.
 	if tools.AutoApproveClassOf(ex.toolName) == tools.AutoAsksInChats {
-		if taskID, err := rt.al.taskRunOfSession(ts.transcriptSessionID); err == nil && taskID != "" &&
-			rt.al.SessionAutoApprove(ts.transcriptSessionID) {
+		if !ts.opts.AutoDenyAsk && rt.al.inTaskRun(ts.transcriptSessionID) && rt.al.SessionAutoApprove(ts.transcriptSessionID) {
 			return tools.AutoVerdict{Run: true, Class: tools.AutoVerdictClassAsksInChats,
 				Reason: ex.toolName + " runs under Auto in the run of a task"}
 		}
