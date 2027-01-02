@@ -278,6 +278,9 @@ func p1SkillFileCase(t *testing.T, shelf, trust string, locked bool, godRow, var
 	provider := testutil.NewScenario()
 	if variant == "" {
 		p1SkillFileScript(t, provider, "on", p1FileSkill, template, script, trust == "ask", godRow != "")
+		if trust == "ask" && godRow == "" {
+			p1SkillFileScript(t, provider, "on2", p1FileSkill, template, script, true, false)
+		}
 		p1SkillFileScript(t, provider, "off", p1FileSkill, template, script, false, false)
 	}
 	mb := bus.NewMessageBus()
@@ -305,6 +308,7 @@ func p1SkillFileCase(t *testing.T, shelf, trust string, locked bool, godRow, var
 	p1FolderLock(t, al, home, locked)
 	approver := &autoRecordingApprover{}
 	al.SetToolApprover(approver)
+	p2305WriteTrustOnApprove(t, approver)
 	p1NoSkillApproval(t, home, key)
 	if variant != "" {
 		p1SkillFileBoundaryTurn(t, variant, al, ag, provider, ws, home, template, script, link)
@@ -322,32 +326,64 @@ func p1SkillFileCase(t *testing.T, shelf, trust string, locked bool, godRow, var
 		require.False(t, al.ApprovalGrants().IsSkillAllowed(ag.ID, key), "no timed skill allowance before the turn")
 	}
 	p1FolderTurn(t, al, ag, ws, "folder-skill")
-	p1CheckSkillFilesPhase(t, provider, shelf, trust, "on", trust == "ask")
-	assert.Empty(t, approver.requests(), "the first phase must not ask, including after a refusal")
-	p1NoSkillApproval(t, home, key)
 	if godRow != "" {
+		p1CheckSkillFilesPhase(t, provider, shelf, trust, "on", trust == "ask")
+		assert.Empty(t, approver.requests(), "the first phase must not ask, including after a refusal")
+		p1NoSkillApproval(t, home, key)
 		assert.Equal(t, p1FilePayload, toolResultText(t, provider, "on-shell-read"), "the real child can read the skill template")
 		assert.False(t, al.ApprovalGrants().IsSkillAllowed(ag.ID, key), "God Mode did not store an allowance")
 		return
 	}
+	if trust == "ask" {
+		// #2305 part one §1/§2/§5 FR-005: an unapproved version with Auto on
+		// shows one card and the files in its folder are closed until a person
+		// answers yes; the yes approves that version and then opens them.
+		cards := approver.requests()
+		require.Len(t, cards, 1, "Auto on: one card for the unapproved version")
+		assert.Equal(t, "on-load", cards[0].ToolCallID)
+		assert.Equal(t, "Skill", cards[0].ToolName)
+		require.NotNil(t, cards[0].Skill)
+		assert.Equal(t, key, cards[0].Skill.Key)
+		assert.Equal(t, rev, cards[0].Skill.Revision)
+		assert.Equal(t, []string{"trust"}, cards[0].Skill.OpenChecks)
+		p1CheckSkillFilesPhase(t, provider, shelf, trust, "on", false)
+		p1NoSkillApproval(t, home, key)
+
+		approver.approve = true
+		p1FolderTurn(t, al, ag, ws, "folder-skill")
+		cards = approver.requests()
+		require.Len(t, cards, 2, "the second Auto turn raised the card again because the first was declined")
+		assert.Equal(t, "on2-load", cards[1].ToolCallID)
+		require.NotNil(t, cards[1].Skill)
+		assert.Equal(t, key, cards[1].Skill.Key)
+		assert.Equal(t, rev, cards[1].Skill.Revision)
+		assert.Equal(t, []string{"trust"}, cards[1].Skill.OpenChecks)
+		p1CheckSkillFilesPhase(t, provider, shelf, trust, "on2", true)
+		rows, err := skills.TrustApprovalsFor(filepath.Join(home, "skills"), key)
+		require.NoError(t, err)
+		require.Len(t, rows, 1, "the yes approves that version")
+		assert.Equal(t, key, rows[0].Key)
+		assert.Equal(t, rev, rows[0].Revision)
+
+		require.NoError(t, al.MutateConfig(func(current *config.Config) error {
+			current.Sandbox.AutoApprove = false
+			return cfgfile.Save(conf, current)
+		}))
+		p1FolderTurn(t, al, ag, ws, "folder-skill")
+		p1CheckSkillFilesPhase(t, provider, shelf, trust, "off", true)
+		assert.Len(t, approver.requests(), 2, "the approved version loads with Auto off and no new card")
+		return
+	}
+	p1CheckSkillFilesPhase(t, provider, shelf, trust, "on", false)
+	assert.Empty(t, approver.requests(), "trust Deny refuses without a card, including after a refusal")
+	p1NoSkillApproval(t, home, key)
 	require.NoError(t, al.MutateConfig(func(current *config.Config) error {
 		current.Sandbox.AutoApprove = false
 		return cfgfile.Save(conf, current)
 	}))
 	p1FolderTurn(t, al, ag, ws, "folder-skill")
 	p1CheckSkillFilesPhase(t, provider, shelf, trust, "off", false)
-	cards := approver.requests()
-	if trust == "ask" {
-		require.Len(t, cards, 1, "files only refuse; the subsequent Skill load alone asks")
-		require.Equal(t, "off-load", cards[0].ToolCallID)
-		require.Equal(t, "Skill", cards[0].ToolName)
-		require.NotNil(t, cards[0].Skill)
-		assert.Equal(t, key, cards[0].Skill.Key)
-		assert.Equal(t, rev, cards[0].Skill.Revision)
-		assert.Equal(t, []string{"trust"}, cards[0].Skill.OpenChecks)
-	} else {
-		assert.Empty(t, cards)
-	}
+	assert.Empty(t, approver.requests())
 	p1NoSkillApproval(t, home, key)
 }
 

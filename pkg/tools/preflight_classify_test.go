@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -163,19 +162,42 @@ func TestEnforceShellPermissionMode_D7ClassifiesCommonWriteCommands(t *testing.T
 				require.Equal(t, d7OutsidePathRefusalText(refusedPath, workDir, head), result.ForLLM)
 				return
 			}
-			require.Zero(t, requester.callCount(), "#2305 FR-034: non-destructive writes leave no card")
-			if newOutside && runtime.GOOS == "linux" {
-				require.Nil(t, perm)
-				require.NotNil(t, result)
-				require.True(t, result.IsError)
-				require.Contains(t, result.ForLLM, "New files can't be created in this folder. Connect the folder to the workspace first; then it works.")
+			if tc.wantEscalate {
+				require.Zero(t, requester.callCount(), "a write outside must be refused before any card")
+				require.Nil(t, perm, "a write outside must not get per-call path access: %q", cmd)
+				require.NotNil(t, result, "an outside write must return a refusal: %q", cmd)
+				require.True(t, result.IsError, "an outside write must be an error: %q", cmd)
+				require.Nil(t, result.ExitCode, "refusal must precede child execution: %q", cmd)
+				require.Equal(t, outsideWriteRefusal2305, result.ForLLM)
+				require.Empty(t, tool.approvalGrants.AllPathGrants(), "a refused write must not leave a stored path grant")
+				outside := map[string]string{
+					"touch outside workspace":                       "new.txt",
+					"mkdir outside workspace":                       "newdir",
+					"ln outside workspace (linkname escalates)":     "link",
+					"chmod outside workspace":                       "f",
+					"chown outside workspace":                       "f",
+					"truncate outside workspace":                    "f",
+					"install outside workspace (dest escalates)":    "dst",
+					"dd of= outside workspace":                      "f",
+					"sed -i outside workspace":                      "f",
+					"rsync two local paths, dest outside escalates": "dst",
+					"append redirect outside workspace":             "f",
+				}[tc.name]
+				require.NotEmpty(t, outside, "case %q must name its outside target", tc.name)
+				if newOutside {
+					_, statErr := os.Lstat(filepath.Join(outsideDir, outside))
+					assert.ErrorIs(t, statErr, os.ErrNotExist, "the refused command must not create %s", outside)
+				} else {
+					data, readErr := os.ReadFile(filepath.Join(outsideDir, outside))
+					require.NoError(t, readErr)
+					assert.Empty(t, data, "the refused command must leave %s unchanged", outside)
+				}
 				return
 			}
-			require.Nil(t, result, "an approved (or already-contained) command must not be refused: %q", cmd)
+			require.Zero(t, requester.callCount(), "#2305: writes inside the workspace leave no card")
+			require.Nil(t, result, "an inside-workspace command must not be refused: %q", cmd)
 			require.NotNil(t, perm)
-
-			gotEscalate := len(perm.pathGrants) > 0
-			assert.Equal(t, tc.wantEscalate, gotEscalate, "command %q: D7 escalation mismatch (pathGrants=%v)", cmd, perm.pathGrants)
+			assert.Empty(t, perm.pathGrants, "an inside-workspace command needs no per-call grant: %q", cmd)
 		})
 	}
 }

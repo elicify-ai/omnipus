@@ -16,35 +16,54 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// #2305 row 1, §§1/6, S-01/S-02. The catalog is only the input universe;
-// the expected verdicts come from the spec's three literal tool names.
-func TestP12305BuiltinAutoLabelsExactlyThreeAsk(t *testing.T) {
+// #2305 part one §2: the catalog is only the input universe; the expected
+// labels come from the section's tool lists (21 asks, 2 asks-in-chats).
+func TestP12305BuiltinAutoLabelsMatchSection2(t *testing.T) {
 	names := catalogToolNames(t)
-	destructive := []string{"delete_agent", "delete_task", "delete_workspace"}
-	for _, name := range append(append([]string{}, destructive...), "write_file", "send_email", "remove_secret", "set_channel_outbound") {
+	asksGolden := []string{
+		"request_mount", "set_agent_permissions", "create_agent", "update_agent", "delete_agent",
+		"update_workspace", "delete_workspace", "set_config", "configure_provider",
+		"add_mcp_server", "remove_mcp_server", "connect_channel", "configure_channel",
+		"enable_channel", "set_channel_outbound", "connect_mailbox", "remove_secret",
+		"select_secret_version", "install_skill", "edit_skill", "delete_task",
+	}
+	asksInChatsGolden := []string{"send_email", "reply"}
+	for _, name := range []string{"delete_agent", "delete_task", "delete_workspace", "write_file",
+		"send_email", "reply", "remove_secret", "set_channel_outbound", "request_mount",
+		"install_skill", "edit_skill", "create_agent", "update_agent", "update_workspace",
+		"set_config", "configure_provider", "add_mcp_server", "remove_mcp_server",
+		"enable_channel", "configure_channel", "set_agent_permissions"} {
 		require.Contains(t, names, name, "instrument: the shipped catalog includes %s", name)
 	}
 	table := tools.AutoApproveClassTable()
 	assert.Empty(t, checkCoverage(names, table), "shipped tools with no explicit entry")
 	assert.Empty(t, checkCoverage(ceilingToolNames(), table), "ceiling tools with no explicit entry")
-	var asks []string
-	for _, name := range names {
+	wantClass := map[string]string{}
+	for _, name := range asksGolden {
+		wantClass[name] = "asks"
+	}
+	for _, name := range asksInChatsGolden {
+		wantClass[name] = "asks_in_chats"
+	}
+	var asks, inChats []string
+	for name, class := range table {
 		if name == "bash" { // §1/§2: shell decisions depend on the command; package 2 tests them.
 			continue
 		}
-		class := tools.AutoApproveClassOf(name).String()
-		want := "runs"
-		for _, ask := range destructive {
-			if name == ask {
-				want = "asks"
-			}
+		want := wantClass[name]
+		if want == "" {
+			want = "runs"
 		}
-		assert.Equal(t, want, class, "%s's Auto label", name)
-		if class == "asks" {
+		assert.Equal(t, want, class.String(), "%s's Auto label", name)
+		switch class.String() {
+		case "asks":
 			asks = append(asks, name)
+		case "asks_in_chats":
+			inChats = append(inChats, name)
 		}
 	}
-	assert.ElementsMatch(t, destructive, asks, "complete set of non-shell builtin Ask labels")
+	assert.ElementsMatch(t, asksGolden, asks, "complete set of non-shell builtin Ask labels")
+	assert.ElementsMatch(t, asksInChatsGolden, inChats, "complete set of asks-in-chats labels")
 }
 
 // Keep-green: a tool outside the shipped catalog errs on the side of asking.

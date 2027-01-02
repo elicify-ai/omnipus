@@ -180,7 +180,7 @@ func TestCreateEmailDraftTool_ResultContract(t *testing.T) {
 
 func TestAgentAttachment_SamePolicyResolution(t *testing.T) {
 	// MC-35 / B-51 / D33: attachments are a parameter of send_email, not a new
-	// tool, and send_email is classified as AutoRuns.
+	// tool, and send_email stays AutoAsks.
 	props := propertiesOf(t, NewSendEmailTool(nil).Parameters())
 	spec, ok := props["attachments"].(map[string]any)
 	if !ok || spec["type"] != "array" {
@@ -194,15 +194,18 @@ func TestAgentAttachment_SamePolicyResolution(t *testing.T) {
 	// view-spec) attaches workspace files to sent mail via send_email's
 	// attachments parameter, with no separate tool and no extra gate — and
 	// that rule still stands, asserted by the parameter check above and the
-	// AutoRuns/policy checks below. The RECEIVED side is a different, later
+	// AutoAsks/policy checks below. The RECEIVED side is a different, later
 	// founder decision: Q4=A (2026-10-02, ADR-20261001 F3, w4 spec US-3)
 	// deliberately adds list/read/download tools for received attachments
 	// with the ordinary classes and "no special mechanism", so the
 	// name-contains-"attach" sweep is superseded for them. Their policy
 	// parity is pinned by auto_approve_mail_test.go.
 	class, explicit := AutoApproveClassTable()["send_email"]
-	if !explicit || class != AutoRuns {
-		t.Fatalf("MC-35: send_email auto-approve class = %s, want explicit runs", class.String())
+	if !explicit || class != AutoAsksInChats {
+		t.Fatalf("MC-35: send_email auto-approve class = %s, want explicit asks_in_chats", class.String())
+	}
+	if verdict := ClassifyAutoApprove(context.Background(), "send_email", nil, nil); verdict.Run {
+		t.Fatalf("MC-35 / #2305 part one section 2: in a chat send_email asks, got %+v", verdict)
 	}
 	cfg := &ToolPolicyCfg{
 		GlobalPolicies: map[string]config.ToolPolicy{"send_email": config.ToolPolicyAllow},

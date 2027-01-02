@@ -8,19 +8,22 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// #2305 §1/§6, adapted from the #2300 resolver pack. The named connector
-// permission may be Allow; the separate card rule still offers no timer.
+// #2305 part one §2/§3: set_channel_outbound stays exactly as in the release.
+// It always asks, Allow can't be stored for it, and it is not on the God Mode
+// list: God Mode does not lift its stored ask or deny. The card rule still
+// offers no timer.
 func TestP12305ConnectorPolicyAndExactActionAreIndependent(t *testing.T) {
 	const name = "set_channel_outbound"
 	for _, row := range []struct {
 		name, global, own, want string
 		god                     bool
 	}{
-		{"explicit_allow_without_god_mode", "allow", "", "allow", false},
+		{"explicit_allow_without_god_mode", "allow", "", "ask", false},
 		{"stored_ask_without_god_mode", "ask", "", "ask", false},
 		{"stored_deny_without_god_mode", "deny", "", "deny", false},
-		{"god_lifts_installation_ask", "ask", "", "allow", true},
-		{"god_lifts_installation_deny", "deny", "", "allow", true},
+		{"god_holds_explicit_allow", "allow", "", "ask", true},
+		{"god_holds_installation_ask", "ask", "", "ask", true},
+		{"god_holds_installation_deny", "deny", "", "deny", true},
 		{"god_holds_agent_deny", "allow", "deny", "deny", true},
 	} {
 		t.Run(row.name, func(t *testing.T) {
@@ -31,7 +34,7 @@ func TestP12305ConnectorPolicyAndExactActionAreIndependent(t *testing.T) {
 			assert.Equal(t, row.want, ResolveEffectivePolicy(cfg, name))
 		})
 	}
-	assert.True(t, security.IsExactActionTool(name), "an Ask card must still have no timed approval")
+	assert.False(t, security.IsExactActionTool(name), "set_channel_outbound always asks and Allow can't be stored; it is not an exact-action tool")
 }
 
 // Keep-green: #2300's ordinary install-wide Deny lift. It isolates the

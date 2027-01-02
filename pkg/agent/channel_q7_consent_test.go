@@ -89,9 +89,15 @@ func TestQ7T35_OtherToolsKeepExactAndInheritedGrants_PositiveControl(t *testing.
 	require.Empty(t, approver.requests(), "NB-19: an ordinary granted call must not prompt")
 }
 
-func TestQ7T35_GodModeNoteHasOnlyTheSpecifiedException(t *testing.T) {
-	// FR-036 preserves the founder's existing wording apart from this one
-	// inserted clause; this is literal spec copy, not Replace(actual,...).
-	const want = "God Mode is active: approvals are skipped — post the plan summary as an ordinary message and proceed without the Go question and without tool approvals, including changes another agent asked for. Clarification questions for genuinely missing information still appear. You can write anywhere on this machine and use the network, and programs you start see the gateway environment, including API keys. Omnipus's internal files stay protected."
-	require.Equal(t, want, omnipusGodModeNote, "#2305 §1: remove exactly the always-ask exception, preserving every other word")
+func TestQ7T35_GodModeNoteNamesTheGodModeListTools(t *testing.T) {
+	// #2305 part one §1: the God Mode note names the twelve tools God Mode
+	// asks for, in place of the single-exception clause of the release.
+	for _, name := range []string{
+		"delete_workspace", "connect_channel", "configure_channel", "enable_channel",
+		"set_channel_outbound", "connect_mailbox", "send_email", "reply",
+		"add_mcp_server", "remove_mcp_server", "remove_secret", "select_secret_version",
+	} {
+		assert.Contains(t, omnipusGodModeNote, name, "the God Mode note names %s", name)
+	}
+	assert.Contains(t, omnipusGodModeNote, "God Mode is active", "the note keeps its opening")
 }

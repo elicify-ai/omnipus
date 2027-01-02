@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Auto opens an existing outside file for the current call without a card or
-// a stored path grant. A second call also proceeds without a card.
+// An outside write is refused before the start with no card and nothing
+// stored; a second call is refused the same way.
 func TestEnforceShellPermissionMode_AllowOnceDoesNotPersistPathGrant(t *testing.T) {
 	tool, ctx, requester, _ := permTestFixture(t, ShellModeAuto, true)
 	requester.recordGrant = false // "Allow once", not "Allow"
@@ -25,25 +25,24 @@ func TestEnforceShellPermissionMode_AllowOnceDoesNotPersistPathGrant(t *testing.
 	require.NoError(t, os.WriteFile(outsideFile, nil, 0o600))
 	cmd := "echo hi > " + outsideFile
 
-	perm, result := tool.enforceShellPermissionMode(ctx, cmd)
-	require.Nil(t, result, "an APPROVED escalation (even allow-once) must let THIS call run")
-	require.NotNil(t, perm)
-	require.Len(t, perm.pathGrants, 1, "the widening must still apply to the call that was just approved")
-	assert.Zero(t, requester.callCount(), "#2305 §10 L781: automatic access never asks")
-
-	// Automatic per-call access must not create a stored path grant.
-	persisted := tool.approvalGrants.PathGrantsFor("session-1", "agent-1")
-	assert.Empty(t, persisted, "finding #5 regression: 'Allow once' must not persist a PathGrant into the session store")
-
-	// The next call can also proceed without asking or relying on a stored grant.
-	perm2, result2 := tool.enforceShellPermissionMode(ctx, cmd)
-	require.Nil(t, result2)
-	require.NotNil(t, perm2)
-	assert.Zero(t, requester.callCount(), "#2305 §10 L781: automatic access never asks")
+	for call := 1; call <= 2; call++ {
+		perm, result := tool.enforceShellPermissionMode(ctx, cmd)
+		require.Nil(t, perm, "call %d must be refused with no per-call access", call)
+		require.NotNil(t, result, "call %d must be refused", call)
+		assert.True(t, result.IsError)
+		assert.Nil(t, result.ExitCode, "call %d must refuse before any child starts", call)
+		assert.Equal(t, outsideWriteRefusal2305, result.ForLLM)
+		assert.Zero(t, requester.callCount(), "#2305: a refused outside write never asks a person")
+		persisted := tool.approvalGrants.PathGrantsFor("session-1", "agent-1")
+		assert.Empty(t, persisted, "nothing may be stored after call %d", call)
+		data, err := os.ReadFile(outsideFile)
+		require.NoError(t, err)
+		assert.Empty(t, data, "the file must stay unchanged after call %d", call)
+	}
 }
 
-// Auto neither asks nor stores a path grant, even when the approval stand-in
-// is configured to record one if it is ever called.
+// Both calls to an outside file are refused, with no card and nothing stored,
+// even when the approval stand-in is configured to record a grant if called.
 func TestEnforceShellPermissionMode_AutoDoesNotPersistBetweenCalls(t *testing.T) {
 	tool, ctx, requester, _ := permTestFixture(t, ShellModeAuto, true) // recordGrant defaults to approve (true)
 
@@ -53,14 +52,18 @@ func TestEnforceShellPermissionMode_AutoDoesNotPersistBetweenCalls(t *testing.T)
 	require.NoError(t, os.WriteFile(outsideFile, nil, 0o600))
 	cmd := "echo hi > " + outsideFile
 
-	_, result := tool.enforceShellPermissionMode(ctx, cmd)
-	require.Nil(t, result)
-	require.Zero(t, requester.callCount(), "#2305 §10 L781: automatic access never asks")
-
-	persisted := tool.approvalGrants.PathGrantsFor("session-1", "agent-1")
-	require.Empty(t, persisted, "Auto without a card cannot persist a timed grant")
-
-	_, result2 := tool.enforceShellPermissionMode(ctx, cmd)
-	require.Nil(t, result2)
-	assert.Zero(t, requester.callCount(), "#2305 §10 L781: automatic access never asks")
+	for call := 1; call <= 2; call++ {
+		perm, result := tool.enforceShellPermissionMode(ctx, cmd)
+		require.Nil(t, perm, "call %d must be refused with no per-call access", call)
+		require.NotNil(t, result, "call %d must be refused", call)
+		assert.True(t, result.IsError)
+		assert.Nil(t, result.ExitCode, "call %d must refuse before any child starts", call)
+		assert.Equal(t, outsideWriteRefusal2305, result.ForLLM)
+		assert.Zero(t, requester.callCount(), "#2305: a refused outside write never asks a person")
+		persisted := tool.approvalGrants.PathGrantsFor("session-1", "agent-1")
+		require.Empty(t, persisted, "nothing may be stored after call %d", call)
+		data, err := os.ReadFile(outsideFile)
+		require.NoError(t, err)
+		assert.Empty(t, data, "the file must stay unchanged after call %d", call)
+	}
 }

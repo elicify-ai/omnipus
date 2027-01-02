@@ -289,6 +289,16 @@ func (h *parityS051TickRemover) AfterTool(_ context.Context, result *ToolResultH
 	return result, HookDecision{Action: HookActionContinue}, nil
 }
 
+// p2305TaskAutoOff sets the task's Auto off. #2305 part one §2/§3: a task run
+// with Auto on may use its saved website login, so the rows that test the
+// Auto-off login rules state Auto off on the task explicitly.
+func p2305TaskAutoOff(t *testing.T, al *AgentLoop, taskID string) {
+	t.Helper()
+	off := true
+	_, err := GetTaskStore(al).Update(taskID, task.Patch{AskBeforeApprovalSteps: &off})
+	require.NoError(t, err, "setup: the task has Auto off")
+}
+
 func TestParity_S051_14_TickTakenMidRun_FillRefusedM56_NothingTyped(t *testing.T) {
 	pages := browserpages.Start(t)
 	w := newParityFireLoop(t, true)
@@ -303,6 +313,7 @@ func TestParity_S051_14_TickTakenMidRun_FillRefusedM56_NothingTyped(t *testing.T
 	w.taskWithGoal(t, taskID,
 		[]task.AcceptanceCriterion{behaviorCriterion("the fill was attempted", "browser_type")},
 		[]task.AcceptanceCriterion{behaviorCriterion("the fill was attempted", "browser_type")})
+	p2305TaskAutoOff(t, w.al, taskID)
 	ref := w.cardLogin(t, site)
 	w.approveLogin(t, taskID, ref, site)
 	start, err := GetTaskStore(w.al).Get(taskID)
@@ -385,6 +396,7 @@ func TestParity_S051_19_HelperTypesNoLogin_M76_NothingTyped(t *testing.T) {
 	w.taskWithGoal(t, taskID,
 		[]task.AcceptanceCriterion{behaviorCriterion("the helper was launched", "delegate")},
 		[]task.AcceptanceCriterion{behaviorCriterion("the helper was launched", "delegate")})
+	p2305TaskAutoOff(t, w.al, taskID)
 	ref := w.cardLogin(t, site)
 	w.approveLogin(t, taskID, ref, site)
 

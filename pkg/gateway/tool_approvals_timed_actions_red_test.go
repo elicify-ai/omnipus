@@ -231,17 +231,15 @@ func TestToolApprovals_TimedActions(t *testing.T) {
 		assertTimedDecisionIdentity(t, readAllAuditEntries(t, filepath.Join(h.api.homePath, "system")), entry, "allow_for", "3h", start.Add(3*time.Hour))
 	})
 	t.Run("S-124 each retired or malformed answer preserves the same card", testTimedCardMalformed)
-	t.Run("S-125 exact-action keeps one-request actions and refuses time", func(t *testing.T) {
+	t.Run("S-125 always-ask keeps one-request actions and refuses time", func(t *testing.T) {
 		h := newTimedCardHarness(t)
 		entry, _ := h.card(t, "set_channel_outbound")
 		snap := h.handler.pendingApprovalSnapshot(entry)
 		assert.Equal(t, []string{"allow_once", "deny", "cancel"}, snap.OfferedActions)
 		assert.Empty(t, snap.AllowDurations)
 		w := postToolApprovalRaw(t, h.api, entry.ApprovalID, `{"action":"allow_for","duration":"1h"}`)
-		assert.Equal(t, http.StatusConflict, w.Code, "%s", w.Body.String())
-		var refusal gen.ErrorResponse
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &refusal))
-		assert.Equal(t, "This choice is not available for this request.", refusal.Error, "S-125 uses the exact-action refusal")
+		assert.Equal(t, http.StatusBadRequest, w.Code, "%s", w.Body.String())
+		assert.Contains(t, w.Body.String(), "always asks for approval", "S-125 retains the existing always-ask refusal")
 		assert.Equal(t, entry, h.reg.get(entry.ApprovalID), "refused time choice cannot consume the card")
 		assert.False(t, h.api.agentLoop.ApprovalGrants().IsAllowed(entry.SessionID, entry.AgentID, entry.ToolName, entry.Args))
 	})

@@ -17,7 +17,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
 
-const shellAutoNewFileText2305 = "New files can't be created in this folder. Connect the folder to the workspace first; then it works."
+const shellAutoNewFileText2305 = outsideWriteRefusal2305
 
 func TestShellAuto_NewFileOutside(t *testing.T) {
 	shellAutoRunModes2305(t, []string{"unlocked", "locked"}, func(t *testing.T, locked bool) {
@@ -54,15 +54,13 @@ func shellAutoCreationShapes2305(t *testing.T, locked, task bool) {
 			marker := filepath.Join(w.work, "started-"+filepath.Base(outside)+"-"+strings.NewReplacer(" ", "-").Replace(shape))
 			cmd = "printf started > " + cdelQuote(marker) + "; " + cmd
 			res := shellAutoCall2305(t, w, cmd, 0, nil)
-			if locked {
-				shellAutoStopped2305(t, res, shellAutoNewFileText2305)
-				require.Equal(t, shellAutoNewFileText2305, res.ForLLM)
-				cdelRequireEntriesEmpty(t, outside)
-				cdelRequireAbsent(t, marker)
-				_, _, err := workspace.CreateMount(w.home, w.wsID, "connect-"+strings.ReplaceAll(shape, " ", "-"), outside)
-				require.NoError(t, err)
-				res = shellAutoCall2305(t, w, cmd, 0, nil)
-			}
+			shellAutoStopped2305(t, res, shellAutoNewFileText2305)
+			require.Equal(t, shellAutoNewFileText2305, res.ForLLM)
+			cdelRequireEntriesEmpty(t, outside)
+			cdelRequireAbsent(t, marker)
+			_, _, err := workspace.CreateMount(w.home, w.wsID, "connect-"+strings.ReplaceAll(shape, " ", "-"), outside)
+			require.NoError(t, err)
+			res = shellAutoCall2305(t, w, cmd, 0, nil)
 			shellAutoRan2305(t, res)
 			shellAutoContent2305(t, marker, "started")
 			shellAutoContent2305(t, file, "final")

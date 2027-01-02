@@ -93,7 +93,10 @@ func TestL1WU2OmnipusPolicies_ExactSupportSetAndNoPerAgentAsk(t *testing.T) {
 	ask := []string{"delete_agent", "edit_skill", "remove_mcp_server", "add_mcp_server",
 		"configure_provider", "enable_channel", "configure_channel", "connect_channel", "set_channel_outbound",
 		"connect_mailbox", "set_agent_permissions", "remove_secret", "select_secret_version",
-		"environment_setup", "bash", "delete_task", "install_skill"}
+		"environment_setup", "bash", "delete_task", "install_skill",
+		// #2305 part one §7: these three ship Ask on a fresh install and
+		// Omnipus rides the ceiling.
+		"create_agent", "update_agent", "update_workspace"}
 	global := map[string]config.ToolPolicy{}
 	for name, p := range cfg.Sandbox.ToolPolicies {
 		global[name] = config.ToolPolicy(p)
@@ -129,7 +132,12 @@ func TestL1WU2OmnipusPolicies_ExactSupportSetAndNoPerAgentAsk(t *testing.T) {
 			if slices.Contains(support, name) {
 				godWant = "allow"
 			}
-			assert.Equal(t, godWant, tools.ResolveEffectivePolicy(pc, name), "FR-023 plus channels FR-036: active God Mode lifts ordinary Ask for supported tools; only Deny stays")
+			// Channels FR-033/036, Q22 B: this single tool bypasses the floor;
+			// all previously supported tools retain their original God Mode oracle.
+			if name == "set_channel_outbound" {
+				godWant = "ask"
+			}
+			assert.Equal(t, godWant, tools.ResolveEffectivePolicy(pc, name), "FR-023 plus channels FR-036: only set_channel_outbound always asks")
 			pc.GodMode = false
 		})
 	}

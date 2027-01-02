@@ -1,7 +1,7 @@
 package agent
 
 // Defensive regression test for the #2305 skill-write policy join: with Auto
-// off and the generic write_file policy Allow, a write whose path is a benign
+// ON and the generic write_file policy Allow, a write whose path is a benign
 // alias (a workspace symlink resolving into an installed skill folder) is
 // still decided as a skill change (skills spec r15 §10.1: the file tool's
 // policy and edit_skill compose strictest-wins, so the generic Allow alone
@@ -9,6 +9,7 @@ package agent
 // arguments name the symlink-resolved real fixture target, and the person's
 // refusal leaves the fixture bytes unchanged; edit_skill Deny refuses with
 // reason skill_edit_denied, opens no card, and leaves the bytes unchanged.
+// #2305 part one §2: edit_skill asks, so Auto cannot run this write.
 //
 // Only the decision path is real. Before the turn, the production write_file
 // body is replaced by an inert test-only wrapper of the SAME production
@@ -84,6 +85,7 @@ func TestSkillWritePolicyJoin2305_AliasedWriteStillUsesEditSkill(t *testing.T) {
 			// agent is granted, one file inside it, and a workspace symlink
 			// alias onto that file.
 			cfg, tmpHome := baseLoopDenialTestConfig(t)
+			cfg.Sandbox.AutoApprove = true
 			t.Setenv(config.EnvHome, tmpHome)
 			t.Setenv(config.EnvBuiltinSkills, t.TempDir())
 			skillsDir := filepath.Join(tmpHome, "skills")

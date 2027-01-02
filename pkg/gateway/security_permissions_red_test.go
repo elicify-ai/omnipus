@@ -280,17 +280,10 @@ func TestPermissionsPatch_SkillAndVisibilityMembers(t *testing.T) {
 		require.JSONEq(t, before.Body.String(), w.Body.String(), "C-2 complete pre-existing map is preserved, including installed plan")
 	})
 
-	t.Run("D6#12 outbound Allow is stored", func(t *testing.T) {
+	t.Run("D6#12 always-ask tool cannot take allow", func(t *testing.T) {
 		api, routes := newPermissionsAPI(t)
 		w := patchPermissions(t, api, routes, `{"policies":{"set_channel_outbound":"allow"}}`)
-		require.Equal(t, http.StatusOK, w.Code, "#2305 §6, body: %s", w.Body.String())
-		after := getPermissions(t, api, routes)
-		require.Equal(t, http.StatusOK, after.Code, "%s", after.Body.String())
-		var stored struct {
-			Policies map[string]string `json:"policies"`
-		}
-		require.NoError(t, json.Unmarshal(after.Body.Bytes(), &stored))
-		require.Equal(t, "allow", stored.Policies["set_channel_outbound"])
+		require.Equal(t, http.StatusBadRequest, w.Code, "AlwaysAskAllowViolation (C-2), body: %s", w.Body.String())
 	})
 
 	t.Run("D6#13 two tabs changing different keys both keep their change", func(t *testing.T) {

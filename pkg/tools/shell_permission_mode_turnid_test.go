@@ -102,7 +102,7 @@ const turnIDAssertionMsg = "ADR-092 escalation must carry the calling turn's non
 	"and the bash call hangs until the user cancels (reproduces UAT tester t5, session " +
 	"session_01M390ZHHGPP4M3J6MSKJRM003, 2026-09-24)"
 
-// #2305 §10 L780: outside writes and network calls no longer put this turn on a card.
+// #2305: an outside write under Auto is refused and still leaves no card.
 func TestEnforceShellPermissionMode_D7FilesystemAutoLeavesNoCard(t *testing.T) {
 	tool, ctx, _, _ := permTestFixture(t, ShellModeAuto, true)
 	capture := &turnIDCapturingApprovalRequester{approve: true}
@@ -114,8 +114,11 @@ func TestEnforceShellPermissionMode_D7FilesystemAutoLeavesNoCard(t *testing.T) {
 	require.NoError(t, os.WriteFile(outsideFile, []byte("fixture"), 0o600))
 	cmd := "touch " + outsideFile
 	perm, result := tool.enforceShellPermissionMode(ctx, cmd)
-	require.Nil(t, result, "Auto must permit the existing outside file for this call")
-	require.NotNil(t, perm)
+	require.Nil(t, perm, "Auto must refuse the outside write with no per-call access")
+	require.NotNil(t, result)
+	assert.True(t, result.IsError)
+	assert.Nil(t, result.ExitCode, "the refusal must come before any child starts")
+	assert.Equal(t, outsideWriteRefusal2305, result.ForLLM)
 	require.Zero(t, capture.calls, "there must be no approval to carry a turn ID")
 	assert.Empty(t, capture.lastTurnID)
 }

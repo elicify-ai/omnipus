@@ -71,7 +71,7 @@ func TestTaskField_AgentMayTurnOnButNotOffAndReadsAgree(t *testing.T) {
 
 	res = update.Execute(ctx, map[string]any{"task_id": tk.ID, fieldApproval2305: false, "title": "must not be changed"})
 	require.True(t, res.IsError, "agent may not turn off the human's questions")
-	require.Equal(t, `Only a person can turn off "Ask me before steps that need approval". Nothing was changed.`, res.ForLLM)
+	require.Equal(t, `Only a person can turn Auto back on for this task. Nothing was changed.`, res.ForLLM)
 	requireGetApprovalOn2305(t, get.Execute(ctx, args))
 	stored, err := store.Get(tk.ID)
 	require.NoError(t, err)
