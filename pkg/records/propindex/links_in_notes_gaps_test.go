@@ -14,11 +14,14 @@ import (
 )
 
 // TestEscapedEmbedMarkerIsNotALink: an odd number of backslashes before an
-// embed marker makes it plain text; an even number leaves it an embed.
+// embed marker makes only the `!` plain text, so the link after it is an
+// ordinary link and not an embed; an even number leaves it an embed.
 func TestEscapedEmbedMarkerIsNotALink(t *testing.T) {
-	t.Run("backslash before an embed marker gives nothing", func(t *testing.T) {
+	t.Run("backslash before an embed marker leaves an ordinary link", func(t *testing.T) {
 		links := ExtractLinks([]byte("\\![[Off Embed]]\n"))
-		assertLinkShapes(t, "backslash before embed marker", links, []linkShape{})
+		assertLinkShapes(t, "backslash before embed marker", links, []linkShape{
+			{Elem: 0, Target: "Off Embed", Heading: "", Display: "", Embed: false},
+		})
 	})
 
 	t.Run("escaped backslash before an embed marker stays an embed", func(t *testing.T) {
