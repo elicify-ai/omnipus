@@ -34,16 +34,9 @@ var approvalAllowDurations = []string{
 	string(gen.ApprovalAllowDurationN1d),
 }
 
-// oneRequestKinds are the shell escalations whose answer covers this one
-// call only: the blind-spot file check records nothing to widen (C-26).
-var oneRequestKinds = map[string]bool{"fs_preflight_blind": true}
-
-// shellPreflightKinds are the shell pre-flight cards (D7, D8, and P8's
-// combined blind card) whose narrow allowance (one path with its access, the
-// named addresses; for blind_preflight only the network part) the shell tool
-// records itself once the call is released, for the time carried on the
-// outcome (ApprovalOutcome.AllowFor).
-var shellPreflightKinds = map[string]bool{"fs_preflight": true, "network_preflight": true, "blind_preflight": true}
+// destructiveKind is the adr092_kind of the card for a shell command that
+// destroys something. A yes covers that one call only.
+const destructiveKind = "destructive"
 
 func approvalKind(e *approvalEntry) string {
 	kind, _ := e.Args["adr092_kind"].(string)
@@ -52,11 +45,14 @@ func approvalKind(e *approvalEntry) string {
 
 // offeredActions computes the answers a card offers and the time choices
 // that go with them, when the card is raised (C-24, C-26). The server
-// accepts only these. An always-ask tool, an exact-action tool and a
-// one-request shell escalation offer no time choice; every other tool card
-// offers Allow for 1 hour / 3 hours / 1 day. Cancel is on every card, as
-// today.
+// accepts only these. An always-ask tool, an exact-action tool and a shell
+// command that destroys something offer no time choice; every other tool card
+// offers Allow for 1 hour / 3 hours / 1 day. Cancel is on every card except
+// that of a website login, which is only a yes or a no.
 func offeredActions(e *approvalEntry) (actions, durations []string) {
+	if e.Login != nil {
+		return loginCardActions(), []string{}
+	}
 	if actions, durations, ok := skillCardOffers(e); ok {
 		return actions, durations
 	}
@@ -65,7 +61,7 @@ func offeredActions(e *approvalEntry) (actions, durations []string) {
 		string(gen.ToolApprovalActionRequestActionDeny),
 		string(gen.ToolApprovalActionRequestActionCancel),
 	}
-	if tools.IsAlwaysAsk(e.ToolName) || tools.IsExactActionTool(e.ToolName) || oneRequestKinds[approvalKind(e)] {
+	if tools.IsAlwaysAsk(e.ToolName) || tools.IsExactActionTool(e.ToolName) || approvalKind(e) == destructiveKind {
 		return once, []string{}
 	}
 	return []string{
@@ -153,15 +149,10 @@ var errAllowanceNotRecorded = errors.New("the request has no agent or tool to al
 // recordTimedAllowance stores the card's timed allowance for the agent the
 // card names (C-26), never for the agent of the chat it is shown in. An
 // ordinary tool is covered whole; a bash call by its exact command or, with
-// scope prefix, its command family. A shell pre-flight card's narrow
-// allowance is recorded by the shell tool itself when the call is released,
-// so nothing is stored here for it and no end time is known.
+// scope prefix, its command family.
 func (a *restAPI) recordTimedAllowance(
 	entry *approvalEntry, requested gen.ToolApprovalActionRequestScope, d time.Duration,
 ) (time.Time, gen.ToolApprovalResponseScope, error) {
-	if shellPreflightKinds[approvalKind(entry)] {
-		return time.Time{}, gen.ToolApprovalResponseScopeExact, nil
-	}
 	grants := a.agentLoop.ApprovalGrants()
 	if requested == gen.ToolApprovalActionRequestScopePrefix && entry.ToolName == "bash" {
 		if g, ok := tools.BashPrefixGrantFor(entry.Args); ok {

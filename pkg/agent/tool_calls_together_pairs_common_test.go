@@ -11,6 +11,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -172,6 +173,44 @@ func togetherSeedNote(t *testing.T, col *knowledge.Collection, relPath, title, b
 // ---------------------------------------------------------------------------
 // Common-gate result-only cases
 // ---------------------------------------------------------------------------
+
+func togetherPairCommonRunDoctor(t *testing.T) {
+	al, _, provider, gate := togetherCommonStart(t, func(al *AgentLoop, home string) {
+		credPath := filepath.Join(home, "credentials.json")
+		require.NoError(t, os.WriteFile(credPath, []byte("{}"), 0o644), "SETUP: write a world-readable credentials file")
+		require.NoError(t, os.Chmod(credPath, 0o644), "SETUP: keep credentials.json world-readable regardless of umask")
+		require.NoError(t, os.MkdirAll(filepath.Join(home, "system"), 0o700), "SETUP: create the system dir")
+		al.RegisterTool(tools.NewAgentListTool(func() []tools.AgentInfo {
+			return []tools.AgentInfo{{ID: "agent-alpha-2486", Name: "Alpha Agent 2486", Type: "Main"}}
+		}))
+		al.RegisterTool(systools.NewDoctorRunTool(&systools.Deps{
+			Home:       home,
+			ConfigPath: filepath.Join(home, "config.json"),
+		}))
+	}, []string{"run_doctor", "list_agents"},
+		autoToolCall("doctor-a", "run_doctor", `{}`),
+		autoToolCall("agents-b", "list_agents", `{}`),
+	)
+
+	gotDoctor, gotAgents := togetherRunCommonGate(t, al, provider, gate,
+		"doctor-a", "agents-b", "run_doctor and list_agents")
+	assert.Contains(t, gotDoctor, "checks_failed_pct")
+	var report struct {
+		Issues []struct {
+			Message string `json:"message"`
+		} `json:"issues"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(gotDoctor), &report), "run_doctor returns JSON, got: %s", gotDoctor)
+	found := false
+	for _, issue := range report.Issues {
+		if issue.Message == "credentials.json is world/group-readable (permissions too open)" {
+			found = true
+		}
+	}
+	assert.True(t, found, "run_doctor must report the open credentials file; got: %s", gotDoctor)
+	assert.Contains(t, gotAgents, "agent-alpha-2486")
+	assert.Contains(t, gotAgents, "Alpha Agent 2486")
+}
 
 func togetherPairCommonGrep(t *testing.T) {
 	al, _, provider, gate := togetherCommonStart(t, nil, []string{"grep"},

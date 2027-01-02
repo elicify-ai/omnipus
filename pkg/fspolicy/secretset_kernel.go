@@ -473,7 +473,7 @@ func KernelDeniedNodesFor(home, workDir string, extraBranchRoots ...string) []st
 	// and document allowances) add their own chains, so an ancestor such as
 	// toolchains/ is enumerated and never granted wholesale — without that, a
 	// parent-rule explosion would hand a read-only generation write access.
-	roots := make([]string, 0, 1+len(extraBranchRoots))
+	roots := make([]string, 0)
 	if workDir != "" {
 		roots = append(roots, filepath.Clean(workDir))
 	}

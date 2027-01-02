@@ -13,6 +13,7 @@ import (
 	"context"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
@@ -57,20 +58,47 @@ func (al *AgentLoop) autoApproveActiveFor(ts *turnState) bool {
 	return al.autoApproveActive(ts.transcriptSessionID)
 }
 
-// autoApproveFor returns the Auto verdict for one call whose effective
-// policy has already resolved to "ask". It returns an "asks" verdict for
-// bash (bash has its own ADR-092 shell mode) and whenever Auto is not
-// active; otherwise it consults pkg/tools' classifier with the agent's own
-// registered instance and the turn context the tool will execute under, so
-// the classifier resolves paths exactly as the tool will.
+// skillAsksSettled says which questions about a skill are settled in sessionID
+// without a person: all of them while God Mode is in force, the permission of
+// the skill while Auto-approve is on. Nothing is recorded as approved.
+func (al *AgentLoop) skillAsksSettled(sessionID string) tools.SkillAsksSettled {
+	switch {
+	case al == nil:
+		return tools.SkillAsksNone
+	case GodModeActive(al.GetConfig()):
+		return tools.SkillAsksAll
+	case al.autoApproveActive(sessionID):
+		return tools.SkillAsksPermission
+	default:
+		return tools.SkillAsksNone
+	}
+}
+
+// autoApproveFor returns the Auto verdict for a call whose effective policy
+// is Ask. It applies the runtime exceptions before consulting the tool table.
 func (ex *agentLoopRunTurnToolsExecute) autoApproveFor() tools.AutoVerdict {
 	rt := ex.rx.rr.rq.ri.rf.rt
 	ts := rt.ts
 	if ex.toolName == "bash" {
 		return tools.AutoVerdict{Class: tools.AutoVerdictClassAsks, Reason: "bash is decided by its own shell permission mode"}
 	}
+	// The two email tools ask in a chat and run in a task whose Auto is on,
+	// also while God Mode is in force. A turn that refuses approvals at once,
+	// such as a finished run that is woken, is no running task.
+	if tools.AutoApproveClassOf(ex.toolName) == tools.AutoAsksInChats {
+		if !ts.opts.AutoDenyAsk && rt.al.inTaskRun(ts.transcriptSessionID) && rt.al.SessionAutoApprove(ts.transcriptSessionID) {
+			return tools.AutoVerdict{Run: true, Class: tools.AutoVerdictClassAsksInChats,
+				Reason: ex.toolName + " runs under Auto in the run of a task"}
+		}
+		return tools.AutoVerdict{Class: tools.AutoVerdictClassAsksInChats, Reason: ex.toolName + " asks in a chat"}
+	}
 	if !rt.al.autoApproveActiveFor(ts) {
 		return tools.AutoVerdict{Class: tools.AutoVerdictClassAsks, Reason: "Auto-approve is not active"}
+	}
+	// A file tool that writes into a skill folder changes a skill. When that
+	// needs approval, edit_skill's class decides, not the file tool's.
+	if ex.skillWriteKey != "" && rt.al.editSkillPolicy(ts) == string(config.ToolPolicyAsk) {
+		return tools.ClassifyAutoApprove(rt.turnCtx, "edit_skill", nil, ex.toolArgs)
 	}
 	var instance tools.Tool
 	if ts.agent != nil && ts.agent.Tools != nil {
@@ -91,10 +119,6 @@ func (al *AgentLoop) emitToolAutoApprovedAudit(ctx context.Context, ts *turnStat
 	if ts == nil {
 		return
 	}
-	var paths []string
-	for _, p := range verdict.Paths {
-		paths = append(paths, p.Real)
-	}
-	audit.EmitToolAutoApproved(ctx, al.auditLogger, ts.agentID, ts.sessionKey, toolName, string(verdict.Class), verdict.Reason, paths,
+	audit.EmitToolAutoApproved(ctx, al.auditLogger, ts.agentID, ts.sessionKey, toolName, string(verdict.Class), verdict.Reason, nil,
 		sandbox.TurnPolicyBaseInstalled())
 }

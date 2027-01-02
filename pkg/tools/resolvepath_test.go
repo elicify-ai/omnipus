@@ -845,19 +845,12 @@ func TestResolvePath_MidStringDotDotReentry_Read_NowOpen(t *testing.T) {
 // merges two call sites incorrectly) fails this test immediately rather
 // than only surfacing once the P2 ask-flow starts keying off op for real.
 //
-// Re-pointed 2026-09-24 (ADR-092 D9 Auto path check): read_file, write_file,
-// list_directory, edit_file/append_file and send_file no longer call
-// ResolvePathAllowingPatterns directly — they now go through
-// resolveAutoCheckedPath (auto_approve.go), which wraps that same
-// ResolvePathAllowingPatterns call with the post-resolution RecheckAutoPin
-// step and passes the identical, still-correct FSOp value straight through.
+// #2305 §1 removed the Auto-approve pin. read_file, list_directory and
+// send_file call ResolvePathAllowingPatterns directly; write_file, edit_file
+// and append_file use it through fileChangePath.authorize in file_change_lock.go.
 // browser_screenshot delegates its save to page_picture.go::saveInWorkFolder.
 // Pin both that delegation and the helper's FSOpWrite call: a correct helper
 // that the screenshot no longer uses must not make this guard pass.
-// write_file, edit_file and append_file now check their path through the shared
-// fileChangePath.authorize call in file_change_lock.go; the change rows below
-// pin that shared call, each changePath line's own rights and the exact lock
-// call counts in their Execute bodies.
 func TestGenericTools_PassDocumentedFSOp(t *testing.T) {
 	_, thisFile, _, ok := runtime.Caller(0)
 	if !ok {
@@ -872,7 +865,7 @@ func TestGenericTools_PassDocumentedFSOp(t *testing.T) {
 		tool    string
 		snippet string
 		// family true reads the whole shell*.go family (readShellSourcesForTest)
-		// instead of the single named file, so the pin survives the shell.go
+		// instead of the single named file, so the check survives the shell.go
 		// split moving a call site between siblings.
 		family bool
 	}{
@@ -880,13 +873,13 @@ func TestGenericTools_PassDocumentedFSOp(t *testing.T) {
 			dir:     toolsDir,
 			file:    "filesystem.go",
 			tool:    "read_file",
-			snippet: `resolveAutoCheckedPath(ctx, policy, t.Name(), FSOpRead, path, t.patterns, fspolicy.PathGrantAccessRead)`,
+			snippet: `ResolvePathAllowingPatterns(ctx, policy, t.Name(), "", FSOpRead, path, t.patterns)`,
 		},
 		{
 			dir:     toolsDir,
 			file:    "filesystem.go",
 			tool:    "list_directory",
-			snippet: `resolveAutoCheckedPath(ctx, policy, t.Name(), FSOpList, path, t.patterns, fspolicy.PathGrantAccessRead)`,
+			snippet: `ResolvePathAllowingPatterns(ctx, policy, t.Name(), "", FSOpList, path, t.patterns)`,
 		},
 		{
 			// FR-2.3a (ADR-063 / spec unified-file-access-and-mounts):
@@ -896,7 +889,7 @@ func TestGenericTools_PassDocumentedFSOp(t *testing.T) {
 			dir:     toolsDir,
 			file:    "send_file.go",
 			tool:    "send_file",
-			snippet: `resolveAutoCheckedPath(ctx, policy, t.Name(), FSOpSend, path, t.allowPaths, fspolicy.PathGrantAccessRead)`,
+			snippet: `ResolvePathAllowingPatterns(ctx, policy, t.Name(), "", FSOpSend, path, t.allowPaths)`,
 		},
 		{
 			dir:     toolsDir,
@@ -954,9 +947,9 @@ func TestGenericTools_PassDocumentedFSOp(t *testing.T) {
 		})
 	}
 
-	// The shared file-change check: one resolveAutoCheckedPath call, each
-	// receiver's changePath with its own rights, and the exact lock call
-	// counts in the three Execute bodies.
+	// The shared file-change check: one FSOpWrite resolver call, each
+	// receiver's changePath wiring, and the exact lock call counts in the
+	// three Execute bodies.
 	changeCases := []struct {
 		file    string
 		tool    string
@@ -966,28 +959,28 @@ func TestGenericTools_PassDocumentedFSOp(t *testing.T) {
 		{
 			file:    "file_change_lock.go",
 			tool:    "shared file change path check",
-			snippet: `resolveAutoCheckedPath(ctx, policy, p.toolName, FSOpWrite, p.path, p.patterns, p.access)`,
+			snippet: `ResolvePathAllowingPatterns(ctx, policy, p.toolName, "", FSOpWrite, p.path, p.patterns)`,
 			want:    1,
 		},
 		{
 			file: "file_change_lock.go",
-			tool: "write_file changePath rights",
+			tool: "write_file changePath wiring",
 			snippet: "func (t *WriteFileTool) changePath(path string) fileChangePath {\n" +
-				"\treturn fileChangePath{t.agentHome, t.restrict, t.Name(), path, t.patterns, fspolicy.PathGrantAccessWrite}\n}",
+				"\treturn fileChangePath{t.agentHome, t.restrict, t.Name(), path, t.patterns}\n}",
 			want: 1,
 		},
 		{
 			file: "file_change_lock.go",
-			tool: "edit_file changePath rights",
+			tool: "edit_file changePath wiring",
 			snippet: "func (t *EditFileTool) changePath(path string) fileChangePath {\n" +
-				"\treturn fileChangePath{t.agentHome, t.restrict, t.Name(), path, t.patterns, fspolicy.PathGrantAccessRead | fspolicy.PathGrantAccessWrite}\n}",
+				"\treturn fileChangePath{t.agentHome, t.restrict, t.Name(), path, t.patterns}\n}",
 			want: 1,
 		},
 		{
 			file: "file_change_lock.go",
-			tool: "append_file changePath rights",
+			tool: "append_file changePath wiring",
 			snippet: "func (t *AppendFileTool) changePath(path string) fileChangePath {\n" +
-				"\treturn fileChangePath{t.agentHome, t.restrict, t.Name(), path, t.patterns, fspolicy.PathGrantAccessRead | fspolicy.PathGrantAccessWrite}\n}",
+				"\treturn fileChangePath{t.agentHome, t.restrict, t.Name(), path, t.patterns}\n}",
 			want: 1,
 		},
 		{

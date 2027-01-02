@@ -3,6 +3,7 @@ package tools
 import (
 	"encoding/json"
 	"errors"
+	"sort"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 )
@@ -16,6 +17,32 @@ import (
 // AlwaysAskTools is the fixed list of tools that always ask for a fresh
 // approval, also in God Mode, and whose approvals are never remembered.
 var AlwaysAskTools = []string{"set_channel_outbound"}
+
+// GodModeAskToolList is the God Mode list: the tools whose stored settings
+// God Mode does not lift. Their stored settings count as without God Mode, so
+// Ask asks, Deny refuses and a person's own Allow runs. Unlike AlwaysAskTools
+// this list does not refuse a stored Allow, and it does not touch approvals or
+// grants of its own; its only effects are the one condition in
+// resolveEffectivePolicyWith and the asks_in_god_mode flag the tool registry
+// reports.
+var GodModeAskToolList = []string{
+	"add_mcp_server",
+	"connect_channel",
+	"connect_mailbox",
+	"configure_channel",
+	"delete_workspace",
+	"enable_channel",
+	"remove_mcp_server",
+	"remove_secret",
+	"reply",
+	"select_secret_version",
+	"send_email",
+	"set_channel_outbound",
+}
+
+// GodModeSettingNote is the sentence in the description of every tool on the
+// God Mode list. set_channel_outbound has a stricter sentence of its own.
+const GodModeSettingNote = " Its stored setting counts in God Mode too."
 
 // AlwaysAskAllowRefusal is the refusal every policy writer and the approval
 // endpoint return when asked to store or grant a lasting allow for a listed
@@ -33,6 +60,25 @@ func IsAlwaysAsk(name string) bool {
 		}
 	}
 	return false
+}
+
+// AsksInGodMode reports whether name is on the God Mode list: God Mode does
+// not lift its stored settings (exact match, no prefix or case folding).
+func AsksInGodMode(name string) bool {
+	for _, listed := range GodModeAskToolList {
+		if listed == name {
+			return true
+		}
+	}
+	return false
+}
+
+// GodModeAskTools returns a sorted copy of the God Mode list, for the
+// registry's asks_in_god_mode flag and the God Mode note.
+func GodModeAskTools() []string {
+	out := append([]string(nil), GodModeAskToolList...)
+	sort.Strings(out)
+	return out
 }
 
 // AlwaysAskAllowViolation reports the first always-ask tool (in AlwaysAskTools

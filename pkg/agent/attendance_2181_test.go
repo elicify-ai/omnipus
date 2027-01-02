@@ -8,11 +8,10 @@
 //
 //   - Test 9  TestAttendance_WhoStartedRoot_Table — one row per stored-fact
 //     rule (Chief Architect, 19:53Z 10 Dec, on the #2181 issue): task run
-//     kind scheduled → (c) refuse; task manual with no agent initiator →
-//     (a) its own run chat; task manual started via run_task → (b) the
-//     person-chat origin if one exists, else (c); plan InitiatedBy nil →
-//     (a). Traces to §4 US-4 AS-1..4, §10 BDD outline "who is asked for
-//     approval", §12 FR-011/FR-012/FR-019.
+//     kind scheduled now waits in its own run chat for an Ask on a checked
+//     task (#2305 FR-012/FR-015). The other #2181 control rows trace to
+//     §4 US-4 AS-1..4, §10 BDD
+//     outline "who is asked for approval", §12 FR-011/FR-012/FR-019.
 //   - Test 9b TestAttendance_OpenApprovalKeepsWaiting — an open case-(a)
 //     approval keeps the helper waiting; nothing is approved or refused
 //     automatically (US-4 AS-5, FR-022).
@@ -107,7 +106,7 @@ const (
 type att2181AskBashStub struct {
 	tools.BaseTool
 	mu        sync.Mutex
-	wasCalled bool
+	callCount int
 }
 
 func (s *att2181AskBashStub) Name() string { return att2181AskTool }
@@ -122,15 +121,19 @@ func (s *att2181AskBashStub) Parameters() map[string]any {
 func (s *att2181AskBashStub) Scope() tools.ToolScope { return tools.ScopeGeneral }
 func (s *att2181AskBashStub) Execute(_ context.Context, _ map[string]any) *tools.ToolResult {
 	s.mu.Lock()
-	s.wasCalled = true
+	s.callCount++
 	s.mu.Unlock()
 	return &tools.ToolResult{ForLLM: "bash stub executed"}
 }
 
 func (s *att2181AskBashStub) wasCalled2181() bool {
+	return s.executionCount2181() != 0
+}
+
+func (s *att2181AskBashStub) executionCount2181() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.wasCalled
+	return s.callCount
 }
 
 // att2181Approver records every approval request the loop raises.
@@ -301,6 +304,16 @@ func (f *att2181Fixture) newAtt2181Task(t *testing.T, title, originSessionID str
 	return tk
 }
 
+// startAtt2181TaskNow mirrors the REST and run_task callers: the stored
+// task must be in progress before dispatch, including when approval resumes.
+func (f *att2181Fixture) startAtt2181TaskNow(t *testing.T, id string, initiator *task.Initiator) (string, error) {
+	t.Helper()
+	inProgress := task.StatusInProgress
+	_, err := f.tasks.Update(id, task.Patch{Status: &inProgress})
+	require.NoError(t, err, "store the task as in progress before starting it")
+	return f.te.StartTaskNowAs(context.Background(), id, initiator)
+}
+
 // att2181AwaitRun was removed with the 9b narrowing (CA 10:31Z); #2196 restores the 9b terminal check.
 
 // att2181RunSession reads the run session a task record bound to.
@@ -382,21 +395,20 @@ func (f *att2181Fixture) att2181AwaitRunFor(t *testing.T, tkID string, wantCalls
 
 func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 	cases := []struct {
-		name        string
-		kind        string // scheduled | manual-person | run-task-origin | run-task-noorigin | occurrence | plan-person
-		wantRaised  bool   // (a)/(b): an approval must be raised; (c): never
-		wantDest    string // "run" | "origin": which chat the approval names
-		wantRefusal bool   // (c): the refusal names tool, command and rule
+		name       string
+		kind       string // scheduled | manual-person | run-task-origin | run-task-noorigin | occurrence | plan-person
+		wantRaised bool   // a checked run must raise an approval
+		wantDest   string // "run" | "origin": which chat the approval names
 	}{
-		// (c) — scheduled: refused at once; FR-019 naming asserted.
-		{name: "task run kind scheduled refuses and names command (c)", kind: "scheduled", wantRaised: false, wantRefusal: true},
+		// #2305: an active checked scheduled task waits in its own run chat.
+		{name: "scheduled checked task waits in its run chat", kind: "scheduled", wantRaised: true, wantDest: "run"},
 		// (a) — manual, no agent initiator: the run's own chat.
 		{name: "task manual person Run now asks in its own run chat (a)", kind: "manual-person", wantRaised: true, wantDest: "run"},
 		{name: "task calendar Run now asks in its own run chat (a)", kind: "occurrence", wantRaised: true, wantDest: "run"},
 		// (b) — manual via run_task with a person-chat origin.
 		{name: "task manual run_task with person chat origin asks in the origin chat (b)", kind: "run-task-origin", wantRaised: true, wantDest: "origin"},
-		// (b)-else-(c) — manual via run_task, no person-chat origin.
-		{name: "task manual run_task without origin refuses and names command (c)", kind: "run-task-noorigin", wantRaised: false, wantRefusal: true},
+		// FR-012: an active unchecked run does not depend on an origin chat.
+		{name: "unchecked manual run_task without origin runs without a card", kind: "run-task-noorigin"},
 		// (a) — plan approved/played by a person (InitiatedBy nil): the
 		// member run's own chat.
 		{name: "plan member of person-started plan asks in its run chat (a)", kind: "plan-person", wantRaised: true, wantDest: "run"},
@@ -421,8 +433,7 @@ func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 			// ordering oracle ("a person must answer before it runs") is
 			// observable — mode "approve" answered instantaneously, which
 			// made the old never-executed check unsatisfiable by the
-			// fixture's own semantics. (c) rows never see an approval; their
-			// mode is irrelevant and stays "approve".
+			// fixture's own semantics. The unchecked row raises no card.
 			if tc.wantRaised {
 				f.approver.mode = "hold"
 				t.Cleanup(f.approver.release2181) // a failing row must not park its turn forever
@@ -432,6 +443,10 @@ func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 			switch tc.kind {
 			case "scheduled":
 				tk := f.newAtt2181Task(t, "scheduled-root", "")
+				ask := true
+				stored, err := f.tasks.Update(tk.ID, task.Patch{AskBeforeApprovalSteps: &ask})
+				require.NoError(t, err)
+				requireTaskBoxOn2305(t, stored)
 				require.NoError(t, f.te.ExecuteTask(context.Background(), tk.ID, nil))
 				f.att2181AwaitRunFor(t, tk.ID, 2, tc.wantRaised)
 				runSession = f.att2181RunSession(t, tk.ID)
@@ -440,7 +455,11 @@ func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 				// StartTaskNowAs(ctx, id, nil): nil initiator = a person (the
 				// REST Run now / Start Task handlers).
 				tk := f.newAtt2181Task(t, "person-run-now", "")
-				sess, err := f.te.StartTaskNowAs(context.Background(), tk.ID, nil)
+				ask := true
+				stored, err := f.tasks.Update(tk.ID, task.Patch{AskBeforeApprovalSteps: &ask})
+				require.NoError(t, err)
+				requireTaskBoxOn2305(t, stored)
+				sess, err := f.startAtt2181TaskNow(t, tk.ID, nil)
 				require.NoError(t, err)
 				require.NotEmpty(t, sess)
 				runSession = sess
@@ -449,6 +468,10 @@ func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 			case "occurrence":
 				// Calendar "Run now": StartOccurrenceRun, run kind manual.
 				tk := f.newAtt2181Task(t, "calendar-run-now", "")
+				ask := true
+				stored, err := f.tasks.Update(tk.ID, task.Patch{AskBeforeApprovalSteps: &ask})
+				require.NoError(t, err)
+				requireTaskBoxOn2305(t, stored)
 				require.NoError(t, f.te.StartOccurrenceRun(context.Background(), tk.ID, nil))
 				f.att2181AwaitRunFor(t, tk.ID, 2, tc.wantRaised)
 				runSession = f.att2181RunSession(t, tk.ID)
@@ -458,7 +481,10 @@ func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 				// person chat it was created from (OriginSessionID).
 				originChat = newTestSteeringSession(t, f.al, att2181Workspace)
 				tk := f.newAtt2181Task(t, "agent-run-task-from-chat", originChat)
-				sess, err := f.te.StartTaskNowAs(context.Background(), tk.ID,
+				ask := true
+				_, err := f.tasks.Update(tk.ID, task.Patch{AskBeforeApprovalSteps: &ask})
+				require.NoError(t, err)
+				sess, err := f.startAtt2181TaskNow(t, tk.ID,
 					&task.Initiator{AgentID: testDefaultAgentID, Depth: 0})
 				require.NoError(t, err)
 				require.NotEmpty(t, sess)
@@ -467,12 +493,16 @@ func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 
 			case "run-task-noorigin":
 				tk := f.newAtt2181Task(t, "agent-run-task-no-chat", "")
-				sess, err := f.te.StartTaskNowAs(context.Background(), tk.ID,
+				require.False(t, tk.AskBeforeApprovalSteps, "fixture: the active run starts unchecked")
+				sess, err := f.startAtt2181TaskNow(t, tk.ID,
 					&task.Initiator{AgentID: testDefaultAgentID, Depth: 0})
 				require.NoError(t, err)
 				require.NotEmpty(t, sess)
 				runSession = sess
-				f.att2181AwaitRunFor(t, tk.ID, 2, tc.wantRaised)
+				require.Eventually(t, func() bool {
+					_, seen := handbackToolReceipt2305(f.prov, att2181AskTool+"-0")
+					return seen
+				}, 15*time.Second, 20*time.Millisecond, "the active unchecked run must return the Bash outcome to the model")
 
 			case "plan-person":
 				// Plan approved by a PERSON (InitiatedBy nil — the same write
@@ -489,8 +519,10 @@ func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 				require.NoError(t, err)
 				tk := f.newAtt2181Task(t, "member-of-person-plan", "")
 				planID := p.ID
-				_, err = f.tasks.Update(tk.ID, task.Patch{PlanID: &planID})
+				ask := true
+				stored, err := f.tasks.Update(tk.ID, task.Patch{PlanID: &planID, AskBeforeApprovalSteps: &ask})
 				require.NoError(t, err)
+				requireTaskBoxOn2305(t, stored)
 				require.NoError(t, f.te.ExecuteTask(context.Background(), tk.ID, nil))
 				f.att2181AwaitRunFor(t, tk.ID, 2, tc.wantRaised)
 				runSession = f.att2181RunSession(t, tk.ID)
@@ -502,9 +534,13 @@ func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 			reqs := f.approver.recorded()
 			if tc.wantRaised {
 				// (a)/(b): the ask-policy call must be RAISED, not refused.
-				require.NotEmpty(t, reqs,
-					"no approval was raised for the ask-policy bash call — the run was treated as "+
-						"unattended; US-4/FR-011/FR-012 require a person-started root to ask a person")
+				require.NotEmpty(t, reqs, "no approval was raised for the ask-policy Bash call")
+				if tc.kind == "scheduled" {
+					require.Len(t, reqs, 1, "the checked scheduled root raises exactly one card")
+					require.Equal(t, att2181AskTool, reqs[0].ToolName)
+					require.Equal(t, att2181AskTool+"-0", reqs[0].ToolCallID)
+					require.Equal(t, att2181AskCommand, reqs[0].Args["command"])
+				}
 				// US-4, the ORDERING form (REAIM-b4-1): while the person's
 				// answer is pending, the call must not have executed.
 				require.False(t, f.stub.wasCalled2181(),
@@ -537,31 +573,27 @@ func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 							"approval frame to the session named here); got %q, want the run session %q",
 						reqs[0].SessionID, runSession)
 				case "origin":
-					require.Equal(t, originChat, reqs[0].SessionID,
-						"case (b): the approval must surface in the person chat named by the task's "+
-							"OriginSessionID (US-4 AS-3, CA-B4-1); got %q, want %q",
-						reqs[0].SessionID, originChat)
+					require.Equal(t, runSession, reqs[0].SessionID, "the request belongs to the run")
+					require.Equal(t, originChat, shownApprovalChat(t, f.al, reqs[0].SessionID),
+						"the card is shown in the chat recorded on the task")
 				}
 				// The call waits for the person; nothing is auto-refused.
 				require.NotContains(t, f.att2181ModelFacingDenial(t), "permission_denied",
-					"an attended run must not answer the ask-policy call with a refusal payload")
+					"the model must not receive a refusal after Yes")
+				if tc.kind == "scheduled" {
+					result, seen := handbackToolReceipt2305(f.prov, att2181AskTool+"-0")
+					require.True(t, seen, "the approved Bash receipt reaches the model")
+					require.Equal(t, "bash stub executed", result)
+				}
 				return
 			}
 
-			// (c): refused at once — no approval may be raised...
-			require.Empty(t, reqs,
-				"an unreachable root must refuse at once (FR-019); an approval request was raised instead")
-			// ...and the refusal must name the tool, the exact command and the ask rule.
-			if tc.wantRefusal {
-				denial := f.att2181ModelFacingDenial(t)
-				require.Contains(t, denial, att2181AskTool,
-					"FR-019: the refusal must name the tool %q", att2181AskTool)
-				require.Contains(t, denial, att2181AskCommand,
-					"FR-019: the refusal must name the exact command %q so a schedule owner can "+
-						"allow it deliberately; refusal was: %s", att2181AskCommand, denial)
-				require.Contains(t, strings.ToLower(denial), "ask",
-					"FR-019: the refusal must name the ask rule that refused the call; refusal was: %s", denial)
-			}
+			// Pinned to the actual no-origin active start above, not a headless wake.
+			require.Empty(t, reqs, "an ordinary call in the unchecked run must raise no card")
+			require.True(t, f.stub.wasCalled2181(), "Bash must have executed")
+			result, seen := handbackToolReceipt2305(f.prov, att2181AskTool+"-0")
+			require.True(t, seen)
+			require.Equal(t, "bash stub executed", result)
 		})
 	}
 }
@@ -582,12 +614,15 @@ func TestAttendance_OpenApprovalKeepsWaiting(t *testing.T) {
 	f.approver.mode = "block"
 
 	tk := f.newAtt2181Task(t, "open-approval-waits", "")
-	sess, err := f.te.StartTaskNowAs(context.Background(), tk.ID, nil)
+	ask := true
+	stored, err := f.tasks.Update(tk.ID, task.Patch{AskBeforeApprovalSteps: &ask})
+	require.NoError(t, err)
+	requireTaskBoxOn2305(t, stored)
+	sess, err := f.startAtt2181TaskNow(t, tk.ID, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, sess)
 
-	// The approval must be raised (case (a)) — on release this fails,
-	// because the run is auto-denied instead of asking.
+	// A checked run must raise its approval before we can observe the wait.
 	require.Eventually(t, func() bool { return len(f.approver.recorded()) >= 1 },
 		15*time.Second, 20*time.Millisecond,
 		"SETUP: no approval was raised (case (a) missing on release) — there is no open "+
@@ -628,35 +663,42 @@ func TestAttendance_OpenApprovalKeepsWaiting(t *testing.T) {
 		"the person's answer must settle the open approval — no second raise and no refusal may appear")
 }
 
-// TestAttendance_ScheduledRootHandBackStaysUnattended — spec §11 test 9c
-// (US-4 AS-6): a scheduled root whose helper hands back stays unattended.
+// TestAttendance_ScheduledRootHandBackStaysUnattended: the initial No
+// stops the first Bash. A hand-back wakes a Done task and must not ask again.
 func TestAttendance_ScheduledRootHandBackStaysUnattended(t *testing.T) {
-	f, tk, _ := newAtt2181HandBackTree(t, "scheduled-handback")
+	f, tk, run := newAtt2181HandBackTree(t, "scheduled-handback")
+	requireFinishedTaskHandBack2305(t, f, tk.ID)
+	first := f.approver.recorded()
+	require.Len(t, first, 1, "only the initial run asks")
 
-	// Hand the helper back: the parent's continuation turn runs from the
-	// hand-back and calls the ask-policy tool.
 	f.att2181HandBack(t)
 
-	// Still unattended: refused at once, no approval raised.
-	require.Empty(t, f.approver.recorded(),
-		"a scheduled root must stay unattended after a hand-back (US-4 AS-6); an approval was raised")
-	require.False(t, f.stub.wasCalled2181(), "bash must never execute on a scheduled chain")
-	require.NotEmpty(t, f.att2181RunSession(t, tk.ID), "sanity: the run session survived")
+	requireFinishedTaskHandBack2305(t, f, tk.ID)
+	require.Equal(t, first, f.approver.recorded(), "the finished run's wake raises no second card")
+	denial := requireHandBackBashRefused2305(t, f.prov, att875ResumedAskID)
+	require.Equal(t, autoDenyTaskPlanReason, denial["reason"], "the model receives the task-run refusal, not a human No or generic refusal")
+	require.Equal(t, true, denial["permanent"])
+	require.Zero(t, f.stub.executionCount2181(), "neither the initial No nor the refused wake runs Bash")
+	require.Equal(t, run, f.att2181RunSession(t, tk.ID), "the wake does not replace the completed run")
 }
 
-// TestHandBackKeepsUnattended_875 — spec §11 test 12, the #875 rider
-// (US-7 AS-1, FR-017): the turn started by a hand-back in an unattended
-// chain is classified unattended. May pass on release; a pass closes #875
-// with this test as evidence and no product change (US-7 AS-2).
+// TestHandBackKeepsUnattended_875: one Yes in the first turn does not
+// authorize Bash in a system wake of that finished run (#2305 FR-017).
 func TestHandBackKeepsUnattended_875(t *testing.T) {
-	f, _, _ := newAtt2181HandBackTree(t, "handback-875")
+	f, tk, run := newAtt875HandBackTree(t, "handback-875", "", true)
+	requireFinishedTaskHandBack2305(t, f, tk.ID)
+	first := f.approver.recorded()
+	require.Len(t, first, 1, "only the initial run asks")
 
 	f.att2181HandBack(t)
 
-	require.Empty(t, f.approver.recorded(),
-		"FR-017: the post-hand-back turn must be classified unattended — the ask-policy call "+
-			"must be refused at once, never raised")
-	require.False(t, f.stub.wasCalled2181(), "bash must never execute in an unattended chain")
+	requireFinishedTaskHandBack2305(t, f, tk.ID)
+	require.Equal(t, first, f.approver.recorded(), "the finished run's wake raises no second card")
+	denial := requireHandBackBashRefused2305(t, f.prov, att875ResumedAskID)
+	require.Equal(t, autoDenyTaskPlanReason, denial["reason"], "the model receives the task-run refusal, not a human No or generic refusal")
+	require.Equal(t, true, denial["permanent"])
+	require.Equal(t, 1, f.stub.executionCount2181(), "only the initial Yes may run Bash; the wake must not")
+	require.Equal(t, run, f.att2181RunSession(t, tk.ID), "the wake does not replace the completed run")
 
 	// The refusal reached the MODEL: a tool-role denial naming the bash call
 	// and its refusal appears in the run session's provider requests (the
@@ -683,7 +725,7 @@ func TestHandBackKeepsUnattended_875(t *testing.T) {
 // helper parks inside its first provider call.
 func newAtt2181HandBackTree(t *testing.T, title string) (*att2181Fixture, *task.Task, string) {
 	t.Helper()
-	return newAtt875HandBackTree(t, title, "")
+	return newAtt875HandBackTree(t, title, "", false)
 }
 
 // newAtt2181HandBackTreeAudited is newAtt2181HandBackTree for the #875 audit
@@ -695,7 +737,7 @@ func newAtt2181HandBackTree(t *testing.T, title string) (*att2181Fixture, *task.
 // this pre-start write before every reader.
 func newAtt2181HandBackTreeAudited(t *testing.T, title, auditDir string) (*att2181Fixture, *task.Task, string) {
 	t.Helper()
-	return newAtt875HandBackTree(t, title, auditDir)
+	return newAtt875HandBackTree(t, title, auditDir, false)
 }
 
 // att2181ParkedHelper parks the helper's turn at the process edge (model

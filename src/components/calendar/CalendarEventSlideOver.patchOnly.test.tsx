@@ -328,6 +328,7 @@ describe('CalendarEventSlideOver changed-only saves', () => {
     await waitFor(() => expect(vi.mocked(createTask).mock.calls).toStrictEqual([[
       { title: PATCH_ONLY_TITLE, agent_id: 'agent-a', prompt: PATCH_ONLY_PROMPT, criteria: [PATCH_ONLY_CRITERION], dod: [PATCH_ONLY_DOD],
         workspace_id: PATCH_ONLY_WORKSPACE_ID, action: 'llm', priority: 3, surface: 'user', run_isolated: false,
+        ask_before_approval_steps: false,
         trigger: { type: 'once', config: { at_ms: PATCH_ONLY_START.getTime() } } },
     ]]))
     expect(vi.mocked(updateTask).mock.calls).toStrictEqual([])
