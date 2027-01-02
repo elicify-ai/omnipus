@@ -149,8 +149,9 @@ func TestCooldown_BillingTakesPrecedence(t *testing.T) {
 	ct, current := newTestTracker(now)
 
 	// Standard cooldown (1 min) + billing disable (5h)
-	ct.MarkFailure("openai", FailoverRateLimit) // 1 min cooldown
-	ct.MarkFailure("openai", FailoverBilling)   // 5h disable
+	ct.MarkFailure("openai", FailoverRateLimit)       // 1 min cooldown
+	*current = current.Add(time.Minute + time.Second) // past the first pause, so the next failure counts (#2515)
+	ct.MarkFailure("openai", FailoverBilling)
 
 	// After 2 min: standard cooldown expired but billing still active
 	*current = now.Add(2 * time.Minute)
