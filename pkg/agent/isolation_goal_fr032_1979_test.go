@@ -267,6 +267,10 @@ func TestIsolationGoal1979_InheritedCopyIsChecked(t *testing.T) {
 		iso1979WaitTurn(t, f.al, child.SessionID)
 	})
 	childID := child.SessionID
+	w1hWaitFor(t, 30*time.Second, "the helper's isolated copy is recorded", func() bool {
+		rec, werr := f.al.GetSessionLifecycleStore().Load(childID)
+		return werr == nil && rec.Isolation != nil && rec.Isolation.Path != ""
+	})
 	rec, err := f.al.GetSessionLifecycleStore().Load(childID)
 	if err != nil || rec.Isolation == nil || rec.Isolation.Path == "" {
 		t.Fatalf("PRECONDITION: the helper has no copy: %+v, %v", rec, err)
