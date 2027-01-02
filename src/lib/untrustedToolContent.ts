@@ -170,7 +170,7 @@ function replacePlaceholderIfWholeValue(rest: string): string {
 /** Index just after the opening quote of the first text/content value, or of a bare encoded string. */
 function encodedValueStart(raw: string): number | null {
   if (raw.startsWith('"')) return 1
-  const found = /"(?:text|content)":"/.exec(raw)
+  const found = /"(?:text|content)"[ \t\r\n]*:[ \t\r\n]*"/.exec(raw)
   return found ? found.index + found[0].length : null
 }
 

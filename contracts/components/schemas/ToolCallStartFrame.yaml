@@ -4,6 +4,7 @@ description: >
   to render a "running" tool call badge attached to the current assistant message.
   IMPORTANT: params MUST be an object (never null). The Go backend sets it from
   tc.Parameters which is map[string]any — always initialized.
+  The optional started_at and activity_description fields are always sent.
 type: object
 required:
   - type
@@ -33,6 +34,18 @@ properties:
     type: string
     minLength: 1
     description: Unique identifier for this tool call invocation.
+  started_at:
+    type: string
+    format: date-time
+    description: RFC3339 timestamp of the recorded execution start. Omitted when unknown.
+  activity_description:
+    type: string
+    minLength: 1
+    maxLength: 80
+    pattern: "^[^\\r\\n\\x85]+$"
+    description: >-
+      Sanitized, single-line display text for this tool call, not an invocation
+      argument. Omitted when unavailable.
   params:
     type: object
     additionalProperties: true

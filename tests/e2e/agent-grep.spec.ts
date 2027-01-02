@@ -377,7 +377,12 @@ async function startGrepProvider() {
 
 async function expectGrepAtBothLevels(page: Page, baseURL: string) {
   // Notifications spec :1048,2234; use the same Settings control as chooseLevel, including on the shared gateway.
-  const row = assistantMessages(page).filter({ has: page.locator('[data-testid="tool-call-compact-line"][data-tool="grep"]') });
+  // #2313 AC-1: Grep is a generic row, so it stays behind the collapsed Step until disclosed.
+  // The Step's accessible name carries its last action's description ("Step · Grep"), so match the prefix.
+  const row = assistantMessages(page).filter({ has: page.getByRole('button', { name: /^Step\b/ }) });
+  const step = row.getByRole('button', { name: /^Step\b/ });
+  await expect(step, 'one collapsed Step owns the real Grep call').toHaveCount(1, { timeout: 5_000 });
+  if ((await step.getAttribute('aria-expanded')) !== 'true') await step.click();
   const compact = row.locator('[data-testid="tool-call-compact-line"][data-tool="grep"]');
   await expect(compact, 'one real Grep tool row in its assistant message').toHaveCount(1, { timeout: 5_000 });
   await expect(compact).toHaveText('Grep');

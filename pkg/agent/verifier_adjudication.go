@@ -2236,26 +2236,26 @@ func (al *AgentLoop) noteGoalJudgeRetrying(in JudgeCriteriaInput, attempt int) {
 
 // notePlanJudgeRetryWait stamps a plan-scope D7 wait onto Plan.PausedReason.
 func (al *AgentLoop) notePlanJudgeRetryWait(in JudgeCriteriaInput, cause string, wait time.Duration) {
-	if in.Scope != task.VerdictScopePlan || in.PlanID == "" {
+	if in.Scope != task.VerdictScopePlan || in.PlanID == "" || in.planGeneration == nil {
 		return
 	}
 	pe := GetPlanEngine(al)
 	if pe == nil {
 		return
 	}
-	pe.noteJudgeUnavailable(in.PlanID, cause, wait)
+	pe.noteJudgeUnavailable(in.PlanID, cause, wait, *in.planGeneration)
 }
 
 // notePlanJudgeRetrying retracts the in-round pause as the next Judge turn starts.
 func (al *AgentLoop) notePlanJudgeRetrying(in JudgeCriteriaInput) {
-	if in.Scope != task.VerdictScopePlan || in.PlanID == "" {
+	if in.Scope != task.VerdictScopePlan || in.PlanID == "" || in.planGeneration == nil {
 		return
 	}
 	pe := GetPlanEngine(al)
 	if pe == nil {
 		return
 	}
-	pe.clearJudgeUnavailablePause(in.PlanID)
+	pe.clearJudgeUnavailablePauseFor(in.PlanID, *in.planGeneration)
 }
 
 // goalForJudgeRetryNotice returns the ACTIVE chat goal a retry notice belongs

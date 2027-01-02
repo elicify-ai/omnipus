@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { Broadcast } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -62,6 +62,9 @@ interface GenericToolCallProps {
   sessionId?: string
 }
 
+/** #2313: inside an opened Step, the action's description replaces the tool name on its compact line. */
+import { StepRowDescriptionContext } from './stepRowDescriptionContext'
+
 /**
  * Notifications spec §12.2 row L6 at Normal: one compact line per tool call
  * that names the tool ("name only", D75) — no command, no result, nothing to
@@ -84,6 +87,7 @@ export function ToolCallCompactLine({
   /** A stopped call says so at every detail level, live and after a reload. */
   isCancelled?: boolean
 }) {
+  const description = useContext(StepRowDescriptionContext)
   const cancelled = isCancelled ? getToolBadgeStatusConfig('cancelled') : null
   return (
     <div
@@ -92,7 +96,7 @@ export function ToolCallCompactLine({
       className="mt-[var(--space-2)] flex items-center gap-[var(--space-2)] text-[length:var(--type-utility-xs-size)] font-mono"
     >
       {cancelled?.indicator}
-      <span className="text-[var(--color-secondary)] font-medium">{label}</span>
+      <span className="min-w-0 break-words text-[var(--color-secondary)] font-medium">{description ?? label}</span>
       {cancelled && <span className="text-[var(--color-muted)]">{cancelled.label}</span>}
     </div>
   )

@@ -53,7 +53,7 @@ test('a refused provider save paints its toast above the open Sheet and preserve
     })
     const origin = gateway.baseURL
     await page.context().addCookies([{ name: 'csrf', value: 'provider-toast-fixture', url: origin }])
-    await page.routeWebSocket('**/api/v1/chat/ws', (socket) => {
+    await page.routeWebSocket(url => url.pathname === '/api/v1/chat/ws', (socket) => {
       // Idle transport edge: never forward to a server or invent chat frames.
       socket.onMessage((message) => {
         if (typeof message !== 'string' || (JSON.parse(message) as { type?: string }).type !== 'ping') {
@@ -244,7 +244,7 @@ test.describe('1280-wide viewport: the pop-up stack moves beside the open Sheet'
       })
       const origin = gateway.baseURL
       await page.context().addCookies([{ name: 'csrf', value: 'provider-toast-fixture', url: origin }])
-      await page.routeWebSocket('**/api/v1/chat/ws', (socket) => {
+      await page.routeWebSocket(url => url.pathname === '/api/v1/chat/ws', (socket) => {
         // Idle transport edge: never forward to a server or invent chat frames.
         socket.onMessage((message) => {
           if (typeof message !== 'string' || (JSON.parse(message) as { type?: string }).type !== 'ping') {

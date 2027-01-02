@@ -13,6 +13,7 @@ import { isSupersededAttachFrame } from '@/lib/attach-replay'
 import type { ServerFrame } from '@/lib/api/generated/asyncapi-types'
 import { takeAcknowledgementAnswer } from '@/store/session/foregroundAck'
 import { invalidateAfterAgentCreate, tasksQueryKeys } from '@/lib/api'
+import { toolCallMetadata } from '@/lib/api/sessions'
 import { logDiagnostic } from '@/lib/telemetry'
 import { normalizeTruncationReason } from '@/lib/truncation'
 import { isClearCommandText } from '@/lib/clearMarker'
@@ -125,10 +126,11 @@ type ToolCallStartFrame = Extract<Parameters<ChatStore['handleFrame']>[0], { typ
 // wall clock, never a neighbouring record's time. Live frames have no
 // history_origin and stay unmarked (first-observation anchor, as before). The
 // result frame only mutates fields, so the stamp survives it.
-function runningToolCallFromStart(frame: ToolCallStartFrame): SessionChatState['toolCalls'][string] {
+function runningToolCallFromStart(frame: ToolCallStartFrame, previous?: SessionChatState['toolCalls'][string]): SessionChatState['toolCalls'][string] {
   const origin = frame.history_origin
   return {
     id: frame.call_id, call_id: frame.call_id, tool: frame.tool, params: frame.params, status: 'running',
+    ...toolCallMetadata(frame, previous),
     ...(origin
       ? { savedFromHistory: true, ...(origin.timestamp ? { savedAt: origin.timestamp } : {}) }
       : {}),
@@ -411,6 +413,7 @@ export function applyToolCallResultFrame(
 ): Partial<SessionChatState> {
   // A confirmed per-call cancellation is terminal; a late result cannot revive it.
   if (b.toolCalls[frame.call_id]?.status === 'cancelled' && frame.status !== 'cancelled') return {}
+  const metadata = toolCallMetadata(frame)
   if (!b.toolCalls[frame.call_id]) {
     // This call no longer has a live entry (baked or unmatched), so its idle
     // mark - if it had one - can never be released by a live result. Drop it
@@ -427,6 +430,7 @@ export function applyToolCallResultFrame(
       return {
         ...(produce(b, (draft) => {
           const tc = draft.messagesById[id].tool_calls![idx]
+          Object.assign(tc, metadata)
           tc.result = clampedResult
           tc.status = frame.status ?? 'success'
           tc.duration_ms = frame.duration_ms
@@ -439,6 +443,7 @@ export function applyToolCallResultFrame(
   }
   return produce(b, (draft) => {
     const tc = draft.toolCalls[frame.call_id]
+    Object.assign(tc, metadata)
     tc.result = clampedResult
     tc.status = frame.status ?? 'success'
     tc.duration_ms = frame.duration_ms
@@ -483,6 +488,7 @@ function appendUnmatchedToolError(
         params: {},
         result,
         status: 'error',
+        ...toolCallMetadata(frame),
         duration_ms: frame.duration_ms,
         error: typeof frame.error === 'string' ? displayToolResultText(frame.error) : frame.error,
       }],
@@ -2382,7 +2388,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
                 }
                 if (!existingTC || existingTC.status === 'running') {
                   // R4 (fix round 2): saved-history provenance — see runningToolCallFromStart.
-                  draft.toolCalls[frame.call_id] = runningToolCallFromStart(frame)
+                  draft.toolCalls[frame.call_id] = runningToolCallFromStart(frame, existingTC)
                 }
                 if (!orderHasCall && !alreadyBaked) draft.toolCallOrder.push(frame.call_id)
                 if (existingSnapshot === undefined && !alreadyBaked) {

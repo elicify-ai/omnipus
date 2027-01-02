@@ -2116,37 +2116,45 @@ type ToolAssemblyDuplicate struct {
 	Message string `json:"message"`
 }
 
-// ToolCallResultFrame — Server → client tool execution completed. Session-scoped (registered in SESSION_SCOPED_FRAME_TYPES); class (a) per the ADR-057 W5 audit (FR-089) — genuinely child-turn-produced.
+// ToolCallResultFrame — Server → client tool execution completed. Session-scoped (registered in SESSION_SCOPED_FRAME_TYPES); class (a) per the ADR-057 W5 audit (FR-089) — genuinely child-turn-produced. The optional started_at and activity_description fields are always sent. When known, these fields are included in the result itself for reconnects that receive the result without the start frame.
 type ToolCallResultFrame struct {
-	AgentId       *string             `json:"agent_id,omitempty"`
-	CallId        string              `json:"call_id"`
-	DurationMs    *int                `json:"duration_ms,omitempty"`
-	Error         *string             `json:"error,omitempty"`
-	HistoryOrigin *HistoryEntryOrigin `json:"history_origin,omitempty"`
-	ParentCallId  *string             `json:"parent_call_id,omitempty"`
+	// Sanitized, single-line display text for this tool call, not an invocation argument. Omitted when unavailable.
+	ActivityDescription *string             `json:"activity_description,omitempty"`
+	AgentId             *string             `json:"agent_id,omitempty"`
+	CallId              string              `json:"call_id"`
+	DurationMs          *int                `json:"duration_ms,omitempty"`
+	Error               *string             `json:"error,omitempty"`
+	HistoryOrigin       *HistoryEntryOrigin `json:"history_origin,omitempty"`
+	ParentCallId        *string             `json:"parent_call_id,omitempty"`
 	// Tool return value. Any JSON type or null (null is the contract for error frames and cancelled calls with no admitted result). Sentinels TruncatedResult, MarshalErrorResult, and ToolResultRef are alternative shapes. Real oneOf (round-2 hardening, ADR-060 finding F1). The previous revision switched this to `anyOf` reasoning that branch 1's permissive `type: [object, array, ...]` already matched every object, so a genuine oneOf would double-match every $ref sentinel/family member against its own union. That diagnosis was correct but `anyOf` was the wrong fix: under `anyOf` nothing is ever rejected, including a malformed PermissionDenied missing `permanent` — the seven $refs below became unreachable as constraints, which nullifies ADR-060 §7 item 2's own rationale for admitting new members ("when the union is ever made executable, a member missing from it would be the silent-drop failure ADR-058 §7 item 4 warned about" — an anyOf over a universal branch can never be made executable). Fixed here with a real `oneOf`: the single permissive branch is split into (a) an unconditional non-object catch-all (array/string/number/boolean/null — the JSON Schema `required` keyword is inapplicable to non-object instances, so no exclusion is needed there) and (b) an object catch-all that excludes every reserved discriminator key the eleven $refs below use (seven at ADR-060 time; ADR-066 T066-01 added ToolArgumentRefusal and ToolResultRecallMark; #1452 D2 added HistoryResultPreview; #2310 added ImageFailed) — `_truncated`, `_marshal_error`, `_ref`, `_history_preview`, `error` — via `not: {anyOf: [{required: [...]}, ...]}`. With that split, exactly one branch matches a plain scalar/array/object and exactly one matches a valid named shape; a payload carrying a reserved key but failing its own $ref (e.g. PermissionDenied missing `permanent`) matches none and is correctly rejected, rather than silently passing through branch (b). ADR-034's external-file-$ref constraint does not block this — these are internal `#/components/schemas/...` refs (D4). Verified by compiling this exact file with santhosh-tekuri/jsonschema/v6: pkg/api/generated/contract_test.go wraps one fixture per family member in a real ToolCallResultFrame and validates it end-to-end; pkg/gateway/structured_failure_discriminator_coverage_test.go validates each producer's output standalone and asserts a malformed member is rejected. F13 follow-up hardening: the object catch-all's `error` exclusion below now keys on `error` being a STRING, not merely present — see that branch's own description for why (settleAskToolCallTranscript / buildSyncDelegateResult persist a boolean `error` flag on an ordinary object, which is not an attempt at any of the four `error`-keyed $refs and must still match the catch-all). Regression fixture: pkg/api/generated/tool_call_result_error_key_contract_test.go. Still documentary in the generated artifacts (ADR-060 D6): the asyncapi->Go converter (scripts/gen-asyncapi-go) and the TS/Zod generator both key off "is this schema a oneOf/anyOf with no top-level type", which is unchanged by this edit — TS still emits `result: z.unknown()`, Go still emits `Result any`. So this is a spec-correctness fix (the union now actually constrains what a conformant producer may emit) with no generated-code behavior change; the hand-written detectors (isPermissionDenied and friends) remain the real enforcement at the SPA read boundary.
 	Result any `json:"result"`
 	// Per-session sequence number of this frame (#823 catch-up redesign). Optional: absent on an unsequenced copy. Keep in sync by hand with contracts/components/schemas/ToolCallResultFrame.yaml.
 	Seq       *int64 `json:"seq,omitempty"`
 	SessionId string `json:"session_id"`
-	Status    string `json:"status"`
-	Tool      string `json:"tool"`
-	Type      string `json:"type"`
+	// RFC3339 timestamp of the recorded execution start. Omitted when unknown.
+	StartedAt *string `json:"started_at,omitempty"`
+	Status    string  `json:"status"`
+	Tool      string  `json:"tool"`
+	Type      string  `json:"type"`
 }
 
-// ToolCallStartFrame — Server → client tool execution started. params MUST be object (never null) — nil-safety contract to prevent Object.keys(params) crash. Session-scoped (registered in SESSION_SCOPED_FRAME_TYPES); class (a) per the ADR-057 W5 audit (FR-089) — genuinely child-turn-produced.
+// ToolCallStartFrame — Server → client tool execution started. params MUST be object (never null) — nil-safety contract to prevent Object.keys(params) crash. Session-scoped (registered in SESSION_SCOPED_FRAME_TYPES); class (a) per the ADR-057 W5 audit (FR-089) — genuinely child-turn-produced. The optional started_at and activity_description fields are always sent.
 type ToolCallStartFrame struct {
-	AgentId       *string             `json:"agent_id,omitempty"`
-	CallId        string              `json:"call_id"`
-	HistoryOrigin *HistoryEntryOrigin `json:"history_origin,omitempty"`
+	// Sanitized, single-line display text for this tool call, not an invocation argument. Omitted when unavailable.
+	ActivityDescription *string             `json:"activity_description,omitempty"`
+	AgentId             *string             `json:"agent_id,omitempty"`
+	CallId              string              `json:"call_id"`
+	HistoryOrigin       *HistoryEntryOrigin `json:"history_origin,omitempty"`
 	// Tool arguments. Always object, never null.
 	Params       map[string]any `json:"params"`
 	ParentCallId *string        `json:"parent_call_id,omitempty"`
 	// Per-session sequence number of this frame (#823 catch-up redesign). Optional: absent on an unsequenced copy. Keep in sync by hand with contracts/components/schemas/ToolCallStartFrame.yaml.
 	Seq       *int64 `json:"seq,omitempty"`
 	SessionId string `json:"session_id"`
-	Tool      string `json:"tool"`
-	Type      string `json:"type"`
+	// RFC3339 timestamp of the recorded execution start. Omitted when unknown.
+	StartedAt *string `json:"started_at,omitempty"`
+	Tool      string  `json:"tool"`
+	Type      string  `json:"type"`
 }
 
 // ToolResultProjectionFrame — Server → client (ADR-066 D5): a tool result already delivered to this session was capped or emptied in place in the model's window. The archive keeps the full content; the SPA updates its rendering of the matching tool call (recall mark shown only under Verbose chat) and, on reload, learns the same state from ToolCall.content_state on the transcript. Session-scoped (registered in SESSION_SCOPED_FRAME_TYPES). Canonical copy — keep in sync by hand with components/schemas/ToolResultProjectionFrame.yaml.

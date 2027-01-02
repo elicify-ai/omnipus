@@ -1218,6 +1218,13 @@ func (rq *agentLoopRunTurnRequest) prepareLLMRequest() agentLoopRunTurnRequestFl
 	// for 50 results). Validation and relief still cover every actual send,
 	// inside the closure.
 
+	// The activity-description field is added once, here, where this request's
+	// tool list is finished (after the BeforeLLM hook, before the token sizes
+	// are recorded) — so the pre-send checkpoint and the mid-turn check after
+	// a tool result count the same list. The changed-tool set rides next to it
+	// for stripActivityDescriptions.
+	rq.ri.rf.providerToolDefs, rq.ri.rf.activityDescriptionTools = advertiseActivityDescriptions(rq.ri.rf.providerToolDefs)
+
 	// The exact tool set this request offers, captured AFTER every step that
 	// shapes providerToolDefs (goal-door narrowing, compressed manifest,
 	// native-search strip, graceful-terminal clearing, BeforeLLM hook). The

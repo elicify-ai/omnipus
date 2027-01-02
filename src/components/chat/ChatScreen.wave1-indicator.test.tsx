@@ -392,17 +392,20 @@ describe('live inline indicator', () => {
   })
 
   it.each([
-    { name: 'visible foreground bash', tool: 'bash', params: { action: 'run', command: 'git status' } },
-    { name: 'hidden unlabelled ToolSearch', tool: 'ToolSearch', params: { query: 'select:Read' } },
-    { name: 'hidden unlabelled delegate', tool: 'delegate', params: { action: 'status', call_id: 'earlier-dispatch' } },
-  ])('shows Working for a correlated $name call regardless of card visibility', async ({ tool, params }) => {
+    { name: 'visible foreground bash', tool: 'bash', params: { action: 'run', command: 'git status' }, copy: 'Thinking…' },
+    { name: 'visible unlabelled ToolSearch', tool: 'ToolSearch', params: { query: 'select:Read' }, copy: 'Find & load tools' },
+    { name: 'hidden unlabelled delegate', tool: 'delegate', params: { action: 'status', call_id: 'earlier-dispatch' }, copy: 'Thinking…' },
+  ])('shows Working for a correlated $name call regardless of card visibility', async ({ tool, params, copy }) => {
     const sid = `visibility-${tool}`
     seedMessages(sid, streamingPair(sid, 'agent-jim'), { streaming: true, replaying: false })
     act(() => useChatStore.getState().startToolCall('tc-phase', tool, params))
     expect(useChatStore.getState().sessionsById[sid]?.toolCalls['tc-phase'].status).toBe('running')
     const bubble = assistantBubble(await mount())
-    // A running tool still selects Working motion; copy remains fixed.
-    expect(within(bubble).getByTestId('reply-status-fallback')).toHaveTextContent('Thinking…')
+    // A running tool still selects Working motion. #2313 AC-3–6: the working
+    // line shares the running Step's action copy — a running generic call
+    // (ToolSearch) names its own action ("Find & load tools"); a non-generic
+    // call (bash) or a hidden poll (delegate status) keeps the generic pool.
+    expect(within(bubble).getByTestId('reply-status-fallback')).toHaveTextContent(copy)
     expectMarkMotion(bubble, 'working')
     expectNameOnly(bubble, 'Jim')
     act(() => useChatStore.getState().resolveToolCall('tc-phase', 'complete', 'success'))
