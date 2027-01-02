@@ -4,7 +4,8 @@
 # git pre-push wrapper. git runs exactly one file named `pre-push`; this one
 # runs the two real hooks installed beside it, in order:
 #   1. pre-push-ledger-check  -- holds and the landing lock (ledger);
-#   2. pre-push-lint-changed  -- lint of the Go packages the push changes.
+#   2. pre-push-lint-changed  -- lint of the Go packages that a push to
+#      landing/*, release/* or main changes (other pushes: one line, no lint).
 # Both get the same arguments (remote name and URL) and the same stdin (the
 # pushed-ref lines; git supplies them once, so they are read once here and
 # replayed to each hook byte for byte).
