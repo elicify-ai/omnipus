@@ -55,7 +55,7 @@ func runReplayWithAsk(t *testing.T, entries []session.TranscriptEntry, terminalA
 	rs := computeReplayStats(entries)
 	_, err := streamReplay(context.Background(), "session_test", entries, rs, sink.emit, nil, nil, terminalAsk, nil)
 	require.NoError(t, err)
-	return sink.all()
+	return sink.all(t)
 }
 
 // askReplayEntries builds the canonical resolved-card transcript: the user
@@ -213,7 +213,10 @@ func TestLoadTerminalAskRecord(t *testing.T) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// #1229 — a PARKED AskUserQuestion call must not replay as Failed
+// A parked question call replays as finished: the tool's work (asking) has
+// happened; the card beside the chip shows whether the person answered. The
+// same holds for request_secret. A parked call of any other tool, and a call
+// saved as pending or running, replays without a result frame.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // parkedAskParams builds the AskUserQuestion arguments a parked turn stores:
@@ -232,9 +235,9 @@ func parkedAskParams() map[string]any {
 }
 
 // parkedAskResultStub is the park-time tool result stored beside the parked
-// call: the card reference, status still pending — the card is NOT answered,
-// so there is no terminal ask record to hand to streamReplay (terminalAsk nil,
-// the reload/restart shape of #1229).
+// call: the card reference, status still pending — the card has not been
+// answered yet, so there is no terminal ask record to hand to streamReplay
+// (terminalAsk nil, the waiting reload shape).
 func parkedAskResultStub(cardID string) map[string]any {
 	return map[string]any{"status": "pending", "card_id": cardID, "question_count": float64(1)}
 }
@@ -253,24 +256,18 @@ func replayResultStatusesForCall(t *testing.T, entries []session.TranscriptEntry
 	return statuses
 }
 
-// TestReplay_ParkedAskUserQuestionCallIsNotFailed pins the #1229 contract:
-// a person must never be told that a parked AskUserQuestion call failed.
+// TestReplay_ParkedAskUserQuestionCallReplaysAsSuccess pins the reload result
+// for a parked AskUserQuestion call: asking is the tool's work and has
+// happened, so the chip shows the call finished, the same as live; whether
+// the person has answered is shown by the card beside it.
 //
-// Oracle (CA ruling 06:26Z 16 Dec 2026 + contracts/components/schemas/
-// ToolCallResultFrame.yaml): the wire result-frame status enum is exactly
-// success|error|cancelled — none is truthful for a call that is WAITING for
-// the person's answer. Replay must therefore WITHHOLD the result frame for a
-// stored parked call whose card is still pending, exactly as it already does
-// while a call is pending/running. The parked chip itself (tool_call_start)
-// must still exist — the call happened; it just has no outcome yet.
-//
-// The defect #1229 records: a stored parked status falls through to the
-// result builder, the only legal wire values force a clamp, and the person
-// reloading (or after a restart) sees a red Failed chip for a card that is
-// still waiting. Companion subtests pin the contracted terminal statuses so a
-// fix cannot loosen them for real failures.
-func TestReplay_ParkedAskUserQuestionCallIsNotFailed(t *testing.T) {
-	t.Run("replay_withholds_result_frame_for_parked_call", func(t *testing.T) {
+// A stored parked call whose card is still pending (or already answered)
+// therefore replays with exactly one tool_call_result frame whose status is
+// success, never error. The parked chip itself (tool_call_start) must still
+// exist. Companion subtests pin the contracted terminal statuses so the
+// parked-call result cannot loosen them for real failures.
+func TestReplay_ParkedAskUserQuestionCallReplaysAsSuccess(t *testing.T) {
+	t.Run("replay_emits_success_result_frame_for_parked_call", func(t *testing.T) {
 		tc := toolCall("ask-park-1", tools.AskUserQuestionToolName, "parked", 6,
 			parkedAskParams(), parkedAskResultStub("ask_park_card"))
 		entries := []session.TranscriptEntry{
@@ -279,7 +276,8 @@ func TestReplay_ParkedAskUserQuestionCallIsNotFailed(t *testing.T) {
 		}
 		frames, _ := runReplay(t, entries)
 
-		starts, results := 0, 0
+		starts := 0
+		var results []replayFrameDecoder
 		for _, f := range frames {
 			if f.CallID != "ask-park-1" {
 				continue
@@ -288,16 +286,17 @@ func TestReplay_ParkedAskUserQuestionCallIsNotFailed(t *testing.T) {
 			case "tool_call_start":
 				starts++
 			case "tool_call_result":
-				results++
-				t.Logf("forbidden result frame observed: status=%q result=%v", f.Status, f.Result)
+				results = append(results, f)
 			}
 		}
 		assert.Equal(t, 1, starts,
 			"the parked chip must exist: exactly one tool_call_start for the parked AskUserQuestion call")
-		assert.Equal(t, 0, results,
-			"a parked AskUserQuestion call whose card is still pending must replay with NO tool_call_result frame: "+
-				"the result-status enum (success|error|cancelled) has no truthful waiting value, and emitting any of them — "+
-				"today error — shows the person a Failed chip for a card that is still waiting (#1229)")
+		require.Len(t, results, 1,
+			"a parked AskUserQuestion call replays with exactly one tool_call_result frame, showing the tool work as done")
+		assert.Equal(t, "success", results[0].Status,
+			"the parked call's result frame carries status success, the same as live: asking is the tool's work and has happened")
+		assert.NotEqual(t, "error", results[0].Status,
+			"a parked call must never replay as error")
 	})
 
 	t.Run("stored_error_still_replays_as_error", func(t *testing.T) {
@@ -306,7 +305,7 @@ func TestReplay_ParkedAskUserQuestionCallIsNotFailed(t *testing.T) {
 		statuses := replayResultStatusesForCall(t, []session.TranscriptEntry{assistantEntry("", "mia", tc)}, "ask-err-1")
 		require.Len(t, statuses, 1, "an errored call replays exactly one result frame")
 		assert.Equal(t, "error", statuses[0],
-			"a genuinely failed call must keep its error result — the #1229 fix must not withhold real failures")
+			"a genuinely failed call must keep its error result — parked-call handling must not change real failures")
 	})
 
 	t.Run("stored_success_still_replays_as_success", func(t *testing.T) {

@@ -14,4 +14,4 @@ Command wraps cmdk’s inline command interface. cmdk owns filtering, selection,
 
 Where activation begins from a closed trigger, dedicated keyboard and pointer fixtures verify that initial transition. Stable-state fixtures verify accessibility, motion, forced-colour, zoom, and reflow behavior without toggling during setup.
 
-The search input keeps its existing fine-pointer height and has a 44px minimum height when the primary pointer is coarse. The minimum applies to the real input element, so the full visible target accepts native focus and text entry.
+The search row has 4px of space above and below the input, so the focus outline is not cut off by the clipped command surface. With a fine pointer the input is 2rem high, which keeps the whole row about 2.5rem high. The input has a 44px minimum height when the primary pointer is coarse. The minimum applies to the real input element, so the full visible target accepts native focus and text entry.

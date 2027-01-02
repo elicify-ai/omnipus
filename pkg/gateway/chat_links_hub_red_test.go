@@ -16,6 +16,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -94,9 +95,13 @@ func chatLinksFrames(wc *wsConn) []map[string]any {
 				out := make([]map[string]any, 0, len(raw))
 				for _, frame := range raw {
 					var decoded map[string]any
-					if json.Unmarshal(frame, &decoded) == nil {
-						out = append(out, decoded)
+					if err := json.Unmarshal(frame, &decoded); err != nil {
+						panic(fmt.Sprintf("chatLinksFrames: unreadable frame %q: %v", frame, err))
 					}
+					if decoded == nil {
+						panic(fmt.Sprintf("chatLinksFrames: frame is JSON null: %q", frame))
+					}
+					out = append(out, decoded)
 				}
 				return out
 			}
