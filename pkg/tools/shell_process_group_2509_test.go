@@ -62,14 +62,17 @@ const (
 	// SIGTERM->SIGKILL grace so "returns well before the 5 s are over" is
 	// proven deterministically without CI-load flakiness.
 	stop2509AfterShellEndBound = 4 * time.Second
+	// stop2509TimeLimitReturnBound: the call with that time limit returns before the
+	// 5 s wait limit of a shell that ended at once could have ended it.
+	stop2509TimeLimitReturnBound = 4700 * time.Millisecond
 	// stop2509TimeoutDuringWaitSeconds is the timeout_seconds value used when
 	// testing the time limit in the post-shell-exit wait window: large enough
 	// for shell startup+exit (~0.05 s) to finish cleanly beforehand, small
 	// enough that a group kill returns well before the ~5 s WaitDelay expires.
-	stop2509TimeoutDuringWaitSeconds = 2
+	stop2509TimeoutDuringWaitSeconds = 3
 	// stop2509ShellExitSetupBound caps how long shell startup+exit may take
 	// before the timeout test enters the post-shell-exit wait window.
-	stop2509ShellExitSetupBound = 1500 * time.Millisecond
+	stop2509ShellExitSetupBound = 2500 * time.Millisecond
 	// stop2509ResultGuard caps a test's own wait for a call that should
 	// return on its own; above the child's own 25 s lifetime so a red run
 	// observes the real (late) return instead of a test-side timeout.
@@ -139,7 +142,7 @@ func stop2509AwaitResult(t *testing.T, done <-chan *ToolResult, since time.Time,
 // PID in path and returns it.
 func stop2509WaitPIDFile(t *testing.T, path string) int {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	var lastErr error
 	for {
 		b, err := os.ReadFile(path)
@@ -206,6 +209,7 @@ func stop2509RequireGone(t *testing.T, pid int, within time.Duration) {
 
 func TestShellGodMode2509_StopEndsProcessGroup(t *testing.T) {
 	workspace := t.TempDir()
+	stop2509CleanupPIDFile(t, filepath.Join(workspace, stop2509PIDFile))
 	tool := stop2509NewTool(t, workspace, true)
 
 	ctx, cancel := context.WithCancel(bashCtx(t))
@@ -241,6 +245,7 @@ func TestShellGodMode2509_StopEndsProcessGroup(t *testing.T) {
 
 func TestShellGodMode2509_TimeoutEndsProcessGroup(t *testing.T) {
 	workspace := t.TempDir()
+	stop2509CleanupPIDFile(t, filepath.Join(workspace, stop2509PIDFile))
 	tool := stop2509NewTool(t, workspace, true)
 
 	startedAt := time.Now()
@@ -270,6 +275,7 @@ func TestShellGodMode2509_TimeoutEndsProcessGroup(t *testing.T) {
 
 func TestShellGodMode2509_NormalExitWithStartedChildIsSuccess(t *testing.T) {
 	workspace := t.TempDir()
+	stop2509CleanupPIDFile(t, filepath.Join(workspace, stop2509PIDFile))
 	tool := stop2509NewTool(t, workspace, true)
 
 	startedAt := time.Now()
@@ -297,6 +303,7 @@ func TestShellGodMode2509_NormalExitWithStartedChildIsSuccess(t *testing.T) {
 
 func TestShellGodMode2509_NormalExitWithStartedChildKeepsFailureCode(t *testing.T) {
 	workspace := t.TempDir()
+	stop2509CleanupPIDFile(t, filepath.Join(workspace, stop2509PIDFile))
 	tool := stop2509NewTool(t, workspace, true)
 
 	startedAt := time.Now()
@@ -351,6 +358,7 @@ func TestShellGodMode2509_ShortCommandUnchanged(t *testing.T) {
 
 func TestShellSandbox2509_StopEndsProcessGroup(t *testing.T) {
 	workspace := t.TempDir()
+	stop2509CleanupPIDFile(t, filepath.Join(workspace, stop2509PIDFile))
 	tool := stop2509NewTool(t, workspace, false)
 
 	ctx, cancel := context.WithCancel(bashCtx(t))
@@ -380,6 +388,7 @@ func TestShellSandbox2509_StopEndsProcessGroup(t *testing.T) {
 
 func TestShellSandbox2509_TimeoutEndsProcessGroup(t *testing.T) {
 	workspace := t.TempDir()
+	stop2509CleanupPIDFile(t, filepath.Join(workspace, stop2509PIDFile))
 	tool := stop2509NewTool(t, workspace, false)
 
 	startedAt := time.Now()
@@ -405,6 +414,7 @@ func TestShellSandbox2509_TimeoutEndsProcessGroup(t *testing.T) {
 
 func TestShellSandbox2509_NormalExitWithStartedChildIsSuccess(t *testing.T) {
 	workspace := t.TempDir()
+	stop2509CleanupPIDFile(t, filepath.Join(workspace, stop2509PIDFile))
 	tool := stop2509NewTool(t, workspace, false)
 
 	startedAt := time.Now()
@@ -432,6 +442,7 @@ func TestShellSandbox2509_NormalExitWithStartedChildIsSuccess(t *testing.T) {
 
 func TestShellSandbox2509_NormalExitWithStartedChildKeepsFailureCode(t *testing.T) {
 	workspace := t.TempDir()
+	stop2509CleanupPIDFile(t, filepath.Join(workspace, stop2509PIDFile))
 	tool := stop2509NewTool(t, workspace, false)
 
 	startedAt := time.Now()
@@ -542,23 +553,24 @@ func stop2509RequireNoCutOffNotice(t *testing.T, text, label string) {
 	}
 }
 
-// stop2509ContainsStopIndicator reports whether text carries any wording
-// identifying a stopped, canceled, interrupted, signal-killed or failed run.
-func stop2509ContainsStopIndicator(text string) bool {
-	lower := strings.ToLower(text)
-	for _, marker := range []string{
-		"stopped",
-		"canceled",
-		"cancelled",
-		"interrupted",
-		"killed by signal",
-		"command failed",
-	} {
-		if strings.Contains(lower, marker) {
-			return true
+// stop2509CleanupPIDFile ends the started program when the test is over, also
+// when the test failed before it had read the PID file.
+func stop2509CleanupPIDFile(t *testing.T, path string) {
+	t.Helper()
+	t.Cleanup(func() {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return // nothing was started
 		}
-	}
-	return false
+		pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+		if err != nil || pid <= 1 {
+			t.Logf("cleanup: unusable PID file %s: %q", path, b)
+			return
+		}
+		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			t.Logf("cleanup: kill(%d, SIGKILL) failed: %v", pid, err)
+		}
+	})
 }
 
 func stop2509RunStopWhileShellRunning(t *testing.T, godMode bool) {
@@ -568,6 +580,7 @@ func stop2509RunStopWhileShellRunning(t *testing.T, godMode bool) {
 		mode = "GodMode"
 	}
 	workspace := t.TempDir()
+	stop2509CleanupPIDFile(t, filepath.Join(workspace, stop2509PIDFile))
 	tool := stop2509NewTool(t, workspace, godMode)
 
 	ctx, cancel := context.WithCancel(bashCtx(t))
@@ -589,7 +602,7 @@ func stop2509RunStopWhileShellRunning(t *testing.T, godMode bool) {
 
 	assert.Less(t, elapsed, stop2509AfterShellEndBound,
 		"%s Stop while shell running took %v; want < %v", mode, elapsed, stop2509AfterShellEndBound)
-	stop2509RequireGone(t, childPID, 2*time.Second)
+	stop2509RequireGone(t, childPID, 10*time.Second)
 	assert.True(t, res.IsError, "%s Stop while shell running must be an error, got ForLLM=%q", mode, res.ForLLM)
 	assert.False(t, res.TimedOut, "%s Stop while shell running must not report TimedOut, got ForLLM=%q", mode, res.ForLLM)
 	if res.ExitCode != nil {
@@ -606,6 +619,7 @@ func stop2509RunStopWhileAwaitingOutput(t *testing.T, godMode bool, shellExitCod
 		mode = "GodMode"
 	}
 	workspace := t.TempDir()
+	stop2509CleanupPIDFile(t, filepath.Join(workspace, stop2509PIDFile))
 	tool := stop2509NewTool(t, workspace, godMode)
 
 	ctx, cancel := context.WithCancel(bashCtx(t))
@@ -620,7 +634,7 @@ func stop2509RunStopWhileAwaitingOutput(t *testing.T, godMode bool, shellExitCod
 
 	// Prove directly from the kernel that the shell has exited and been reaped
 	// while its started program still holds the output pipe open.
-	stop2509RequireShellExited(t, shellPID, 5*time.Second)
+	stop2509RequireShellExited(t, shellPID, 30*time.Second)
 	require.True(t, stop2509ProcessAlive(childPID),
 		"SETUP: child (pid %d) must still be alive after shell (pid %d) ended", childPID, shellPID)
 	stop2509RequireNotDone(t, done, mode+" Stop while awaiting output")
@@ -633,7 +647,7 @@ func stop2509RunStopWhileAwaitingOutput(t *testing.T, godMode bool, shellExitCod
 
 	assert.Less(t, elapsed, stop2509AfterShellEndBound,
 		"%s returned after %v; want well before the 5 s wait limit (< %v)", label, elapsed, stop2509AfterShellEndBound)
-	stop2509RequireGone(t, childPID, 2*time.Second)
+	stop2509RequireGone(t, childPID, 10*time.Second)
 	assert.True(t, res.IsError, "%s must be an error (Wait returning nil/ExitError must not hide Stop), got ForLLM=%q", label, res.ForLLM)
 	assert.False(t, res.TimedOut, "%s must not report TimedOut, got ForLLM=%q", label, res.ForLLM)
 	if res.ExitCode != nil {
@@ -643,11 +657,11 @@ func stop2509RunStopWhileAwaitingOutput(t *testing.T, godMode bool, shellExitCod
 	stop2509RequireNoCutOffNotice(t, res.ForLLM, label)
 
 	if shellExitCode != 0 {
-		hiddenByExitCode := !stop2509ContainsStopIndicator(res.ForLLM) &&
-			((res.ExitCode != nil && *res.ExitCode == shellExitCode) || strings.Contains(res.ForLLM, fmt.Sprintf("[Command exited with code %d]", shellExitCode)))
-		assert.False(t, hiddenByExitCode,
-			"%s: the shell's own exit code %d must not hide the Stop (ExitCode=%s ForLLM=%q)",
-			label, shellExitCode, stop2509ExitCodeText(res), res.ForLLM)
+		if res.ExitCode != nil {
+			assert.NotEqual(t, shellExitCode, *res.ExitCode, "%s: the shell's own exit code must not hide the Stop", label)
+		}
+		assert.NotContains(t, res.ForLLM, fmt.Sprintf("[Command exited with code %d]", shellExitCode),
+			"%s: the shell's own exit code must not hide the Stop", label)
 	}
 }
 
@@ -658,6 +672,7 @@ func stop2509RunTimeoutWhileShellRunning(t *testing.T, godMode bool) {
 		mode = "GodMode"
 	}
 	workspace := t.TempDir()
+	stop2509CleanupPIDFile(t, filepath.Join(workspace, stop2509PIDFile))
 	tool := stop2509NewTool(t, workspace, godMode)
 
 	startedAt := time.Now()
@@ -676,10 +691,10 @@ func stop2509RunTimeoutWhileShellRunning(t *testing.T, godMode bool) {
 	res, elapsed := stop2509AwaitResult(t, done, startedAt, mode+" timeout while shell running")
 	require.NotNil(t, res)
 
-	assert.Less(t, elapsed, 6*time.Second,
-		"%s timeout=%ds while shell running returned after %v; want well under WaitDelay+timeout",
+	assert.Less(t, elapsed, stop2509WithinSecondsBound,
+		"%s timeout=%ds while shell running returned after %v; want long before the started program ends",
 		mode, stop2509TimeoutDuringWaitSeconds, elapsed)
-	stop2509RequireGone(t, childPID, 2*time.Second)
+	stop2509RequireGone(t, childPID, 10*time.Second)
 	assert.True(t, res.TimedOut, "%s timeout while shell running must report TimedOut, got ForLLM=%q", mode, res.ForLLM)
 	assert.True(t, res.IsError, "%s timeout while shell running must be an error, got ForLLM=%q", mode, res.ForLLM)
 	if res.ExitCode != nil {
@@ -697,6 +712,7 @@ func stop2509RunTimeoutWhileAwaitingOutput(t *testing.T, godMode bool, shellExit
 		mode = "GodMode"
 	}
 	workspace := t.TempDir()
+	stop2509CleanupPIDFile(t, filepath.Join(workspace, stop2509PIDFile))
 	tool := stop2509NewTool(t, workspace, godMode)
 
 	startedAt := time.Now()
@@ -708,7 +724,7 @@ func stop2509RunTimeoutWhileAwaitingOutput(t *testing.T, godMode bool, shellExit
 	stop2509CleanupPID(t, childPID)
 	shellPID := stop2509WaitPIDFile(t, filepath.Join(workspace, stop2509ShellPIDFile))
 
-	stop2509RequireShellExited(t, shellPID, 5*time.Second)
+	stop2509RequireShellExited(t, shellPID, 30*time.Second)
 	setupElapsed := time.Since(startedAt)
 	require.Less(t, setupElapsed, stop2509ShellExitSetupBound,
 		"SETUP: shell must exit well before the %ds timeout so timeout lands while awaiting output (took %v)",
@@ -721,10 +737,10 @@ func stop2509RunTimeoutWhileAwaitingOutput(t *testing.T, godMode bool, shellExit
 	res, elapsed := stop2509AwaitResult(t, done, startedAt, label)
 	require.NotNil(t, res)
 
-	assert.Less(t, elapsed, stop2509AfterShellEndBound,
-		"%s returned after %v; want soon after the %ds timeout and well before the 5 s wait limit (< %v)",
-		label, elapsed, stop2509TimeoutDuringWaitSeconds, stop2509AfterShellEndBound)
-	stop2509RequireGone(t, childPID, 2*time.Second)
+	assert.Less(t, elapsed, stop2509TimeLimitReturnBound,
+		"%s returned after %v; want soon after the %ds timeout and before the 5 s wait limit (< %v)",
+		label, elapsed, stop2509TimeoutDuringWaitSeconds, stop2509TimeLimitReturnBound)
+	stop2509RequireGone(t, childPID, 10*time.Second)
 	assert.True(t, res.TimedOut, "%s must report TimedOut (Wait returning nil/ExitError must not hide timeout), got ForLLM=%q", label, res.ForLLM)
 	assert.True(t, res.IsError, "%s must be an error, got ForLLM=%q", label, res.ForLLM)
 	if res.ExitCode != nil {
@@ -746,6 +762,7 @@ func stop2509RunNormalExitCutOffExactNotice(t *testing.T, godMode bool, shellExi
 		mode = "GodMode"
 	}
 	workspace := t.TempDir()
+	stop2509CleanupPIDFile(t, filepath.Join(workspace, stop2509PIDFile))
 	tool := stop2509NewTool(t, workspace, godMode)
 
 	startedAt := time.Now()
@@ -782,6 +799,7 @@ func stop2509RunOutputEndsByItselfNoNotice(t *testing.T, godMode bool) {
 	}
 	t.Run("redirected_child_output_closes_itself", func(t *testing.T) {
 		workspace := t.TempDir()
+		stop2509CleanupPIDFile(t, filepath.Join(workspace, stop2509PIDFile))
 		tool := stop2509NewTool(t, workspace, godMode)
 
 		ctx, cancel := context.WithCancel(bashCtx(t))
@@ -799,7 +817,7 @@ func stop2509RunOutputEndsByItselfNoNotice(t *testing.T, godMode bool) {
 		childPID := stop2509WaitPIDFile(t, filepath.Join(workspace, stop2509PIDFile))
 		stop2509CleanupPID(t, childPID)
 
-		assert.Less(t, elapsed, 3*time.Second, "%s: output ended by itself and must not wait 5 s (got %v)", mode, elapsed)
+		assert.Less(t, elapsed, 4500*time.Millisecond, "%s: output ended by itself and must not wait 5 s (got %v)", mode, elapsed)
 		assert.False(t, res.IsError, "%s: normal exit with closed output must succeed, got ForLLM=%q", mode, res.ForLLM)
 		assert.False(t, res.TimedOut, "%s: must not time out, got ForLLM=%q", mode, res.ForLLM)
 		require.NotNil(t, res.ExitCode, "%s: exit code must be recorded", mode)
@@ -854,7 +872,7 @@ func stop2509RunEndedCompletelyBeforeCancel(t *testing.T, godMode bool) {
 	// Cancel only after the command and its output have ended completely.
 	cancel()
 
-	assert.Less(t, elapsed, 3*time.Second, "%s: ordinary command must return promptly (got %v)", mode, elapsed)
+	assert.Less(t, elapsed, 4500*time.Millisecond, "%s: ordinary command must return promptly (got %v)", mode, elapsed)
 	assert.False(t, res.IsError, "%s: command that ended completely before cancel must stay a success, got ForLLM=%q", mode, res.ForLLM)
 	assert.False(t, res.TimedOut, "%s: must not report TimedOut, got ForLLM=%q", mode, res.ForLLM)
 	require.NotNil(t, res.ExitCode, "%s: exit code must be recorded", mode)

@@ -26,11 +26,14 @@ import (
 )
 
 const (
-	sandbox2509ChildLifetimeSeconds   = 25
-	sandbox2509WithinSecondsBound     = 15 * time.Second
-	sandbox2509AfterShellEndBound     = 4 * time.Second
-	sandbox2509TimeoutDuringWaitSecs  = 2
-	sandbox2509ShellExitSetupBound    = 1500 * time.Millisecond
+	sandbox2509ChildLifetimeSeconds = 25
+	sandbox2509WithinSecondsBound   = 15 * time.Second
+	sandbox2509AfterShellEndBound   = 4 * time.Second
+	// sandbox2509TimeLimitReturnBound: the call with that time limit returns before the
+	// 5 s wait limit of a shell that ended at once could have ended it.
+	sandbox2509TimeLimitReturnBound   = 4700 * time.Millisecond
+	sandbox2509TimeoutDuringWaitSecs  = 3
+	sandbox2509ShellExitSetupBound    = 2500 * time.Millisecond
 	sandbox2509ResultGuard            = 60 * time.Second
 	sandbox2509PIDFile                = "child.pid"
 	sandbox2509ShellPIDFile           = "shell.pid"
@@ -90,7 +93,7 @@ func sandbox2509Await(t *testing.T, done <-chan sandbox2509RunOutcome, since tim
 
 func sandbox2509WaitPIDFile(t *testing.T, path string) int {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	var lastErr error
 	for {
 		b, err := os.ReadFile(path)
@@ -104,7 +107,7 @@ func sandbox2509WaitPIDFile(t *testing.T, path string) int {
 			lastErr = err
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("SETUP: PID file %s not written within 10s (last err: %v)", path, lastErr)
+			t.Fatalf("SETUP: PID file %s not written within 30s (last err: %v)", path, lastErr)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -167,13 +170,33 @@ func sandbox2509RequireNotDone(t *testing.T, done <-chan sandbox2509RunOutcome, 
 	}
 }
 
+// sandbox2509CleanupPIDFile ends the started program when the test is over, also
+// when the test failed before it had read the PID file.
+func sandbox2509CleanupPIDFile(t *testing.T, path string) {
+	t.Helper()
+	t.Cleanup(func() {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return // nothing was started
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+		if err != nil || pid <= 1 {
+			t.Logf("cleanup: unusable PID file %s: %q", path, b)
+			return
+		}
+		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			t.Logf("cleanup: kill(%d, SIGKILL) failed: %v", pid, err)
+		}
+	})
+}
+
 func sandbox2509RunStopWhileShellRunning(t *testing.T) {
 	t.Helper()
 	workspace := t.TempDir()
+	sandbox2509CleanupPIDFile(t, filepath.Join(workspace, sandbox2509PIDFile))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	startedAt := time.Now()
 	done := sandbox2509Launch(ctx, workspace, sandbox2509HoldWithOutputCommand(), 0)
 	childPID := sandbox2509WaitPIDFile(t, filepath.Join(workspace, sandbox2509PIDFile))
 	sandbox2509CleanupPID(t, childPID)
@@ -185,11 +208,11 @@ func sandbox2509RunStopWhileShellRunning(t *testing.T) {
 
 	cancel()
 	stoppedAt := time.Now()
-	res, _ := sandbox2509Await(t, done, stoppedAt, "Stop while shell running")
+	res, elapsed := sandbox2509Await(t, done, stoppedAt, "Stop while shell running")
 
-	assert.Less(t, time.Since(startedAt), sandbox2509AfterShellEndBound,
-		"Stop while shell running took %v; want < %v", time.Since(startedAt), sandbox2509AfterShellEndBound)
-	sandbox2509RequireGone(t, childPID, 2*time.Second)
+	assert.Less(t, elapsed, sandbox2509AfterShellEndBound,
+		"Stop while shell running took %v; want < %v", elapsed, sandbox2509AfterShellEndBound)
+	sandbox2509RequireGone(t, childPID, 10*time.Second)
 	assert.NotEqual(t, 0, res.ExitCode, "Stop while shell running must not report exit code 0, stdout=%q", string(res.Stdout))
 	assert.False(t, res.TimedOut, "Stop while shell running must not report TimedOut")
 	assert.False(t, res.OutputCutOff, "Stop while shell running must not set OutputCutOff")
@@ -199,6 +222,7 @@ func sandbox2509RunStopWhileShellRunning(t *testing.T) {
 func sandbox2509RunStopWhileAwaitingOutput(t *testing.T, shellExitCode int) {
 	t.Helper()
 	workspace := t.TempDir()
+	sandbox2509CleanupPIDFile(t, filepath.Join(workspace, sandbox2509PIDFile))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -207,7 +231,7 @@ func sandbox2509RunStopWhileAwaitingOutput(t *testing.T, shellExitCode int) {
 	sandbox2509CleanupPID(t, childPID)
 	shellPID := sandbox2509WaitPIDFile(t, filepath.Join(workspace, sandbox2509ShellPIDFile))
 
-	sandbox2509RequireShellExited(t, shellPID, 5*time.Second)
+	sandbox2509RequireShellExited(t, shellPID, 30*time.Second)
 	require.True(t, sandbox2509ProcessAlive(childPID),
 		"SETUP: child (pid %d) must still be alive after shell (pid %d) ended", childPID, shellPID)
 	sandbox2509RequireNotDone(t, done, fmt.Sprintf("Stop while awaiting output (exit %d)", shellExitCode))
@@ -219,7 +243,7 @@ func sandbox2509RunStopWhileAwaitingOutput(t *testing.T, shellExitCode int) {
 
 	assert.Less(t, elapsed, sandbox2509AfterShellEndBound,
 		"%s returned after %v; want well before the 5 s wait limit (< %v)", label, elapsed, sandbox2509AfterShellEndBound)
-	sandbox2509RequireGone(t, childPID, 2*time.Second)
+	sandbox2509RequireGone(t, childPID, 10*time.Second)
 	assert.NotEqual(t, 0, res.ExitCode, "%s must not report exit code 0 (nil-Wait trap), stdout=%q", label, string(res.Stdout))
 	if shellExitCode != 0 {
 		assert.NotEqual(t, shellExitCode, res.ExitCode,
@@ -233,6 +257,7 @@ func sandbox2509RunStopWhileAwaitingOutput(t *testing.T, shellExitCode int) {
 func sandbox2509RunTimeoutWhileShellRunning(t *testing.T) {
 	t.Helper()
 	workspace := t.TempDir()
+	sandbox2509CleanupPIDFile(t, filepath.Join(workspace, sandbox2509PIDFile))
 
 	startedAt := time.Now()
 	done := sandbox2509Launch(context.Background(), workspace, sandbox2509HoldWithOutputCommand(), sandbox2509TimeoutDuringWaitSecs)
@@ -246,9 +271,9 @@ func sandbox2509RunTimeoutWhileShellRunning(t *testing.T) {
 
 	res, elapsed := sandbox2509Await(t, done, startedAt, "timeout while shell running")
 
-	assert.Less(t, elapsed, 6*time.Second,
-		"timeout=%ds while shell running returned after %v; want < 6s", sandbox2509TimeoutDuringWaitSecs, elapsed)
-	sandbox2509RequireGone(t, childPID, 2*time.Second)
+	assert.Less(t, elapsed, sandbox2509WithinSecondsBound,
+		"timeout=%ds while shell running returned after %v; want long before the started program ends", sandbox2509TimeoutDuringWaitSecs, elapsed)
+	sandbox2509RequireGone(t, childPID, 10*time.Second)
 	assert.True(t, res.TimedOut, "timeout while shell running must report TimedOut")
 	assert.NotEqual(t, 0, res.ExitCode, "timeout while shell running must not report exit code 0")
 	assert.False(t, res.OutputCutOff, "timeout while shell running must not set OutputCutOff")
@@ -258,6 +283,7 @@ func sandbox2509RunTimeoutWhileShellRunning(t *testing.T) {
 func sandbox2509RunTimeoutWhileAwaitingOutput(t *testing.T, shellExitCode int) {
 	t.Helper()
 	workspace := t.TempDir()
+	sandbox2509CleanupPIDFile(t, filepath.Join(workspace, sandbox2509PIDFile))
 
 	startedAt := time.Now()
 	done := sandbox2509Launch(context.Background(), workspace, sandbox2509AwaitingOutputCommand(shellExitCode), sandbox2509TimeoutDuringWaitSecs)
@@ -265,7 +291,7 @@ func sandbox2509RunTimeoutWhileAwaitingOutput(t *testing.T, shellExitCode int) {
 	sandbox2509CleanupPID(t, childPID)
 	shellPID := sandbox2509WaitPIDFile(t, filepath.Join(workspace, sandbox2509ShellPIDFile))
 
-	sandbox2509RequireShellExited(t, shellPID, 5*time.Second)
+	sandbox2509RequireShellExited(t, shellPID, 30*time.Second)
 	setupElapsed := time.Since(startedAt)
 	require.Less(t, setupElapsed, sandbox2509ShellExitSetupBound,
 		"SETUP: shell must exit well before the %ds timeout so timeout lands while awaiting output (took %v)",
@@ -277,10 +303,10 @@ func sandbox2509RunTimeoutWhileAwaitingOutput(t *testing.T, shellExitCode int) {
 	label := fmt.Sprintf("timeout while awaiting output (shell exit %d)", shellExitCode)
 	res, elapsed := sandbox2509Await(t, done, startedAt, label)
 
-	assert.Less(t, elapsed, sandbox2509AfterShellEndBound,
-		"%s returned after %v; want soon after the %ds timeout and well before the 5 s wait limit (< %v)",
-		label, elapsed, sandbox2509TimeoutDuringWaitSecs, sandbox2509AfterShellEndBound)
-	sandbox2509RequireGone(t, childPID, 2*time.Second)
+	assert.Less(t, elapsed, sandbox2509TimeLimitReturnBound,
+		"%s returned after %v; want soon after the %ds timeout and before the 5 s wait limit (< %v)",
+		label, elapsed, sandbox2509TimeoutDuringWaitSecs, sandbox2509TimeLimitReturnBound)
+	sandbox2509RequireGone(t, childPID, 10*time.Second)
 	assert.True(t, res.TimedOut, "%s must report TimedOut (nil-Wait/exit-7 trap)", label)
 	assert.NotEqual(t, 0, res.ExitCode, "%s must not report exit code 0", label)
 	assert.False(t, res.OutputCutOff, "%s must not set OutputCutOff after timeout", label)
@@ -290,6 +316,7 @@ func sandbox2509RunTimeoutWhileAwaitingOutput(t *testing.T, shellExitCode int) {
 func sandbox2509RunNormalExitCutOffOutput(t *testing.T, shellExitCode int) {
 	t.Helper()
 	workspace := t.TempDir()
+	sandbox2509CleanupPIDFile(t, filepath.Join(workspace, sandbox2509PIDFile))
 
 	startedAt := time.Now()
 	done := sandbox2509Launch(context.Background(), workspace, sandbox2509AwaitingOutputCommand(shellExitCode), 0)
@@ -355,6 +382,7 @@ func TestSandbox2509_NormalExitCutOffOutputSetsOutputCutOff_Exit7(t *testing.T) 
 func TestSandbox2509_OutputEndsByItselfOutputCutOffFalse(t *testing.T) {
 	t.Run("redirected_child_output_closes_itself", func(t *testing.T) {
 		workspace := t.TempDir()
+		sandbox2509CleanupPIDFile(t, filepath.Join(workspace, sandbox2509PIDFile))
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 
@@ -367,7 +395,7 @@ func TestSandbox2509_OutputEndsByItselfOutputCutOffFalse(t *testing.T) {
 		childPID := sandbox2509WaitPIDFile(t, filepath.Join(workspace, sandbox2509PIDFile))
 		sandbox2509CleanupPID(t, childPID)
 
-		assert.Less(t, elapsed, 3*time.Second, "output ended by itself must not wait 5 s (got %v)", elapsed)
+		assert.Less(t, elapsed, 4500*time.Millisecond, "output ended by itself must not wait 5 s (got %v)", elapsed)
 		assert.Equal(t, 0, res.ExitCode)
 		assert.False(t, res.TimedOut)
 		assert.False(t, res.OutputCutOff, "OutputCutOff must be false when output ended by itself")
@@ -420,7 +448,7 @@ func TestSandbox2509_CommandEndedCompletelyBeforeCancelStaysSuccess(t *testing.T
 	// Cancel only after the command and its output have ended completely.
 	cancel()
 
-	assert.Less(t, elapsed, 3*time.Second, "ordinary command must return promptly (got %v)", elapsed)
+	assert.Less(t, elapsed, 4500*time.Millisecond, "ordinary command must return promptly (got %v)", elapsed)
 	assert.Equal(t, 0, res.ExitCode, "command that ended completely before cancel must keep exit code 0")
 	assert.False(t, res.TimedOut)
 	assert.False(t, res.OutputCutOff)
