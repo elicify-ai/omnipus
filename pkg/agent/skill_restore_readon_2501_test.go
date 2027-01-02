@@ -195,6 +195,9 @@ func TestSkillRestoreReadOn2501SinglePiece(t *testing.T) {
 	prefix := readOn2501Runes(body, 0, partCPrefix)
 	wantLine := readOn2501Line(s.slug, 0, partCPrefix, size)
 	require.Contains(t, block, prefix, "restored block must hold the first 12,500 characters of the skill")
+	require.Contains(t, block, wantLine+"\n"+prefix,
+		"restored beginning of a longer skill must open with the Skill tool's continuation line and the right numbers %q, followed by a line break and the first 12,500 characters; block starts %q",
+		wantLine, block[:min(len(block), 400)])
 	assert.Equal(t, 1, strings.Count(block, prefix), "restored beginning appears once in Earlier")
 	assert.NotContains(t, block, readOn2501Runes(body, 0, partCPrefix+1), "restored block must stop at exactly 12,500 characters")
 
