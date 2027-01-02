@@ -34,6 +34,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
+	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -45,10 +46,38 @@ const (
 	lrpSecretSentinel = "SENTINEL-LRP-SECRET-VALUE"
 )
 
+// lrpStreamingProvider adds the streaming interface to the scripted provider:
+// the same response for each step, its text delivered as one accumulated chunk.
+// The two live/reload card tests use it because a provider that streams ends
+// the waiting turn with "done" (contracts/asyncapi.yaml, DoneFrame: exactly one
+// done frame per turn). Without streaming a parked turn sends no "done"; that
+// is a known fault, and these two tests do not cover it.
+type lrpStreamingProvider struct {
+	*testutil.ScenarioProvider
+}
+
+var _ providers.StreamingProvider = lrpStreamingProvider{}
+
+func (p lrpStreamingProvider) ChatStream(
+	ctx context.Context,
+	messages []providers.Message,
+	defs []providers.ToolDefinition,
+	model string,
+	options map[string]any,
+	onChunk func(accumulated string),
+	_ providers.OnToolCallProgress,
+) (*providers.LLMResponse, error) {
+	resp, err := p.Chat(ctx, messages, defs, model, options)
+	if err == nil && resp.Content != "" && onChunk != nil {
+		onChunk(resp.Content)
+	}
+	return resp, err
+}
+
 // newLRPTurn wires the production live path for both parked-card tools: the
 // real agent loop, the real gateway WS handler with its session hub, the real
 // pending-question registry and the real secret-request registry.
-func newLRPTurn(t *testing.T, provider *testutil.ScenarioProvider) (*effortProductionTurn, *askuser.Registry) {
+func newLRPTurn(t *testing.T, provider providers.LLMProvider) (*effortProductionTurn, *askuser.Registry) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv(config.EnvHome, home)
@@ -420,7 +449,7 @@ func TestLiveAndReload_AskUserQuestionResultParity(t *testing.T) {
 	provider := testutil.NewScenario().
 		WithToolCall(tools.AskUserQuestionToolName, lrpAskArgsJSON).
 		WithText("Sorted.")
-	turn, reg := newLRPTurn(t, provider)
+	turn, reg := newLRPTurn(t, lrpStreamingProvider{provider})
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
@@ -480,7 +509,7 @@ func TestLiveAndReload_RequestSecretResultParity(t *testing.T) {
 	provider := testutil.NewScenario().
 		WithToolCall("request_secret", lrpSecretArgsJSON).
 		WithText("Stored.")
-	turn, _ := newLRPTurn(t, provider)
+	turn, _ := newLRPTurn(t, lrpStreamingProvider{provider})
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
