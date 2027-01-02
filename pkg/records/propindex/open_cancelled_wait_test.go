@@ -10,7 +10,10 @@ package propindex
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -52,6 +55,74 @@ func holdFirstConnection(t *testing.T, path string) (slot chan struct{}, release
 	return slot, func() { once.Do(func() { <-slot }) }
 }
 
+// blockedInConnect reports whether a goroutine started by the named test is
+// blocked in the select of (*Index).connect. A select is reported as blocked
+// only when none of its cases could proceed.
+func blockedInConnect(testName string) bool {
+	buf := make([]byte, 1<<20)
+	dump := string(buf[:runtime.Stack(buf, true)])
+	for _, goroutine := range strings.Split(dump, "\n\n") {
+		lines := strings.SplitN(goroutine, "\n", 3)
+		if len(lines) > 1 && strings.Contains(lines[0], "[select") &&
+			strings.Contains(lines[1], ".(*Index).connect(") && strings.Contains(goroutine, testName) {
+			return true
+		}
+	}
+	return false
+}
+
+// awaitBlockedCaller returns once the caller is blocked in its wait. It fails
+// the test if Open returns first. The bound only stops a hang.
+func awaitBlockedCaller(t *testing.T, returned <-chan struct{}, openErr *error) {
+	t.Helper()
+	deadline := time.Now().Add(openWaitBound)
+	for !blockedInConnect(t.Name()) {
+		select {
+		case <-returned:
+			t.Fatalf("Open returned while another opening held the index (error: %v)", *openErr)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the caller was not blocked in its wait within %s while another opening held the index",
+				openWaitBound)
+		}
+		runtime.Gosched()
+	}
+}
+
+// requireNeverConnected fails if anything was written to the index file. Open
+// creates the file empty before it waits, and the first connection writes it.
+func requireNeverConnected(t *testing.T, path string) {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("reading the index file after the cancelled wait: %v", err)
+	}
+	if info.Size() != 0 {
+		t.Fatalf("the index file holds %d bytes after the cancelled wait, want 0; the cancelled caller connected",
+			info.Size())
+	}
+}
+
+// requireSameFreeSlot fails unless path still has the slot the waiting caller
+// used and nothing holds it. A replaced slot would let a later caller pass
+// while an earlier one still waits on the old one.
+func requireSameFreeSlot(t *testing.T, path string, want chan struct{}) {
+	t.Helper()
+	firstConnections.Lock()
+	got, ok := firstConnections.byPath[filepath.Clean(path)]
+	firstConnections.Unlock()
+	if !ok {
+		t.Fatalf("the index has no slot any more after the next opening, want the same slot kept")
+	}
+	if got != want {
+		t.Fatalf("the index has a different slot after the next opening, want the same slot kept")
+	}
+	if held := len(got); held != 0 {
+		t.Fatalf("holds on the index after the next opening: got %d, want 0", held)
+	}
+}
+
 func TestOpen_CancelledWhileWaitingForAnotherOpeningReturnsCancellation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "properties.db")
 	slot, release := holdFirstConnection(t, path)
@@ -82,8 +153,8 @@ func TestOpen_CancelledWhileWaitingForAnotherOpeningReturnsCancellation(t *testi
 		}
 	})
 
-	// The other opening holds the index, so once the caller asks for the
-	// cancellation channel it has reached its wait and cannot get past it.
+	// Asking for the cancellation channel shows that the caller watches for
+	// cancellation, not that it has to wait: that is checked after this select.
 	select {
 	case <-ctx.asked:
 	case <-returned:
@@ -91,6 +162,7 @@ func TestOpen_CancelledWhileWaitingForAnotherOpeningReturnsCancellation(t *testi
 	case <-time.After(openWaitBound):
 		t.Fatalf("the caller did not watch for cancellation within %s while another opening held the index", openWaitBound)
 	}
+	awaitBlockedCaller(t, returned, &openErr)
 
 	cancel()
 	select {
@@ -101,9 +173,14 @@ func TestOpen_CancelledWhileWaitingForAnotherOpeningReturnsCancellation(t *testi
 	if !errors.Is(openErr, context.Canceled) {
 		t.Fatalf("Open of the cancelled caller returned error %v, want %v", openErr, context.Canceled)
 	}
+	const waitMessage = "gave up waiting for another opening"
+	if !strings.Contains(openErr.Error(), waitMessage) {
+		t.Fatalf("Open of the cancelled caller returned error %q, want one saying it %q", openErr, waitMessage)
+	}
 	if got := len(slot); got != 1 {
 		t.Fatalf("the other opening's hold on the index: got %d, want 1; the cancelled caller released it", got)
 	}
+	requireNeverConnected(t, path)
 
 	// The other opening finishes. The next search on the collection has to work.
 	release()
@@ -113,6 +190,7 @@ func TestOpen_CancelledWhileWaitingForAnotherOpeningReturnsCancellation(t *testi
 	if err != nil {
 		t.Fatalf("Open after the cancelled wait: %v", err)
 	}
+	requireSameFreeSlot(t, path, slot)
 	t.Cleanup(func() {
 		if closeErr := store.Close(); closeErr != nil {
 			t.Errorf("Close: %v", closeErr)
