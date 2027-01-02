@@ -32,7 +32,9 @@ The Library shows only the active workspace. There is no list of all workspaces 
 
 ## Rename or move a knowledge-base note
 
-When you rename or move a note within the same knowledge base, Omnipus updates the links it can recognize safely. If any notes may still use the old name, the Library confirms the rename or move and names the notes to check. It shows up to three paths and counts the rest. A move to another workspace does not update note links.
+When you rename or move a note within the same knowledge base, Omnipus updates the links it can recognize safely. If some notes may still use the old name, a warning after the rename or move names the notes to check. It shows up to three paths, counts the rest, and stays until you dismiss it.
+
+Links to a note stay as they are when you move it to another knowledge base, an ordinary folder or another workspace, when you copy it, or when you change its file ending from `.md` to another type, such as `.txt`.
 
 ## Links from chat
 
