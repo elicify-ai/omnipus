@@ -85,8 +85,9 @@ npx playwright test
 ## Skip policy
 
 **Soft-skips are not permitted** except for entries explicitly tracked in
-`tests/e2e/fixtures/skip-tracking.ts:SKIP_ALLOWLIST`. Every allow-list entry must
-include a GitHub issue URL and a target resolution date.
+`tests/e2e/fixtures/skip-tracking.ts:SKIP_ALLOWLIST`. The allow-list is empty as
+of 2027-01-02, so every `softSkip()` call currently fails loudly. Every
+allow-list entry must include a GitHub issue URL and a target resolution date.
 
 If a test calls `softSkip()` without a matching allow-list entry, it **fails**
 (not skips) with an `[skip-tracking] UNAUTHORIZED SKIP` error. This is intentional —
@@ -175,7 +176,8 @@ empty arrays). It is useful for auditing skip trends across CI runs.
 ### skip-baseline.json
 
 Located at `tests/e2e/fixtures/skip-baseline.json`. This is the "previous green
-main" anchor. The teardown gate fails the CI run if:
+main" anchor. With an empty allow-list both counts stay 0; the teardown gate
+fails the CI run if:
 
 ```
 manifest.unauthorized_skips.length > baseline.baseline_unauthorized_skips

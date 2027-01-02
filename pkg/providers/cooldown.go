@@ -39,12 +39,53 @@ func NewCooldownTracker() *CooldownTracker {
 
 // MarkFailure records a failure for a provider and sets appropriate cooldown.
 // Resets error counts if last failure was more than failureWindow ago.
+// An error that lands while this provider+model's pause is already running
+// changes nothing (#2515 rule 1) — see markFailure.
 func (ct *CooldownTracker) MarkFailure(provider string, reason FailoverReason) {
+	ct.markFailure(provider, reason, false)
+}
+
+// MarkFailureCause is MarkFailure with the retry cause the chain already
+// computed (RetryCauseOf; FallbackChain.Execute is its caller). A lost or
+// impossible connection (RetryCauseNetwork) is the machine's outage, not the
+// model's failure: it arms a 1-minute pause and leaves every counter — error
+// count, per-reason counts, last-failure time — exactly as it was (#2515
+// rule 2), so a shared outage can no longer step a healthy model up the
+// curve to a one-hour pause. Every other cause counts like MarkFailure.
+func (ct *CooldownTracker) MarkFailureCause(provider string, reason FailoverReason, cause string) {
+	ct.markFailure(provider, reason, cause == RetryCauseNetwork)
+}
+
+// markFailure is the one write path behind MarkFailure and MarkFailureCause;
+// connectionLoss marks a failure traced to this machine's connection
+// (RetryCauseNetwork) rather than to the model.
+func (ct *CooldownTracker) markFailure(provider string, reason FailoverReason, connectionLoss bool) {
 	ct.mu.Lock()
 	defer ct.mu.Unlock()
 
 	now := ct.nowFunc()
 	entry := ct.getOrCreate(provider)
+
+	// #2515 rule 1: while this provider+model's pause is already running, an
+	// arriving error changes nothing — not the error count, not the pause
+	// end, not the per-reason counts, not LastFailure. Several agents' calls
+	// are in flight together and fail together during one outage; the first
+	// failure of a pause speaks, the rest are the same outage arriving
+	// again. "Running" is IsAvailable's own test: now strictly before
+	// CooldownEnd — at the exact end the pause is over and the failure
+	// counts (the billing-curve C-7 test leans on that boundary).
+	if !entry.CooldownEnd.IsZero() && now.Before(entry.CooldownEnd) {
+		return
+	}
+
+	// #2515 rule 2: a connection loss pauses the model for one minute and
+	// touches no counter. The 24h window reset below belongs to the counting
+	// path, so a connection loss can neither raise the count nor reset it,
+	// and LastFailure keeps its earlier value.
+	if connectionLoss {
+		entry.CooldownEnd = now.Add(time.Minute)
+		return
+	}
 
 	// 24h failure window reset: if no failure in failureWindow, reset counters.
 	if !entry.LastFailure.IsZero() && now.Sub(entry.LastFailure) > ct.failureWindow {

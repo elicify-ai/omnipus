@@ -21,7 +21,10 @@
  *     Uses the real gateway WS (no routeWebSocket mock).  Enables the WhatsApp
  *     channel via the real REST API, opens the Configure panel, and waits for the
  *     backend to emit a whatsapp_pairing frame over the live WS.
- *     Skipped when the binary is built without whatsmeow (native_available:false).
+ *     Calls softSkip() when the binary is built without whatsmeow
+ *     (native_available:false). The skip allow-list has no entry for this row,
+ *     so softSkip() throws UNAUTHORIZED SKIP and the test fails visibly instead
+ *     of skipping.
  *
  * Approach for Cases A–C: fully deterministic, no real WhatsApp connection.
  *   - page.route() stubs all REST calls the panel makes (channels list, config,
@@ -364,10 +367,11 @@ test(
 // QR, and delivers the whatsapp_pairing WS frame to the SPA end-to-end.
 //
 // Skip condition: if GET /api/v1/channels returns native_available:false for
-// WhatsApp (i.e., the binary is a lite build without whatsmeow), the test
-// softSkips through the tracked allow-list entry (issue #299) — there is no
-// QR to wait for in that case. A FAILED GET is not a skip: it throws BLOCKED
-// and goes red (2026-09-16 skip-governance conversion).
+// WhatsApp (i.e., the binary is a lite build without whatsmeow), the test calls
+// softSkip() without an allow-list entry — there is no QR to wait for in that
+// case. softSkip() therefore throws an UNAUTHORIZED SKIP error and marks the
+// test FAILED instead of skipping it quietly. A FAILED GET is not a skip: it
+// throws BLOCKED and goes red (2026-09-16 skip-governance conversion).
 //
 // Cleanup: the test disables the WhatsApp channel after the assertion to avoid
 // leaving the gateway in a state where whatsmeow tries to connect and generates
@@ -416,8 +420,9 @@ test(
     test.setTimeout(60_000)
 
     // ── Step 1: Check native_available from the real API ──
-    // Lite build (no whatsmeow) → genuine configuration precondition → tracked
-    // softSkip (SKIP_ALLOWLIST, issue #299). A FAILED GET is not a precondition
+    // Lite build (no whatsmeow) → genuine configuration precondition → softSkip().
+    // The allow-list has no entry for this test, so softSkip() throws UNAUTHORIZED
+    // SKIP and the row fails visibly. A FAILED GET is not a precondition
     // — the gateway must already be up and authed (global-setup) — so it throws.
     const channelsResp = await page.request.get(`${BASE_URL}/api/v1/channels`)
     if (!channelsResp.ok()) {
@@ -434,7 +439,7 @@ test(
     }>
     const whatsappEntry = channels.find((c) => c.id === 'whatsapp')
     if (!whatsappEntry?.native_available) {
-      // Full rationale lives in the SKIP_ALLOWLIST note for this test.
+      // No allow-list entry: softSkip() fails the test as UNAUTHORIZED SKIP.
       softSkip(test, 'WhatsApp native_available=false (lite build without whatsmeow) — no QR to wait for.')
       return
     }
