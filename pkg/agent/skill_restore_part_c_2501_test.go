@@ -402,7 +402,7 @@ func TestSkillRestorePartC2501DetachedProjectLeavesNoTextOrLine(t *testing.T) {
 }
 
 func TestSkillRestorePartC2501EligibilityGuards(t *testing.T) {
-	for _, scenario := range []string{"matching-page-still-live", "already-full", "revoked", "before-clear-floor"} {
+	for _, scenario := range []string{"matching-page-still-live", "already-full", "revoked", "denied", "before-clear-floor"} {
 		t.Run(scenario, func(t *testing.T) {
 			skill := partCSkill{partCSlug, freshSkillBody("catalog-lilac", 1700, false)}
 			w := newPartCWorld(t, 95_000, 0, skill)
@@ -430,6 +430,14 @@ func TestSkillRestorePartC2501EligibilityGuards(t *testing.T) {
 					w.cfg.Agents.List[0] = *updated
 				}
 				w = openPartCWorld(t, w.home, w.cfg, w.provider.key)
+			case "denied":
+				w.evictEarlierTurns(t)
+				// Control: while the skill is allowed it does come back.
+				partCExactlyOnce(t, w.turn(t, "Inspect while the skill is allowed.", nil)[0], skill.body)
+				require.NoError(t, w.al.MutateConfig(func(cfg *config.Config) error {
+					cfg.Sandbox.SkillPolicies = map[string]string{config.NormalizeSkillKey(skill.slug): "deny"}
+					return nil
+				}), "fixture: the owner sets the skill to Deny")
 			case "before-clear-floor":
 				require.NoError(t, clearSessionWindow(w.store, w.provider.key), "fixture: clear the real model window")
 				w.turn(t, "A short turn after clearing.", nil)
@@ -451,6 +459,21 @@ func TestSkillRestorePartC2501EligibilityGuards(t *testing.T) {
 			if scenario == "revoked" {
 				_, granted := w.inst.ContextBuilder.ResolveSkillFullForWorkspace(w.ws, skill.slug)
 				require.False(t, granted, "fixture: current agent no longer resolves the grant")
+			}
+			if scenario == "denied" {
+				resolved, found := w.inst.ContextBuilder.ResolveSkillFullForWorkspace(w.ws, skill.slug)
+				require.True(t, found, "fixture: the denied skill is still found, so only the permission can stop it")
+				allowed, err := w.al.canUseResolvedSkill(w.inst.ID, w.ws, resolved)
+				require.NoError(t, err, "fixture: the permission is readable")
+				require.False(t, allowed, "fixture: the permission is Deny")
+				// §8: Deny leaves neither text nor line. The ordinary list of old entries
+				// still quotes the head of the old result, so the bare name is not ruled out.
+				block := strings.ToLower(r.earlier())
+				assert.Zero(t, r.occurrences(skill.body[:160]), "denied skill text must not come back, even partially")
+				assert.NotContains(t, block, "saved instructions for", "no skill text section for a denied skill")
+				assert.NotContains(t, block, "- "+skill.slug+":", "denied skill must not get a line of its own")
+				assert.NotContains(t, block, partCInvite, "the only loaded skill is denied, so there is no reload advice")
+				assert.NotContains(t, block, partCTooLong, "the only loaded skill is denied, so there is no too-long advice")
 			}
 			if scenario == "already-full" {
 				require.Positive(t, w.inst.fullSkillTokens.Load(), "fixture: live turn has nonzero Full-skill accounting")
@@ -515,6 +538,33 @@ func TestSkillRestorePartC2501RestorationCaps(t *testing.T) {
 			}
 		})
 	}
+}
+
+// §4.C: 25,000 tokens together, also where a quarter of the budget has room for
+// more. The oldest skill is small enough to fit beside five full beginnings
+// inside the quarter, so only the together limit can keep it out.
+func TestSkillRestorePartC2501TogetherCapBelowQuarter(t *testing.T) {
+	const smallChars = 1_300 // 520 tokens at 2.5 characters per token
+	skills := make([]partCSkill, 0, 6)
+	for i := range 6 {
+		name, size := fmt.Sprintf("together-%d", i), partCPrefix
+		if i == 0 {
+			size = smallChars
+		}
+		skills = append(skills, partCSkill{name, freshSkillBody(name, size, false)})
+	}
+	w := newPartCWorld(t, 145_000, 0, skills...)
+	for _, s := range skills {
+		w.calls(t, "Load "+s.slug+" now.", partCLoad(s.slug+"-load", s.slug, 0))
+	}
+	w.evictEarlierTurns(t)
+	require.GreaterOrEqual(t, agentContextBudget(w.inst)/4, partCAggregate+smallChars*2/5,
+		"fixture: the quarter of the budget has room for the sixth skill too")
+	r := w.turn(t, "Inspect the restored instructions.", nil)[0]
+	for _, s := range skills[1:] {
+		partCExactlyOnce(t, r, s.body)
+	}
+	assert.Zero(t, r.occurrences(skills[0].body[:160]), "the sixth skill is over 25,000 tokens together")
 }
 
 func partCLineHas(block, subject, phrase string) bool {
@@ -1526,4 +1576,26 @@ func TestSkillRestorePartC2501ArchiveRejectsSkillPartOnNonToolResult(t *testing.
 	if invalid.Validate() == nil {
 		t.Fatal("BLOCKED: ArchiveRecord.Validate accepts top-level skill_part on a non-tool-result message — required by #2501 Part C §10 row 6m")
 	}
+	partCAssertToolSkillPartValues(t)
+}
+
+// §10 step 3: on a tool result, an empty name and a negative offset are refused
+// as well. The control differs only in those two values, so it proves that the
+// value, not the record around it, is what gets refused.
+func partCAssertToolSkillPartValues(t *testing.T) {
+	t.Helper()
+	const result = `{"id":"section10-result","role":"tool","view_membership":"model","timestamp":"2026-01-01T00:00:00Z",` +
+		`"agent_id":"fixture","source":{"kind":"agent"},` +
+		`"model_message":{"role":"tool","content":"The swatch is blue.","tool_call_id":"swatch-call"},` +
+		`"tool_result_for":{"assistant_entry_id":"section10-assistant","tool_call_id":"swatch-call"},"skill_part":`
+	validate := func(part string) error {
+		var record session.ArchiveRecord
+		require.NoError(t, json.Unmarshal([]byte(result+part+"}"), &record), "fixture: specimen decodes")
+		return record.Validate()
+	}
+	require.NoError(t, validate(`{"name":"mica-terminal-notebook","offset":0}`), "control: a named part at offset 0 validates")
+	// The wording is the product's; the decision only requires the refusal.
+	const refusal = "skill_part needs a name and a nonnegative offset"
+	assert.ErrorContains(t, validate(`{"name":"","offset":0}`), refusal, "an empty skill name must be refused")
+	assert.ErrorContains(t, validate(`{"name":"mica-terminal-notebook","offset":-1}`), refusal, "a negative offset must be refused")
 }

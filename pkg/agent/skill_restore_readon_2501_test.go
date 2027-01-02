@@ -429,6 +429,80 @@ func TestSkillRestoreReadOn2501F2NextRequestStaysWithinBudget(t *testing.T) {
 	assert.Equal(t, f.fence, r.window.State.Skip, "the trim must not evict the fresh-result turn to stay within budget")
 }
 
+// §7.6: the restored text also counts when its skill leaves the window in this
+// very trim. The turn with the fresh result stays.
+func TestSkillRestoreReadOn2501F2SkillLeavesInSameTrim(t *testing.T) {
+	skill := partCSkill{readOn2501Slug, freshSkillBody("readon-same-trim", 13_400, false)}
+	w := newReadOn2501World(t, 95_000, 0)
+	partCMountProject(t, w, skill)
+	w.calls(t, "Load the long notebook.", partCLoad("readon-same-trim-load", skill.slug, 0))
+	slot := w.archivedResult(t, "readon-same-trim-load", skill.body)
+	fence := w.view(t).State.Count
+	freshBody := freshSkillBody("readon-same-trim-fresh", 4_000, false)
+	read := w.read(t, "readon-same-trim-read", freshBody)
+	w.calls(t, strings.Repeat("q", readOn2501HistoryFillerChars)+" Read the fixture file and keep its result.", read)
+	fresh := w.archivedResult(t, read.ID, freshBody)
+	view := w.view(t)
+	require.Zero(t, view.State.Skip, "fixture: the skill's own turn is still live")
+	var kept []providers.Message
+	for _, s := range view.Live {
+		if s.Ordinal >= fence {
+			kept = append(kept, s.Message)
+		}
+	}
+	surface := w.al.sentToolSurfaceTokens(w.inst, "", w.provider.key)
+	const slack = 2_500 // less than the 5,000-token restored beginning
+	budget := readOn2501SetBudget(t, w, sumMessageTokens(kept)+surface+slack)
+	require.GreaterOrEqual(t, budget/4, partCPerSkill, "fixture: quarter-budget cap must hold the restored beginning")
+	require.Less(t, budget, sumMessageTokens(kept)+surface+partCPerSkill, "fixture: no room for it beside the fresh-result turn")
+	require.Greater(t, readOn2501LiveTokens(t, w)+surface, budget, "fixture: the skill's turn has to leave")
+
+	r := w.turn(t, "Continue with the fresh result.", nil)[0]
+	partCEvicted(t, r.window, slot)
+	assert.Equal(t, fence, r.window.State.Skip, "only the skill's own turn leaves; the fresh-result turn stays")
+	got, found := partCFindTool(r, read.ID)
+	if assert.True(t, found, "the fresh tool result must still be in the request") {
+		assert.Equal(t, fresh.Message.Content, got.Content, "the fresh tool result must stay whole")
+	}
+	assert.Zero(t, r.occurrences(skill.body[:160]), "there is no room for the restored text")
+	assert.True(t, partCLineHas(r.earlier(), skill.slug, "load it again"), "the skill is only named")
+}
+
+// §7.6: texts leave oldest first, so the room one of them gives up must not go
+// to a skill that is older still.
+func TestSkillRestoreReadOn2501F2FreedRoomNotForOlder(t *testing.T) {
+	small := partCSkill{"readon-oldest-small", freshSkillBody("readon-oldest", 1_300, false)}
+	mid := partCSkill{"readon-middle-long", freshSkillBody("readon-middle", partCPrefix, false)}
+	newest := partCSkill{"readon-newest-long", freshSkillBody("readon-newest", partCPrefix, false)}
+	w := newPartCWorld(t, 145_000, 0, small, mid, newest)
+	for _, s := range []partCSkill{small, mid, newest} {
+		w.calls(t, "Load "+s.slug+".", partCLoad(s.slug+"-load", s.slug, 0))
+	}
+	fence := w.view(t).State.Count
+	surface := w.al.sentToolSurfaceTokens(w.inst, "", w.provider.key)
+	// Room for one 5,000-token text and the small one, not for two long ones.
+	const target, slack = 41_000, 7_500
+	require.Greater(t, target-slack, surface, "fixture: positive history size")
+	w.turn(t, strings.Repeat("q", (target-slack-surface)*5/2), nil)
+	for w.view(t).State.Skip < fence {
+		w.trimOldTurn(t)
+	}
+	history := readOn2501LiveTokens(t, w)
+	budget := readOn2501SetBudget(t, w, history+surface+slack)
+	smallTokens := len(small.body) * 2 / 5
+	require.GreaterOrEqual(t, budget/4, 2*partCPerSkill, "fixture: both long texts fit the quarter")
+	require.Less(t, budget/4, 2*partCPerSkill+smallTokens, "fixture: the small oldest one does not fit the quarter beside them")
+	require.Less(t, budget-history-surface, 2*partCPerSkill, "fixture: one long text has to leave")
+	require.GreaterOrEqual(t, budget-history-surface, partCPerSkill+smallTokens, "fixture: the freed room would hold the small one")
+
+	r := w.turn(t, "Continue.", nil)[0]
+	require.Equal(t, fence, r.window.State.Skip, "fixture: no further turn has to leave")
+	partCExactlyOnce(t, r, newest.body)
+	assert.Zero(t, r.occurrences(mid.body[:160]), "the older long text leaves")
+	assert.Zero(t, r.occurrences(small.body[:160]), "its room must not go to a still older skill")
+	assert.True(t, partCLineHas(r.earlier(), small.slug, "load it again"), "the oldest skill is only named")
+}
+
 // --- F2, second row: changing to a model with a smaller window --------------
 
 type readOn2501HTTPPeer struct {
@@ -519,6 +593,7 @@ func TestSkillRestoreReadOn2501F2ModelSwitchSmallerWindow(t *testing.T) {
 	maxTokens := f.inst.MaxTokens
 	const slack = 2_500
 	targetBudget := history + surface + slack
+	require.GreaterOrEqual(t, targetBudget/4, partCPerSkill, "fixture: quarter-budget cap must hold the restored 5,000-token beginning")
 	smallWindow := readOn2501WindowForBudget(t, maxTokens, pinned, targetBudget)
 	require.GreaterOrEqual(t, smallWindow, history, "fixture: the history fits the smaller model's raw window")
 	require.LessOrEqual(t, contextBudget(smallWindow, maxTokens, pinned), targetBudget+2)
