@@ -26,8 +26,13 @@ import (
 // (task origin, meta.TaskID) and a helper chat whose parent is that run chat.
 func p2305TaskRootHelper(t *testing.T, al *AgentLoop, taskID string, askBeforeApprovalSteps bool) (rootID, helperID string) {
 	t.Helper()
+	if al.GetSessionLifecycleStore() == nil {
+		installTestSessionLauncher(t, al)
+	}
 	sessions := al.GetSessionStore()
 	lifecycle := al.GetSessionLifecycleStore()
+	require.NotNil(t, lifecycle, "fixture: the loop has a session lifecycle store")
+	require.NotNil(t, sessions, "fixture: the loop has a session store")
 	root, err := sessions.NewSession(session.SessionTypeTask, "", "mia")
 	require.NoError(t, err)
 	tk := &task.Task{ID: taskID, Title: taskID, AgentID: "mia", WorkspaceID: testHarnessWorkspaceMembershipID,
@@ -73,6 +78,7 @@ func TestP2305Section9_1_AskListOneCardPerTool(t *testing.T) {
 				assert.Equal(t, int32(1), stubs[name].calls.Load(), "%s runs once after the yes", name)
 			})
 		}
+		require.Equal(t, 1, approver.countFor("delete_task"), "positive control: an always-ask tool reached the gate in a chat")
 	})
 	t.Run("task_auto_on", func(t *testing.T) {
 		provider := testutil.NewScenario().WithToolCalls(stubToolCalls(names)).WithText("fixture turn settled")
@@ -90,6 +96,7 @@ func TestP2305Section9_1_AskListOneCardPerTool(t *testing.T) {
 				assert.Equal(t, int32(1), stubs[name].calls.Load(), "%s runs once after the yes", name)
 			})
 		}
+		require.Equal(t, 1, approver.countFor("delete_task"), "positive control: an always-ask tool reached the gate in a task")
 	})
 }
 
