@@ -42,6 +42,10 @@ import (
 const (
 	readOn2501Slug      = "readon-notebook"
 	readOn2501EndNotice = "End of skill."
+	// Plain filler in the live turn keeps the budget well above 20,000 tokens,
+	// so the quarter-budget cap still holds the restored 5,000-token beginning
+	// (sentToolSurfaceTokens now counts only tools really sent).
+	readOn2501HistoryFillerChars = 50_000
 )
 
 // readOn2501Runes returns runes [from, from+count) of s.
@@ -320,7 +324,8 @@ func newReadOn2501TrimWorld(t *testing.T, skillSize int, freshSize int) *readOn2
 
 	fence := w.view(t).State.Count
 	read := w.read(t, "readon-trim-fresh", freshBody)
-	w.calls(t, "Read the fixture file and keep its result.", read)
+	readPrompt := strings.Repeat("q", readOn2501HistoryFillerChars) + " Read the fixture file and keep its result."
+	w.calls(t, readPrompt, read)
 	freshSlot := w.archivedResult(t, read.ID, freshBody)
 	require.Contains(t, freshSlot.Message.Content, freshBody, "fixture: the fresh tool result reached the archive whole")
 
@@ -361,6 +366,7 @@ func (f *readOn2501TrimWorld) sizeWindowForRestoredSkill(t *testing.T) (history,
 	surface = f.al.sentToolSurfaceTokens(f.inst, "", f.provider.key)
 	const slack = 2_500 // less than the 5,000-token restored beginning, leaving it no room
 	budget = readOn2501SetBudget(t, f.partCWorld, history+surface+slack)
+	require.GreaterOrEqual(t, budget/4, partCPerSkill, "fixture: quarter-budget cap must hold the restored 5,000-token beginning")
 	require.LessOrEqual(t, history+surface, budget, "fixture: history alone fits the budget")
 	require.Less(t, budget, history+surface+partCPerSkill, "fixture: history plus a restored 5,000-token beginning does not fit")
 	return history, surface, budget
@@ -588,9 +594,11 @@ func TestSkillRestoreReadOn2501F3RecallRefusedWithRestoredSkill(t *testing.T) {
 	w.calls(t, "Load the long notebook.", partCLoad("readon-recall-load", skill.slug, 0))
 	skillSlot := w.archivedResult(t, "readon-recall-load", skill.body)
 
-	// Turn 3: a short live tail after evicting turns 1 and 2.
+	// Turn 3: a live tail large enough that the quarter-budget cap still
+	// holds the restored 5,000-token beginning after turns 1 and 2 are evicted.
 	fence := w.view(t).State.Count
-	w.turn(t, "Keep the live turn short.", nil)
+	tailPrompt := strings.Repeat("t", readOn2501HistoryFillerChars) + " Keep the live turn short."
+	w.turn(t, tailPrompt, nil)
 	for w.view(t).State.Skip < fence {
 		w.trimOldTurn(t)
 	}
@@ -603,6 +611,7 @@ func TestSkillRestoreReadOn2501F3RecallRefusedWithRestoredSkill(t *testing.T) {
 	surface := w.al.sentToolSurfaceTokens(w.inst, "", w.provider.key)
 	const spanRoom = 9_000 // above the ~7,500-token recalled turn and below it plus the 5,000-token restored charge
 	budget := readOn2501SetBudget(t, w, history+promptTokens+surface+spanRoom)
+	require.GreaterOrEqual(t, budget/4, partCPerSkill, "fixture: quarter-budget cap must hold the restored 5,000-token beginning")
 	t.Logf("F3 setup: budget=%d history=%d prompt=%d surface=%d nonce_len=%d", budget, history, promptTokens, surface, len(nonce))
 
 	const recallID = "readon-recall-call"
