@@ -17,14 +17,18 @@
 //
 // FIX: override cmd.Cancel to signal the whole process GROUP (negative pid),
 // SIGTERM-then-SIGKILL with a short grace so well-behaved children flush and
-// exit cleanly while stragglers are force-killed. cmd.WaitDelay (set by the
-// caller in runOnCurrentThread, cross-platform) is the backstop that stops a
+// exit cleanly while stragglers are force-killed. cmd.WaitDelay (set by
+// PrepareCommandForTermination, cross-platform) is the backstop that stops a
 // stuck pipe from ever blocking Wait() indefinitely even if a process escapes
 // its group (e.g. a child that called setsid()).
 
 package sandbox
 
 import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
 	"os/exec"
 	"syscall"
 	"time"
@@ -36,6 +40,10 @@ import (
 // want Wait() to return promptly. Bounded well under the caller's WaitDelay
 // (5s) so the group is killed before the pipe-drain backstop trips.
 const cancelGraceDuration = 1 * time.Second
+
+// groupGonePollInterval is how often the grace period checks whether the
+// group has already ended.
+const groupGonePollInterval = 20 * time.Millisecond
 
 // setChildProcessGroup puts the child in its own process group (Setpgid):
 // the child becomes a group leader with pgid == pid, so
@@ -51,14 +59,19 @@ func setChildProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr.Setpgid = true
 }
 
-// installProcessGroupCancel sets cmd.Cancel so that context cancellation (the
-// wall-clock timeout) kills the child's entire process GROUP, not just the
-// direct child PID. Must be called AFTER applyPlatformHardening (which sets
-// Setpgid=true) and BEFORE cmd.Start. The cmd.Process handle is read inside
-// the closure, which only runs after Start, so capturing cmd is safe.
+// installProcessGroupCancel sets cmd.Cancel so that a stop or the wall-clock
+// timeout ends the child's entire process GROUP, not just the direct child
+// PID. The child must be started as a group leader (Setpgid). The cmd.Process
+// handle is read inside the closure, which only runs after Start, so capturing
+// cmd is safe.
 //
-// Returns syscall.ESRCH-suppressed nil when the group is already gone so
-// os/exec does not treat an already-exited child as a cancellation error.
+// It also works when the direct child has already ended and only programs it
+// started are left: a group keeps its number while any member lives. Once the
+// group is gone the number can be given to another program, so the closure
+// stops signaling as soon as it sees that.
+//
+// Returns os.ErrProcessDone when the group was already gone, which os/exec
+// does not treat as a cancellation error.
 func installProcessGroupCancel(cmd *exec.Cmd) {
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
@@ -70,24 +83,32 @@ func installProcessGroupCancel(cmd *exec.Cmd) {
 		}
 		// SIGTERM the whole group first (negative pid == process group).
 		// Setpgid made the child its own group leader with pgid == pid.
-		// ESRCH means the group is already gone — not an error.
-		if err := syscall.Kill(-pid, syscall.SIGTERM); err != nil && err != syscall.ESRCH {
-			// Fall back to signaling just the direct child if the group
-			// signal failed for a reason other than "already gone".
-			if ignoredErr := cmd.Process.Signal(syscall.SIGTERM); ignoredErr != nil {
-				_ = ignoredErr
+		if err := syscall.Kill(-pid, syscall.SIGTERM); errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		} else if err != nil {
+			// Fall back to signaling just the direct child. A failure here is
+			// not the end: the SIGKILL step below follows in any case.
+			if childErr := cmd.Process.Signal(syscall.SIGTERM); childErr != nil {
+				slog.Debug("sandbox: could not signal a stopped command", "group_error", err, "child_error", childErr)
 			}
 		}
 
-		// Grace window: give the group a moment to flush and exit on
-		// SIGTERM, then SIGKILL any survivors. We escalate from a timer
-		// rather than polling so a clean exit isn't delayed — but we MUST
-		// still deliver SIGKILL to guarantee the pipe-holding grandchild
-		// dies and Wait() unblocks, so the SIGKILL is unconditional.
-		time.Sleep(cancelGraceDuration)
-		if err := syscall.Kill(-pid, syscall.SIGKILL); err != nil && err != syscall.ESRCH {
-			// Last resort: kill the direct child via the safe OS handle.
-			return cmd.Process.Kill()
+		// Grace window: let the group flush and exit on SIGTERM. Members that
+		// are still there afterwards are force-killed, so that a program which
+		// ignores SIGTERM cannot survive the stop.
+		for deadline := time.Now().Add(cancelGraceDuration); time.Now().Before(deadline); {
+			if errors.Is(syscall.Kill(-pid, 0), syscall.ESRCH) {
+				return nil
+			}
+			time.Sleep(groupGonePollInterval)
+		}
+		err := syscall.Kill(-pid, syscall.SIGKILL)
+		if err == nil || errors.Is(err, syscall.ESRCH) {
+			return nil
+		}
+		// Last resort: kill the direct child via the safe OS handle.
+		if killErr := cmd.Process.Kill(); killErr != nil {
+			return fmt.Errorf("kill process group %d: %w", pid, err)
 		}
 		return nil
 	}

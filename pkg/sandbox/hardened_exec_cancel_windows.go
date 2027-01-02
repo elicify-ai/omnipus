@@ -5,8 +5,8 @@
 // Windows has no POSIX process-group signalling, and Go's os/exec on Windows
 // does not expose Setpgid. The foreground child's lifecycle on Windows is
 // governed by the Job Object installed in applyPostStartHardening (KILL_ON_
-// JOB_CLOSE), and the cross-platform cmd.WaitDelay backstop set by the caller
-// guarantees Wait() cannot block on a stuck pipe indefinitely.
+// JOB_CLOSE), and the cross-platform cmd.WaitDelay backstop set by
+// PrepareCommandForTermination guarantees Wait() cannot block on a stuck pipe indefinitely.
 //
 // We therefore leave cmd.Cancel as the os/exec default (Process.Kill), which
 // on Windows calls TerminateProcess on the child handle. There is no

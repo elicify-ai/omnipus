@@ -1240,14 +1240,34 @@ func (t *ExecTool) runForeground(
 	return foregroundResultFromSandbox(res, timeoutSeconds)
 }
 
-func foregroundResultFromSandbox(res sandbox.Result, timeoutSeconds int32) *ToolResult {
-	output := string(res.Stdout)
-	if len(res.Stderr) > 0 {
+// outputCutOffNotice tells the agent that a program its command started was
+// left running without anyone reading its output (#2509).
+const outputCutOffNotice = "A program started by this command is still running. Its output is no longer captured, " +
+	"and it may stop when it next writes. Use run_in_background=true for servers."
+
+// commandOutputText joins a command's two output streams into one text.
+func commandOutputText(stdout, stderr []byte) string {
+	output := string(stdout)
+	if len(stderr) > 0 {
 		if output != "" {
 			output += "\n"
 		}
-		output += "STDERR:\n" + string(res.Stderr)
+		output += "STDERR:\n" + string(stderr)
 	}
+	return output
+}
+
+// withOutputCutOffNotice adds outputCutOffNotice as the last line of the text
+// the agent reads, after truncation so that it can never be cut away.
+func withOutputCutOffNotice(text string, cutOff bool) string {
+	if !cutOff {
+		return text
+	}
+	return text + "\n" + outputCutOffNotice
+}
+
+func foregroundResultFromSandbox(res sandbox.Result, timeoutSeconds int32) *ToolResult {
+	output := commandOutputText(res.Stdout, res.Stderr)
 
 	if res.TimedOut {
 		msg := fmt.Sprintf("Command timed out after %d seconds", timeoutSeconds)
@@ -1281,7 +1301,7 @@ func foregroundResultFromSandbox(res sandbox.Result, timeoutSeconds int32) *Tool
 	}
 
 	return &ToolResult{
-		ForLLM:   output,
+		ForLLM:   withOutputCutOffNotice(output, res.OutputCutOff),
 		ForUser:  output,
 		IsError:  res.ExitCode != 0,
 		ExitCode: &exitCode,
@@ -1334,16 +1354,6 @@ func (t *ExecTool) runUnconstrained(
 	defer cancel()
 
 	cmd := exec.CommandContext(runCtx, argv[0], argv[1:]...)
-	// #2509: arm the group stop and the wait limit FIRST, before anything
-	// else touches SysProcAttr. God Mode has no applyPlatformHardening, so
-	// without this the command has no process group, no group cancel and no
-	// WaitDelay: Stop and the wall-clock timeout killed only the outer shell,
-	// a program it started kept the output pipe open, and cmd.Wait blocked
-	// until that program exited on its own — the run never ended, the Stop
-	// never landed and the chat stayed blocked. The God Mode floor steps that
-	// follow (ApplyChildKernelPolicy on macOS, StartLockedWithPolicy on the
-	// spawn) mutate SysProcAttr in place and keep the group.
-	sandbox.PrepareCommandForTermination(cmd)
 	if lim.WorkspaceDir != "" {
 		cmd.Dir = lim.WorkspaceDir
 	}
@@ -1356,6 +1366,9 @@ func (t *ExecTool) runUnconstrained(
 	if err := programs.Attach(cmd, set); err != nil {
 		return ErrorResult(fmt.Sprintf("failed to start command: %v", err))
 	}
+	// #2509: Stop and the time limit must end the whole command, and a program
+	// it started must not block the wait. Same mechanism as sandbox.Run.
+	sandbox.PrepareCommandForTermination(cmd)
 
 	// The floor: profile first (macOS), then the locked-thread spawn that
 	// carries the policy to the child on Linux. A nil policy — sandbox off,
@@ -1375,48 +1388,18 @@ func (t *ExecTool) runUnconstrained(
 	}
 
 	start := time.Now()
-	runErr := cmd.Wait()
-	dur := time.Since(start)
+	end := sandbox.WaitForCommand(runCtx, cmd)
+	return unconstrainedResult(end, commandOutputText(stdoutBuf.Bytes(), stderrBuf.Bytes()), time.Since(start), timeoutSeconds)
+}
 
-	timedOut := errors.Is(runCtx.Err(), context.DeadlineExceeded)
-
-	// A canceled or expired run context (Stop / the time limit) must never
-	// turn into a success below, whatever exec reports about the pipes
-	// (#2509, decided behaviour 3).
-	ctxDone := runCtx.Err() != nil
-
-	exitCode := 0
-	if runErr != nil {
-		var ee *exec.ExitError
-		switch {
-		case errors.As(runErr, &ee):
-			// The command's own end carries its exit code — including the
-			// killed-by-signal result of a stop/timeout.
-			exitCode = ee.ExitCode()
-		case errors.Is(runErr, exec.ErrWaitDelay) && !ctxDone:
-			// The command ended by itself (a success — an ExitError would
-			// have matched above) and WaitDelay closed the output pipes a
-			// program it started still holds. Normal finish, exit 0; that
-			// program keeps running — the accepted limit named on
-			// sandbox.PrepareCommandForTermination (#2509, decided
-			// behaviour 3). With the context done this case never fires:
-			// stopped and timed out stay what they are today.
-		case !timedOut:
-			return ErrorResult(fmt.Sprintf("command failed: %v", runErr))
-		default:
-			exitCode = -1
-		}
+// unconstrainedResult turns the end of a God Mode command into the tool
+// result.
+func unconstrainedResult(end sandbox.CommandEnd, output string, dur time.Duration, timeoutSeconds int32) *ToolResult {
+	if end.Err != nil {
+		return ErrorResult(fmt.Sprintf("command failed: %v", end.Err))
 	}
 
-	output := stdoutBuf.String()
-	if stderrBuf.Len() > 0 {
-		if output != "" {
-			output += "\n"
-		}
-		output += "STDERR:\n" + stderrBuf.String()
-	}
-
-	if timedOut {
+	if end.TimedOut {
 		msg := fmt.Sprintf("Command timed out after %d seconds", timeoutSeconds)
 		if output != "" {
 			msg += fmt.Sprintf("\n\nPartial output before timeout (ran %s):\n%s", dur.Round(time.Millisecond), output)
@@ -1433,17 +1416,17 @@ func (t *ExecTool) runUnconstrained(
 	// review r2 HIGH-1: same fix as foregroundResultFromSandbox above — the
 	// structured field is set first (truncation-immune, authoritative for
 	// the judge), and the display suffix is appended AFTER truncation.
-	realExitCode := exitCode
+	exitCode := end.ExitCode
 	output = truncateOutput(output, exitCode)
 	if exitCode != 0 {
 		output += fmt.Sprintf("\n\n[Command exited with code %d]", exitCode)
 	}
 
 	return &ToolResult{
-		ForLLM:   output,
+		ForLLM:   withOutputCutOffNotice(output, end.OutputCutOff),
 		ForUser:  output,
 		IsError:  exitCode != 0,
-		ExitCode: &realExitCode,
+		ExitCode: &exitCode,
 	}
 }
 

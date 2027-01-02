@@ -106,11 +106,21 @@ There is no mode badge in the chat header. The composer has one labelled **Auto*
 | **Auto** pressed, tooltip adds the no-sandbox caution | Auto-approve is on, but there is no active kernel sandbox. Every other tool's safe calls still run as usual; the shell only auto-runs a read-only command or one an operator's rule explicitly allows — everything else asks first (see above). The caution is in that same tooltip, not a second label. |
 <!-- verify-ui-string: composer Auto button tooltip, including the no-sandbox caution -->
 
+### How a shell command ends
+
+This applies to every shell command the agent waits for, in normal mode and in God Mode alike. Commands the agent starts in the background are not covered here.
+
+| What happens | Result |
+|---|---|
+| You press **Stop**, or the command's time limit runs out | The shell and the programs it started end within seconds. |
+| The same, but a started program has detached itself from the command (for example with `setsid`, or a service that moves itself to the background) | That program can keep running. On Windows, any started program can keep running. |
+| The command finishes while a program it started is still running and still connected to its output, for example `server & echo started` | The command returns after up to 5 seconds as finished. The started program is not stopped. Its output is no longer captured, and it may stop by itself when it next writes something. The agent is told so. |
+
 ### God Mode
 
 God Mode is Omnipus's strongest override. It is one switch for the whole gateway, not a per-agent or per-chat setting — turning it on applies to every agent and every conversation at once. Change it under **Settings → Protection**, after Approvals, with the **Turn on God Mode…** / **Turn off God Mode…** control. It carries a **Password** badge and acts on its own: with a local account it asks for your password (when you sign in through omnipus.ai, a confirmation instead), it offers its own restart, and it is never part of a **Save changes**. Settings → Gateway no longer has a God Mode control; old links to it open Protection.
 
-**In practice:** God Mode removes global tool-policy prompts, ordinary per-command resource hardening and Omnipus's shell network filtering. It does not remove stricter per-agent policies, operator deny rules, protected-path application checks or the configured shell workspace-path guard. Your account's operating-system permissions and external firewalls still apply. The programs those shell commands start — and the runs of `environment_setup` — receive your full gateway environment, including saved provider API keys and mailbox passwords. Stopping a shell command, or its time limit running out, ends the whole command — the shell and the programs it started — within seconds (on Windows a started program can keep running). Use it only when you trust the agent with that wider access.
+**In practice:** God Mode removes global tool-policy prompts, ordinary per-command resource hardening and Omnipus's shell network filtering. It does not remove stricter per-agent policies, operator deny rules, protected-path application checks or the configured shell workspace-path guard. Your account's operating-system permissions and external firewalls still apply. The programs those shell commands start — and the runs of `environment_setup` — receive your full gateway environment, including saved provider API keys and mailbox passwords. Use it only when you trust the agent with that wider access.
 
 When an enforcing kernel sandbox is active, God Mode shell commands and `environment_setup` runs retain a **protected-file floor**: a minimal filesystem profile that denies internal files while widening the rest of their kernel filesystem and network access. No floor profile is installed when the Process Sandbox is **Off**, **Permissive** or degraded/unavailable. In those states the file tools and command-text checks still refuse protected paths, but a shell command that builds a path dynamically can evade the text check without a kernel boundary behind it.
 
@@ -144,6 +154,7 @@ The first time you turn God Mode on through this screen, on an installation that
 | Protected-path application checks | File tools and the shell command-text check still refuse protected internal paths. Kernel protection for foreground/background shell commands and environment-setup children requires an active enforcing sandbox, as described above. Approval cannot open a protected path; a general tool approval can appear before the path check runs. |
 | An agent's own tool policy | A tool an agent has itself set to Ask still asks; one it has denied stays denied. An agent's own setting can only make a tool stricter than the global one, and God Mode does not remove that limit. |
 | Operator deny rules | A `deny` command rule still refuses a matching command outright. |
+| Stop and the time limit | They end a shell command and the programs it started, with the same exceptions as in normal mode. See ["How a shell command ends"](#how-a-shell-command-ends). |
 | The shell's configured workspace-path guard | Still checks command text when enabled. A command naming an outside-workspace write can be refused even though God Mode widens kernel access. God Mode does not turn this guard off. |
 | Other tools' own protected-path check | Generic file access through tools such as `read_file`, `write_file` and `grep` still refuses protected internal paths, independently of the kernel sandbox. A general tool approval may precede this check but cannot override its refusal. |
 | The gateway boot values | The master-key and key-file variables and the web token are never passed to the programs your `bash` commands or `environment_setup` runs start — God Mode or not. |
