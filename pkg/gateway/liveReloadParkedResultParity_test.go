@@ -521,6 +521,10 @@ func TestLiveAndReload_RequestSecretResultParity(t *testing.T) {
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code, "submit the secret card: %s", rec.Body.String())
+	var saved gen.SecretRequestState
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &saved))
+	require.NotNil(t, saved.ReferenceNames, "the accepted submission names the saved reference")
+	require.NotEmpty(t, *saved.ReferenceNames)
 	lrpAwaitTranscriptText(t, turn, "Stored.")
 	resumedFrames := lrpCollectLiveFramesUntil(t, turn.wc, "done", "secret resumed turn")
 
@@ -530,10 +534,13 @@ func TestLiveAndReload_RequestSecretResultParity(t *testing.T) {
 	reloadAfter := lrpResultFrameFromFrames(t, reopenedAfter, callID, "reopen after secret submitted")
 	lrpAssertSameResult(t, "after the secret was submitted", liveAfter, reloadAfter)
 	afterState := lrpSessionState(t, reopenedAfter, "reopen after secret submitted")
-	for _, request := range afterState.SecretRequests {
-		assert.NotEqual(t, "pending", request.State,
-			"after the submission, reopening the chat offers no pending secret card")
-	}
+	// omnipus-system-agent-spec.md FR-074: a submitted request is restored from
+	// the snapshot after reload. One request was raised, so exactly one entry.
+	require.Len(t, afterState.SecretRequests, 1, "reopening the chat restores exactly the one submitted request")
+	restored := afterState.SecretRequests[0]
+	assert.Equal(t, card.RequestId, restored.RequestId)
+	assert.Equal(t, "submitted", restored.State, "the restored request is the receipt, not a pending card")
+	assert.Equal(t, *saved.ReferenceNames, restored.ReferenceNames, "the receipt names the saved reference")
 }
 
 func TestReplay_ParkedToolResultCarriesSavedDurationAndText(t *testing.T) {

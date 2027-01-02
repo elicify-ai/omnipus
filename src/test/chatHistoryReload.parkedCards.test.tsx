@@ -266,6 +266,7 @@ function expectResolvedCardsNotActionable(): void {
   const secretCards = screen.getAllByTestId('secret-request-card')
   expect(secretCards, 'exactly one secret card remains: the resolved receipt').toHaveLength(1)
   expect(secretCards[0]).toHaveAttribute('data-state', 'submitted')
+  expect(secretCards[0].querySelectorAll('input, textarea, button[type="submit"]'), 'the receipt holds no input field or submit button').toHaveLength(0)
   expect(within(secretCards[0]).getByTestId('secret-request-result').textContent).toBe(`Saved · stored as ${SECRET_REFERENCE}`)
 }
 
