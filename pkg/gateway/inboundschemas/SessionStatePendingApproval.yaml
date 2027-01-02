@@ -113,8 +113,8 @@ properties:
       only these (any other action gets 409). Examples: ordinary tool card
       [allow_once, allow_for, deny, cancel]; exact-action tool
       (environment_setup, request_mount, send_email, browser_evaluate,
-      set_config, set_channel_outbound) [allow_once, deny, cancel];
-      skill permission card [allow_once,
+      set_config) [allow_once, deny, cancel]; always-ask tool
+      [allow_once, deny, cancel]; skill permission card [allow_once,
       allow_for, deny, cancel]; skill trust card [approve_version, deny,
       cancel]; skill combined card [approve_version,
       approve_version_allow_for, deny, cancel]; unverified install card

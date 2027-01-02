@@ -115,10 +115,12 @@ properties:
   ask_before_approval_steps:
     type: boolean
     description: >
-      True: in every run of this task, and in the helpers it starts, each
-      step set to Ask waits for a person, as in a chat with Auto-approve
-      off. False or absent: the task runs by itself, also where Auto-approve
-      is off, and waits only before steps that ask under Auto-approve too. A
+      The task's own Auto setting, the other way round: true means Auto is
+      off for this task. True: in every run of this task, and in the helpers
+      it starts, each step set to Ask waits for a person, as in a chat with
+      Auto-approve off. False or absent: the task runs by itself, also where
+      Auto-approve is off, and waits only before steps that change the setup
+      or destroy something. A
       tool or shell command set to Deny is refused either way. A change
       counts from the next run. An agent can turn this on, never off.
     example: false

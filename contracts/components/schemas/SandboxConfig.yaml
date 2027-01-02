@@ -121,8 +121,8 @@ properties:
       none of this machinery, "deny" makes the tool invisible to the
       agent, "ask" is where Auto applies). For every tool currently
       resolved to "ask", Auto-approve ON runs the call without a prompt,
-      except a call that destroys something and a shell command that an
-      operator's ask rule names; Auto-approve OFF means an "ask" tool
+      except a call that changes the setup or destroys something, an email
+      from a chat, and a shell command that an operator's ask rule names; Auto-approve OFF means an "ask" tool
       always prompts in a chat. Auto never touches an "allow" or "deny" tool.
       The runs of a task, and the helpers they start, do not follow this
       switch: Auto-approve is on for them, unless the task has

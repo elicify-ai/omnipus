@@ -61,8 +61,8 @@ properties:
   ask_before_approval_steps:
     type: boolean
     description: >
-      Optional. True: every step set to Ask waits for a person in the runs of
-      this task; see `Task.ask_before_approval_steps`. Omitted means false.
+      Optional. True turns Auto off for this task: every step set to Ask
+      waits for a person in its runs; see `Task.ask_before_approval_steps`. Omitted means false.
     example: false
   priority:
     type: integer
