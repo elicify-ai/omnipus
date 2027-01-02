@@ -62,33 +62,50 @@ func (al *AgentLoop) hasWaitingInputs(sessionID string) bool {
 	return waitingInputsByChat[al.waitingInputsKey(sessionID)] != nil
 }
 
-// addWaitingInput puts msg behind the messages already waiting. false: as many
-// wait as a chat's queue may hold.
-func (al *AgentLoop) addWaitingInput(sessionID string, msg bus.InboundMessage) bool {
+// waitingInputAdd is the result of addWaitingInput.
+type waitingInputAdd int
+
+const (
+	waitingInputAdded waitingInputAdd = iota
+	// waitingInputNoList: no message waits or runs any more; nothing was added.
+	waitingInputNoList
+	// waitingInputListFull: as many wait as a chat's queue may hold.
+	waitingInputListFull
+)
+
+// addWaitingInput puts msg behind the messages already waiting. A list is
+// started only while the Stop is in flight (stopping): its landing releases the
+// list. After the landing nothing would, so msg joins only a list that still
+// exists, looked up and extended under one lock. notify is whom to tell if the
+// list is full: the Stop in flight, else the Stop its messages waited on.
+func (al *AgentLoop) addWaitingInput(sessionID string, msg bus.InboundMessage, stopping bool) (result waitingInputAdd, notify func(DiscardedInput)) {
 	hook := al.stopDiscardHook(sessionID)
 	key := al.waitingInputsKey(sessionID)
 	waitingInputsMu.Lock()
 	defer waitingInputsMu.Unlock()
 	list := waitingInputsByChat[key]
 	if list == nil {
+		if !stopping {
+			return waitingInputNoList, nil
+		}
 		list = &waitingInputs{}
 		waitingInputsByChat[key] = list
-	}
-	if len(list.items) >= MaxQueueSize {
-		return false
 	}
 	if hook != nil {
 		list.notify = hook
 	}
+	if len(list.items) >= MaxQueueSize {
+		return waitingInputListFull, list.notify
+	}
 	list.items = append(list.items, &waitingInput{msg: msg, pending: al.registerPendingRedirect(key.sessionID)})
-	return true
+	return waitingInputAdded, nil
 }
 
 // takeStoppingInput decides what happens to a person's saved message that
 // reached sessionID while a Stop is in flight, or while earlier messages wait
-// on that Stop. taken: the message was dropped and reported (the stopped turn's
-// end was not sent yet), or it waits. Otherwise the Stop landed first and rec
-// is the record as it is now.
+// on that Stop. taken: the message waits, or it was dropped and reported (the
+// stopped turn's end was not sent yet, or the list is full). Otherwise the Stop
+// landed, no message waits any more, and rec is the record as it is now.
 //
 // entryMu is held from the record read to the add. The stopped execution holds
 // it from its retirement to its landing write, so a message is either in the
@@ -102,17 +119,20 @@ func (al *AgentLoop) takeStoppingInput(sessionID string, msg bus.InboundMessage)
 		return false, nil, fmt.Errorf("read %q while its Stop is in flight: %w", sessionID, err)
 	}
 	stopping := lifecycleInFlightStopFence(rec)
-	if stopping {
-		taken = al.executionDispositionFor(al.executionClaimFor(rec)).endSent() && al.addWaitingInput(sessionID, msg)
-	} else if al.hasWaitingInputs(sessionID) {
-		taken = al.addWaitingInput(sessionID, msg)
+	var notify func(DiscardedInput)
+	if stopping && !al.executionDispositionFor(al.executionClaimFor(rec)).endSent() {
+		notify = al.stopDiscardHook(sessionID)
+	} else {
+		var result waitingInputAdd
+		result, notify = al.addWaitingInput(sessionID, msg, stopping)
+		if result != waitingInputListFull {
+			gate.entryMu.Unlock()
+			return result == waitingInputAdded, rec, nil
+		}
 	}
 	gate.entryMu.Unlock()
-	if taken || !stopping {
-		return taken, rec, nil
-	}
-	if derr := al.discardStoppingInput(sessionID, strings.TrimSpace(msg.TranscriptEntryID), al.stopDiscardHook(sessionID)); derr != nil {
-		logger.WarnCF("agent", "#1512: message dropped while a Stop was in flight; its discarded label failed",
+	if derr := al.discardStoppingInput(sessionID, strings.TrimSpace(msg.TranscriptEntryID), notify); derr != nil {
+		logger.WarnCF("agent", "#1512: message dropped because of a Stop; its discarded label failed",
 			map[string]any{"session_id": sessionID, "error": derr.Error()})
 	}
 	return true, rec, nil
@@ -277,8 +297,7 @@ func (al *AgentLoop) dropWaitingInputs(sessionID string, notify func(DiscardedIn
 }
 
 // reportDroppedWaitingInputs tells the person that dropped messages did not run
-// and labels them, like the queued input a Stop discards: the person first, the
-// labels in the background, because the store may be what is stuck.
+// and labels them (reportDiscardedInput).
 func (al *AgentLoop) reportDroppedWaitingInputs(sessionID string, notify func(DiscardedInput), dropped []*waitingInput) {
 	if len(dropped) == 0 {
 		return
@@ -291,12 +310,7 @@ func (al *AgentLoop) reportDroppedWaitingInputs(sessionID string, notify func(Di
 	}
 	logger.InfoCF("agent", "messages that waited for a Stop to land were dropped; they did not run",
 		map[string]any{"session_id": sessionID, "count": len(discarded)})
-	notifyDiscarded(notify, discarded)
-	go func() {
-		if err := al.saveDiscardedHumanInput(sessionID, discarded); err != nil {
-			al.reportDiscardedInputSaveFailure(sessionID, err)
-		}
-	}()
+	al.reportDiscardedInput(sessionID, notify, discarded)
 }
 
 // dropWaitingInputsIfNotLanded ends the wait on a Stop that could not land:
@@ -328,9 +342,14 @@ func (d *executionDisposition) endSent() bool {
 }
 
 // claimOrdinaryReplyEnd takes the end claim for an answer that did not stream:
-// the channel sends the turn's done frame with it.
-func claimOrdinaryReplyEnd(ctx context.Context) {
-	if entry := ordinaryExecutionFromContext(ctx); entry != nil && entry.replyTurn != nil && entry.replyTurn.toolSaveTerminal != nil {
-		entry.replyTurn.toolSaveTerminal.owner.CompareAndSwap(toolSaveTerminalOpen, toolSaveTerminalStreamed)
+// the channel sends the turn's done frame with it. false: the save deadline
+// ended the turn first, and a second end must not follow. A turn without the
+// claim, or whose own stream took it, sends as usual.
+func claimOrdinaryReplyEnd(ctx context.Context) bool {
+	entry := ordinaryExecutionFromContext(ctx)
+	if entry == nil || entry.replyTurn == nil || entry.replyTurn.toolSaveTerminal == nil {
+		return true
 	}
+	owner := &entry.replyTurn.toolSaveTerminal.owner
+	return owner.CompareAndSwap(toolSaveTerminalOpen, toolSaveTerminalStreamed) || owner.Load() != toolSaveTerminalExpired
 }

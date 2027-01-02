@@ -979,6 +979,9 @@ retryLoop:
 // which nothing will ever drain again; (3) a distinct, user-visible failure
 // notice is published — never blended into finalResponse, which carries the
 // turn's own separate answer.
+// If the stopped turn's end was already sent at the save deadline, no reply
+// follows it: a person's message still in the queue is instead reported like
+// the queued input a Stop discards (discardInputLeftAfterEnd).
 //
 // The dequeue-then-publish section is wrapped in its own recover so that even
 // a panic in this narrow window degrades to "still in the queue, recoverable
@@ -1030,11 +1033,15 @@ func (w *sessionWorker) abandonQueuedSteering(ctx context.Context, target *conti
 	w.inTurn.Store(false)
 	w.steerMu.Unlock()
 
-	// A stopped continuation whose end was already sent at the save deadline is
-	// over for the person: its message was delivered, and nothing follows the end.
+	// The stopped turn's end was already sent at the save deadline, so no reply
+	// may follow it. The messages that turn started from were delivered. A
+	// person's message that was still queued was not: it is reported like the
+	// queued input a Stop discards.
 	if ordinaryReplyExpired(ctx, target.Channel, target.ChatID, target.SessionID, ordinaryReplyTurnID(ctx)) {
-		logger.InfoCF("agent.worker", "Stopped continuation already ended for the person; no further notice",
-			map[string]any{"scope": w.scope, "session_key": target.SessionKey, "error": lastErr.Error()})
+		discarded := al.discardInputLeftAfterEnd(ctx, target.SessionID, abandonedItems)
+		logger.WarnCF("agent.worker", "Stopped turn already ended for the person; its queue was emptied",
+			map[string]any{"scope": w.scope, "session_key": target.SessionKey, "removed": len(abandonedItems),
+				"reported_undelivered": discarded, "error": lastErr.Error()})
 		return
 	}
 

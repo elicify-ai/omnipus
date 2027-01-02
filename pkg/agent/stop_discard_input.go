@@ -10,6 +10,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -45,6 +46,41 @@ func (al *AgentLoop) discardUndeliveredHumanInput(sessionID string, stop ...func
 		}(slices.Clone(out))
 	}
 	return out, nil
+}
+
+// reportDiscardedInput tells the person that their messages did not run, then
+// labels them in the background, because the store may be what is stuck.
+func (al *AgentLoop) reportDiscardedInput(sessionID string, notify func(DiscardedInput), discarded []DiscardedInput) {
+	notifyDiscarded(notify, discarded)
+	go func() {
+		if err := al.saveDiscardedHumanInput(sessionID, discarded); err != nil {
+			al.reportDiscardedInputSaveFailure(sessionID, err)
+		}
+	}()
+}
+
+// discardInputLeftAfterEnd drops a person's messages that were still queued
+// when their stopped turn's end had already been sent, and reports them like the
+// queued input a Stop discards. left is what the queue held. The inputs that
+// started the turn can be among it, because a failed continuation puts them
+// back; they were delivered and are not reported. It returns the number reported.
+func (al *AgentLoop) discardInputLeftAfterEnd(ctx context.Context, sessionID string, left []steeringQueueItem) int {
+	var started []string
+	if entry := ordinaryExecutionFromContext(ctx); entry != nil && entry.replyTurn != nil {
+		started = entry.replyTurn.opts.InitialSteeringCorrelationIDs
+	}
+	var discarded []DiscardedInput
+	for _, item := range left {
+		if item.transcriptEntryID == "" || slices.Contains(started, item.correlationID) {
+			continue
+		}
+		al.settleRequest(item.transcriptEntryID)
+		discarded = append(discarded, DiscardedInput{SessionID: sessionID, MessageID: item.transcriptEntryID})
+	}
+	if len(discarded) > 0 {
+		al.reportDiscardedInput(sessionID, al.stopDiscardHook(sessionID), discarded)
+	}
+	return len(discarded)
 }
 
 func (al *AgentLoop) takeUndeliveredHumanInput(sessionID string) []DiscardedInput {
