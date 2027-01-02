@@ -479,7 +479,7 @@ func (rc *agentLoopRequestCancel) claimOrArm() (CancelOutcome, error, bool) {
 	// background-kill cascade above and for the same reason — this must NOT
 	// be gated on wasFired/ClaimCancel. Fires whenever sessionID resolved,
 	// unconditionally; a session with no pending set is a cheap no-op. ---
-	if err := rc.al.cancelPendingAskForScope(rc.sessionID); err != nil {
+	if err := rc.al.cancelPendingAskForScope(rc.ctx, rc.sessionID); err != nil {
 		return CancelOutcome{}, err, true
 	}
 	if rc.scope.TurnOnly {
@@ -1037,6 +1037,23 @@ func stringSliceSetDiff(a, b []string) (onlyInA, onlyInB []string) {
 // rather than aborting the whole BFS, so a corrupt/unreachable node's OWN
 // subtree is what goes missing, not everything queued behind it.
 func CollectDescendantSessionIDs(lifecycleStore *session.LifecycleStore, rootSessionID string) ([]string, error) {
+	return walkDescendantSessionIDs(lifecycleStore, rootSessionID, nil)
+}
+
+// CollectDescendantSessionIDsOutsideTaskRuns is CollectDescendantSessionIDs
+// that does not enter a task run: a child whose lifecycle origin is a task is
+// left out together with everything below it. The root itself is never left
+// out, so a walk that starts at a task run lists that run's helpers. Same
+// error contract.
+func CollectDescendantSessionIDsOutsideTaskRuns(lifecycleStore *session.LifecycleStore, rootSessionID string) ([]string, error) {
+	return walkDescendantSessionIDs(lifecycleStore, rootSessionID, func(child *session.LifecycleRecord) bool {
+		return child.Origin != nil && child.Origin.Kind == session.OriginKindTask
+	})
+}
+
+// walkDescendantSessionIDs is the one walk behind the two functions above.
+// skip, when set, names a child that is left out with its whole subtree.
+func walkDescendantSessionIDs(lifecycleStore *session.LifecycleStore, rootSessionID string, skip func(child *session.LifecycleRecord) bool) ([]string, error) {
 	if lifecycleStore == nil || rootSessionID == "" {
 		return nil, nil
 	}
@@ -1054,6 +1071,9 @@ func CollectDescendantSessionIDs(lifecycleStore *session.LifecycleStore, rootSes
 		}
 		childIDs := make([]string, 0, len(children))
 		for i := range children {
+			if skip != nil && skip(&children[i]) {
+				continue
+			}
 			childIDs = append(childIDs, children[i].SessionID)
 		}
 		sort.Strings(childIDs)

@@ -52,6 +52,9 @@ func TestDefaultConfig_SeedsDestructiveToolPoliciesAsAsk(t *testing.T) {
 		"install_skill": true,
 		// Outbound mail stays Ask; r15 §10 now also makes skill editing globally Ask.
 		"send_email": true, "reply": true,
+		// #2305 part one §7: creating or changing an agent, changing a
+		// workspace and changing settings now ship Ask on a fresh install.
+		"create_agent": true, "update_agent": true, "update_workspace": true, "set_config": true,
 	}
 
 	// operatorOnly is a SECOND, distinct exception to the allow-by-default

@@ -3,11 +3,10 @@
 // Copyright (c) 2026 Omnipus contributors
 
 // This file implements ADR-092's Auto-mode pre-flight: the filesystem
-// evaluator (D7) and the network evaluator (D8). Both run BEFORE a bash
-// command spawns and decide whether the turn's already-authored
-// fspolicy.FSPolicy (filesystem) or network-grant state (network) already
-// covers what the command needs, or whether an escalation prompt is
-// required first (FR-009: "never start-then-interrupt").
+// evaluator (D7), which runs BEFORE a bash command spawns and decides whether
+// the turn's already-authored fspolicy.FSPolicy already covers what the
+// command needs (FR-009: "never start-then-interrupt"), and the reader of the
+// network addresses a command names (D8).
 //
 // # Single source of truth (D7's own text)
 //
@@ -38,6 +37,7 @@ package tools
 import (
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
@@ -93,6 +93,30 @@ func ClassifyPathOperations(command string) ([]PathOperation, bool) {
 	return all, true
 }
 
+// writingPathOperations lists what a command writes to by its full path. What
+// rm deletes is left out: deletions have rules of their own. A command that
+// cannot be read has an empty list.
+func writingPathOperations(command string) []PathOperation {
+	var writing []PathOperation
+	for _, segment := range splitShellSegments(command) {
+		segment = strings.TrimSpace(segment)
+		ops, ok := classifySegmentPathOperations(segment)
+		if !ok {
+			return nil
+		}
+		words, _ := tokenizeShellWords(segment)
+		if head, args := resolveShellHead(words); strings.EqualFold(head, "rm") {
+			ops, _ = classifySegmentRedirections(args)
+		}
+		for _, op := range ops {
+			if op.Access&fspolicy.PathGrantAccessWrite != 0 {
+				writing = append(writing, op)
+			}
+		}
+	}
+	return writing
+}
+
 // classifySegmentPathOperations classifies ONE already-split segment
 // (§5.4's C1-C8 dataset is entirely single-segment). Command-specific rules
 // come first — the copy-like family (cp/ln/install: sources read, last arg
@@ -103,9 +127,8 @@ func ClassifyPathOperations(command string) ([]PathOperation, bool) {
 // filtered out by absShellPathArgs without a special case), rsync/scp
 // (write-capable family with a network shape — remote endpoints like
 // `user@host:/path` are not absolute local paths and are invisible to this
-// classifier by design, so a single surviving local path could be either
-// upload source or download destination and is treated as a write, the
-// safe direction), and sed (a write ONLY when an in-place flag, `-i` or
+// classifier by design, so a single surviving local path is a write unless a
+// remote endpoint follows it), and sed (a write ONLY when an in-place flag, `-i` or
 // `-i<suffix>`, is present — otherwise sed reads and writes stdout, not the
 // file). Everything else falls through to the default rule: a redirection
 // target (`>`, `>>`) is always a write, and any other bare absolute-path
@@ -160,16 +183,19 @@ func classifySegmentPathOperations(segment string) ([]PathOperation, bool) {
 	case "rsync", "scp":
 		// Remote endpoints (`user@host:/path`) never look like an absolute
 		// local path, so they are invisible here by design (network
-		// transfer is D8's concern). A single surviving local path could be
-		// either an upload's source or a download's destination — treated
-		// as a write, the safe direction (see this function's own doc
-		// comment).
+		// transfer is D8's concern). A single surviving local path is an
+		// upload's source when a remote endpoint follows it, and is
+		// treated as a write otherwise.
 		paths := absShellPathArgs(args, redirectTargets)
 		switch len(paths) {
 		case 0:
 			// no-op: nothing local to classify.
 		case 1:
-			ops = append(ops, PathOperation{Path: paths[0], Access: fspolicy.PathGrantAccessWrite})
+			access := fspolicy.PathGrantAccessWrite
+			if remoteSpecAfter(args, paths[0]) {
+				access = fspolicy.PathGrantAccessRead // an upload
+			}
+			ops = append(ops, PathOperation{Path: paths[0], Access: access})
 		default:
 			for _, p := range paths[:len(paths)-1] {
 				ops = append(ops, PathOperation{Path: p, Access: fspolicy.PathGrantAccessRead})
@@ -208,6 +234,15 @@ func classifySegmentPathOperations(segment string) ([]PathOperation, bool) {
 	}
 
 	return ops, true
+}
+
+// remoteSpecAfter reports whether a remote endpoint (`user@host:/path`) stands
+// behind path in args.
+func remoteSpecAfter(args []string, path string) bool {
+	return slices.ContainsFunc(args[slices.Index(args, path)+1:], func(arg string) bool {
+		_, remote := hostFromRemoteSpec(arg)
+		return remote
+	})
 }
 
 // classifySegmentRedirections records write targets before command-specific paths.
@@ -574,70 +609,18 @@ func fsPreflightContained(policy fspolicy.FSPolicy, clean string, access uint64)
 }
 
 // ---------------------------------------------------------------------
-// D8 — network pre-flight
+// D8 — the addresses a command names
 // ---------------------------------------------------------------------
-
-// networkCapableBinaries is FR-043's curated, operator-extendable default
-// set of network-capable binaries the classifier flags on sight. An
-// operator extension point lives in the grant-store/config wiring a
-// different lane owns (L4); this is the classifier's fixed default.
-var networkCapableBinaries = map[string]struct{}{
-	"git": {}, "curl": {}, "wget": {}, "ssh": {}, "scp": {}, "rsync": {},
-	"npm": {}, "pnpm": {}, "yarn": {}, "pip": {}, "pip3": {},
-	"apt": {}, "apt-get": {}, "yum": {}, "dnf": {},
-	"docker": {}, "gh": {},
-	"aws": {}, "az": {}, "gcloud": {}, "kubectl": {},
-}
-
-// ClassifyNetworkNeed is the FR-043 network-need classifier: it flags a
-// command via (a) a resolved head in networkCapableBinaries for any segment
-// (reusing the same per-segment split ClassifyPathOperations uses), or (b)
-// a literal http:// or https:// token anywhere in the command text.
-//
-// An unparseable segment (unbalanced quote, command/parameter substitution)
-// is treated as FLAGGED rather than silently passed through — the same
-// fail-closed "blind spot" posture FR-020 states for the rule matcher,
-// applied here to the network question instead of the filesystem one.
-func ClassifyNetworkNeed(command string) bool {
-	if strings.Contains(command, "http://") || strings.Contains(command, "https://") {
-		return true
-	}
-	for _, seg := range splitShellSegments(command) {
-		seg = strings.TrimSpace(seg)
-		if seg == "" {
-			continue
-		}
-		words, ok := tokenizeShellWords(seg)
-		if !ok {
-			return true
-		}
-		head, _ := resolveShellHead(words)
-		if _, known := networkCapableBinaries[strings.ToLower(head)]; known {
-			return true
-		}
-	}
-	return false
-}
 
 // urlHostRe extracts the host portion of a literal http(s):// token —
 // ExtractNetworkHosts's primary source. Stops at the first byte that ends a
 // hostname in a URL (`/`, `:`, `?`, `#`, whitespace, or a quote/backtick a
-// shell word could still be carrying) without needing a full URL parse,
-// matching ClassifyNetworkNeed's own "literal http(s):// token anywhere in
-// the command text" scan (it does not require the URL to be a clean,
-// standalone shell word either).
+// shell word could still be carrying) without needing a full URL parse. The
+// URL does not have to be a clean, standalone shell word.
 var urlHostRe = regexp.MustCompile(`(?i)https?://([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?:[:/?#'"` + "`" + `]|\s|$)`)
 
-// ExtractNetworkHosts is the D-13 fix's (2026-09-24 security review)
-// best-effort hostname extractor: founder decision B point 1, "The D8
-// classifier extracts the hosts the command names (from URLs, or host:port
-// args of known network binaries) and puts them on the approval card."
-//
-// Two sources, deliberately independent of ClassifyNetworkNeed's own
-// networkCapableBinaries membership test (a host can be extracted from a
-// binary ClassifyNetworkNeed did not flag by name, e.g. a plain
-// `some-tool https://example.com`, and equally a flagged binary may carry
-// no extractable host at all, e.g. `npm install` — see BlindHostNeed):
+// ExtractNetworkHosts lists the hosts a command names, for networkForCall. Two
+// sources:
 //
 //  1. every literal `http://`/`https://` URL's host (urlHostRe);
 //  2. for ssh/scp/rsync specifically, the remote side of a
@@ -646,10 +629,9 @@ var urlHostRe = regexp.MustCompile(`(?i)https?://([a-z0-9](?:[a-z0-9.-]*[a-z0-9]
 //     URL at all.
 //
 // Returns hosts lower-cased and de-duplicated, in first-seen order. This is
-// explicitly NOT exhaustive (see BlindHostNeed's own doc comment and the
-// ADR-092 D8 "honest gap" section) — a host built at runtime (variable
-// expansion, a config file, DNS discovered by the program itself) is
-// invisible to a text scan by construction.
+// explicitly NOT exhaustive — a host built at runtime (variable expansion, a
+// config file, DNS discovered by the program itself) is invisible to a text
+// scan by construction.
 func ExtractNetworkHosts(command string) []string {
 	seen := make(map[string]bool)
 	var out []string
@@ -711,118 +693,4 @@ func hostFromRemoteSpec(spec string) (string, bool) {
 		return "", false
 	}
 	return s, true
-}
-
-// allHostsApproved reports whether every host in needed already appears in
-// approved (case-insensitive; both are expected pre-lowercased by this
-// file's own callers, but the comparison does not assume it). An empty
-// needed slice is never "approved" — the caller (EvaluateNetworkPreflight)
-// only calls this when hosts were actually extracted.
-func allHostsApproved(needed, approved []string) bool {
-	if len(needed) == 0 {
-		return false
-	}
-	set := make(map[string]bool, len(approved))
-	for _, h := range approved {
-		set[strings.ToLower(h)] = true
-	}
-	for _, h := range needed {
-		if !set[strings.ToLower(h)] {
-			return false
-		}
-	}
-	return true
-}
-
-// NetworkPreflightVerdict is D8's per-command outcome (FR-042/FR-043/FR-044).
-type NetworkPreflightVerdict struct {
-	// Flagged is true when ClassifyNetworkNeed flagged the command.
-	Flagged bool
-
-	// Contained is true when no escalation is needed: either the command
-	// was not flagged (Auto's kernel-level deny-by-default is not
-	// challenged — S52's honest gap covers what happens if the classifier
-	// missed a real network need), or it was flagged and a network grant
-	// already covers this session (FR-044).
-	Contained bool
-
-	// PolicyRule explains the verdict.
-	PolicyRule string
-
-	// Hosts is the D-13 fix's (2026-09-24 security review) best-effort
-	// extraction of the literal hostnames this command names — from a
-	// literal http(s):// URL, or the remote side of an ssh/scp/rsync
-	// `[user@]host[:path]` argument (ExtractNetworkHosts). Empty when
-	// Flagged is true but no host could be extracted (a "blind" network
-	// need — the command was recognised as network-capable by binary name
-	// alone, e.g. `npm install`, with no literal host anywhere in its
-	// text) — see BlindHostNeed.
-	Hosts []string
-}
-
-// BlindHostNeed reports whether v is a flagged, escalation-needing command
-// with NO extractable host at all — founder decision B, point 3: "If no
-// host can be extracted... the card must say so, and approval must not
-// silently open everything. Keep today's behaviour (ports only) and state
-// it on the card." A blind-host approval therefore widens ONLY the kernel
-// port rule (the D8 Auto network posture, unchanged) — never the egress
-// proxy's host allow-list, since there is no host to grant there.
-func (v NetworkPreflightVerdict) BlindHostNeed() bool {
-	return v.NeedsEscalation() && len(v.Hosts) == 0
-}
-
-// NeedsEscalation reports whether v requires the D8 Auto escalation prompt.
-func (v NetworkPreflightVerdict) NeedsEscalation() bool {
-	return v.Flagged && !v.Contained
-}
-
-// EvaluateNetworkPreflight decides whether a bash command needs the D8
-// escalation prompt before it spawns. granted is the caller's own record of
-// whether this session already holds the network-widening (port-level)
-// grant (FR-044); approvedHosts is the session's own D-13 host set
-// (security.ApprovalGrantStore.NetworkHostsFor) — this evaluator does not
-// read ApprovalGrantStore itself; that store is owned by a different lane
-// (pkg/security/approvalgrants.go, L4).
-//
-// D-13 fix (2026-09-24 security review): before this fix, `granted` alone
-// decided Contained — a session that had EVER approved network access ran
-// every later network-capable command silently, regardless of which host it
-// named. Now, when ExtractNetworkHosts finds at least one host, Contained
-// additionally requires every one of THIS command's hosts to already be in
-// approvedHosts — a session approved for example.com does not silently run
-// a later command against other.test. A BLIND network need (Hosts empty —
-// see BlindHostNeed) keeps the ORIGINAL ports-only behaviour unchanged
-// (founder decision B, point 3: "Keep today's behaviour (ports only)").
-func EvaluateNetworkPreflight(command string, granted bool, approvedHosts []string) NetworkPreflightVerdict {
-	if !ClassifyNetworkNeed(command) {
-		return NetworkPreflightVerdict{
-			Contained:  true,
-			PolicyRule: "command not classified as network-capable — bash's Auto per-turn deny-by-default stands unchallenged (an unclassified raw socket is still kernel-denied, FR-044's honest gap)",
-		}
-	}
-	hosts := ExtractNetworkHosts(command)
-	if len(hosts) == 0 {
-		if granted {
-			return NetworkPreflightVerdict{
-				Flagged: true, Contained: true,
-				PolicyRule: "command classified as network-capable with no extractable host (blind network need), and a network grant is already recorded for this session (FR-044) — no re-prompt, ports only",
-			}
-		}
-		return NetworkPreflightVerdict{
-			Flagged:    true,
-			PolicyRule: "command classified as network-capable with no extractable host (blind network need) and no network grant recorded — Auto escalation required (FR-042/FR-043), ports only",
-		}
-	}
-	// Skills & Tools C-26: an allowance for named addresses covers exactly
-	// those addresses; it no longer needs (or grants) the any-address one.
-	if allHostsApproved(hosts, approvedHosts) {
-		return NetworkPreflightVerdict{
-			Flagged: true, Contained: true, Hosts: hosts,
-			PolicyRule: "command classified as network-capable, and every named host is already approved for this session (FR-044/D-13) — no re-prompt",
-		}
-	}
-	return NetworkPreflightVerdict{
-		Flagged: true, Hosts: hosts,
-		PolicyRule: "command classified as network-capable and names a host not yet approved for this session — Auto escalation required (FR-042/FR-043/D-13)",
-	}
 }

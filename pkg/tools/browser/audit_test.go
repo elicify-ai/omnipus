@@ -216,12 +216,14 @@ func TestAudit_WriteClassSetMatchesLeaseAndAuditCallSites(t *testing.T) {
 
 // executeBodyCallSites parses every non-test .go file in this package and
 // returns the receiver type names of the Execute methods that call
-// leaseWrite or leaseWriteWithin, and those that call recordBrowserAction.
+// leaseWrite or leaseWriteWithin, and those that call recordBrowserAction,
+// in either case directly or through the type tool's own write-lease helper.
 func executeBodyCallSites(t *testing.T) (gated, audited []string) {
 	t.Helper()
 	entries, err := os.ReadDir(".")
 	require.NoError(t, err)
 	fset := token.NewFileSet()
+	var typeExecDelegates, typeLeaseAudits, typeLeaseTakes bool
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
 			continue
@@ -230,12 +232,19 @@ func executeBodyCallSites(t *testing.T) (gated, audited []string) {
 		require.NoError(t, perr, e.Name())
 		for _, decl := range file.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Name.Name != "Execute" || fn.Recv == nil || fn.Body == nil {
+			if !ok || fn.Recv == nil || fn.Body == nil {
 				continue
 			}
 			recv := receiverTypeName(fn)
-			if recv == "" {
+			if recv == "TypeTool" && fn.Name.Name == "fillWithLease" {
+				typeLeaseAudits = auditTestCallsOwnMethod(fn, "recordBrowserAction")
+				typeLeaseTakes = auditTestCallsFunc(fn, "leaseWrite") || auditTestCallsFunc(fn, "leaseWriteWithin")
+			}
+			if recv == "" || fn.Name.Name != "Execute" {
 				continue
+			}
+			if recv == "TypeTool" {
+				typeExecDelegates = auditTestCallsOwnMethod(fn, "fillWithLease")
 			}
 			var hasGate, hasAudit bool
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
@@ -263,7 +272,48 @@ func executeBodyCallSites(t *testing.T) (gated, audited []string) {
 			}
 		}
 	}
+	if typeExecDelegates && typeLeaseTakes {
+		gated = append(gated, "TypeTool")
+	}
+	if typeExecDelegates && typeLeaseAudits {
+		audited = append(audited, "TypeTool")
+	}
 	return gated, audited
+}
+
+func auditTestCallsOwnMethod(fn *ast.FuncDecl, method string) bool {
+	if len(fn.Recv.List[0].Names) == 0 {
+		return false
+	}
+	self := fn.Recv.List[0].Names[0].Name
+	found := false
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || found {
+			return !found
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if ok && sel.Sel.Name == method {
+			id, ok := sel.X.(*ast.Ident)
+			found = ok && id.Name == self
+		}
+		return !found
+	})
+	return found
+}
+
+func auditTestCallsFunc(fn *ast.FuncDecl, name string) bool {
+	found := false
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || found {
+			return !found
+		}
+		id, ok := call.Fun.(*ast.Ident)
+		found = ok && id.Name == name
+		return !found
+	})
+	return found
 }
 
 func receiverTypeName(fn *ast.FuncDecl) string {

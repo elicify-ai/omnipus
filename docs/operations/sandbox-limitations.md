@@ -121,7 +121,7 @@ was installed or registered, stop and start Omnipus (for example with your
 service manager); otherwise reinstall or re-register it`.
 
 Agents can never get write access to these programs' folders: shell approvals
-(**Allow** and **Allow once**), mounts (including one that contains a program
+(**Approve Once** and the time choices), mounts (including one that contains a program
 folder, such as `/`) and new or changed write allowances that would give it, or
 that Omnipus cannot reduce to a folder, are refused where they would be created
 (the texts are in [Documents in chat](../documents.md#what-previews-need)).
@@ -133,8 +133,9 @@ Limits of this protection:
 - On Windows, and when these programs run without the sandbox, the kernel does
   not stop an agent's `bash` from writing an install folder. The refusal covers
   only the writes Omnipus can see in the command text.
-- The shell refusal is part of the Auto-approve check. In God Mode that check
-  does not run.
+- The refusal of a write outside the workspace and its connected folders is part
+  of the shell's own checks and stays refused in God Mode too, except from
+  within a script.
 - A command that is still running and was given write access to a folder before
   that folder became a program folder keeps that access. So does a command
   still running after its mount was removed.

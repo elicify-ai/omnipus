@@ -166,7 +166,8 @@ func (t *ChannelEnableTool) Name() string             { return "enable_channel" 
 func (t *ChannelEnableTool) Scope() tools.ToolScope   { return tools.ScopeCore }
 func (t *ChannelEnableTool) Description() string {
 	return "Enable a channel connection. The channel will start on the next config reload. Call list_channels for valid ids. Enabling a channel with no credentials configured is allowed but the channel will fail to connect — configure it with configure_channel first. " +
-		"expected_revision is the channel's revision from list_channels; the write is refused if the channel changed since.\nParameters: id (required, the channel type e.g. 'telegram', 'discord'), expected_revision (required)."
+		"expected_revision is the channel's revision from list_channels; the write is refused if the channel changed since." +
+		tools.GodModeSettingNote + "\nParameters: id (required, the channel type e.g. 'telegram', 'discord'), expected_revision (required)."
 }
 
 func (t *ChannelEnableTool) Parameters() map[string]any {
@@ -315,7 +316,8 @@ func (t *ChannelConfigureTool) Description() string {
 		"This does not enable or live-test the channel: call enable_channel separately; new settings take effect on the next config reload. " +
 		"Saving changed settings can interrupt an existing pairing immediately; the result states whether this happened. " +
 		"Report committed settings as \"saved but not working\" with the reason, never working or nothing saved. " +
-		"WhatsApp pairs by QR code under Connectors > WhatsApp, not with credentials here."
+		"WhatsApp pairs by QR code under Connectors > WhatsApp, not with credentials here." +
+		tools.GodModeSettingNote
 }
 
 func (t *ChannelConfigureTool) Parameters() map[string]any {

@@ -5,6 +5,8 @@ ADR: [Session core with an agent address book: reuse one standing session, one a
 
 # Feature Specification: Session core
 
+**Changed by #2305, 2 January 2027** (fewer-permission-questions-2305-spec.md): A task no longer takes over the main chat's Auto setting. Its own switch decides, and it waits for a person. Helpers of chats still take it over.
+
 Created: 2026-10-07. Corrected: 2026-10-08, final cut round. Amended: 2026-10-08, final review F1–F9 and founder Q1=B, Q2=B (saved chats only), X1=counter, X4=5 specialists and workspace_id ruling; 2026-10-09, WC-1 founder ruling on /new retirement and /clear window-move semantics and both delegation rulings (explicit target, ordinary configurable self-edge/same-agent fork, restored external-CLI targets and existing Is3P classification); 2026-10-09, U2-ARCHSHAPE architect contract-shape decision for faithful C-ARCHIVE payloads, bounded addressed reads and the DEL-12 single-backend cutover. Size: Feature. Approval remains the founder's 2026-10-08 approval; these amendments record settled corrections, not a new grill or implementation approval.
 
 **Correction, 2026-10-08:** the earlier hyphen-joined main ID can collide, the blanket no-conversion rule would strand saved chats, and the proposed settlement-wait deletion would remove the train's Stop fence. Current rules use a `+` join and a 255-byte computed-ID cap, allow only CONV's one-time saved-chat conversion, and keep the ordinary settlement admission. The heartbeat folder-rename question is moot: no heartbeats are configured (founder Q2 narrowed). F4 remains a KEEP/HOLD, not permission to replace the fence.

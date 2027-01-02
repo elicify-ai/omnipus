@@ -47,7 +47,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/secretrequest"
 	"github.com/elicify-ai/omnipus/pkg/task"
-	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 // talk51M56 is M-56 word for word, with the tool prefix the refusal speaks
@@ -115,19 +114,31 @@ func talk51SeedLogin(t *testing.T, w *talk24World, chatSession, site string) str
 	return submitted.Card.ReferenceNames[0]
 }
 
-// talk51Fire mints the task run session and fires the task the way
-// production dispatch does, in the unattended fire context.
+// talk51Fire creates the task and its paired behavior goal, starts it
+// through the real task executor, and waits for its terminal status. The run
+// is recognized from its own lifecycle record; no signal is set by hand.
 func talk51Fire(t *testing.T, w *talk24World, tk *task.Task, prompt string) {
 	t.Helper()
-	taskStore := GetTaskStore(w.al)
-	require.NotNil(t, taskStore, "test setup: the loop must expose its task store")
-	require.NoError(t, taskStore.Create(tk), "fixture: create the task record")
-	sessionID, err := w.al.taskExecutor.createTaskSessionSync(tk)
-	require.NoError(t, err, "fixture: mint the task session")
-	require.NotEmpty(t, sessionID)
-	ctx := tools.WithAutoDenyAsk(context.Background(), true)
-	_, err = w.al.processTaskDirect(ctx, "mia", prompt, tk.ID, sessionID)
-	require.NoError(t, err, "the task run completes")
+	require.NotNil(t, tk, "fixture: task")
+	require.NotEmpty(t, tk.ID, "fixture: task id")
+	require.NotEmpty(t, tk.AgentID, "fixture: task agent")
+	if tk.Prompt == "" {
+		tk.Prompt = prompt
+	}
+	if tk.Action == "" {
+		tk.Action = task.ActionLLM
+	}
+	if len(tk.Criteria) == 0 {
+		tk.Criteria = []task.AcceptanceCriterion{behaviorCriterion("the login fill was attempted", "browser_type")}
+	}
+	if tk.MaxAttempts == nil {
+		one := 1
+		tk.MaxAttempts = &one
+	}
+	legacy6CreateTaskWithGoal(t, w.al, tk, tk.Criteria)
+	require.NoError(t, w.al.taskExecutor.ExecuteTask(context.Background(), tk.ID, nil),
+		"fixture: the scheduled executor starts the task")
+	_ = waitForUnattendedRunEnd(t, w.al, tk.ID)
 }
 
 // ---------------------------------------------------------------------------
@@ -146,7 +157,7 @@ func talk51Fire(t *testing.T, w *talk24World, tk *task.Task, prompt string) {
 func TestParity_S051_3_ReplacedThenDeleted_FireRefusals(t *testing.T) {
 	pages := startTalk24Pages(t)
 	w := newTalk24LoopAuto(t, true) // "fires" = Auto-approve on
-	w.allow(t, "browser_navigate", "browser_type", "request_secret")
+	w.allow(t, "browser_navigate", "browser_type", "request_secret", "goal_claim")
 	site := pages.site()
 
 	chatSession := talk51ChatSession(t, w)
@@ -155,18 +166,25 @@ func TestParity_S051_3_ReplacedThenDeleted_FireRefusals(t *testing.T) {
 	require.NotEqual(t, refA, refB, "the second save supersedes the first: a new reference")
 
 	// (a) The approval names A; the fill must use the CURRENT version for
-	// the site (B) and refuse it: M-56, word for word, nothing typed.
+	// the site (B) and refuse it: one card (browser_type), answered No, then
+	// M-56 word for word, nothing typed.
+	approverA := &autoRecordingApprover{approve: false}
+	w.al.SetToolApprover(approverA)
 	w.provider.
 		WithToolCalls(talk51FireCalls(t, "t51-3a", pages)).
+		WithToolCalls([]providers.ToolCall{autoToolCall("t51-3a-claim", "goal_claim",
+			`{"status":"blocked","evidence":"the replaced login was refused with M-56"}`)}).
 		WithText("blocked on the login.")
 	talk51Fire(t, w, &task.Task{ID: "talk51-3a-task", AgentID: "mia",
 		WorkspaceID: testHarnessWorkspaceMembershipID, Title: "replaced login fire",
-		Status: task.StatusNext,
+		Status: task.StatusNext, AskBeforeApprovalSteps: true,
 		ApprovedLogins: []task.ApprovedLogin{{Reference: refA, Site: site,
 			Label: "Main account", ApprovedAt: time.Now().UTC()},
 		}}, "open my account page")
+	require.Len(t, approverA.requests(), 1, "(a) exactly one card is raised")
+	require.Equal(t, "browser_type", approverA.requests()[0].ToolName, "(a) the card names browser_type")
 	text := toolResultText(t, w.provider, "t51-3a-type")
-	require.Equal(t, talk51M56(site), talk51Unframed(t, text), "(a) the replaced login is refused with M-56 word for word")
+	require.Equal(t, talk51M56(site), talk51Unframed(t, text), "(a) after No the replaced login is refused with M-56 word for word")
 	require.Empty(t, pages.signIns(), "(a) nothing was typed at the page")
 
 	// (b) The login is deleted (both versions gone): no login is left for
@@ -175,8 +193,12 @@ func TestParity_S051_3_ReplacedThenDeleted_FireRefusals(t *testing.T) {
 	require.NoError(t, err, "(b) the first version is removed")
 	_, err = w.store.RemoveReference(refB)
 	require.NoError(t, err, "(b) the current version is removed")
+	approverB := &autoRecordingApprover{approve: false}
+	w.al.SetToolApprover(approverB)
 	w.provider.
 		WithToolCalls(talk51FireCalls(t, "t51-3b", pages)).
+		WithToolCalls([]providers.ToolCall{autoToolCall("t51-3b-claim", "goal_claim",
+			`{"status":"blocked","evidence":"no login is saved for the site"}`)}).
 		WithText("blocked on the login.")
 	talk51Fire(t, w, &task.Task{ID: "talk51-3b-task", AgentID: "mia",
 		WorkspaceID: testHarnessWorkspaceMembershipID, Title: "deleted login fire",
@@ -184,6 +206,7 @@ func TestParity_S051_3_ReplacedThenDeleted_FireRefusals(t *testing.T) {
 		ApprovedLogins: []task.ApprovedLogin{{Reference: refA, Site: site,
 			Label: "Main account", ApprovedAt: time.Now().UTC()},
 		}}, "open my account page")
+	require.Empty(t, approverB.requests(), "(b) no card is raised when no login is saved")
 	text = toolResultText(t, w.provider, "t51-3b-type")
 	require.Equal(t, talk51M75(site), talk51Unframed(t, text), "(b) the deleted login is refused with M-75 word for word")
 	require.Empty(t, pages.signIns(), "(b) nothing was typed at the page")
@@ -204,16 +227,17 @@ func TestParity_S051_8_PlanTask_NoApproval_M56(t *testing.T) {
 	offerToolLevels(w.al.GetConfig(), "create_task")
 	site := pages.site()
 
-	// Given "—" with M-56 expected: a login is stored, but nothing ticked it.
+	// Given: a login is stored, but nothing ticked it.
 	chatSession := talk51ChatSession(t, w)
 	talk51SeedLogin(t, w, chatSession, site)
 
 	// The plan creates the task (its own create_task call) and starts it. The
-	// plan's turn runs on a real chat session the way a chat frame carries a
+	// plan turn runs on a real chat session the way a chat frame carries a
 	// message, so its conversation is saved and readable.
 	w.provider.
 		WithToolCalls([]providers.ToolCall{autoToolCall("t51-8-create", "create_task",
 			`{"title":"Weekly invoice download","prompt":"open my account page","agent_id":"mia",`+
+				`"ask_before_approval_steps":true,`+
 				`"criteria":[{"kind":"prose","text":"the invoice page is open"}],`+
 				`"dod":[{"kind":"prose","text":"the download is saved"}]}`)}).
 		WithText("The weekly invoice task is created.")
@@ -227,14 +251,20 @@ func TestParity_S051_8_PlanTask_NoApproval_M56(t *testing.T) {
 	require.NotNil(t, created, "the created task exists")
 	require.Empty(t, created.ApprovedLogins, "no approval: an agent cannot tick its own logins")
 
-	// The started run is refused with M-56 word for word; nothing is typed.
+	// The started member run raises one card (browser_type), answered No,
+	// then M-56 word for word; nothing is typed.
+	approver := &autoRecordingApprover{approve: false}
+	w.al.SetToolApprover(approver)
 	w.provider.
 		WithToolCalls(talk51FireCalls(t, "t51-8-run", pages)).
+		WithToolCalls([]providers.ToolCall{autoToolCall("t51-8-run-claim", "goal_claim",
+			`{"status":"blocked","evidence":"the plan task login was refused with M-56"}`)}).
 		WithText("blocked on the login.")
-	created.Status = task.StatusNext
 	talk51FireExisting(t, w, created, "open my account page")
+	require.Len(t, approver.requests(), 1, "the plan task run raises exactly one card")
+	require.Equal(t, "browser_type", approver.requests()[0].ToolName, "the card names browser_type")
 	text := toolResultText(t, w.provider, "t51-8-run-type")
-	require.Equal(t, talk51M56(site), talk51Unframed(t, text), "the unapproved run is refused with M-56 word for word")
+	require.Equal(t, talk51M56(site), talk51Unframed(t, text), "after No the unapproved run is refused with M-56 word for word")
 	require.Empty(t, pages.signIns(), "nothing was typed at the page")
 }
 
@@ -258,31 +288,40 @@ func TestParity_S051_8_PlanTask_NoApproval_M56(t *testing.T) {
 func TestParity_S051_2_NotTickedOtherTaskOrNone_FireRefusals(t *testing.T) {
 	pages := startTalk24Pages(t)
 	w := newTalk24LoopAuto(t, true) // "fires" = Auto-approve on
-	w.allow(t, "browser_navigate", "browser_type", "request_secret")
+	w.allow(t, "browser_navigate", "browser_type", "request_secret", "goal_claim")
 	site := pages.site()
 
-	// (a) The login is stored, but this task was never ticked: no approval
-	// on the record, and the stored login is refused for it — M-56, word
-	// for word, nothing typed.
+	// (a) The login is stored, but this task was never ticked: one card
+	// (browser_type), answered No, then M-56 word for word, nothing typed.
 	chatSession := talk51ChatSession(t, w)
 	refA := talk51SeedLogin(t, w, chatSession, site)
+	approverA := &autoRecordingApprover{approve: false}
+	w.al.SetToolApprover(approverA)
 	w.provider.
 		WithToolCalls(talk51FireCalls(t, "t51-2a", pages)).
+		WithToolCalls([]providers.ToolCall{autoToolCall("t51-2a-claim", "goal_claim",
+			`{"status":"blocked","evidence":"the unticked login was refused with M-56"}`)}).
 		WithText("blocked on the login.")
 	talk51Fire(t, w, &task.Task{ID: "talk51-2a-task", AgentID: "mia",
 		WorkspaceID: testHarnessWorkspaceMembershipID, Title: "stored but not ticked",
-		Status: task.StatusNext,
+		Status: task.StatusNext, AskBeforeApprovalSteps: true,
 	}, "open my account page")
+	require.Len(t, approverA.requests(), 1, "(a) exactly one card is raised")
+	require.Equal(t, "browser_type", approverA.requests()[0].ToolName, "(a) the card names browser_type")
 	text := toolResultText(t, w.provider, "t51-2a-type")
-	require.Equal(t, talk51M56(site), talk51Unframed(t, text), "(a) stored but not ticked is refused with M-56 word for word")
+	require.Equal(t, talk51M56(site), talk51Unframed(t, text), "(a) after No stored but not ticked is refused with M-56 word for word")
 	require.Empty(t, pages.signIns(), "(a) nothing was typed at the page")
 
-	// (b) The login is ticked — in ANOTHER task. That tick must not speak
-	// for this task: this task's run is refused with M-56 word for word,
-	// nothing is typed, and the other task keeps its tick.
+	// (b) The login is ticked in ANOTHER task. That tick must not speak for
+	// this task: one card, answered No, then M-56 word for word, nothing
+	// typed, and the other task keeps its tick.
 	refB := talk51SeedLogin(t, w, chatSession, site) // the ticked task names the current version
+	approverB := &autoRecordingApprover{approve: false}
+	w.al.SetToolApprover(approverB)
 	w.provider.
 		WithToolCalls(talk51FireCalls(t, "t51-2b", pages)).
+		WithToolCalls([]providers.ToolCall{autoToolCall("t51-2b-claim", "goal_claim",
+			`{"status":"blocked","evidence":"another task tick does not approve this run"}`)}).
 		WithText("blocked on the login.")
 	tickHolder := &task.Task{ID: "talk51-2b-holder", AgentID: "mia",
 		WorkspaceID: testHarnessWorkspaceMembershipID, Title: "the task whose entry holds the tick",
@@ -293,28 +332,35 @@ func TestParity_S051_2_NotTickedOtherTaskOrNone_FireRefusals(t *testing.T) {
 	require.NoError(t, GetTaskStore(w.al).Create(tickHolder), "fixture: the other task holds the tick")
 	talk51Fire(t, w, &task.Task{ID: "talk51-2b-task", AgentID: "mia",
 		WorkspaceID: testHarnessWorkspaceMembershipID, Title: "ticked only in another task",
-		Status: task.StatusNext,
+		Status: task.StatusNext, AskBeforeApprovalSteps: true,
 	}, "open my account page")
+	require.Len(t, approverB.requests(), 1, "(b) exactly one card is raised")
+	require.Equal(t, "browser_type", approverB.requests()[0].ToolName, "(b) the card names browser_type")
 	text = toolResultText(t, w.provider, "t51-2b-type")
-	require.Equal(t, talk51M56(site), talk51Unframed(t, text), "(b) another task's tick is not this task's: M-56 word for word")
+	require.Equal(t, talk51M56(site), talk51Unframed(t, text), "(b) after No another task tick is not this task: M-56 word for word")
 	require.Empty(t, pages.signIns(), "(b) nothing was typed at the page")
 	holder, err := GetTaskStore(w.al).Get(tickHolder.ID)
 	require.NoError(t, err, "(b) the other task reads back")
 	require.Len(t, holder.ApprovedLogins, 1, "(b) the other task still holds its tick")
 
-	// (c) None is stored: both versions are gone, so the run's refusal is
+	// (c) None is stored: both versions are gone, so the run refusal is
 	// M-75, word for word, nothing typed.
 	_, err = w.store.RemoveReference(refA)
 	require.NoError(t, err, "(c) the first version is removed")
 	_, err = w.store.RemoveReference(refB)
 	require.NoError(t, err, "(c) the current version is removed")
+	approverC := &autoRecordingApprover{approve: false}
+	w.al.SetToolApprover(approverC)
 	w.provider.
 		WithToolCalls(talk51FireCalls(t, "t51-2c", pages)).
+		WithToolCalls([]providers.ToolCall{autoToolCall("t51-2c-claim", "goal_claim",
+			`{"status":"blocked","evidence":"no login is saved for the site"}`)}).
 		WithText("blocked on the login.")
 	talk51Fire(t, w, &task.Task{ID: "talk51-2c-task", AgentID: "mia",
 		WorkspaceID: testHarnessWorkspaceMembershipID, Title: "none is stored",
 		Status: task.StatusNext,
 	}, "open my account page")
+	require.Empty(t, approverC.requests(), "(c) no card is raised when no login is saved")
 	text = toolResultText(t, w.provider, "t51-2c-type")
 	require.Equal(t, talk51M75(site), talk51Unframed(t, text), "(c) none stored is refused with M-75 word for word")
 	require.Empty(t, pages.signIns(), "(c) nothing was typed at the page")
@@ -392,15 +438,29 @@ func talk51FireCalls(t *testing.T, prefix string, pages *talk24Pages) []provider
 	}
 }
 
-// talk51FireExisting fires an already-created task record (S-051.8's
-// "starts it") without re-creating it.
+// talk51FireExisting starts an already-created task record (S-051.8 starts
+// the task the plan created) through the real task executor. It makes sure
+// the stored task is Next first, since ExecuteTask refuses any other status.
 func talk51FireExisting(t *testing.T, w *talk24World, tk *task.Task, prompt string) {
 	t.Helper()
-	sessionID, err := w.al.taskExecutor.createTaskSessionSync(tk)
-	require.NoError(t, err, "fixture: mint the task session")
-	ctx := tools.WithAutoDenyAsk(context.Background(), true)
-	_, err = w.al.processTaskDirect(ctx, "mia", prompt, tk.ID, sessionID)
-	require.NoError(t, err, "the task run completes")
+	require.NotNil(t, tk)
+	store := GetTaskStore(w.al)
+	require.NotNil(t, store, "test setup: the loop must expose its task store")
+	cur, err := store.Get(tk.ID)
+	require.NoError(t, err, "fixture: read the plan-created task")
+	if cur.Status != task.StatusNext {
+		next := task.StatusNext
+		_, err = store.Update(tk.ID, task.Patch{Status: &next})
+		require.NoError(t, err, "fixture: the plan task is Next before dispatch")
+	}
+	if cur.Prompt == "" && prompt != "" {
+		ptr := prompt
+		_, err = store.Update(tk.ID, task.Patch{Prompt: &ptr})
+		require.NoError(t, err, "fixture: the plan task carries its prompt")
+	}
+	require.NoError(t, w.al.taskExecutor.ExecuteTask(context.Background(), tk.ID, nil),
+		"fixture: the scheduled executor starts the plan task")
+	_ = waitForUnattendedRunEnd(t, w.al, tk.ID)
 }
 
 // talk51TaskID parses the created task's id out of the create_task result
