@@ -8,8 +8,11 @@ import { useUiStore } from '@/store/ui'
 import { useConnectionStore } from '@/store/connection'
 import { useSessionStore } from '@/store/session'
 import { queryClient } from '@/lib/queryClient'
+import { reloadAfterRunningRead } from '@/lib/reloadAfterRunningRead'
+import { isSupersededAttachFrame } from '@/lib/attach-replay'
+import type { ServerFrame } from '@/lib/api/generated/asyncapi-types'
+import { takeAcknowledgementAnswer } from '@/store/session/foregroundAck'
 import { invalidateAfterAgentCreate, tasksQueryKeys } from '@/lib/api'
-import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { logDiagnostic } from '@/lib/telemetry'
 import { normalizeTruncationReason } from '@/lib/truncation'
 import { isClearCommandText } from '@/lib/clearMarker'
@@ -20,7 +23,7 @@ import {
   sanitizeLegacyErrorMessage,
 } from '@/lib/llm-error'
 import { advanceEventTime, busyFlagIsUnbacked, clampToolResult, endTurnState, evictMessageFromBucket, findLastAssistantMessageId, findOpenAssistantMessageId, getMessages } from '../messages'
-import { markTurnFinished, scheduleLibraryChangedInvalidate } from '../routing'
+import { markTurnFinished, endChatAnswer, noteMissedChangeInChatAnswer, openingReadCoversChatAnswer, refreshSessionListIfStillMarked, scheduleLibraryChangedInvalidate, scheduleSessionListRefresh } from '../routing'
 import { mergeRecordedSessionTokens } from '../session-usage'
 import { CANCEL_ACK_FRAME_TYPES, EMPTY_BUCKET, GAP_REATTACH_BASE_DELAY_MS, GAP_REATTACH_MAX_DELAY_MS, GAP_REATTACH_TOAST_THRESHOLD, REPLAY_ERROR_BASE_DELAY_MS, REPLAY_ERROR_MAX_DELAY_MS, SESSION_SCOPED_FRAME_TYPES, UNKNOWN_FRAME_TOAST_THRESHOLD, gapReattachRetryAttempts, gapReattachRetryTimers, inFlightReattachSids, pendingCancelAckSids, pendingRedirectSids, replayErrorRetryAttempts, replayErrorRetryTimers, replayingClearTimers, replayingStartedAt, sawReplayMessageThisTurn } from '../runtime-state'
 import { flushHeldClearProjection, forgetClearRefreshForSend, settleClearRefetchAfterTurn } from '../clear-refetch'
@@ -30,6 +33,7 @@ import type { ChatMessage, ChatStore, RateLimitEventData, SessionChatState, Sess
 import { handleReplayAndStatusFrame } from './replay-and-status-frames'
 import { handleCatchUpFrame } from './catchup-frames'
 import { handleProviderFrame } from './provider-frames'
+import { handleSystemLineFrame } from '../system-lines'
 import { handleMailPanelObserverFrame } from './mail-panel-observer-frames'
 import { handleBoundSendFrame } from './bound-send-frames'
 import { handleCancelIdleFrame } from './cancel-idle-frames'
@@ -47,7 +51,7 @@ import { findFirstSendMessage } from '../first-send'
 import { bindUnboundQueueItems } from '../queue-target'
 import { appendErrorNotice, appendSystemErrorNotice, handleJudgeConclusionErrorFrame } from './error-notice-frames'
 import { recordCombinedPart, singlePart } from '../history-parts'
-import { isTokenAfterStop, recordAppliedToken, settleCancelAck } from '../stop-checkpoint'
+import { isLateStopDone, isTokenAfterStop, pendingStoppedTurnId, recordAppliedToken, retainStopAcrossDone, settleCancelAck, settleLateStopError } from '../stop-checkpoint'
 
 
 
@@ -66,10 +70,40 @@ const REPLAY_DEFERRED_REFRESH_FRAMES = new Set(['subagent_start', 'subagent_stat
 // replaying, only the terminators (done / error / catch_up_complete) refresh —
 // once per batch. Live frames still refresh. Kept at module scope so it adds
 // nothing to handleFrame's grandfathered function budget.
-function refreshSessionListForFrame(frameType: string, bucketReplaying: boolean): void {
+function refreshListsForFrame(frame: ServerFrame, bucketReplaying: boolean, sessionId: string | null): void {
+  const frameType = frame.type
+  // A task or scheduler run opened or closed: the activity list shows open runs.
+  if (frameType === 'task_run_status') reloadAfterRunningRead(queryClient, { queryKey: ['agent-activity-runs'] })
   if (!SESSION_LIST_REFRESH_FRAMES.has(frameType)) return
+  if (bucketReplaying && isMissedChange(frame)) {
+    // The end of the answer reads the list, once for everything told in it.
+    if (sessionId !== null) noteMissedChangeInChatAnswer(sessionId)
+    return
+  }
   if (bucketReplaying && REPLAY_DEFERRED_REFRESH_FRAMES.has(frameType)) return
-  void queryClient.invalidateQueries({ queryKey: ['sessions'] })
+  if (chatAnswerNeedsNoListRead(frame, bucketReplaying, sessionId)) return
+  scheduleSessionListRefresh()
+}
+
+// Saved history is delivered without a number. A numbered event inside a chat
+// answer happened while this page was not listening.
+function isMissedChange(frame: ServerFrame): boolean {
+  return frame.type !== 'catch_up_complete' && 'seq' in frame && frame.seq !== undefined
+}
+
+// The answer to a chat that is opened is no event of its own, unless it tells of
+// a change that is newer than the list. The read for the opened connection
+// stands for the first answer. The answer to "this chat was seen" changes the
+// list only if it still marks that chat.
+function chatAnswerNeedsNoListRead(frame: ServerFrame, bucketReplaying: boolean, sessionId: string | null): boolean {
+  if (frame.type === 'done') return bucketReplaying && openingReadCoversChatAnswer()
+  if (frame.type !== 'catch_up_complete') return false
+  const answersSeen = sessionId !== null && takeAcknowledgementAnswer(sessionId)
+  const covered = openingReadCoversChatAnswer()
+  // An answer overtaken by a newer request for the same chat is followed by the real one.
+  const toldOfNewerChange = endChatAnswer(sessionId, { isFollowedByAnother: isSupersededAttachFrame(frame) })
+  if (answersSeen) refreshSessionListIfStillMarked(sessionId)
+  return (answersSeen || covered) && !toldOfNewerChange
 }
 
 type FrameSlice = Pick<ChatStore, 'handleFrame'>
@@ -674,12 +708,10 @@ function joinTurnBubble(draft: SessionChatState, turnBubbleId: string, messageId
 }
 
 /**
- * #1534: apply a message_id-keyed token, unless it belongs to an answer the
- * user already stopped (stop-checkpoint.ts post-Stop guards), and record the
- * applied code points on the bubble it landed in for the Stop checkpoint.
+ * #1534: apply a message_id-keyed token and record the applied code points
+ * on the bubble it landed in for the Stop checkpoint.
  */
-function applyKeyedToken(draft: SessionChatState, sid: string, frame: TokenFrameType): void {
-  if (isTokenAfterStop(sid, frame)) return
+function applyKeyedToken(draft: SessionChatState, frame: TokenFrameType): void {
   const bubbleId = resolveTokenBubbleByMessageId(draft, frame)
   if (bubbleId) recordAppliedToken(draft, bubbleId, frame)
 }
@@ -943,6 +975,21 @@ function consumeRedirectStop(sid: string, errorCode: string | undefined): boolea
   return pendingRedirectSids.delete(sid) && errorCode === 'turn_canceled'
 }
 
+type DoneFrame = Extract<Parameters<ChatStore['handleFrame']>[0], { type: 'done' }>
+
+function settleDoneAcknowledgements(sid: string, frame: DoneFrame, bucket: SessionChatState): boolean {
+  const liveDone = frame.stats?.replay_error !== true && !isReplayTerminatorDone(frame.stats)
+  if (liveDone && isLateStopDone(sid, frame.turn_id, bucket)) return false
+  if (!liveDone || !retainStopAcrossDone(sid, frame.turn_id, bucket)) settleCancelAck(sid)
+  // A done ends the turn a pending redirect was aimed at: never carry it on.
+  pendingRedirectSids.delete(sid)
+  return true
+}
+
+function isReplayTerminatorDone(stats: DoneFrame['stats']): boolean {
+  return stats?.frames_emitted !== undefined && stats.tokens === undefined && stats.cost === undefined
+}
+
 /**
  * Status of a streaming bubble closed by an error frame. A turn_canceled that no
  * redirect of ours asked for (a Stop from another tab or a channel) is a plain
@@ -1023,7 +1070,7 @@ interface FrameContext {
   bucketToForeground: (bucket: SessionChatState) => Omit<SessionChatState, 'messageOrder' | 'trimmedCount' | 'spanBySpanId' | 'pendingSpanUpdatesBySpanId' | 'toolCallOwnerMessageId'> & { messages: ChatMessage[]; lastAssistantMessageId: string | null }
   withBucket: (sid: string | null, updater: (bucket: SessionChatState) => Partial<SessionChatState>) => void
   syncForeground: () => void
-  armRateLimitClear: (sid: string, event: RateLimitEventData) => void
+  showRateLimitEvent: (sid: string, event: RateLimitEventData) => void
   maybeDrainNext: () => void
   runtime: { unknownFrameCount: number; agentIdAtLastMintSend: string | null }
 }
@@ -1057,7 +1104,18 @@ function applyMessageStatusCase(
   }
 }
 
-export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, withBucket, syncForeground, armRateLimitClear, maybeDrainNext, runtime }: FrameContext): FrameSlice {
+/** The sentence and detail of an error frame; a frame without a typed error keeps its own message. */
+function errorFrameDisplay(llmError: ReturnType<typeof readLLMErrorFromFrame>, fallback: string): { message: string; detail?: string } {
+  // FR-040 (§11.1/§12.1): keep the detail at every level; the row decides at render time.
+  return llmError ? getLLMErrorDisplay(llmError, true) : { message: fallback, detail: undefined }
+}
+
+/** S-64: an error row that has no turn yet takes the one the browser knows. */
+function keepKnownTurn(message: ChatMessage | undefined, activeTurnId: string | null | undefined): void {
+  if (message && !message.turnId && activeTurnId) message.turnId = activeTurnId
+}
+
+export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, withBucket, syncForeground, showRateLimitEvent, maybeDrainNext, runtime }: FrameContext): FrameSlice {
   return {
     handleFrame: (frame) => {
       if (handleRoomFrame(frame)) return // group-chat frames never touch session routing (room-frames.ts)
@@ -1148,7 +1206,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
         return
       }
 
-      refreshSessionListForFrame(frame.type, get().sessionsById[targetSid ?? '']?.isReplaying === true)
+      refreshListsForFrame(frame, get().sessionsById[targetSid ?? '']?.isReplaying === true, targetSid)
       if (handleJudgeConclusionErrorFrame(frame, withBucket)) {
         syncForeground()
         return
@@ -1157,7 +1215,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
         syncForeground()
         return
       }
-      if (handleReplayAndStatusFrame({ frame, targetSid, get, withBucket, armRateLimitClear })) {
+      if (handleReplayAndStatusFrame({ frame, targetSid, get, withBucket, showRateLimitEvent })) {
         syncForeground()
         return
       }
@@ -1178,7 +1236,8 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
       }
 
       // Mail panel presence, #1428 frames consumed before the reducer, the secret card (K1/K3/K4) and open_in_library (chat links): own handlers, main switch is grandfathered.
-      if (handleMailPanelObserverFrame(frame) || handleBoundSendFrame(frame) || handleCancelIdleFrame(frame, withBucket, maybeDrainNext) || handleTurnStartedFrame(frame, withBucket) || handleSecretRequestFrame(frame) || handleOpenInLibraryFrame(frame, get)) {
+      // Notifications spec §7.5: a system_line frame becomes its message-list row.
+      if (handleSystemLineFrame(frame, targetSid, withBucket) || handleMailPanelObserverFrame(frame) || handleBoundSendFrame(frame) || handleCancelIdleFrame(frame, withBucket, maybeDrainNext) || handleTurnStartedFrame(frame, withBucket) || handleSecretRequestFrame(frame) || handleOpenInLibraryFrame(frame, get)) {
         syncForeground()
         return
       }
@@ -1304,7 +1363,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
         }
 
         case 'token':
-          if (targetSid) {
+          if (targetSid && !isTokenAfterStop(targetSid, frame)) {
             withBucket(targetSid, (b) => {
               return produce(b, (draft) => {
                 // #823 catch-up redesign pass 2 (§6.3, Q3): message_id-keyed
@@ -1315,7 +1374,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
                 // webchatChannel.Send no-stream fallback, which still has
                 // none per Lane A's report).
                 if (frame.message_id) {
-                  applyKeyedToken(draft, targetSid, frame)
+                  applyKeyedToken(draft, frame)
                   return
                 }
                 let lastMsgId = findLastAssistantMessageId(draft.messageOrder, draft.messagesById)
@@ -1553,8 +1612,8 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
             //   2. The active bucket sent a user message recently (< 10 s ago) and is
             //      still streaming — the done belongs to a different (wiped/replayed)
             //      session and the active spinner is legitimate.
-            const knownSid = !!get().sessionsById[targetSid]
-            if (!knownSid) {
+            const priorBucket = get().sessionsById[targetSid]
+            if (!priorBucket) {
               console.warn('chat.done_unknown_sid', { targetSid, activeSid: activeSid })
               logDiagnostic('chatDoneUnknownSid', { targetSid, activeSid })
               const STREAM_GRACE_MS = 10_000
@@ -1597,13 +1656,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
             // a nested withBucket call, because the outer set() commits the bucket
             // last and clobbers any nested writes that ran during the updater.
             const sid = targetSid
-            // F-S3: this session's cancellation (if any) has now been
-            // terminally acknowledged — stop treating it as "pending" so a
-            // later, unrelated untagged frame doesn't get misattributed here.
-            settleCancelAck(sid)
-            // A done ends the turn a pending redirect was aimed at: never carry it on.
-            pendingRedirectSids.delete(sid)
-            const priorBucket = get().sessionsById[sid] ?? EMPTY_BUCKET
+            if (!settleDoneAcknowledgements(sid, frame, priorBucket)) break
             const wasReplaying = priorBucket.isReplaying
             const elapsed = wasReplaying ? Date.now() - (replayingStartedAt[sid] ?? 0) : 0
             // FR-I-014: scheduleReplayingClear mirrors the same
@@ -1623,11 +1676,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
             const doneStats = frame.stats
             // N4 — see scheduleReplayErrorRetry's own doc comment.
             if (doneStats?.replay_error === true) { scheduleReplayErrorRetry(sid); break }
-            const isReplayTerminatorDone =
-              doneStats?.frames_emitted !== undefined &&
-              doneStats?.tokens === undefined &&
-              doneStats?.cost === undefined
-            if (isReplayTerminatorDone) {
+            if (isReplayTerminatorDone(doneStats)) {
               // #823 catch-up redesign pass 2 (Lane A's SQUAD-REPORT-BEA.md
               // "Opus pass", honest gap #5): this frame is VESTIGIAL for
               // catch-up purposes — Lane A's gateway still emits it
@@ -1868,7 +1917,6 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
             // render) see the same values.
             const llmError = readLLMErrorFromFrame(frame)
             const errorEntryId = readEntryIdFromFrame(frame)
-            const verboseChatEnabled = useChatPreferencesStore.getState().verboseChatEnabled
             // D5 fix (UAT Site 3): a legacy/synthesized ErrorFrame (no typed
             // llm_error payload) falls back to the raw wire `message` for
             // display in several branches below (translatedMessage here, the
@@ -1888,9 +1936,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
             // AND detail was actually carried — the renderers key off its
             // presence to decide whether to mount the "Technical details"
             // disclosure.
-            const { message: translatedMessage, detail: errorDetail } = llmError
-              ? getLLMErrorDisplay(llmError, verboseChatEnabled)
-              : { message: safeMessage, detail: undefined }
+            const { message: translatedMessage, detail: errorDetail } = errorFrameDisplay(llmError, safeMessage)
             // ADR-051 — live→replay dedup. If an error bubble carrying the
             // same `errorEntryId` is already in the foreground bucket (or any
             // bucket routed below), do not push a second one. Pre-checks the
@@ -1961,10 +2007,12 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
             // clear immediately once MIN_REPLAY_DISPLAY_MS has elapsed, otherwise
             // defer to a timer (cancelling any stale one first).
             const sid = targetSid
-            // F-S3: see the matching comment in the 'done' case above.
-            settleCancelAck(sid)
+            const stoppedTurnId = llmError?.code === 'turn_canceled' ? pendingStoppedTurnId(sid) : undefined
             const redirectStoppedTurn = consumeRedirectStop(sid, llmError?.code)
-            const wasReplaying = (get().sessionsById[sid] ?? EMPTY_BUCKET).isReplaying
+            const priorBucket = get().sessionsById[sid] ?? EMPTY_BUCKET
+            if (!redirectStoppedTurn && llmError?.code === 'turn_canceled' && settleLateStopError(sid, priorBucket)) break
+            settleCancelAck(sid)
+            const wasReplaying = priorBucket.isReplaying
             const replayElapsed = wasReplaying ? Date.now() - (replayingStartedAt[sid] ?? 0) : 0
             // Same scheduleReplayingClear the done case uses — the two cases
             // carried byte-identical copies of this block until 2026-10-10.
@@ -2100,6 +2148,8 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
                       if (errorEntryId) msg.errorEntryId = errorEntryId
                       if (llmError.facts) msg.errorFacts = llmError.facts
                     }
+                    // S-64: keep the turn the browser knows, before endTurnState clears it below.
+                    if (resolvedStatus === 'error') keepKnownTurn(msg, draft.activeTurnId)
                   }
                   draft.isStreaming = false
                   if (clearReplayingNow) {
@@ -2119,15 +2169,16 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
               // then the live frame arrived): do not mint a duplicate.
               if (lastIsSameError) {
                 return produce(b, (draft) => {
+                  // S-64: an error bubble without a turn takes the one the browser knows.
+                  keepKnownTurn(lastMsgId ? draft.messagesById[lastMsgId] : undefined, draft.activeTurnId)
                   draft.isStreaming = false
                   if (clearReplayingNow) draft.isReplaying = false
                   markTurnFinished(targetSid, draft.activeTurnId)
                   endTurnState(draft)
                 }) as Partial<SessionChatState>
               }
-              // No this-turn assistant to coalesce into — last is a prior
-              // healthy reply, or the bucket is empty. Push one new bubble
-              // so the error is not silently dropped or written onto history.
+              // No this-turn assistant to coalesce into: make a new bubble.
+              // Never attach the error to the previous reply by position.
               // A routed chat failure belongs only to this bubble, not the
               // app-wide connection banner — even before any reply exists.
               // ADR-051 — fresh error bubble: use the translated copy when
@@ -2135,6 +2186,8 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
               // branch above), else the sanitized legacy `frame.message`
               // (D5 fix Site 3). Stamp the typed fields so the "Technical
               // details" disclosure can render.
+              // The active and frozen turns can disagree after another turn starts. An idless frame cannot settle that tie.
+              const errorTurnId = stoppedTurnId && b.activeTurnId && stoppedTurnId !== b.activeTurnId ? undefined : b.activeTurnId ?? stoppedTurnId
               const errMsg: ChatMessage = {
                 id: generateId(),
                 role: 'assistant',
@@ -2142,6 +2195,8 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
                 timestamp: new Date().toISOString(),
                 status: isCancelAck ? 'interrupted' : 'error',
                 isStreaming: false,
+                // Keep the known turn before settling it; transport acknowledgements are not notices.
+                ...(!isCancelAck && errorTurnId ? { turnId: errorTurnId } : {}),
                 ...(!isCancelAck && llmError
                   ? {
                       errorCode: llmError.code,

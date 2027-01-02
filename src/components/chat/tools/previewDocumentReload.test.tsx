@@ -118,7 +118,7 @@ function reloadedCard(tool: string, params: Record<string, unknown>, result: unk
 
 beforeEach(() => {
   act(() => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: true })
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
   })
 })
 

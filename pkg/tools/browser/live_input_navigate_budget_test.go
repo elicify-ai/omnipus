@@ -17,12 +17,12 @@ import (
 // httpbin.org was refused as "navigation blocked by SSRF policy: DNS
 // resolution failed for httpbin.org: lookup httpbin.org: i/o timeout". The
 // SSRF host check resolves the name, and it ran inside the live-input
-// dispatch budget (interactiveInputTimeout, 2s, shared with the tab and
+// dispatch budget (interactiveInputTimeout, now 3s, shared with the tab and
 // input gate waits), so any lookup slower than that refused the navigation.
 // The agent's browser_navigate tool and this path's own original design
 // (TestLiveView_DispatchInput_Navigate_DNSResolutionIsBounded) bound the
 // check by the page-load timeout instead. These tests pin that bound with a
-// resolver that answers only after longer than the 2s input budget.
+// resolver that answers only after longer than the 3s input budget.
 
 // delayedResolver answers with addrs after delay, or fails with the ctx
 // error if the ctx ends first — what a slow but working DNS server does.
@@ -40,7 +40,7 @@ func (r delayedResolver) LookupIPAddr(ctx context.Context, _ string) ([]net.IPAd
 	}
 }
 
-// slowerThanInputBudget is past the 2s interactive input budget and well
+// slowerThanInputBudget is past the 3s interactive input budget and well
 // inside the 5s page-load timeout the tests configure.
 const slowerThanInputBudget = interactiveInputTimeout + 500*time.Millisecond
 
@@ -50,7 +50,6 @@ func newSlowDNSNavigateLiveView(t *testing.T, resolver security.Resolver, dispat
 	ssrf.SetResolver(resolver)
 	mgr, err := NewBrowserManager(BrowserConfig{PageTimeout: 5 * time.Second}, ssrf)
 	require.NoError(t, err)
-	t.Cleanup(mgr.Live().Shutdown)
 	return &LiveView{
 		mgr:       mgr,
 		sessionID: "s1",
@@ -171,7 +170,6 @@ func newTabSwitchNavigateLiveView(t *testing.T, resolver security.Resolver, oldT
 	ssrf.SetResolver(resolver)
 	mgr, err := NewBrowserManager(BrowserConfig{PageTimeout: 5 * time.Second}, ssrf)
 	require.NoError(t, err)
-	t.Cleanup(mgr.Live().Shutdown)
 	return &LiveView{
 		mgr:       mgr,
 		sessionID: "s1",

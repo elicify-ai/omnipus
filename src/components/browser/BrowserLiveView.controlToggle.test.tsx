@@ -1,25 +1,14 @@
-// BrowserLiveView.controlToggle.test.tsx — ADR-040 D2 implicit control model
-// (formerly the ADR-038 explicit Take/Release control toggle, removed
-// entirely per D1). Mocks BrowserLiveWsConnection entirely (unit-tests the
-// component's reaction to callbacks, not the real WS transport — that's
-// covered separately in src/lib/browserLiveWs.test.ts).
-//
-// "Driving" is simulated the same way BrowserLiveView.mouseMoveThrottle.test.tsx
-// does — by emitting a browser_status{state:'controlling'} frame directly —
-// since there is no longer an explicit button to click to acquire the lock.
-//
-// The JPEG screencast sink is gone (ADR-047 — WebRTC is the only live-video
-// path). Where a test needs the interactive container/video to exist, it
-// renders with the `mediaStream` test/override seam (see
-// BrowserLiveView.webrtcSink.test.tsx) and drives `onLoadedMetadata` to
-// simulate the video decoding its first real frame — the direct replacement
-// for the old `onScreencast` call.
+// Exercise the real panel's connection indicators, errors and permission
+// changes. Test doubles sit at the socket and dedicated input transport.
 
-import { installBrowserFrameCallbacks, confirmBrowserFrame } from './browserFrameTestUtils'
+import { confirmBrowserFrame } from '../../../tests/browser-live-picture-fixture'
+import { installBrowserFrameCallbacks } from './browserFrameTestUtils'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { act } from 'react'
 import type { BrowserLiveWsCallbacks } from '@/lib/browserLiveWs'
+import { useChatStore } from '@/store/chat'
+import { emptySessionState } from '@/store/chat/session'
 
 const { mockSocketSendInput, mockSendControl, mockDedicatedSendInput, mockConnect, mockDetach, mockClose, callbacksRef } = vi.hoisted(() => ({
   // Returns `true` by default (mirrors a successful send on an OPEN socket) —
@@ -58,9 +47,10 @@ vi.mock('@/lib/browserLiveWs', async (importOriginal) => {
   }
 })
 
-vi.mock('@/lib/browserInputWebRTC', async () => {
+vi.mock('@/lib/browserInputWebRTC', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/browserInputWebRTC')>()
   const { dedicatedInputSessionStub } = await import('./dedicatedInputTestUtils')
-  return { BrowserInputWebRTCSession: dedicatedInputSessionStub(mockDedicatedSendInput) }
+  return { ...actual, BrowserInputWebRTCSession: dedicatedInputSessionStub(mockDedicatedSendInput) }
 })
 
 import { BrowserLiveView } from './BrowserLiveView'
@@ -90,6 +80,7 @@ function stubFrameRect() {
 function connectAndFrame() {
   act(() => {
     callbacksRef.current?.onConnected?.()
+    callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
   })
   const video = screen.getByTestId('browser-live-video') as HTMLVideoElement
   act(() => {
@@ -111,42 +102,23 @@ describe('BrowserLiveView — connection lifecycle chip (ADR-040 D6)', () => {
     expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent('Connecting…')
   })
 
-  it('moves to "Click to drive" once connected with no frame-driving state yet', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" />)
-    act(() => {
-      callbacksRef.current?.onConnected?.()
-    })
-    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent('Click to drive')
-  })
-
-  it('reflects a browser_status "controlling" frame as "You\'re driving"', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-    connectAndFrame()
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
-    })
-    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent("You're driving")
-  })
-
-  it('reverts to "Click to drive" once status moves back to released', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-    connectAndFrame()
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'released' })
-    })
-    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent('Click to drive')
-  })
-
-  it('shows an error chip + message when a server error frame arrives', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" />)
-    act(() => {
-      callbacksRef.current?.onConnected?.()
-      callbacksRef.current?.onError?.('session not found')
-    })
-
-    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent('Error')
-    expect(screen.getByText('session not found')).toBeInTheDocument()
+  it('logs a raw socket error and shows only P3 at the interruption deadline', () => {
+    vi.useFakeTimers()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      render(<BrowserLiveView sessionId="s1" agentId="a1" />)
+      act(() => callbacksRef.current?.onConnected?.())
+      act(() => callbacksRef.current?.onError?.('session not found'))
+      expect(warn.mock.calls.some(args => args.includes('session not found'))).toBe(true)
+      act(() => vi.advanceTimersByTime(14_999)) // #2334 P3, first sign from socket.
+      expect(screen.queryAllByText("The live view isn't connected.")).toEqual([])
+      expect(screen.queryAllByRole('button', { name: 'Retry' })).toEqual([])
+      act(() => vi.advanceTimersByTime(1))
+      expect(screen.getAllByText("The live view isn't connected.")).toHaveLength(1)
+      expect(screen.getAllByRole('button', { name: 'Retry' })).toHaveLength(1)
+      expect(screen.queryByText('session not found')).not.toBeInTheDocument()
+      expect(screen.queryByText(/^Error$/)).not.toBeInTheDocument()
+    } finally { warn.mockRestore(); vi.useRealTimers() }
   })
 
   // Reviewer finding: browser_status.message was discarded (only f.state was kept),
@@ -190,20 +162,16 @@ describe('BrowserLiveView — connection lifecycle chip (ADR-040 D6)', () => {
   // (and therefore isControlling/controllingRef) at 'controlling' — the chip kept
   // claiming "You're driving" and pointer/keyboard handlers kept attempting
   // sendInput (silently dropped by the transport) for the whole reconnect window.
-  it('reverts control state and stops accepting input when the socket disconnects mid-control', () => {
+  it('stops accepting input when the socket disconnects after an active attachment', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
-    })
-    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent("You're driving")
+    expect(screen.getByTestId('browser-live-video')).toBeVisible()
 
     act(() => {
       callbacksRef.current?.onDisconnected?.()
     })
 
-    // Chip drops out of "controlling" — no human is actually driving anything
-    // once the transport is gone.
+    // A real disconnect must visibly report reconnecting.
     expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent('Reconnecting…')
     // The synthetic cursor overlay is control-gated too — it must clear.
     expect(screen.queryByTestId('synthetic-cursor')).not.toBeInTheDocument()
@@ -228,13 +196,10 @@ describe('BrowserLiveView — connection lifecycle chip (ADR-040 D6)', () => {
   // that flipped isControlling to false (URL bar/cursor vanish) even though
   // the server never actually released control. A per-request error must
   // surface without dropping the "You're driving" state.
-  it('keeps "You\'re driving" and shows the error when a browser_status error frame arrives while controlling', () => {
+  it('keeps input available and shows the error when a status error arrives', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
-    })
-    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent("You're driving")
+    expect(screen.queryByText(/you.re driving|click to drive/i)).not.toBeInTheDocument()
 
     act(() => {
       callbacksRef.current?.onStatus?.({
@@ -244,12 +209,12 @@ describe('BrowserLiveView — connection lifecycle chip (ADR-040 D6)', () => {
       })
     })
 
-    // Still driving — the chip must NOT flip to "Error".
-    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent("You're driving")
+    // The error is shown without inventing a driver state.
+    expect(screen.queryByText(/you.re driving|click to drive/i)).not.toBeInTheDocument()
     // But the error itself is still surfaced.
     expect(screen.getByRole('alert')).toHaveTextContent('Navigation blocked: target resolves to a private address.')
 
-    // And input keeps flowing — the human is still actually in control.
+    // Page gestures are still available after this status error.
     mockDedicatedSendInput.mockClear()
     const container = stubFrameRect()
     fireEvent.pointerDown(container, { clientX: 20, clientY: 20 })
@@ -261,29 +226,29 @@ describe('BrowserLiveView — connection lifecycle chip (ADR-040 D6)', () => {
   // it arrives as state:'idle' with no message. Treating it like any other
   // status frame used to WIPE a real, still-valid error banner shown on
   // this viewer.
-  it('does not clear a pre-set error banner when a control_only frame arrives', () => {
+  it('does not clear a pre-set error banner when an operation-only error arrives', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     act(() => {
       callbacksRef.current?.onStatus?.({
         type: 'browser_status',
         state: 'error',
-        message: 'Live view is disabled for this agent.',
+        message: 'Navigation blocked: target resolves to a private address.',
       })
     })
-    expect(screen.getByRole('alert')).toHaveTextContent('Live view is disabled for this agent.')
+    expect(screen.getByRole('alert')).toHaveTextContent('Navigation blocked: target resolves to a private address.')
 
     act(() => {
       callbacksRef.current?.onStatus?.({
         type: 'browser_status',
-        state: 'idle',
-        control_only: true,
+        state: 'error',
+        operation_only: true,
+        message: 'A separate request failed.',
       })
     })
 
-    // The error banner — and the Error chip — must survive: a control-only
-    // broadcast is not a real lifecycle/error change.
-    expect(screen.getByRole('alert')).toHaveTextContent('Live view is disabled for this agent.')
+    // A one-operation error must not replace the persistent status.
+    expect(screen.getByRole('alert')).toHaveTextContent('Navigation blocked: target resolves to a private address.')
     expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent('Error')
   })
 
@@ -291,39 +256,19 @@ describe('BrowserLiveView — connection lifecycle chip (ADR-040 D6)', () => {
   // `controlled_by_other` entirely (it's not a control-ownership frame) —
   // resetting it to false via `?? false` wrongly re-enabled click-to-drive
   // while another viewer was still actually driving.
-  it('does not reset a pre-set controlledByOther when an error frame omits the field', () => {
+  it('keeps watch-only permission when an error omits permission', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached', controlled_by_other: true })
-    })
-    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent('Also viewing')
-
-    act(() => {
-      callbacksRef.current?.onStatus?.({
-        type: 'browser_status',
-        state: 'error',
-        message: 'browser session terminated unexpectedly',
-      })
-    })
-
-    // The error frame never reported controlled_by_other, so the prior true
-    // value must be left alone rather than being reset to false by a `?? false`
-    // — that state still drives the "Also viewing" chip once the error clears.
-    // The chip shows "Error" here because an active error takes display
-    // priority. The click below sends nothing because the session is in an
-    // ERROR state, NOT because another viewer is present: control is shared as
-    // of 2026-08-03, and controlledByOther no longer gates input at all.
-    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent('Error')
+    act(() => callbacksRef.current?.onStatus({ type: 'browser_status', state: 'attached', watch_only: true }))
+    const address = screen.getByRole('textbox', { name: 'Address bar' })
+    expect(address).toBeDisabled()
+    act(() => callbacksRef.current?.onStatus({ type: 'browser_status', state: 'error', message: 'browser session terminated unexpectedly' }))
     expect(screen.getByRole('alert')).toHaveTextContent('browser session terminated unexpectedly')
-
-    // The surviving controlledByOther is proven by the chip returning to
-    // "Also viewing" once the error clears — if the omitted field had reset it
-    // to false, the chip would fall through to "Click to drive" instead.
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
-    })
-    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent('Also viewing')
+    expect(address).toBeDisabled()
+    fireEvent.pointerDown(stubFrameRect(), { clientX: 20, clientY: 20 })
+    expect(mockDedicatedSendInput).not.toHaveBeenCalled()
+    act(() => callbacksRef.current?.onStatus({ type: 'browser_status', state: 'attached' }))
+    expect(address).toBeEnabled()
   })
 
   it('calls detach() then close() on unmount so the backend engine can ref-count down', () => {
@@ -345,15 +290,38 @@ describe('BrowserLiveView — connection lifecycle chip (ADR-040 D6)', () => {
 
   // ADR-040 D1: the old explicit Take control / Release control toggle and
   // the Hand-to-agent button are both gone entirely.
-  it('never renders a Take control / Release control / Hand to agent button', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
+  it('shows no takeover or hand-back affordance in any panel state', () => {
+    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} canAnnotate />)
+    function expectNoOwnership() {
+      expect(screen.queryByRole('button', { name: /take (over|control)|release control|hand (back|to agent)|stop driving/i })).not.toBeInTheDocument()
+      expect(screen.queryByText(/click to drive|you.re driving|also viewing|hand (back|to agent)|stop driving|take over/i)).not.toBeInTheDocument()
+      expect(screen.queryByTestId('browser-live-handback-hint')).not.toBeInTheDocument()
+    }
+    expectNoOwnership()
     connectAndFrame()
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
-    })
-    expect(screen.queryByRole('button', { name: /take control/i })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /release control/i })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /hand to agent/i })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('browser-live-status-chip')).not.toBeInTheDocument()
+    expectNoOwnership()
+    const { sessionsById } = useChatStore.getState()
+    act(() => useChatStore.setState({ sessionsById: {
+      ...sessionsById, s1: { ...emptySessionState(), isStreaming: true },
+    } }))
+    try {
+      expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent(/is browsing/)
+      expectNoOwnership()
+    } finally {
+      act(() => useChatStore.setState({ sessionsById }))
+    }
+    act(() => callbacksRef.current?.onStatus({ type: 'browser_status', state: 'attached', watch_only: true }))
+    expectNoOwnership()
+    act(() => callbacksRef.current?.onStatus({ type: 'browser_status', state: 'error', message: 'A navigation failed.' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('A navigation failed.')
+    expectNoOwnership()
+    act(() => callbacksRef.current?.onStatus({ type: 'browser_status', state: 'attached' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Annotate a region' }))
+    expect(screen.getByRole('button', { name: 'Exit annotate mode' })).toBeInTheDocument()
+    expectNoOwnership()
+    act(() => callbacksRef.current?.onDisconnected?.())
+    expectNoOwnership()
   })
 })
 

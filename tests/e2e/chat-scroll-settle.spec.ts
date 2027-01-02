@@ -31,7 +31,7 @@
 // ≤ 8 s (window deadline 8 s + 2 windows); a hit bounder is a loud failure, never
 // a settle verdict. The requested scroll is verified to really move the list, and
 // the page is verified to be this run's own harness build.
-import { test, expect, type Page, type Route } from '@playwright/test'
+import { test, expect, type Browser, type Page, type Route } from '@playwright/test'
 import type http from 'node:http'
 // Type-only: the harness page's window.__store (set by
 // tests/e2e/fixtures/chat-scroll-settle-harness/main.tsx) IS the real chat store.
@@ -86,7 +86,7 @@ const CASE_29 = { rows: CASE_29_ROWS, anchorRow: 15, targetY: 40, down: 120, cod
 // luck.
 //
 // Real-store shape (measured live at 0b74321eb7): the store's reader window
-// holds at most 500 rows (#1452 D1 trim + reading-position protection), so the
+// holds at most 500 rows (the trim and its reading-position protection), so the
 // cases drive a 2,000-ENTRY session whose reader window holds the newest 500
 // rows (1500..1999) — no store bypass, no seeding. Row indices below are
 // absolute entry indices; the reader's window is their tail.
@@ -120,7 +120,7 @@ const CASE_2000_11TH_LAST = { rows: longListRows(1989), codeIndex: 489, growthPr
 // It reuses the same 2,000-row composition WITHOUT the kt tail — the kt row's
 // hidden tool call is verbose-case machinery and must not ride along (with
 // the kt tail shared, this case failed its 1 px hold; the kt
-// isolation here is part of the bisect evidence).
+// isolation here is required).
 const CASE_2000_MIDLIST = { rows: '@long:2000:37:12:1999', codeIndex: null }
 
 // ── Harness build and static server (once per spec file) ──────────────────────
@@ -421,21 +421,56 @@ async function runScrollCase(page: Page, oneCase: { rows: string; anchorRow: num
   return { errors, settle }
 }
 
+// A clean-up fault must neither hang the test nor replace the check's own error;
+// waiting for the held theme request and route removal is capped at this limit.
+const THEME_CLEANUP_LIMIT_MS = 2_000
+
 // Hold only the real theme asset at the browser transport edge. The production
 // highlighter still loads/tokenizes/renders normally after the first height read.
 async function holdHighlightTheme(page: Page) {
   let release!: () => void
   const ready = new Promise<void>(resolve => { release = resolve })
   const requests: string[] = []
-  const handler = async (route: Route) => {
+  const running = new Set<Promise<void>>()
+  const handler = (route: Route) => {
     requests.push(route.request().url())
-    const response = await route.fetch()
-    await ready
-    await route.fulfill({ response })
+    const task = (async () => {
+      const response = await route.fetch()
+      await ready
+      await route.fulfill({ response })
+    })()
+    running.add(task)
+    void task.catch(() => {}).finally(() => running.delete(task))
+    return task
   }
   const pattern = '**/assets/vitesse-dark-*.js'
   await page.route(pattern, handler)
-  return { requests, release, dispose: async () => { release(); await page.unroute(pattern, handler) } }
+  return {
+    requests, release,
+    dispose: async (): Promise<void> => {
+      release()
+      const cleanup = (async () => {
+        // Let the running handler finish before removing the route; otherwise its
+        // "Route is already handled!" error hides the check that ended the test.
+        while (running.size > 0) await Promise.allSettled([...running])
+        await page.unroute(pattern, handler)
+      })()
+      const outcome = cleanup.then<Error | null, Error | null>(
+        () => null,
+        (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
+      )
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const limit = new Promise<Error>(resolveLimit => {
+        timer = setTimeout(
+          () => resolveLimit(new Error(`did not finish within ${THEME_CLEANUP_LIMIT_MS} ms`)),
+          THEME_CLEANUP_LIMIT_MS,
+        )
+      })
+      void outcome.finally(() => clearTimeout(timer))
+      const fault = await Promise.race([outcome, limit])
+      if (fault !== null) throw fault
+    },
+  }
 }
 
 async function readLastCodeRow(page: Page, position?: string, measureNatural = false) {
@@ -497,9 +532,12 @@ function expectNaturalLastCodeRow(row: NonNullable<Awaited<ReturnType<typeof rea
  * verbose preference, then run the same rest check. The scroll and every tail
  * precondition fail HERE — never as a settle verdict.
  */
-async function runVerboseCase(page: Page, oneCase: { rows: string; codeIndex: number; growthProof: 'highlight' | 'unclipped' }) {
+async function runVerboseCase(
+  page: Page,
+  oneCase: { rows: string; codeIndex: number; growthProof: 'highlight' | 'unclipped' },
+): Promise<void> {
   const themeGate = oneCase.growthProof === 'highlight' ? await holdHighlightTheme(page) : null
-  try {
+  await checkWithCleanup('held theme route clean-up', async () => {
     const errors: string[] = []
     page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
     page.on('pageerror', e => errors.push(e.stack || String(e)))
@@ -534,7 +572,7 @@ async function runVerboseCase(page: Page, oneCase: { rows: string; codeIndex: nu
     await page.waitForTimeout(400)
     await page.evaluate(sid => window.__store.getState().enterHistoryReading(sid), SID)
     // The session is served in legal 100-row pages. The reader itself holds the
-    // store's own window ceiling of 500 rows (#1452 D1: every page apply trims
+    // store's own window ceiling of 500 rows (every page apply trims
     // the union to 500 and defers a fill that would evict a protected drawn row),
     // so the loaded window is exactly the newest 500 rows of the 2,000-entry
     // session — rows 1500..1999 — and no store-bypassing seeding is used. Setup
@@ -636,7 +674,7 @@ async function runVerboseCase(page: Page, oneCase: { rows: string; codeIndex: nu
       expect(own!.height, `the asserted code row (window ${oneCase.codeIndex}) must not be clipped by overflow:hidden: its box (${own!.height} px) must show its whole content (${own!.scrollHeight} px) — with a misindexed pin the row wears another entry's fixed height:overflow:hidden pin and its code cannot grow or render`).toBeGreaterThanOrEqual(own!.scrollHeight - 2)
       expect(own!.preInsideRow, `the asserted code row's highlighted code must sit fully inside the row's own box (window ${oneCase.codeIndex}) — a clipped row hides its code`).toBe(true)
     }
-    await page.evaluate(() => window.__prefs.getState().setVerboseChatEnabled(true))
+    await page.evaluate(() => window.__prefs.getState().setDetailLevel('verbose'))
     await page.waitForTimeout(400)
     const settle = await page.evaluate((req: SettleRequest) => window.__scrollSettle(req), {
       listSel: LIST_SEL,
@@ -646,8 +684,36 @@ async function runVerboseCase(page: Page, oneCase: { rows: string; codeIndex: nu
       intervalsMs: 1_000,
       intervals: 3,
     })
-    return { errors, settle }
-  } finally { await themeGate?.dispose() }
+    // Judge the measured result before any route or browser teardown can fail.
+    expectAtRest(errors, settle)
+  }, async () => { await themeGate?.dispose() })
+}
+
+async function checkWithCleanup(label: string, check: () => Promise<void>, cleanup: () => Promise<void>): Promise<void> {
+  let checkFailure: { error: unknown } | undefined
+  try {
+    await check()
+  } catch (error) {
+    checkFailure = { error }
+  }
+  try {
+    await cleanup()
+  } catch (cause) {
+    const fault = new Error(`${label}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause })
+    if (!checkFailure) throw fault
+    const description = `clean-up failed beside the check: ${fault.message}`
+    test.info().annotations.push({ type: 'clean-up-failure', description })
+    console.error(description)
+  }
+  if (checkFailure) throw checkFailure.error
+}
+
+async function runVerboseBrowserCase(browser: Browser, oneCase: Parameters<typeof runVerboseCase>[1]): Promise<void> {
+  const context = await browser.newContext({ viewport: VIEWPORT })
+  await checkWithCleanup('browser context clean-up', async () => {
+    const page = await context.newPage()
+    await runVerboseCase(page, oneCase)
+  }, () => context.close())
 }
 
 // Console errors and page errors that reach the page during a healthy run.
@@ -1305,26 +1371,12 @@ test.describe('chat history scroll settle', () => {
 
   test('a 2,000-entry session (reader window: newest 500 rows) comes to rest after the verbose switch with the reader at the end (last code block at the last row)', async ({ browser }) => {
     test.setTimeout(180_000)
-    const context = await browser.newContext({ viewport: VIEWPORT })
-    const page = await context.newPage()
-    try {
-      const { errors, settle } = await runVerboseCase(page, CASE_2000_END)
-      expectAtRest(errors, settle)
-    } finally {
-      await context.close()
-    }
+    await runVerboseBrowserCase(browser, CASE_2000_END)
   })
 
   test('a 2,000-entry session (reader window: newest 500 rows) comes to rest after the verbose switch with the reader at the end (last code block at the 11th-last row)', async ({ browser }) => {
     test.setTimeout(180_000)
-    const context = await browser.newContext({ viewport: VIEWPORT })
-    const page = await context.newPage()
-    try {
-      const { errors, settle } = await runVerboseCase(page, CASE_2000_11TH_LAST)
-      expectAtRest(errors, settle)
-    } finally {
-      await context.close()
-    }
+    await runVerboseBrowserCase(browser, CASE_2000_11TH_LAST)
   })
 
   for (const location of ['inside the view', 'partly visible first entry'] as ReadonlyArray<'inside the view' | 'wholly above the view' | 'partly visible first entry'>) {

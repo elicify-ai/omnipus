@@ -13,7 +13,7 @@ import { OmnipusRuntimeProvider } from '@/components/chat/OmnipusRuntimeProvider
 import { ErrorBoundary } from '@/components/shared/ErrorBoundary'
 import { GodModeCornerDot } from './GodModeIndicators'
 import { queryClient } from '@/lib/queryClient'
-import { fetchTasks, fetchAgents, fetchAppState, fetchNotifications } from '@/lib/api'
+import { fetchAgents, fetchAppState, fetchNotifications } from '@/lib/api'
 import { getAccountEpoch, onAccountChange } from '@/lib/accountEpoch'
 import { NOTIFICATION_PREFERENCES_KEY } from '@/components/settings/useNotificationPreferences'
 import { useConnectionStore } from '@/store/connection'
@@ -29,6 +29,7 @@ import { SidePanelShell } from '@/components/panel-shell/SidePanelShell'
 import { PanelTabPresenceBridge } from '@/components/panel-shell/PanelTabPresenceBridge'
 import { panels } from '@/components/panel-shell/registry'
 import { computeAppMetrics } from './appShellViewport'
+import { AppConnectionBanner } from '@/components/chat/ConnectionStatus'
 
 // US-4: Application shell — sidebar + main content area
 // #1604 S1: the cached notification list and preferences belong to the user
@@ -150,13 +151,8 @@ export function AppShell() {
   // even while those queries are still inside their stale time.
   useAgentsCrossTabRefresh()
 
-  // Prefetch command center data on app load so it's cached when the user navigates there
+  // Warm the shared roster for the sidebar and chat.
   useEffect(() => {
-    queryClient.prefetchQuery({
-      queryKey: ['tasks'],
-      queryFn: () => fetchTasks(),
-      staleTime: 30_000,
-    })
     queryClient.prefetchQuery({
       queryKey: ['agents'],
       queryFn: fetchAgents,
@@ -325,6 +321,9 @@ export function AppShell() {
                   </Button>
                 </div>
               )}
+
+              {/* Notifications spec §11.3: the app-wide browser↔server loss indicator. */}
+              <AppConnectionBanner />
 
               {/* Dev-mode bypass banner — persistent red warning when dev_mode_bypass=true */}
               {devModeBypass && (

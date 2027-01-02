@@ -14,13 +14,8 @@
 //     For the duration the panel accepted no clicks, keys, tab actions or
 //     detach. Fixed by dispatchAttach/dispatchViewport +
 //     browserConnWorkQueue + the attachEpoch commit discipline.
-//   - B (MEDIUM): a non-controlling second viewer's browser_viewport frame
-//     was dropped with slog.Debug and nothing else. MEASURED: the tab stayed
-//     at the first viewer's size while the second watched a mis-shaped
-//     picture with nothing in the product explaining why — while that same
-//     viewer's clicks and keystrokes DID land, because LiveView.dispatchInput
-//     deliberately has no control gate at all (operator directive
-//     2026-08-03). Fixed by sending that viewer a real status message.
+//   - B: A real viewport failure needs a visible refusal, but repeated
+//     failures must not flood the panel with identical notices.
 //   - C (MEDIUM): the ADR-062 tier-1 shared media socket bound a FIXED UDP
 //     port, so a second Omnipus on the same host failed with `listen udp
 //     :50000: bind: address already in use`, logged ERROR and silently
@@ -40,7 +35,7 @@
 // RESOURCE RULE: run narrowly —
 //
 //	CGO_ENABLED=0 go test -tags goolm,stdjson -count=1 -p 1 \
-//	  -run '^TestBrowserWS_(ReadLoop|WorkQueue|AttachEpoch|HandleViewport_NonControlling)|^TestSharedMediaConn' \
+//	  -run '^TestBrowserWS_(ReadLoop|WorkQueue|AttachEpoch|HandleViewport_RefusalIsThrottled)|^TestSharedMediaConn' \
 //	  ./pkg/gateway/
 //
 // never the full gateway suite / ./... — see CLAUDE.md's "CI is the
@@ -49,6 +44,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"net/http/httptest"
@@ -454,7 +450,7 @@ func TestBrowserWS_HandleDetach_InvalidatesAnInFlightAttach(t *testing.T) {
 
 	epoch := state.beginAttach() // dispatchAttach ran; handleAttach is "still negotiating"
 
-	handler.handleDetach(wc, &state, "viewer-1", "user-1")
+	handler.handleDetach(wc, &state, "viewer-1")
 
 	require.False(t, state.bindAttachment(epoch, &browser.BrowserManager{}, "sess", "key/operator"),
 		"browser_detach must invalidate an in-flight attach even though nothing was attached yet — "+
@@ -476,80 +472,40 @@ func marshalViewportFrame(t *testing.T, width, height int) []byte {
 	return data
 }
 
-// TestBrowserWS_HandleViewport_NonControllingViewer_ExplainsRefusal is the
-// regression test for fix B.
-//
-// BDD: Given viewer A holds control of the shared tab,
-// When viewer B (attached, not controlling) sends browser_viewport,
-// Then viewer B receives a browser_status(error) explaining that another
-// viewer is driving, that their input still works, and what will change when
-// control is released — instead of the previous silence, which left them
-// watching a mis-shaped picture with no explanation anywhere in the product.
-func TestBrowserWS_HandleViewport_NonControllingViewer_ExplainsRefusal(t *testing.T) {
-	handler, _ := newBrowserWSTestHandler(t, nil)
-	wc, state := newControlTestFixtures(t)
-
-	mgr, _, panelSessionID := state.attachment()
-	require.True(t, mgr.Live().TakeControl(panelSessionID, "viewer-A"),
-		"viewer A must be able to take control of a fresh session")
-
-	handler.handleViewport(wc, state, "viewer-B", marshalViewportFrame(t, 900, 1010))
-
-	resp := readWCFrame(t, wc, 2*time.Second)
-	assert.Equal(t, "browser_status", resp.Type)
-	assert.Equal(t, "error", resp.State)
-	assert.Contains(t, resp.Message, "another viewer is driving",
-		"the refused viewer must be told WHY their panel is the wrong shape")
-	assert.Contains(t, resp.Message, "clicks and typing still work",
-		"the message must reflect the deliberate policy split — input is NOT control-gated, resize is")
-	require.LessOrEqual(t, len(resp.Message), 512,
-		"BrowserStatusFrame.message has a 512-char contract maximum")
-}
-
-// TestBrowserWS_HandleViewport_RefusalIsThrottled pins the flood guard: a
-// resize DRAG emits a frame per debounce interval and every one is refused
-// identically, so only the first may be sent inside the cooldown — the same
-// content-aware cooldown handleInput uses for repeated input errors.
+// Repeated real resize failures may not flood the viewer with the same notice.
 func TestBrowserWS_HandleViewport_RefusalIsThrottled(t *testing.T) {
-	handler, _ := newBrowserWSTestHandler(t, nil)
-	wc, state := newControlTestFixtures(t)
-
-	mgr, _, panelSessionID := state.attachment()
-	require.True(t, mgr.Live().TakeControl(panelSessionID, "viewer-A"))
-
-	handler.handleViewport(wc, state, "viewer-B", marshalViewportFrame(t, 900, 1010))
-	handler.handleViewport(wc, state, "viewer-B", marshalViewportFrame(t, 901, 1011))
-	handler.handleViewport(wc, state, "viewer-B", marshalViewportFrame(t, 902, 1012))
-
-	_ = readWCFrame(t, wc, 2*time.Second) // the first refusal
-	select {
-	case queued := <-wc.sendCh:
-		extra := queued.data
-		t.Fatalf("an identical refusal inside the cooldown must be suppressed, got a second frame: %s", extra)
-	case <-time.After(200 * time.Millisecond):
+	f := newHandlerContextFixture(t, false)
+	a := f.state.commandAttachment()
+	scale := 2.0
+	for i, width := range []int{4096, 4095, 4094} {
+		// These distinct sizes are wire-valid but exceed the physical-pixel limit.
+		raw, err := json.Marshal(generated.BrowserViewportFrame{
+			Type: "browser_viewport", Width: width, Height: 3072, DeviceScaleFactor: &scale,
+		})
+		require.NoError(t, err)
+		issues, unavailable := ValidateInboundFrameJSON("BrowserViewportFrame", raw)
+		require.False(t, unavailable)
+		require.Empty(t, issues)
+		accepted := runBrowserInputControl(a.ctx, func(ctx context.Context) {
+			f.handler.handleViewportContext(ctx, f.conn, f.state, a, "fixture-viewer", raw)
+		})
+		require.True(t, accepted, "refusing viewport %d must not reject the viewer's input", width)
+		if i == 0 {
+			resp := readWCFrame(t, f.conn, 2*time.Second)
+			require.Equal(t, "browser_status", resp.Type)
+			require.Equal(t, "error", resp.State)
+			require.Equal(t, "could not resize the browser viewport", resp.Message)
+		} else {
+			select {
+			case queued := <-f.conn.sendCh:
+				t.Errorf("resize %d repeated an identical refusal inside the cooldown: %s", width, queued.data)
+			default:
+			}
+		}
 	}
-}
-
-// TestBrowserWS_HandleViewport_ControllingViewer_NotRefused guards the other
-// direction: fix B must not start refusing the viewer who legitimately holds
-// control, nor a lone viewer on an uncontrolled session.
-func TestBrowserWS_HandleViewport_ControllingViewer_NotRefused(t *testing.T) {
-	handler, _ := newBrowserWSTestHandler(t, nil)
-	wc, state := newControlTestFixtures(t)
-
-	mgr, _, panelSessionID := state.attachment()
-	require.True(t, mgr.Live().TakeControl(panelSessionID, "viewer-A"))
-
-	// No live tab is bound on this never-started manager, so SetViewport
-	// returns (false, nil) and handleViewport takes its documented "no live
-	// view bound yet" branch — which sends nothing. The point of the test is
-	// that the CONTROL GATE does not fire for the controller.
-	handler.handleViewport(wc, state, "viewer-A", marshalViewportFrame(t, 900, 1010))
-
 	select {
-	case queued := <-wc.sendCh:
-		frame := queued.data
-		t.Fatalf("the controlling viewer's own resize must not be refused, got: %s", frame)
+	case queued := <-f.conn.sendCh:
+		t.Fatalf("an identical refusal inside the cooldown must be suppressed, got a late frame: %s", queued.data)
 	case <-time.After(200 * time.Millisecond):
 	}
 }

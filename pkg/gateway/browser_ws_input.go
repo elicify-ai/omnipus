@@ -3,24 +3,26 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/tools/browser"
+	"github.com/elicify-ai/omnipus/pkg/tools/browser/webrtc"
 )
 
-// handleInput dispatches a viewer input event, gated by the LiveView's
-// control lock (ADR-038 D6). ADR-038 finding #4: LiveViewRegistry.Input
-// classifies its failure as benign or real (browser.IsBenignLiveInputError).
-// Benign, high-frequency rejections (not attached, not controlling,
-// rate-limited) are logged at Debug and NOT surfaced as a status frame — a
-// stray mouse-move sent just before/after losing control is an expected,
-// frequent occurrence, and a status frame per rejected event would flood a
-// client that's still moving the mouse. Real failures (session not attached
+// handleInput dispatches a viewer input event. ADR-038 finding #4:
+// LiveViewRegistry.Input classifies its failure as benign or real
+// (browser.IsBenignLiveInputError). Benign, high-frequency rejections (not
+// attached, people may only watch, rate-limited) are logged at Debug and NOT
+// surfaced as a status frame: one per rejected event would flood a client that is
+// still moving the mouse. The panel knows from browser_status that people may only
+// watch; an address or "Back" is told it once more. Real failures (session not attached
 // at all, an unknown input kind, an SSRF-/scheme-blocked "navigate" URL
 // (ADR-039 D-A2), or — most importantly — a genuine CDP transport error
 // meaning the tab crashed or is unreachable) ARE surfaced, throttled to at
@@ -66,7 +68,7 @@ func (h *BrowserWSHandler) handleInputContext(ctx context.Context, wc *browserWS
 	if probe != nil {
 		in.Timing = &browser.LiveInputTimingObserver{Observe: probe.mark}
 	}
-	inputErr := mgr.Live().InputContext(ctx, panelSessionID, viewerID, in)
+	inputErr := h.sendPersonInput(ctx, mgr, panelSessionID, viewerID, in)
 	if inputErr == nil {
 		markBrowserInputControlSuccess(ctx)
 	}
@@ -80,14 +82,18 @@ func (h *BrowserWSHandler) handleInputContext(ctx context.Context, wc *browserWS
 		if commandWasSuperseded(ctx, attachment) {
 			return
 		}
+		if browser.IsOtherTabError(err) {
+			markBrowserInputControlSuccess(ctx) // the input connection is fine
+		}
 		if browser.IsBenignLiveInputError(err) {
 			slog.Debug("browser-ws: input rejected (benign)", "error", err, "session_id", sessionID)
-			// The not-controller repair that lived here is gone: input is
-			// never gated on a control lock (see dispatchInput). It could
-			// still refuse a human whenever a DIFFERENT viewer was attached
-			// and holding control — a second panel or a stale automation
-			// session was enough to leave the real user with a dead mouse
-			// and keyboard. Only the self-correcting rate limit remains.
+			if errors.Is(err, browser.ErrWatchOnly) {
+				markBrowserInputControlSuccess(ctx) // the input connection is fine
+				if inputKindIsDiscrete(frame.Kind) {
+					wc.sendCriticalScopedGen(operationErrorStatus(sessionID, browserWatchOnlyMessage),
+						dropContext(sessionID, viewerID, "input-watch-only"), attachment.ctx, nil)
+				}
+			}
 			return
 		}
 		slog.Warn("browser-ws: input dispatch failed", "error", err, "session_id", sessionID)
@@ -118,7 +124,7 @@ func (h *BrowserWSHandler) handleInputContext(ctx context.Context, wc *browserWS
 // mgr.Live().Input(<the tab set this connection resolved at attach>, viewerID,
 // in) call this function's result feeds (issue #671).
 func browserInputFrameToLiveInput(frame generated.BrowserInputFrame) browser.LiveInput {
-	in := browser.LiveInput{Kind: frame.Kind}
+	in := browser.LiveInput{Kind: frame.Kind, TabID: cmp.Or(frame.TabId, webrtc.NoTabID)}
 	if frame.X != nil {
 		in.X = *frame.X
 	}
@@ -171,14 +177,26 @@ func browserInputFrameToLiveInput(frame generated.BrowserInputFrame) browser.Liv
 	if frame.CaptureHeight != nil {
 		in.CaptureHeight = *frame.CaptureHeight
 	}
-	if frame.CaptureId != nil {
-		in.CaptureID = *frame.CaptureId
-	}
-	if frame.CaptureGeneration != nil && *frame.CaptureGeneration > 0 {
-		in.CaptureGeneration = uint64(*frame.CaptureGeneration)
-	}
 
 	return in
+}
+
+// inputWithTab returns the input message data so that it always names a tab. One that
+// names none is still checked as a whole, and then refused by itself.
+func inputWithTab(data []byte) []byte {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return data // the checks after this one refuse it
+	}
+	if tab := string(fields["tab_id"]); tab != "" && tab != `""` && tab != "null" {
+		return data
+	}
+	fields["tab_id"] = json.RawMessage(`"` + webrtc.NoTabID + `"`)
+	filled, err := json.Marshal(fields)
+	if err != nil {
+		return data
+	}
+	return filled
 }
 
 // inputKindIsDiscrete identifies navigation commands that interrupt pending

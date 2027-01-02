@@ -8,6 +8,7 @@ package testseam
 
 import (
 	"io"
+	"strings"
 	"sync/atomic"
 )
 
@@ -164,5 +165,208 @@ func SetBeforeCheckLaunch(fn func(entryID string, generation int64)) (restore fu
 func BeforeCheckLaunch(entryID string, generation int64) {
 	if h := checkLaunchBarrier.Load(); h != nil && h.fn != nil {
 		h.fn(entryID, generation)
+	}
+}
+
+// ---- #2310: created-picture save barrier ----------------------------------
+
+type pictureSaveHook struct {
+	fn func(callID string)
+}
+
+var pictureSaveBarrier atomic.Pointer[pictureSaveHook]
+
+// SetBeforePictureSave registers fn directly before create_image writes the
+// picture file (tools.CreateImageTool.finish): after the provider's picture
+// was checked and the call was counted, before the file exists. fn runs on
+// the tool call's goroutine, so blocking in it holds only that call, and the
+// wait counts against the call's finish time limit. fn gets only the tool
+// call id: no picture, prompt, key or path. restore puts back the previous
+// registration.
+func SetBeforePictureSave(fn func(callID string)) (restore func()) {
+	prev := pictureSaveBarrier.Swap(&pictureSaveHook{fn: fn})
+	return func() { pictureSaveBarrier.Store(prev) }
+}
+
+// BeforePictureSave calls the registered save barrier, if any.
+func BeforePictureSave(callID string) {
+	if h := pictureSaveBarrier.Load(); h != nil && h.fn != nil {
+		h.fn(callID)
+	}
+}
+
+// ---- #2310: new-file write and cleanup failure -----------------------------
+
+type newFileFailureHook struct {
+	fn func(operation string) error
+}
+
+var newFileFailure atomic.Pointer[newFileFailureHook]
+
+// New-file operations reported to NewFileFailure.
+const (
+	// NewFileWrite is asked after the new file is open, before its content is
+	// written.
+	NewFileWrite = "write"
+	// NewFileCleanup is asked before an unfinished new file is removed.
+	NewFileCleanup = "cleanup"
+)
+
+// SetNewFileFailure registers fn for the writing of a new file
+// (tools.PathHandle.WriteNew). fn is asked with NewFileWrite after the new
+// file is open, and with NewFileCleanup when that file is to be removed after
+// a failure. An error from fn takes the place of the operation: the content is
+// not written, or the file is not removed, and the operation fails with that
+// error. nil lets the operation run. fn runs on the writer's goroutine and
+// gets only the operation: no name, path or content. restore puts back the
+// previous registration.
+func SetNewFileFailure(fn func(operation string) error) (restore func()) {
+	prev := newFileFailure.Swap(&newFileFailureHook{fn: fn})
+	return func() { newFileFailure.Store(prev) }
+}
+
+// NewFileFailure returns the failure the registered function gives for
+// operation, nil if none is registered.
+func NewFileFailure(operation string) error {
+	if h := newFileFailure.Load(); h != nil && h.fn != nil {
+		return h.fn(operation)
+	}
+	return nil
+}
+
+// ---- #2310: tool start barrier ---------------------------------------------
+
+type toolStartHook struct {
+	fn func(toolCallID string)
+}
+
+var toolStartBarrier atomic.Pointer[toolStartHook]
+
+// SetBeforeToolStart registers fn directly before a tool call is made the
+// started call of its turn (agent startCall): after the loop's last check for
+// an accepted Stop, before the reservation that is decided against Stop. fn
+// runs on the turn's goroutine, so blocking in it holds only that turn, and no
+// lock is held. A step of browser_steps does not pass here. fn gets only the
+// tool call id. restore puts back the previous registration.
+func SetBeforeToolStart(fn func(toolCallID string)) (restore func()) {
+	prev := toolStartBarrier.Swap(&toolStartHook{fn: fn})
+	return func() { toolStartBarrier.Store(prev) }
+}
+
+// BeforeToolStart calls the registered start barrier, if any.
+func BeforeToolStart(toolCallID string) {
+	if h := toolStartBarrier.Load(); h != nil && h.fn != nil {
+		h.fn(toolCallID)
+	}
+}
+
+var toolStartSavedBarrier atomic.Pointer[toolStartHook]
+
+// SetAfterToolStart registers fn after the start write attempt and before
+// body entry. The callback runs on the turn goroutine without a lock held.
+func SetAfterToolStart(fn func(toolCallID string)) (restore func()) {
+	prev := toolStartSavedBarrier.Swap(&toolStartHook{fn: fn})
+	return func() { toolStartSavedBarrier.Store(prev) }
+}
+
+// AfterToolStart calls the registered post-write barrier, if any.
+func AfterToolStart(toolCallID string) {
+	if h := toolStartSavedBarrier.Load(); h != nil && h.fn != nil {
+		h.fn(toolCallID)
+	}
+}
+
+// ---- #2310: picture count write barrier -------------------------------------
+
+type imageCallWriteHook struct {
+	begun func(sessionID string)
+	ended func(sessionID string, late bool, err error)
+}
+
+var imageCallWriteBarrier atomic.Pointer[imageCallWriteHook]
+
+// SetImageCallWrite registers two functions on the write of a picture count
+// (session.UnifiedStore.AppendImageCall); either may be nil.
+//
+// begun is called when the write has begun: it was admitted under the lock of
+// the session, and the entry is not written yet. It runs on the goroutine of
+// the write and holds the lock of the session while it blocks, so the caller
+// of AppendImageCall can stop waiting in that time.
+//
+// ended is called once for every write that began, after it returned and
+// after its outcome was logged. late says that the caller had stopped waiting
+// before the write returned, and err is the outcome of the write.
+//
+// Both get only the session id. restore puts back the previous registration.
+func SetImageCallWrite(
+	begun func(sessionID string), ended func(sessionID string, late bool, err error),
+) (restore func()) {
+	prev := imageCallWriteBarrier.Swap(&imageCallWriteHook{begun: begun, ended: ended})
+	return func() { imageCallWriteBarrier.Store(prev) }
+}
+
+// ImageCallWriteBegun calls the registered begun function, if any.
+func ImageCallWriteBegun(sessionID string) {
+	if h := imageCallWriteBarrier.Load(); h != nil && h.begun != nil {
+		h.begun(sessionID)
+	}
+}
+
+// ImageCallWriteEnded calls the registered ended function, if any.
+func ImageCallWriteEnded(sessionID string, late bool, err error) {
+	if h := imageCallWriteBarrier.Load(); h != nil && h.ended != nil {
+		h.ended(sessionID, late, err)
+	}
+}
+
+// ---- #2310: image model write barrier ---------------------------------------
+
+type imageModelWriteHook struct {
+	fn func(provider, model string)
+}
+
+var imageModelWriteBarrier atomic.Pointer[imageModelWriteHook]
+
+// SetBeforeImageModelWrite registers fn at the start of the gateway's write of
+// the image model (writeImageModel, behind PUT and DELETE
+// /api/v1/providers/image-model): before the write waits for the lock that
+// orders the config writers, so before it reads the pair in use. fn runs on
+// the goroutine of the request, so blocking in it holds only that request.
+// provider and model are the asked pair, both "" when the pair is removed.
+// restore puts back the previous registration.
+func SetBeforeImageModelWrite(fn func(provider, model string)) (restore func()) {
+	prev := imageModelWriteBarrier.Swap(&imageModelWriteHook{fn: fn})
+	return func() { imageModelWriteBarrier.Store(prev) }
+}
+
+// BeforeImageModelWrite calls the registered write barrier, if any.
+func BeforeImageModelWrite(provider, model string) {
+	if h := imageModelWriteBarrier.Load(); h != nil && h.fn != nil {
+		h.fn(provider, model)
+	}
+}
+
+// maskFailureText is the fixed text of the panic that MaskFailure raises. It
+// never holds the masked text or the marker.
+const maskFailureText = "testseam: masking failure asked for by a test"
+
+var maskFailureMarker atomic.Pointer[string]
+
+// SetMaskFailureFor makes the log masker (logger.MaskSecretTextOrFailure) fail
+// for every text that contains marker: the masker calls MaskFailure after the
+// check for empty text and after its recovery from a panic is in place, before
+// any masking rule runs, and MaskFailure panics there, so the masker reports a
+// failure for that text. No registered function sees the text. An empty marker
+// switches nothing on. restore puts back the previous registration.
+func SetMaskFailureFor(marker string) (restore func()) {
+	prev := maskFailureMarker.Swap(&marker)
+	return func() { maskFailureMarker.Store(prev) }
+}
+
+// MaskFailure panics with a fixed text when text contains the registered
+// marker.
+func MaskFailure(text string) {
+	if m := maskFailureMarker.Load(); m != nil && *m != "" && strings.Contains(text, *m) {
+		panic(maskFailureText)
 	}
 }

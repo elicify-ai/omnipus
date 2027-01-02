@@ -1,0 +1,45 @@
+title: SystemLineFrame
+description: >
+  Server → client. Transport of one SystemLine (notifications spec §7.5).
+  A live copy carries the hub-assigned `seq`; an entry-derived historical
+  copy (replay or prepared history page) carries `history_origin`. Every
+  copy carries one of the two: a historical copy without `history_origin`
+  is invalid (DS-FRAME 11). Session-scoped.
+
+
+  THIS FILE EXISTS ONLY for the Constraint #8 5-step process and the
+  pkg/gateway/inboundschemas/ sync; the GENERATING copy is the inline
+  schema in contracts/asyncapi.yaml. Keep both copies in sync by hand.
+type: object
+required:
+  - type
+  - session_id
+  - line
+additionalProperties: false
+anyOf:
+  - required:
+      - seq
+  - required:
+      - history_origin
+properties:
+  type:
+    type: string
+    const: system_line
+  session_id:
+    type: string
+    minLength: 1
+    maxLength: 255
+    description: The chat session the line belongs to.
+  seq:
+    type: integer
+    format: int64
+    minimum: 1
+    description: >-
+      Per-session sequence number of this frame (#823 catch-up redesign),
+      assigned by the gateway's per-session hub. Present on a live copy.
+  history_origin:
+    $ref: './HistoryEntryOrigin.yaml'
+    x-go-type: HistoryEntryOrigin
+  line:
+    $ref: ./SystemLine.yaml
+    x-go-type: SystemLine

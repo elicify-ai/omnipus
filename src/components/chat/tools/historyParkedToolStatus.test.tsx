@@ -16,7 +16,7 @@ import { renderHistoricalToolCall } from './HistoricalToolCallBlock'
 const SID = 'sid-history-parked-result'
 
 beforeEach(() => {
-  useChatPreferencesStore.setState({ verboseChatEnabled: true })
+  useChatPreferencesStore.setState({ detailLevel: 'verbose' })
   vi.stubGlobal('fetch', vi.fn())
   Object.defineProperty(document, 'cookie', { configurable: true, get: () => '__Host-csrf=test-csrf-token' })
 })

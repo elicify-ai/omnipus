@@ -58,6 +58,13 @@ test('every CI step running a design-system Playwright suite targets the static 
   }
 })
 
+test('the design-system browser matrix runs the system-line spec alongside the catalogue checks', () => {
+  const step = browserJob.steps.find(({ run }) => typeof run === 'string'
+    && run.split(/\s+/).includes('tests/design-system/browser.spec.ts'))
+  assert.match(step?.run ?? '', /^npx playwright test [^#\n]*\stests\/design-system\/system-line-layout\.browser\.spec\.ts(?=\s|$)/,
+    'the existing design-system-browser Playwright step must explicitly run system-line-layout.browser.spec.ts')
+})
+
 test('every CI step running a design-system Playwright suite has its own step budget under the job ceiling', () => {
   // Check browser job
   for (const step of browserJob.steps.filter((item) => typeof item.run === 'string' && browserSuiteRegex.test(item.run))) {
@@ -81,7 +88,9 @@ test('under CI the config refuses to fall back to the Storybook dev server', () 
 test('under CI with the static build the config serves dist/storybook and bounds the whole run', () => {
   const result = loadConfig({ CI: '1', STORYBOOK_STATIC_DIR: 'dist/storybook' })
   assert.equal(result.status, 0, result.stderr)
-  assert.match(result.value.webServer.command, /http\.server 6007 --directory dist\/storybook/)
+  assert.match(result.value.webServer.command, /ThreadingHTTPServer\(\('127\.0\.0\.1', 6007\)/)
+  assert.match(result.value.webServer.command, /directory='dist\/storybook'/)
+  assert.match(result.value.webServer.command, /request_queue_size = 128/)
   assert.equal(result.value.baseURL, 'http://127.0.0.1:6007')
   assert.equal(typeof result.value.globalTimeout, 'number', 'a suite-level globalTimeout must end an overrunning run with a named reason')
   // Check against browser job timeout (30 minutes)

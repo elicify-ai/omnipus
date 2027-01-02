@@ -16,7 +16,35 @@ func (m *BrowserManager) SessionContext(caller context.Context, sessionID string
 		return nil, err
 	}
 	defer release()
-	return m.sessionUnderGate(caller, sessionID)
+	front, _, noTab := m.activeTargetSnapshot(sessionID)
+	now := time.Now().UnixNano() // before the tab is read: a switch after this counts as later
+	alive := noTab == nil && front.Err() == nil
+	var tab context.Context
+	if alive && inSharedTabs(caller, sessionID) {
+		own, refused := m.chatTab(caller, sessionID)
+		if refused != nil {
+			return nil, refused
+		}
+		tab = own.ctx
+		m.keepTabInUse(tab)
+	} else {
+		tab, err = m.sessionUnderGate(caller, sessionID)
+	}
+	call, _ := caller.Value(currentCallKey{}).(*browserCall)
+	// The tab looked at is the one the action gets. In one that opens only now nobody was.
+	if err == nil && noTab == nil && call != nil && writeClassBrowserTools[call.tool] && m.unseenTab(caller, sessionID, tab) {
+		return nil, m.errUnseenTab(sessionID)
+	}
+	if err == nil && call != nil {
+		m.agentsComeTo(sessionID, tab)
+		if !alive {
+			m.chatOpened(caller, sessionID, tab, now)
+		}
+		m.beginsIn(caller, sessionID, lastLook{tab, now})
+		call.look, call.personActs = lastLook{tab, now}, m.personInputOf(tab).acts.Load()
+		m.useTab(caller, sessionID, tab)
+	}
+	return tab, err
 }
 
 // The caller already owns the tab-command gate. Both legacy and contextual
@@ -39,13 +67,18 @@ func (m *BrowserManager) startupContextUnderGate(caller context.Context, session
 		gate.lifetime, gate.stop = context.WithCancelCause(context.Background())
 	}
 	lifetime := gate.lifetime
-	retired := gate.retired
-	m.mu.Unlock()
-	if retired {
+	if gate.retired {
+		m.mu.Unlock()
 		return nil, nil, errBrowserSessionChanged
 	}
+	opened := func() {}
+	if tab := m.sessions[sessionID].active(); tab == nil || tab.ctx == nil || tab.ctx.Err() != nil {
+		// Before Chrome starts, so that everybody who chooses a tab set meanwhile sees it.
+		opened = m.markOpeningLocked(sessionID)
+	}
+	m.mu.Unlock()
 	ctx, stop := sessionStartupContext(caller, lifetime)
-	return ctx, stop, nil
+	return ctx, func() { stop(); opened() }, nil
 }
 
 func sessionStartupContext(caller, lifetime context.Context) (context.Context, func()) {

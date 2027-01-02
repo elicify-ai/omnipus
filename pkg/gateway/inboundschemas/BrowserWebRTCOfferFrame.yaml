@@ -3,8 +3,8 @@ description: >
   Client → server. Viewer SDP offer to start (or restart) a WebRTC media
   session for a workspace's live browser, sent on the existing
   /api/v1/browser/ws channel after browser_attach. Non-trickle: the SPA
-  gathers all ICE candidates locally before sending, so `sdp` is the
-  complete offer. The gateway's Pion relay (ADR-047 D1) resolves the browsing
+  sends one offer, as soon as it holds a usable address, so `sdp` carries every
+  candidate found up to then and no later candidate follows. The gateway's Pion relay (ADR-047 D1) resolves the browsing
   context exactly as browser_attach does under ADR-075: session_id names the
   chat session whose workspace_id the gateway reads server-side, and the
   capture session it ensures/creates belongs to THAT WORKSPACE's browser —
@@ -53,8 +53,8 @@ properties:
     minLength: 1
     maxLength: 131072
     description: >-
-      Complete SDP offer (application/sdp body), gathered with ICE
-      candidates already resolved (non-trickle, ADR-047 D4).
+      Single SDP offer (application/sdp body) with the ICE candidates found
+      when it was sent (non-trickle, ADR-047 D4).
   capture_generation:
     type: integer
     minimum: 1

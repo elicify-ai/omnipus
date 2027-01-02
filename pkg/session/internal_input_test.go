@@ -15,6 +15,7 @@ import (
 func TestChat_HidesTheMessageAfterASecureCard(t *testing.T) {
 	store, err := NewUnifiedStore(t.TempDir())
 	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	meta, err := store.NewSession(SessionTypeChat, "webchat", "mia")
 	require.NoError(t, err)
 	const words = "Secret request 1 was submitted."

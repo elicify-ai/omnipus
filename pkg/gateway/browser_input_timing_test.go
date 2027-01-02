@@ -3,7 +3,6 @@ package gateway
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -72,8 +71,8 @@ func TestBrowserInputTimingCounterBoundaries(t *testing.T) {
 
 func TestBrowserInputTimingUsesLocalOffsetsAndRedactsPayload(t *testing.T) {
 	var seq atomic.Uint64
-	sensitive := "private URL, typed text, or supplied capture identifier"
-	frame := generated.BrowserInputFrame{Kind: "mouse_up", CaptureId: &sensitive, Text: &sensitive, Url: &sensitive}
+	sensitive := "private URL or typed text"
+	frame := generated.BrowserInputFrame{Kind: "mouse_up", Text: &sensitive, Url: &sensitive}
 	origin := time.Unix(100, 0)
 	p := newBrowserInputTiming(true, &seq, frame, origin)
 	require.NotNil(t, p)
@@ -95,13 +94,10 @@ func TestBrowserInputTimingUsesLocalOffsetsAndRedactsPayload(t *testing.T) {
 	p.mark("cdp_done")
 	now = origin.Add(40 * time.Millisecond)
 	p.finish()
-	require.Equal(t, map[string]any{"input_ordinal": uint64(1), "kind": "mouse_up", "input_epoch": 0, "control_epoch": 0, "reliable_seq": 0, "hover_seq": 0, "first_reliable_seq": 0, "last_reliable_seq": 0, "input_count": 1, "capture_id": "", "capture_generation": 0, "received_unix_ms": int64(100000), "stage_offsets_ms": map[string]float64{"queue_started": 10, "cdp_start": 25, "cdp_done": 37, "finished": 40}, "outcome": "not_dispatched"}, record)
+	require.Equal(t, map[string]any{"input_ordinal": uint64(1), "kind": "mouse_up", "input_epoch": 0, "control_epoch": 0, "reliable_seq": 0, "hover_seq": 0, "first_reliable_seq": 0, "last_reliable_seq": 0, "input_count": 1, "received_unix_ms": int64(100000), "stage_offsets_ms": map[string]float64{"queue_started": 10, "cdp_start": 25, "cdp_done": 37, "finished": 40}, "outcome": "not_dispatched"}, record)
 	raw, err := json.Marshal(record)
 	require.NoError(t, err)
 	require.NotContains(t, string(raw), sensitive)
-	valid := strings.Repeat("a", 64)
-	frame.CaptureId = &valid
-	require.Equal(t, valid, newBrowserInputTiming(true, &seq, frame, origin).captureID)
 }
 
 func TestBrowserInputTimingQueuedDiscardIsReported(t *testing.T) {
@@ -136,14 +132,49 @@ func TestBrowserInputTimingQueuedDiscardIsReported(t *testing.T) {
 	}
 }
 
+func newChangedTabTimingFixture(t *testing.T) handlerContextFixture {
+	t.Helper()
+	var openingOther atomic.Bool
+	url, observe, discovered, queried, _ := newViewportCDPEndpointWithTarget(t, false, nil, nil, func() string {
+		if openingOther.Load() {
+			return "other-timing-target"
+		}
+		return "verified-target"
+	})
+	f := newHandlerContextAtCDP(t, false, url, observe, discovered, queried)
+	first, err := f.manager.SessionContext(f.original, "panel")
+	require.NoError(t, err)
+	frame := f.capture.FrameState()
+	require.True(t, f.capture.CommitFrameBoundary(frame.Generation, frame.TargetID, 99))
+	// Keep the attached view on its first tab while the manager selects a
+	// genuinely different Chrome target. Only the test controls notification.
+	f.manager.SetTabsChangedFunc(nil)
+	openingOther.Store(true)
+	second, err := f.manager.OpenTabContext(f.original, "panel")
+	require.NoError(t, err)
+	require.Equal(t, 1, second.Index)
+	require.True(t, second.Active)
+	current, err := f.manager.SessionContext(f.original, "panel")
+	require.NoError(t, err)
+	require.True(t, first != current, "the manager must select the other tab")
+	require.NoError(t, first.Err(), "the live view's original tab must still be alive")
+	return f
+}
+
 func TestBrowserInputTimingReachesLiveAdmission(t *testing.T) {
-	f := newHandlerContextFixture(t, false)
+	f := newChangedTabTimingFixture(t)
 	attachment := f.state.commandAttachment()
+	tabs, active, err := f.manager.ListTabs(attachment.panelSessionID)
+	require.NoError(t, err)
+	require.Len(t, tabs, 2)
+	require.Equal(t, 1, active)
+	require.NotEmpty(t, tabs[0].ID)
 	var seq atomic.Uint64
 	p := newBrowserInputTiming(true, &seq, generated.BrowserInputFrame{Kind: "mouse_down"}, time.Now())
-	// Missing picture is deliberately rejected by real live admission. Timing
-	// must reach that boundary and must never invent CDP success for a refusal.
-	f.handler.handleInputContext(attachment.ctx, f.conn, f.state, attachment, "fixture-viewer", []byte(`{"type":"browser_input","kind":"mouse_down","button":"left","x":10,"y":10}`), p)
+	// Another tab is active. Timing must reach the real live admission refusal
+	// and must never invent CDP success for it.
+	raw := inputWithTestTab2334(t, `{"type":"browser_input","kind":"mouse_down","button":"left","x":10,"y":10}`, tabs[0].ID)
+	f.handler.handleInputContext(attachment.ctx, f.conn, f.state, attachment, "fixture-viewer", raw, p)
 	require.Contains(t, p.offsets, "live_entry")
 	require.NotContains(t, p.offsets, "cdp_start")
 	require.Equal(t, "failed", p.outcome)

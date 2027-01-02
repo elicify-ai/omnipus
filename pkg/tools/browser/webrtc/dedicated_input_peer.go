@@ -26,7 +26,6 @@ type DedicatedInputPeer struct {
 	queue           *dedicatedInputQueue
 	validate        func([]byte) error
 	state           func(string)
-	controlFailure  func(int, string)
 	cfg             Config
 	mu              sync.Mutex
 	channels        map[string]*pion.DataChannel
@@ -48,12 +47,22 @@ func NewDedicatedInputPeer(parent context.Context, cfg Config, epoch, control in
 	p := &DedicatedInputPeer{ctx: ctx, cancel: cancel, cfg: cfg, validate: validate, state: state, channels: make(map[string]*pion.DataChannel), opened: make(map[string]bool), closed: make(chan struct{})}
 	p.queue = newDedicatedInputQueue(ctx, epoch, control, sink, p.fail)
 	p.queue.mu.Lock()
-	p.queue.controlFailure = p.reportControlFailure
+	p.queue.send = p.sendReport
 	p.queue.mu.Unlock()
 	context.AfterFunc(ctx, p.Close)
 	return p
 }
 func (p *DedicatedInputPeer) Closed() <-chan struct{} { return p.closed }
+
+// TakeLostInput reports, only once, whether the connection ended with an input that didn't
+// reach the browser and that nobody has heard of. It is known once Closed is.
+func (p *DedicatedInputPeer) TakeLostInput() bool {
+	p.queue.mu.Lock()
+	defer p.queue.mu.Unlock()
+	lost := p.queue.lost
+	p.queue.lost = false
+	return lost
+}
 
 // RetiredSource returns the canceled input source after Close. Callers join
 // Closed and drain this source's held input before admitting a replacement.
@@ -64,8 +73,8 @@ func (p *DedicatedInputPeer) RetiredSource() context.Context {
 }
 func (p *DedicatedInputPeer) Close() {
 	p.closeOnce.Do(func() {
+		p.queue.close() // first: the running input is to know that the connection cut it off
 		p.cancel()
-		p.queue.close()
 		p.mu.Lock()
 		if p.setupTimer != nil {
 			p.setupTimer.Stop()
@@ -108,31 +117,81 @@ func (p *DedicatedInputPeer) fail(reason string) {
 	}
 }
 
-// SetControlFailureHandler allows an expired control source to be retired while
-// retaining its healthy peer. Install before Answer. Callers must fence the
-// supplied control epoch and explicitly advance control after joining/releasing
-// the old source; no queued action is replayed. Without a handler expiry remains
-// a visible fatal failure rather than silently leaving a caller paused. Expiry
-// may invoke the handler from the queue's timer goroutine, after internal locks
-// are released; handlers must synchronize access to any shared state.
-func (p *DedicatedInputPeer) SetControlFailureHandler(handler func(int, string)) {
-	p.mu.Lock()
-	p.controlFailure = handler
-	p.mu.Unlock()
+// SetHeldRelease supplies the release of everything a dropped input source
+// still holds. It gets that source, already canceled, and no later input runs
+// before it returned nil. Install before Answer.
+func (p *DedicatedInputPeer) SetHeldRelease(release func(ctx, retired context.Context) error) {
+	p.queue.mu.Lock()
+	defer p.queue.mu.Unlock()
+	p.queue.releaseHeld = release
 }
-func (p *DedicatedInputPeer) reportControlFailure(control int, reason string) {
+
+// SetDropObserver reports why inputs were dropped and how long the oldest one
+// had waited. The panel learns of the drop on the input channel; this is for
+// the server log. It runs without internal locks, possibly on a timer.
+func (p *DedicatedInputPeer) SetDropObserver(observer func(control int, reason string, waited time.Duration)) {
+	p.queue.mu.Lock()
+	defer p.queue.mu.Unlock()
+	p.queue.observeDrop = observer
+}
+
+type inputOutcomeKey struct{}
+
+// inputOutcome is what the sink says about the input it was given.
+type inputOutcome struct{ refused, unclear atomic.Bool }
+
+// ReportInputRefusedForRate tells the input connection that the input being
+// dispatched with ctx was refused because too many came at once. It then counts
+// as dropped instead of finished.
+func ReportInputRefusedForRate(ctx context.Context) {
+	if outcome, ok := ctx.Value(inputOutcomeKey{}).(*inputOutcome); ok {
+		outcome.refused.Store(true)
+	}
+}
+
+// errInputCutOff is the cause of a source that ended with a control command or with its
+// connection. A source that ended at the time limit has another one.
+var errInputCutOff = errors.New("input cut off")
+
+// ReportInputCutOff tells the input connection what became of an input whose source ctx
+// has ended: whether it may have reached the browser. It does nothing and returns false
+// unless a control command or the end of the connection cut the input off.
+func ReportInputCutOff(ctx context.Context, mayHaveArrived bool) bool {
+	if !errors.Is(context.Cause(ctx), errInputCutOff) {
+		return false
+	}
+	if outcome, ok := ctx.Value(inputOutcomeKey{}).(*inputOutcome); ok && mayHaveArrived {
+		outcome.unclear.Store(true)
+	} else if ok {
+		outcome.refused.Store(true)
+	}
+	return true
+}
+
+// sendReport puts one report on the ordered channel of this connection.
+func (p *DedicatedInputPeer) sendReport(report inputReport) error {
+	var packet []byte
+	var err error
+	if report.finished {
+		packet, err = EncodeInputFinished(generated.BrowserInputFinishedFrame{Type: "browser_input_finished", InputEpoch: p.queue.peer, ControlEpoch: report.control, FinishedThroughSeq: report.seq})
+	} else {
+		packet, err = EncodeInputDropped(generated.BrowserInputDroppedFrame{Type: "browser_input_dropped", InputEpoch: p.queue.peer, ControlEpoch: report.control, ThroughSeq: report.seq, LostUnstarted: report.lost})
+	}
+	if err != nil {
+		return err
+	}
 	p.mu.Lock()
-	handler := p.controlFailure
-	stopped := p.failed || p.ctx.Err() != nil
+	channel := p.channels["input-reliable"]
 	p.mu.Unlock()
-	if stopped {
-		return
+	if p.ctx.Err() != nil {
+		// Not a failure: this connection has ended, so nobody waits for the
+		// report. A failed send on an open connection is returned below.
+		return nil //nolint:nilerr // The end of the connection is no send error.
 	}
-	if handler == nil {
-		p.fail(reason)
-		return
+	if channel == nil {
+		return errors.New("ordered input channel missing")
 	}
-	handler(control, reason)
+	return channel.Send(packet)
 }
 
 // SetActiveDispatchBudget supplies the browser's existing per-input bound.
@@ -323,6 +382,10 @@ func (p *DedicatedInputPeer) bindChannel(dc *pion.DataChannel) {
 		// label mismatch from a protocol mismatch from a duplicate. That
 		// ambiguity cost several rounds on the ui-browser shard.
 		logRejectedInputChannel(dc, duplicate, ctxErr)
+		if dc.Protocol() == inputBinaryRetiredProtocol {
+			p.fail(InputClientOutdated)
+			return
+		}
 		p.fail("invalid input data channel")
 		return
 	}
@@ -389,6 +452,9 @@ func (p *DedicatedInputPeer) handleInputMessage(dc *pion.DataChannel, hover bool
 		p.fail("invalid input payload")
 		return
 	}
+	if frame.TabId == "" {
+		frame.TabId = NoTabID
+	}
 	if p.validate != nil {
 		raw, err := json.Marshal(frame)
 		if err != nil {
@@ -404,11 +470,23 @@ func (p *DedicatedInputPeer) handleInputMessage(dc *pion.DataChannel, hover bool
 		p.fail("invalid input payload")
 		return
 	}
-	if (frame.Kind == "mouse_down" || frame.Kind == "mouse_up") && (frame.X == nil || frame.Y == nil) {
-		p.fail("button input requires coordinates")
+	if pointerInputIncomplete(frame) {
+		dedicatedInputLogf("pointer input refused: kind=%s has no position or picture size", frame.Kind)
+		p.queue.submitRefused(hover, frame)
 		return
 	}
 	p.queue.submit(hover, frame)
+}
+
+// pointerInputIncomplete reports whether a pointer input does not say where on
+// the picture it was made.
+func pointerInputIncomplete(frame generated.BrowserInputFrame) bool {
+	switch frame.Kind {
+	case "mouse_move", "mouse_down", "mouse_up", "wheel":
+		return frame.X == nil || frame.Y == nil || frame.CaptureWidth == nil || frame.CaptureHeight == nil
+	default:
+		return false
+	}
 }
 
 // dedicatedInputLogf mirrors the peer's existing Warn-level logging shape (see

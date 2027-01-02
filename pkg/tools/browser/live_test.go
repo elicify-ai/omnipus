@@ -36,32 +36,8 @@ import (
 // actual user's mouse, keyboard and omnibox while the UI said "Someone else is
 // driving".
 
-func TestLiveView_DispatchInput_NeverRequiresControl(t *testing.T) {
-	lv := &LiveView{sessionID: "s1", viewers: make(map[string]struct{})}
-
-	// Nobody holds control at all. The input must still reach the dispatch
-	// step — proven by it failing on the UNATTACHED SESSION (nil tabCtx)
-	// rather than on a control rejection.
-	err := lv.dispatchInput("viewerA", LiveInput{Kind: "mouse_move", X: 1, Y: 2})
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "not attached",
-		"input must never be refused for lack of a control lock — it has to reach dispatch")
-	require.NotContains(t, err.Error(), "does not hold control")
-
-	// Someone else holds control. A different viewer's input must STILL get
-	// through: this is precisely the case that left a real human with a dead
-	// mouse and keyboard.
-	require.True(t, lv.takeControl("viewerA"))
-	err = lv.dispatchInput("viewerB", LiveInput{Kind: "mouse_move", X: 1, Y: 2})
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "not attached",
-		"a viewer must be able to act while ANOTHER viewer holds control — control is shared, not exclusive")
-	require.NotContains(t, err.Error(), "does not hold control")
-}
-
 func TestLiveView_DispatchInput_RateLimited(t *testing.T) {
 	lv := &LiveView{sessionID: "s1", viewers: make(map[string]struct{})}
-	require.True(t, lv.takeControl("viewerA"))
 
 	// Exhaust the per-second budget; every call fails closed on "not
 	// attached" (nil tabCtx) EXCEPT once the rate limit itself trips, at
@@ -97,7 +73,6 @@ func newNavigateTestLiveView(
 	t.Helper()
 	mgr, err := NewBrowserManager(BrowserConfig{PageTimeout: 5 * time.Second}, security.NewSSRFChecker(nil))
 	require.NoError(t, err)
-	t.Cleanup(mgr.Live().Shutdown)
 	return &LiveView{
 		mgr:       mgr,
 		sessionID: "s1",
@@ -113,7 +88,6 @@ func TestLiveView_DispatchInput_Navigate_SSRFBlocked_PrivateIPNotDispatched(t *t
 		dispatched = true
 		return nil
 	})
-	require.True(t, lv.takeControl("viewerA"))
 
 	err := lv.dispatchInput("viewerA", LiveInput{Kind: "navigate", URL: "http://127.0.0.1/admin"})
 	require.Error(t, err)
@@ -132,7 +106,6 @@ func TestLiveView_DispatchInput_Navigate_BlockedSchemeNotDispatched(t *testing.T
 		dispatched = true
 		return nil
 	})
-	require.True(t, lv.takeControl("viewerA"))
 
 	err := lv.dispatchInput("viewerA", LiveInput{Kind: "navigate", URL: "javascript:alert(1)"})
 	require.Error(t, err)
@@ -153,7 +126,6 @@ func TestLiveView_DispatchInput_Navigate_DataSchemeNotDispatched(t *testing.T) {
 		dispatched = true
 		return nil
 	})
-	require.True(t, lv.takeControl("viewerA"))
 
 	err := lv.dispatchInput("viewerA", LiveInput{Kind: "navigate", URL: "data:text/html,<script>alert(1)</script>"})
 	require.Error(t, err)
@@ -203,7 +175,6 @@ func TestLiveView_DispatchInput_Navigate_DNSResolutionIsBounded(t *testing.T) {
 			return nil
 		},
 	}
-	require.True(t, lv.takeControl("viewerA"))
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -229,7 +200,6 @@ func TestLiveView_DispatchInput_Navigate_MalformedURLNotDispatched(t *testing.T)
 		dispatched = true
 		return nil
 	})
-	require.True(t, lv.takeControl("viewerA"))
 
 	err := lv.dispatchInput("viewerA", LiveInput{Kind: "navigate", URL: "http://a b.com/"})
 	require.Error(t, err)
@@ -244,7 +214,6 @@ func TestLiveView_DispatchInput_Navigate_EmptyURLNotDispatched(t *testing.T) {
 		dispatched = true
 		return nil
 	})
-	require.True(t, lv.takeControl("viewerA"))
 
 	err := lv.dispatchInput("viewerA", LiveInput{Kind: "navigate", URL: ""})
 	require.Error(t, err)
@@ -261,7 +230,6 @@ func TestLiveView_DispatchInput_Navigate_ValidURLPassesSSRFAndDispatches(t *test
 		gotActions = actions
 		return nil
 	})
-	require.True(t, lv.takeControl("viewerA"))
 
 	// A public IP literal: not in any blocked/private range, and (being an
 	// IP literal) CheckHost resolves it with no DNS lookup.
@@ -269,35 +237,6 @@ func TestLiveView_DispatchInput_Navigate_ValidURLPassesSSRFAndDispatches(t *test
 	require.NoError(t, err)
 	require.True(t, dispatched, "an unblocked URL must reach CDP dispatch")
 	require.Len(t, gotActions, 1, "dispatchInput must build and dispatch exactly one navigate action")
-}
-
-// TestLiveView_DispatchInput_Navigate_RequiresControl proves the pre-existing
-// control-lock gate (checked at the very top of dispatchInput) still applies
-// to the new "navigate" kind exactly like every other kind — and, since the
-// control check runs before the SSRF check, an uncontrolled/wrong-viewer
-// navigate never even reaches ValidateURL or CDP.
-func TestLiveView_DispatchInput_Navigate_NeverRequiresControl(t *testing.T) {
-	var dispatched bool
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error {
-		dispatched = true
-		return nil
-	})
-
-	// Nobody holds control — navigation must still go through. This is the
-	// omnibox case from the 2026-08-03 recording: the user typed a URL and
-	// pressing Enter did nothing at all, because submit was gated on the lock.
-	err := lv.dispatchInput("viewerA", LiveInput{Kind: "navigate", URL: "http://8.8.8.8/"})
-	require.NoError(t, err)
-	require.True(t, dispatched, "navigate must dispatch without any control lock")
-
-	// Someone ELSE holds control — a second viewer's navigation must still
-	// work. Control is shared.
-	dispatched = false
-	require.True(t, lv.takeControl("viewerA"))
-	err = lv.dispatchInput("viewerB", LiveInput{Kind: "navigate", URL: "http://8.8.8.8/"})
-	require.NoError(t, err)
-	require.True(t, dispatched,
-		"a viewer must be able to navigate while ANOTHER viewer holds control")
 }
 
 func TestLiveView_AllowInputLocked_CapsPerSecond(t *testing.T) {
@@ -413,214 +352,7 @@ func TestLiveView_Detach_UnknownViewerIsNoop(t *testing.T) {
 	require.Len(t, lv.viewers, 1, "detaching an unknown viewer must not disturb existing viewers")
 }
 
-func TestLiveView_Detach_ReleasesControl(t *testing.T) {
-	lv := &LiveView{sessionID: "s1", viewers: make(map[string]struct{})}
-	lv.viewers["v1"] = struct{}{}
-	require.True(t, lv.takeControl("v1"))
-	require.Equal(t, "v1", lv.getController())
-
-	lv.detach("v1")
-
-	require.Equal(t, "", lv.getController(), "a departing controller must never leave the lock dangling")
-}
-
 // --- control lock: take/release/query, no preemption in v1 ---
-
-func TestLiveView_TakeReleaseControl(t *testing.T) {
-	lv := &LiveView{sessionID: "s1", viewers: make(map[string]struct{})}
-
-	require.Equal(t, "", lv.getController())
-	require.True(t, lv.takeControl("viewerA"))
-	require.Equal(t, "viewerA", lv.getController())
-
-	// Re-taking control you already hold is idempotent.
-	require.True(t, lv.takeControl("viewerA"))
-
-	// A second viewer cannot preempt (ADR-038 D6: cooperative, no preemption).
-	require.False(t, lv.takeControl("viewerB"))
-	require.Equal(t, "viewerA", lv.getController())
-
-	// Releasing as the wrong viewer is a safe no-op.
-	lv.releaseControl("viewerB")
-	require.Equal(t, "viewerA", lv.getController())
-
-	lv.releaseControl("viewerA")
-	require.Equal(t, "", lv.getController())
-
-	// Now viewerB can take it.
-	require.True(t, lv.takeControl("viewerB"))
-}
-
-// requireControlBroadcast reads the next value off ch, failing the test if
-// none arrives within a generous bound. Needed because broadcastControl (B2,
-// live.go) dispatches each ControlSink on its own goroutine rather than
-// invoking it inline — takeControl/releaseControl/detach all return before
-// their broadcast(s) are actually delivered, so a test asserting on a
-// ControlSink's output must synchronize on the channel, not on the
-// take/release call returning.
-func requireControlBroadcast(t *testing.T, ch <-chan bool, want bool, msg string) {
-	t.Helper()
-	select {
-	case got := <-ch:
-		require.Equal(t, want, got, msg)
-	case <-time.After(2 * time.Second):
-		t.Fatalf("timed out waiting for control broadcast: %s", msg)
-	}
-}
-
-// requireNoControlBroadcast asserts nothing arrives on ch within a short
-// bounded window. This is a ceiling on how long an (incorrect) broadcast
-// would take to arrive, not a synchronization mechanism — every EXPECTED
-// broadcast preceding this call has already been drained via
-// requireControlBroadcast, so there is nothing legitimately in flight this
-// could race against; a value landing here would only ever be an erroneous
-// extra broadcast the fix under test must not produce.
-func requireNoControlBroadcast(t *testing.T, ch <-chan bool, msg string) {
-	t.Helper()
-	select {
-	case got := <-ch:
-		t.Fatalf("unexpected control broadcast %v: %s", got, msg)
-	case <-time.After(150 * time.Millisecond):
-	}
-}
-
-// TestLiveView_TakeReleaseControl_BroadcastsToOtherViewers is the focused
-// regression test for ADR-039 UAT finding BE-1 ("two viewers of the same
-// live browser session disagree about who's driving"): the server has
-// always single-controller-locked (takeControl/releaseControl above), but
-// before this fix no OTHER attached connection ever learned about a
-// take/release — each one kept showing whatever status frame it happened to
-// receive last. Simulates two fake connections (conn A, conn B) attached to
-// the same session via their registered ControlSinks — no CDP/chromedp
-// needed, this is pure LiveView bookkeeping (see the file header comment).
-// Uses buffered channels (not a captured slice) because broadcastControl
-// (B2) delivers asynchronously, on its own goroutine per sink.
-func TestLiveView_TakeReleaseControl_BroadcastsToOtherViewers(t *testing.T) {
-	lv := &LiveView{sessionID: "s1", viewers: make(map[string]struct{}), controlSinks: make(map[string]ControlSink)}
-
-	gotA := make(chan bool, 4)
-	gotB := make(chan bool, 4)
-	lv.controlSinks["connA"] = func(controlledByOther bool) { gotA <- controlledByOther }
-	lv.controlSinks["connB"] = func(controlledByOther bool) { gotB <- controlledByOther }
-
-	require.True(t, lv.takeControl("connA"))
-
-	requireControlBroadcast(t, gotB, true, "conn B (not the new controller) must be told someone else now controls")
-	requireNoControlBroadcast(
-		t,
-		gotA,
-		"the acting connection is never broadcast to — it gets its own direct browser_status response instead",
-	)
-
-	lv.releaseControl("connA")
-
-	requireControlBroadcast(t, gotB, false, "conn B must be told control was freed")
-	requireNoControlBroadcast(t, gotA, "the acting connection is still never broadcast to on its own release")
-}
-
-// TestLiveView_TakeReleaseControl_BroadcastSkippedOnDeniedTake verifies a
-// DENIED take (someone else already controls) never fans out — the control
-// state didn't actually change, so no OTHER viewer's display should move.
-func TestLiveView_TakeReleaseControl_BroadcastSkippedOnDeniedTake(t *testing.T) {
-	lv := &LiveView{sessionID: "s1", viewers: make(map[string]struct{}), controlSinks: make(map[string]ControlSink)}
-
-	gotC := make(chan bool, 4)
-	lv.controlSinks["connC"] = func(controlledByOther bool) { gotC <- controlledByOther }
-
-	require.True(t, lv.takeControl("connA"))
-	requireControlBroadcast(t, gotC, true, "connA's successful take must broadcast true to connC")
-
-	// connB's take is denied (connA already controls) — must not re-notify connC.
-	require.False(t, lv.takeControl("connB"))
-	requireNoControlBroadcast(t, gotC, "a denied take must not re-broadcast")
-
-	// connB releasing (it never held control) is a no-op — must not broadcast.
-	lv.releaseControl("connB")
-	requireNoControlBroadcast(t, gotC, "releasing as a non-controller must not broadcast")
-}
-
-// TestLiveView_Detach_ImplicitReleaseBroadcastsToOtherViewers is the coverage
-// gap the review flagged (B3): detach() broadcasts controlledByOther=false to
-// other viewers when the CONTROLLING connection disconnects WITHOUT ever
-// calling releaseControl() itself — a distinct code path from
-// TestLiveView_TakeReleaseControl_BroadcastsToOtherViewers above (which only
-// exercises the explicit-release branch). Mirrors
-// TestLiveView_Detach_ReleasesControl's setup but adds a second viewer (B)
-// with a registered ControlSink to observe the implicit-release fan-out.
-func TestLiveView_Detach_ImplicitReleaseBroadcastsToOtherViewers(t *testing.T) {
-	lv := &LiveView{sessionID: "s1", viewers: make(map[string]struct{}), controlSinks: make(map[string]ControlSink)}
-	lv.viewers["viewerA"] = struct{}{}
-	lv.viewers["viewerB"] = struct{}{}
-
-	gotB := make(chan bool, 4)
-	lv.controlSinks["viewerB"] = func(controlledByOther bool) { gotB <- controlledByOther }
-
-	require.True(t, lv.takeControl("viewerA"))
-	require.Equal(t, "viewerA", lv.getController())
-
-	// takeControl's own broadcast to viewerB ("someone else now controls")
-	// must be drained before asserting on detach's broadcast below — both
-	// land on the same buffered gotB channel, in order, and an un-drained
-	// "true" here would otherwise be misread by requireControlBroadcast as
-	// detach's "false" broadcast (a channel-ordering bug, not a real
-	// assertion failure) — caught by -race, which perturbs goroutine
-	// scheduling enough to make the two broadcasts' relative timing (and
-	// thus this pre-existing bug) actually surface.
-	requireControlBroadcast(t, gotB, true, "viewerB must first learn viewerA took control")
-
-	// viewerA disconnects without ever sending browser_control{action:"release"}.
-	lv.detach("viewerA")
-
-	require.Equal(t, "", lv.getController(), "a departing controller must never leave the lock dangling")
-	requireControlBroadcast(
-		t,
-		gotB,
-		false,
-		"viewerB must learn the lock was implicitly freed by viewerA's detach, not just an explicit release",
-	)
-}
-
-// TestLiveView_Attach_ReturnsControlledByOtherForNewViewer covers the
-// "attaches while already controlled" half of ADR-039 UAT BE-1: a NEW
-// connection attaching to a session some other viewer already controls must
-// see controlled_by_other=true on its very first status frame, not only on
-// the next take/release broadcast. Exercises the piggyback attach path (a
-// watch already active) — see attach()'s isActiveLocked branch.
-func TestLiveView_Attach_ReturnsControlledByOtherForNewViewer(t *testing.T) {
-	lv := &LiveView{
-		sessionID:    "s1",
-		viewers:      make(map[string]struct{}),
-		statusSinks:  make(map[string]StatusSink),
-		controlSinks: make(map[string]ControlSink),
-	}
-	// Fake an already-active watch so attach() takes the piggyback path —
-	// same technique as TestLiveView_Detach_RefCountsViewers.
-	listenCtx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	lv.tabCtx = context.Background()
-	lv.listenCtx = listenCtx
-
-	require.True(t, lv.takeControl("viewerA"))
-
-	controlledByOther, err := lv.attach(context.Background(), "viewerB", nil, nil, nil)
-	require.NoError(t, err)
-	require.True(
-		t,
-		controlledByOther,
-		"a new viewer attaching while another viewer already controls must see controlled_by_other=true",
-	)
-
-	// The controller itself sees controlled_by_other=false on its own (re-)attach.
-	controlledByOther, err = lv.attach(context.Background(), "viewerA", nil, nil, nil)
-	require.NoError(t, err)
-	require.False(t, controlledByOther, "the controller's own attach must never report itself as 'someone else'")
-
-	// A third viewer attaching after control was released sees false.
-	lv.releaseControl("viewerA")
-	controlledByOther, err = lv.attach(context.Background(), "viewerC", nil, nil, nil)
-	require.NoError(t, err)
-	require.False(t, controlledByOther, "an uncontrolled session must report controlled_by_other=false to a new attach")
-}
 
 // --- LiveViewRegistry: session keying, default-session resolution, and the
 //     public surface the gateway's WS handler drives. ---
@@ -643,53 +375,6 @@ func TestResolveSessionID_DefaultsEmptyToTheOperatorsOwnTabs(t *testing.T) {
 	require.NotEqual(t, testSessionID, reg.resolveSessionID(""),
 		"the operator's tabs and a chat session's tabs are different sets")
 	require.Equal(t, "custom-session", reg.resolveSessionID("custom-session"))
-}
-
-func TestLiveViewRegistry_ControlLifecycle(t *testing.T) {
-	_, reg := newTestRegistry()
-
-	require.False(t, reg.IsControlled("s1"))
-	require.Equal(t, "", reg.Controller("s1"))
-
-	require.True(t, reg.TakeControl("s1", "viewerA"))
-	require.True(t, reg.IsControlled("s1"))
-	require.Equal(t, "viewerA", reg.Controller("s1"))
-
-	require.False(t, reg.TakeControl("s1", "viewerB"), "no preemption in v1")
-
-	reg.ReleaseControl("s1", "viewerB") // not the controller — no-op
-	require.Equal(t, "viewerA", reg.Controller("s1"))
-
-	reg.ReleaseControl("s1", "viewerA")
-	require.False(t, reg.IsControlled("s1"))
-	require.True(t, reg.TakeControl("s1", "viewerB"), "control is available again after release")
-}
-
-func TestLiveViewRegistry_ControlIsPerSession(t *testing.T) {
-	_, reg := newTestRegistry()
-
-	require.True(t, reg.TakeControl("s1", "viewerA"))
-	require.True(t, reg.TakeControl("s2", "viewerA"), "control on one session must not affect another")
-	require.True(t, reg.IsControlled("s1"))
-	require.True(t, reg.IsControlled("s2"))
-
-	reg.ReleaseControl("s1", "viewerA")
-	require.False(t, reg.IsControlled("s1"))
-	require.True(t, reg.IsControlled("s2"), "releasing s1 must not release s2")
-}
-
-func TestLiveViewRegistry_DetachReleasesControl(t *testing.T) {
-	_, reg := newTestRegistry()
-
-	require.True(t, reg.TakeControl("s1", "viewerA"))
-	// Simulate an attached viewer without starting a real screencast (see
-	// TestLiveView_Detach_RefCountsViewers for why this is the right level
-	// to test refcounting at).
-	reg.view("s1").viewers["viewerA"] = struct{}{}
-
-	reg.Detach("s1", "viewerA")
-
-	require.False(t, reg.IsControlled("s1"), "detaching the controller must release control")
 }
 
 func TestLiveViewRegistry_DetachUnknownSessionIsNoop(t *testing.T) {
@@ -718,54 +403,6 @@ func TestBrowserManager_Live(t *testing.T) {
 
 // --- controlledResult: ADR-038 D6 tool-side gate ---
 
-// TestControlledResult was widened, NOT relocated, by ADR-085 (BROWSER-FR-010
-// through FR-012a): controlledResult gained a leading ctx context.Context
-// parameter (FR-021's root-chat coverage) and a trailing *browserAudit
-// (FR-061's deferral audit), and a bare mgr.Live().ReleaseControl no longer
-// un-gates the tool on its own — the FR-026a stand-down latch is DELIBERATELY
-// designed to survive an ordinary release (Escape, closing the panel), so
-// only a genuine ADR-085 release (mgr.Live().ReleaseStoodDown, the FR-029
-// prompt-release/FR-031a idle-expiry primitive) clears it. This file is
-// outside wave B123's write-set; only this one function's call-site arity
-// and its now-incorrect "bare release un-gates" assumption were touched — see
-// B123's final report for why the fix could not be deferred to a later wave
-// without leaving `go vet ./pkg/tools/browser/` permanently red.
-func TestControlledResult(t *testing.T) {
-	cfg, err := DefaultConfig()
-	require.NoError(t, err)
-	mgr, err := NewBrowserManager(cfg, security.NewSSRFChecker(nil))
-	require.NoError(t, err)
-	ctx := context.Background()
-
-	require.Nil(t, controlledResult(ctx, mgr, testKey, testOwner, "browser_click", nil),
-		"an uncontrolled session must not defer")
-
-	require.True(t, mgr.Live().TakeControl(testSessionID, "viewer1"))
-
-	result := controlledResult(ctx, mgr, testKey, testOwner, "browser_click", nil)
-	require.NotNil(t, result, "a controlled session must defer the interactive tool")
-	require.False(t, result.IsError, "deferral is not a tool failure")
-	require.Contains(t, result.ForLLM, "browser_click")
-	require.Contains(t, result.ForLLM, humanControlDeferralMarker)
-	require.NotNil(t, result.Deferred, "BROWSER-FR-012a: a deferral must carry the structural discriminator")
-	require.Equal(t, "browser_control", result.Deferred.Gate)
-
-	// ADR-085 FR-026a: a bare release (Escape, closing the panel) does NOT
-	// un-gate the tool — the stand-down latch survives it deliberately, so
-	// the agent does not silently resume driving a page the operator walked
-	// away from.
-	mgr.Live().ReleaseControl(testSessionID, "viewer1")
-	require.NotNil(t, controlledResult(ctx, mgr, testKey, testOwner, "browser_click", nil),
-		"ADR-085 FR-026a: a bare ReleaseControl must NOT un-gate the tool — only a genuine "+
-			"ADR-085 release (the operator's next prompt, or idle expiry) clears the stand-down latch")
-
-	// The genuine ADR-085 release DOES un-gate it.
-	_, cleared := mgr.Live().ReleaseStoodDown(testSessionID)
-	require.True(t, cleared, "ReleaseStoodDown must report that something was actually cleared")
-	require.Nil(t, controlledResult(ctx, mgr, testKey, testOwner, "browser_click", nil),
-		"ReleaseStoodDown must un-gate the tool again")
-}
-
 // ---------------------------------------------------------------------------
 // QA regression-wave item 10: lifecycle wiring TRIGGERS for
 // CaptureSession.Stop()/Recapture() — TestCaptureSession_RecapturePropagatesToRelayAndIngest
@@ -792,12 +429,11 @@ func TestLiveView_WatchForUnexpectedDeath_GenuineBrowserDeath_StopsCaptureSessio
 	require.NoError(t, err)
 
 	lv := &LiveView{
-		mgr:          mgr,
-		sessionID:    "s1",
-		viewers:      make(map[string]struct{}),
-		statusSinks:  make(map[string]StatusSink),
-		controlSinks: make(map[string]ControlSink),
-		tabsSinks:    make(map[string]TabsSink),
+		mgr:         mgr,
+		sessionID:   "s1",
+		viewers:     make(map[string]struct{}),
+		statusSinks: make(map[string]StatusSink),
+		tabsSinks:   make(map[string]TabsSink),
 	}
 	watchedCtx, cancel := context.WithCancel(context.Background())
 	lv.listenCtx = watchedCtx
@@ -998,11 +634,9 @@ func TestLiveView_DispatchInput_RescaleGate(t *testing.T) {
 				mu.Unlock()
 				return nil
 			})
-			picture := installInputTestPicture(t, lv)
-			tc.in = inputWithTestPicture(picture, tc.in)
+			installInputTestPicture(t, lv)
 			lv.cssViewportW = int(cssW)
 			lv.cssViewportH = int(cssH)
-			require.True(t, lv.takeControl("viewerA"))
 
 			if tc.in.Kind == "mouse_up" {
 				// Releases now require this viewer's accepted press. Keep the

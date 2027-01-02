@@ -63,7 +63,7 @@ func TestFreshLiveAttachmentFirstSwitchRecapturesMeasuredTarget(t *testing.T) {
 		}
 		return nil
 	}
-	_, err = m.live.AttachContext(context.Background(), testSessionID, "fresh-viewer", nil, nil, nil)
+	err = m.live.AttachContext(context.Background(), testSessionID, "fresh-viewer", nil, nil)
 	require.NoError(t, err)
 	_, exists = m.live.lookup(testSessionID)
 	require.True(t, exists)
@@ -133,7 +133,7 @@ func TestLiveDeathWatcherRetainsOriginalSource(t *testing.T) {
 			m := newTestManagerWithFakeTabs(t)
 			m.memoryPressureFn = func(int) (bool, bool) { return false, true }
 			t.Cleanup(m.Shutdown)
-			_, err := m.live.AttachContext(context.Background(), testSessionID, "original-viewer", nil, nil, nil)
+			err := m.live.AttachContext(context.Background(), testSessionID, "original-viewer", nil, nil)
 			require.NoError(t, err)
 			lv, exists := m.live.lookup(testSessionID)
 			require.True(t, exists)
@@ -176,7 +176,10 @@ func TestLiveDeathWatcherRetainsOriginalSource(t *testing.T) {
 				if documentWatch == nil {
 					t.Fatal("attachment did not install a document watch for the forced refresh failure")
 				}
-				documentWatch.emitFailure(liveDocumentRefreshFailureMessage)
+				logs := recordDocumentDiagnostics(t)
+				cause := "document refresh failed before the old death watcher was canceled"
+				documentWatch.reportFailure(nil, fmt.Errorf("%s", cause))
+				require.Equal(t, 1, countDocumentDiagnostics(t, logs, documentDiagnosticContains(cause)), "the prior refresh failure must run before testing the old death watcher")
 			}
 			previousCancel() // Its goroutine sees a different installed listen context and exits.
 			if scenario == "current_death_pending_document" {

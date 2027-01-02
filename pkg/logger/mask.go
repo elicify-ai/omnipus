@@ -12,6 +12,8 @@ import (
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/elicify-ai/omnipus/pkg/testseam"
 )
 
 // MaskReplacement is the marker every §15.1 rule writes in place of the text
@@ -83,14 +85,21 @@ func maskPairsCap(n int) int {
 	return 2 * n
 }
 
-// splitValuePattern matches v with any run of whitespace (a line break
-// included) between any two of its characters — rule M2.
+// splitValueGap is what may stand between two characters of a registered
+// value under rule M2: whitespace (a line break included), or a line break
+// or tab written as an escape — \n, \r, \t or \u000a, \u000d, \u0009 —
+// behind one or more backslashes, as text nested in JSON writes it
+// (notifications spec §15.1 M2, §13.3 row 15).
+const splitValueGap = `(?:\s|\\+(?:[nrt]|u000[9aAdD]))*`
+
+// splitValuePattern matches v with any run of whitespace or written line
+// break between any two of its characters — rule M2.
 func splitValuePattern(v string) *regexp.Regexp {
 	var b strings.Builder
 	first := true
 	for _, r := range v {
 		if !first {
-			b.WriteString(`\s*`)
+			b.WriteString(splitValueGap)
 		}
 		first = false
 		b.WriteString(regexp.QuoteMeta(string(r)))
@@ -135,7 +144,8 @@ var (
 //	   values, the whole token after Bearer, a credential-shaped word after
 //	   Basic (maskBasicToken), the values of the named JSON keys — strings,
 //	   numbers, other literals, lists and objects, quoted up to 16 levels
-//	   deep in any escape spelling (maskJSONSecretValues) — and query keys);
+//	   deep in any escape spelling (maskJSONSecretValues) — query keys, and
+//	   everything before the "@" of an address; its host and port are kept);
 //	M4 sk- key shapes and JWTs;
 //	M5 partial echoes anchored on a known key prefix;
 //	M6 runs of 24 or more [A-Za-z0-9_-] characters mixing letters and digits.
@@ -179,22 +189,32 @@ func MaskSecretTextOrFailure(s string) (masked string, failure *MaskError) {
 			masked, failure = "", &MaskError{PanicType: fmt.Sprintf("%T", r), Stack: string(debug.Stack())}
 		}
 	}()
+	testseam.MaskFailure(s)
 	if !utf8.ValidString(s) {
 		s = strings.ToValidUTF8(s, "�")
 	}
 	if set := sensitiveMaskValues.Load(); set != nil {
 		s = set.exact.Replace(s)
-		if strings.IndexFunc(s, unicode.IsSpace) >= 0 {
+		// A split value is joined by whitespace or by a written escape
+		// (splitValueGap), so either one makes the split patterns worth
+		// running.
+		if strings.IndexFunc(s, unicode.IsSpace) >= 0 || strings.IndexByte(s, '\\') >= 0 {
 			for _, re := range set.split {
 				s = re.ReplaceAllString(s, maskReplacement)
 			}
 		}
 	}
-	s = maskAuthHeader.ReplaceAllString(s, "${1}"+maskReplacement)
-	s = maskBearer.ReplaceAllString(s, "${1}"+maskReplacement)
+	// Text removed by the next five rules can hold the "@" of an address. They
+	// leave removedAt behind it, which the address rule reads and takes out.
+	s = maskValueKeepingAt(s, maskAuthHeader, 1)
+	s = maskValueKeepingAt(s, maskBearer, 1)
 	s = maskBasic.ReplaceAllStringFunc(s, maskBasicToken)
 	s = maskJSONSecretValues(s)
-	s = maskQuerySecret.ReplaceAllString(s, "${1}${2}"+maskReplacement)
+	s = maskValueKeepingAt(s, maskQuerySecret, 2)
+	// After the rules for named values, so that it only ever removes more than
+	// they do: the other way round it would take the name of a key, and the rest
+	// of the value would stay readable.
+	s = maskAddressSignIn(s)
 	s = maskKeyShaped.ReplaceAllString(s, maskReplacement)
 	s = maskJWT.ReplaceAllString(s, maskReplacement)
 	s = maskPrefixed.ReplaceAllString(s, "${1}"+maskReplacement)
@@ -307,7 +327,7 @@ func maskJSONSecretValues(s string) string {
 			end = max(end, spans[i][1])
 		}
 		b.WriteString(s[last:start])
-		b.WriteString(maskReplacement)
+		b.WriteString(replacementFor(s[start:end]))
 		last = end
 	}
 	b.WriteString(s[last:])
@@ -606,4 +626,21 @@ func hasLetterAndDigit(s string) bool {
 		}
 	}
 	return false
+}
+
+// MaskIngressText masks a whole provider answer where it comes in, before
+// any message is picked out of it, logged or forwarded (notifications spec
+// §15.1 M1–M6, D81, FR-070): a registered value split across two lines is
+// masked because both halves reach the masker together. It is
+// MaskSecretTextOrFailure; when masking fails the text is dropped ("") and
+// one ERROR names what was being masked (source) with the panic type and
+// stack, never the text itself.
+func MaskIngressText(source, text string) string {
+	masked, failure := MaskSecretTextOrFailure(text)
+	if failure != nil {
+		ErrorCF("mask", "provider text could not be masked and was dropped",
+			map[string]any{"source": source, "panic_type": failure.PanicType, "stack": failure.Stack})
+		return ""
+	}
+	return masked
 }

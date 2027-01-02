@@ -48,7 +48,7 @@ function sourceProjection(groups: Stage['groups'], cancellations: ReadonlySet<st
       for (const call of Object.values(group.toolCalls)) tools.set(call.id, { ...call, textOffset: group.textAtToolCallStart[call.id]?.length })
       // #1452 S11d: the source's own recorded turn (history_origin.turn_id);
       // a cancellation source ends its turn segment (S11a).
-      const turnId = row.role === 'assistant' ? turns.get(position) ?? row.turnId : row.turnId
+      const turnId = row.role === 'user' ? row.turnId : turns.get(position) ?? row.turnId
       entries.push({ ...row, historyPosition: position, ...(tools.size ? { tool_calls: [...tools.values()] } : {}),
         ...(turnId ? { turnId } : {}), ...(cancellations.has(position) ? { historyBoundary: 'turn_canceled' as const } : {}) } as SessionHistoryEntry)
       if (!cancellations.has(position)) rowCount += Number(!!row.content || tools.size === 0) + tools.size
@@ -95,7 +95,7 @@ function publishProgressiveProjection(context: HistorySliceContext, sid: string,
   if (hadReader) return // A real cached/detached reader never becomes a partial latest page.
   context.withBucket(sid, b => {
     if (b.history.viewGeneration !== stage.generation || b.history.viewMode !== 'latest' || (stage.published && b.history.historyLoaded)) return {}
-    const { entries, positions } = sourceProjection(stage.groups)
+    const { entries, positions } = sourceProjection(stage.groups, undefined, stage.turns)
     const ids = new Set(entries.map(row => row.id))
     const pending = retainedPending(b).filter(row => !row.historyPosition && !ids.has(row.id))
     const rows = [...entries, ...pending]
@@ -524,14 +524,21 @@ export function createHistoryFrameOwner(context: HistorySliceContext) {
       if (outcome !== 'committed') { completeUncommittedSnapshot(context, sid, frame, outcome); return }
     }
     const before = sid ? context.get().sessionsById[sid] : undefined
+    let answerEnded = false
     if (sid && before?.history.viewMode === 'historical' && !['session_snapshot', 'session_state'].includes(frame.type)) {
       active = { sid, bucket: liveProjectionBucket(before) }
       try {
         reduce(frame)
         const projected = active.bucket
         context.withBucket(sid, () => detachedLivePatch(before, projected))
+        answerEnded = before.isStreaming && !projected.isStreaming
       } finally { active = null }
     } else reduce(frame)
+    // While older messages are shown, the frame is worked on a copy. The drain
+    // at the answer's end then still read the store's busy flag and took
+    // nothing out, so the next waiting message of the open chat goes out here,
+    // once the copy is written back. Elsewhere that drain has done it itself.
+    if (answerEnded && sid === useSessionStore.getState().activeSessionId) context.get().drainOutboundQueue()
     if (sid && frame.type === 'catch_up_complete' && frame.mode === 'snapshot' && context.get().sessionsById[sid]?.history.viewMode === 'historical') void context.get().refreshLoadedHistory(sid)
   }
   return { handle, withBucket: wrappedBucket, get: wrappedGet }

@@ -91,14 +91,36 @@ const (
 var firstPersonPattern = regexp.MustCompile(`\bI\b|(?i:\bme\b|\bmy\b)`)
 
 // messageSlots is the CLOSED slot vocabulary for `message` and `variants`
-// sentences (#1857, notifications spec §13.8): facts the server fills at the
-// emit site. Mirrored in scripts/_gen-asyncapi-types.mjs (MESSAGE_SLOTS) —
-// keep the two sets identical.
+// sentences (#1857, notifications spec §13.8; the §13.2 vocabulary of the
+// omnipus-voice skill plus {host}): facts the server fills at the emit site.
+// Any other slot fails generation, {fix} included (it is no longer a slot:
+// the fix sentences are fixed text in the variants, §13.2). Mirrored in
+// scripts/_gen-asyncapi-types.mjs (MESSAGE_SLOTS) — keep the two sets
+// identical.
 var messageSlots = map[string]bool{
-	"{cli}":     true,
-	"{model}":   true,
-	"{n}":       true,
-	"{minutes}": true,
+	"{cli}":               true,
+	"{provider}":          true,
+	"{model}":             true,
+	"{provider_says}":     true,
+	"{reason}":            true,
+	"{status}":            true,
+	"{n}":                 true,
+	"{seconds}":           true,
+	"{minutes}":           true,
+	"{tool}":              true,
+	"{agent}":             true,
+	"{path}":              true,
+	"{model_requested}":   true,
+	"{model_used}":        true,
+	"{limit_name}":        true,
+	"{value}":             true,
+	"{task}":              true,
+	"{attempt}":           true,
+	"{max}":               true,
+	"{countdown}":         true,
+	"{answered_model}":    true,
+	"{unavailable_model}": true,
+	"{host}":              true,
 }
 
 // providerMessageSlots is the CLOSED slot vocabulary for provider_message
@@ -528,7 +550,7 @@ func generateUserMessages(cat *userMessageCatalogue) ([]byte, error) {
 	buf.WriteString("// LLMErrorMessageVariants maps the codes that carry catalogue variants to\n")
 	buf.WriteString("// their variant key → sentence map (#1857, notifications spec §13.8). A code\n")
 	buf.WriteString("// absent from this map has only its catalogue message. Sentences may carry\n")
-	buf.WriteString("// the closed message slots ({cli} {model} {n} {minutes}); the TypeScript\n")
+	buf.WriteString("// the closed message slots (messageSlots in scripts/gen-asyncapi-go); the TypeScript\n")
 	buf.WriteString("// half is llmErrorMessageVariants in src/lib/api/generated/llm-error-messages.ts.\n")
 	buf.WriteString("var LLMErrorMessageVariants = map[string]map[string]string{\n")
 	for _, e := range cat.entries {

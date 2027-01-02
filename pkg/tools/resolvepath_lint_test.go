@@ -122,15 +122,6 @@ var allowlistedRawFSFilesBrowser = map[string]string{
 		"are system-computed from the profile configuration, never a caller-supplied " +
 		"\"path\" tool argument; the file contents come in as bytes the gateway " +
 		"already authorized. Same profile-directory category as manager.go and trim.go.",
-	"downloads_staging.go": "the staging folder of downloads (not a Tool): " +
-		"<browser profile>/omnipus-downloads, where Chrome writes a download " +
-		"before it is complete. No function here takes a destination. The one " +
-		"ReadDir lists the profiles under profileRoot(); every other raw call " +
-		"targets the staging folder of such a profile or of the " +
-		"operator-configured cfg.ProfileDir, or a file in it named by the id " +
-		"Chrome gave the download. The name that a website suggests is never part of these " +
-		"paths, nor is a caller-supplied \"path\" tool argument. Same " +
-		"profile-directory category as manager.go and trim.go.",
 	"trim.go": "ADR-075 FR-072..074 profile cache trimming (not a Tool). Its " +
 		"RemoveAll targets are computed by trimAllowListPaths as " +
 		"<profile dir> joined with entries from the fixed trimAllowList " +
@@ -139,6 +130,28 @@ var allowlistedRawFSFilesBrowser = map[string]string{
 		"reads a caller-supplied \"path\" tool argument, and the allow-list " +
 		"is a compile-time constant, so the set of deletable paths cannot " +
 		"widen at runtime. Same profile-directory category as manager.go.",
+}
+
+// allowlistedRawFSFuncsBrowser limits an exemption to named functions of a
+// file instead of the whole file. Only a raw call inside one of these
+// functions is allowed; every other function of the file — a newly added one
+// included — is scanned like any other file.
+var allowlistedRawFSFuncsBrowser = map[string]map[string]bool{
+	// The staging folder of downloads (not a Tool):
+	// <browser profile>/omnipus-downloads, where Chrome writes a download
+	// before it is complete. No function here takes a destination. The one
+	// ReadDir in clearLeftDownloads lists the profiles under profileRoot();
+	// every other raw call targets the staging folder of such a profile or
+	// of the operator-configured cfg.ProfileDir, or a file in it named by
+	// the id Chrome gave the download. The name that a website suggests is
+	// never part of these paths, nor is a caller-supplied "path" tool
+	// argument. Same profile-directory category as manager.go and trim.go.
+	"downloads_staging.go": {
+		"clearLeftDownloads": true,
+		"makeStaging":        true,
+		"openStaged":         true,
+		"removeStagedFile":   true,
+	},
 }
 
 // bannedOSFuncs is the FR-034 banned-call list for the "os" package
@@ -158,8 +171,9 @@ var bannedOSFuncs = map[string]bool{
 // scanDirForRawFSIO AST-walks every non-test .go file directly inside dir
 // (no further recursion) that is not named in allowlist, and reports every
 // raw os.<bannedOSFuncs> or filepath.EvalSymlinks call found as a FR-034
-// violation string ("<file>:<line>: ...").
-func scanDirForRawFSIO(t *testing.T, dir string, allowlist map[string]string) []string {
+// violation string ("<file>:<line>: ..."). Calls inside a function named in
+// funcExemptions[file] are allowed; every other call in that file is reported.
+func scanDirForRawFSIO(t *testing.T, dir string, allowlist map[string]string, funcExemptions map[string]map[string]bool) []string {
 	t.Helper()
 
 	entries, err := os.ReadDir(dir)
@@ -188,42 +202,69 @@ func scanDirForRawFSIO(t *testing.T, dir string, allowlist map[string]string) []
 			t.Fatalf("parse %s: %v", name, parseErr)
 		}
 
-		ast.Inspect(file, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || sel.Sel == nil {
-				return true
-			}
-			pkgIdent, ok := sel.X.(*ast.Ident)
-			if !ok {
-				return true
-			}
-			switch pkgIdent.Name {
-			case "os":
-				if bannedOSFuncs[sel.Sel.Name] {
-					pos := fset.Position(call.Pos())
-					violations = append(violations, fmt.Sprintf(
-						"%s:%d: direct os.%s call outside ResolvePath — route through ResolvePath+PathHandle instead",
-						filepath.Base(pos.Filename), pos.Line, sel.Sel.Name,
-					))
-				}
-			case "filepath":
-				if sel.Sel.Name == "EvalSymlinks" {
-					pos := fset.Position(call.Pos())
-					violations = append(violations, fmt.Sprintf(
-						"%s:%d: direct filepath.EvalSymlinks call outside ResolvePath — route through ResolvePath+PathHandle instead",
-						filepath.Base(pos.Filename),
-						pos.Line,
-					))
-				}
-			}
-			return true
-		})
+		violations = append(violations, scanFileForRawFSIO(fset, name, file, funcExemptions[name])...)
 	}
 
+	return violations
+}
+
+// scanFileForRawFSIO reports every raw os.<bannedOSFuncs> or
+// filepath.EvalSymlinks call in file that is not inside a function named in
+// allowedFuncs (nil or empty allows no function). filename names the file in
+// each violation.
+func scanFileForRawFSIO(fset *token.FileSet, filename string, file *ast.File, allowedFuncs map[string]bool) []string {
+	var declarations []*ast.FuncDecl
+	for _, decl := range file.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok {
+			declarations = append(declarations, fn)
+		}
+	}
+	enclosingFunc := func(pos token.Pos) string {
+		for _, fn := range declarations {
+			if fn.Pos() <= pos && pos <= fn.End() {
+				return fn.Name.Name
+			}
+		}
+		return ""
+	}
+
+	var violations []string
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel == nil {
+			return true
+		}
+		pkgIdent, ok := sel.X.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		if allowedFuncs[enclosingFunc(call.Pos())] {
+			return true
+		}
+		switch pkgIdent.Name {
+		case "os":
+			if bannedOSFuncs[sel.Sel.Name] {
+				pos := fset.Position(call.Pos())
+				violations = append(violations, fmt.Sprintf(
+					"%s:%d: direct os.%s call outside ResolvePath — route through ResolvePath+PathHandle instead",
+					filename, pos.Line, sel.Sel.Name,
+				))
+			}
+		case "filepath":
+			if sel.Sel.Name == "EvalSymlinks" {
+				pos := fset.Position(call.Pos())
+				violations = append(violations, fmt.Sprintf(
+					"%s:%d: direct filepath.EvalSymlinks call outside ResolvePath — route through ResolvePath+PathHandle instead",
+					filename, pos.Line,
+				))
+			}
+		}
+		return true
+	})
 	return violations
 }
 
@@ -243,8 +284,8 @@ func TestFSTools_NoDirectFilesystemIO(t *testing.T) {
 	browserDir := filepath.Join(toolsDir, "browser")
 
 	violations := make([]string, 0, 2)
-	violations = append(violations, scanDirForRawFSIO(t, toolsDir, allowlistedRawFSFiles)...)
-	violations = append(violations, scanDirForRawFSIO(t, browserDir, allowlistedRawFSFilesBrowser)...)
+	violations = append(violations, scanDirForRawFSIO(t, toolsDir, allowlistedRawFSFiles, nil)...)
+	violations = append(violations, scanDirForRawFSIO(t, browserDir, allowlistedRawFSFilesBrowser, allowlistedRawFSFuncsBrowser)...)
 
 	if len(violations) > 0 {
 		sort.Strings(violations)
@@ -252,5 +293,64 @@ func TestFSTools_NoDirectFilesystemIO(t *testing.T) {
 			"FR-034: path-taking tool(s) bypass the mandatory ResolvePath chokepoint:\n  %s",
 			strings.Join(violations, "\n  "),
 		)
+	}
+}
+
+// TestFSTools_DownloadsStagingExemptionIsFunctionScoped — the downloads
+// staging exemption names the functions that do its raw file calls today.
+// Those calls stay allowed, while a raw call in any other function of the
+// same file — a newly added function included — is reported like a raw call
+// in any other file.
+func TestFSTools_DownloadsStagingExemptionIsFunctionScoped(t *testing.T) {
+	today := `package browser
+
+import "os"
+
+func (p *BrowserPool) clearLeftDownloads() {
+	_, _ = os.ReadDir("/profile")
+	_ = os.RemoveAll("/profile/staging")
+}
+
+func makeStaging(staging string) error {
+	_ = os.RemoveAll(staging)
+	return os.MkdirAll(staging, 0o700)
+}
+
+func (d *downloads) removeStaged() {}
+
+func openStaged(staged string) (*os.File, error) {
+	return os.Open(staged)
+}
+
+func removeStagedFile(staged string) error {
+	return os.Remove(staged)
+}
+`
+	scan := func(source string) []string {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "downloads_staging.go"), []byte(source), 0o600); err != nil {
+			t.Fatalf("write the sample downloads_staging.go: %v", err)
+		}
+		return scanDirForRawFSIO(t, dir, allowlistedRawFSFilesBrowser, allowlistedRawFSFuncsBrowser)
+	}
+
+	if violations := scan(today); len(violations) != 0 {
+		t.Fatalf("the functions that do the staging file's raw calls today must stay allowed, got: %v", violations)
+	}
+
+	withNewFunction := today + `
+func freshlyAdded(staged string) ([]byte, error) {
+	return os.ReadFile(staged)
+}
+`
+	violations := scan(withNewFunction)
+	if len(violations) != 1 {
+		t.Fatalf("a raw call in a new function of downloads_staging.go must be reported once, got: %v", violations)
+	}
+	line := strings.Count(withNewFunction[:strings.Index(withNewFunction, "os.ReadFile")], "\n") + 1
+	for _, want := range []string{fmt.Sprintf("downloads_staging.go:%d:", line), "os.ReadFile"} {
+		if !strings.Contains(violations[0], want) {
+			t.Fatalf("the violation must name %q, got: %s", want, violations[0])
+		}
 	}
 }

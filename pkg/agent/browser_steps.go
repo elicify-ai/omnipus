@@ -12,6 +12,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/pkg/testseam"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools/browser"
 )
@@ -32,14 +33,19 @@ func (s *stepCall) refuse(text string, isError bool) {
 	s.refusal = &tools.ToolResult{ForLLM: text, IsError: isError}
 }
 
-// withOtherTools lets a browser tool ask for the permission of another tool, and
-// browser_steps run its steps.
+// withOtherTools lets a browser tool ask for the permission of another tool and
+// whether a person pressed Stop, and browser_steps run its steps.
 func (ex *agentLoopRunTurnToolsExecute) withOtherTools(ctx context.Context, tc providers.ToolCall) context.Context {
 	tool, ok := ex.rx.rr.rq.ri.rf.rt.ts.agent.Tools.Get(ex.toolName)
 	if !ok || tool.Category() != tools.CategoryBrowser {
 		return ctx
 	}
 	ctx = browser.WithToolPermission(ctx, ex.permissionInside)
+	ts := ex.rx.rr.rq.ri.rf.rt.ts
+	ctx = browser.WithStopRequested(ctx, func() bool {
+		ending, _ := ts.gracefulInterruptRequested()
+		return ending || ts.cancelFired.Load()
+	})
 	if ex.toolName == browser.StepsToolName {
 		r := &stepRunner{whole: ex, tc: tc}
 		ctx = browser.WithStepRunner(ctx, stepFuncs{check: r.CheckStep, run: r.RunStep, personWrote: r.PersonWrote})
@@ -116,7 +122,8 @@ func (r *stepRunner) CheckStep(tool string, args map[string]any) (browser.ToolPe
 func (r *stepRunner) RunStep(limit context.Context, tool string, args map[string]any) browser.StepResult {
 	// The context of a step lives as long as the turn, like that of a single call:
 	// it ends early only when the time of the run is up.
-	ctx, cancel := context.WithCancelCause(r.whole.rx.rr.rq.ri.rf.rt.turnCtx)
+	rt := r.whole.rx.rr.rq.ri.rf.rt
+	ctx, cancel := context.WithCancelCause(browser.StepContext(rt.turnCtx, limit))
 	stop := context.AfterFunc(limit, func() { cancel(context.Cause(limit)) })
 	defer stop()
 
@@ -138,9 +145,12 @@ func (r *stepRunner) RunStep(limit context.Context, tool string, args map[string
 		ex.guardAndDispatch,
 	} {
 		// The hard cut comes seconds after a Stop. Until then the turn runs on.
-		if r.whole.rx.rr.rq.ri.rf.rt.ts.cancelFired.Load() {
+		if rt.ts.cancelFired.Load() {
+			// Only mark a Stop when it prevented the next stage, not when
+			// the run's context was already done.
+			byStop := rt.ts.stopRequested.Load() && limit.Err() == nil
 			ex.releaseAsyncCallback()
-			return browser.StepResult{Stopped: true}
+			return browser.StepResult{Stopped: true, StoppedByTurn: byStop}
 		}
 		switch stage(tc) {
 		case agentLoopRunTurnToolsExecuteReturn:
@@ -157,7 +167,7 @@ func (r *stepRunner) RunStep(limit context.Context, tool string, args map[string
 	return browser.StepResult{
 		Result: ex.toolResult,
 		Text:   ex.stepText,
-		Held:   ex.toolResult.Deferred != nil && ex.toolResult.Deferred.Gate == browserControlDeferralGate,
+		Held:   ex.toolResult.Deferred != nil && !ex.toolResult.IsError,
 	}
 }
 
@@ -233,7 +243,11 @@ func cutStepText(text string, limit int) string {
 	if limit <= 0 || len(runes) <= limit {
 		return text
 	}
-	return fmt.Sprintf("%s\n(cut: the first %d of %d characters)", string(runes[:limit]), limit, len(runes))
+	whole := len(runes)
+	if runes = []rune(browser.ShortenNewPage(text)); len(runes) <= limit {
+		return string(runes)
+	}
+	return fmt.Sprintf("%s\n(cut: the first %d of %d characters)", string(runes[:limit]), limit, whole)
 }
 
 // callContext is what a call's tool runs under.
@@ -246,12 +260,44 @@ func (ex *agentLoopRunTurnToolsExecute) callContext() context.Context {
 
 // startCall records that the tool starts, and reports false if the turn was
 // stopped before. The record of a step is that of the whole call.
-func (ex *agentLoopRunTurnToolsExecute) startCall(tc providers.ToolCall, at time.Time) bool {
+func (ex *agentLoopRunTurnToolsExecute) startCall(tc providers.ToolCall, at time.Time) (started, stopped bool) {
+	rt := ex.rx.rr.rq.ri.rf.rt
+	ts := rt.ts
 	if ex.step != nil {
-		ts := ex.rx.rr.rq.ri.rf.rt.ts
-		return !ts.hardAbortRequested() && !ts.abandoned.Load()
+		return !ts.hardAbortRequested() && !ts.abandoned.Load(), false
 	}
-	return ex.beginStartedTool(tc, at)
+	// The first reply call is fenced by Stop, not by new input. A zero
+	// index alone is not enough: a standalone frame also defaults to zero.
+	calls := ex.rx.rr.normalizedToolCalls
+	firstReplyCall := ex.replyIndex == 0 && len(calls) > 0 && calls[0].ID == tc.ID
+	testseam.BeforeToolStart(tc.ID)
+	var o *startedToolOutcome
+	var allowedByStop bool
+	if !rt.al.admitBeforeToolSteering(ts.sessionKey, firstReplyCall, func() {
+		allowedByStop = ts.admitUnlessStopped(func() { o = ex.reserveStartedTool(tc, at, firstReplyCall) })
+	}) {
+		ex.startDeferredForSteering = true
+		return false, false
+	}
+	if !allowedByStop {
+		return false, true
+	}
+	if o == nil {
+		return false, false
+	}
+	// Show the start and attempt its write outside the admission lock.
+	// The cut joins this attempt before saving or publishing an end.
+	ex.announceStart(tc)
+	o.writeStartedReceipt()
+	testseam.AfterToolStart(tc.ID)
+	// A hard cut can win while the start is shown or saved. The call then ends
+	// as cancelled, so its tool must not run.
+	if ts.hardAbortRequested() || ts.abandoned.Load() {
+		return false, false
+	}
+	ex.sendToolFeedback(tc)
+	// Sending the tool line can wait for seconds, so the cut is checked again.
+	return !ts.hardAbortRequested() && !ts.abandoned.Load(), false
 }
 
 // settleRefusedCall writes a refusal into the call's transcript record. A step has

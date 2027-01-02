@@ -1175,7 +1175,8 @@ func (a *restAPI) updateConfig(w http.ResponseWriter, r *http.Request) {
 	// Deep merge nested objects so partial updates don't wipe sibling keys
 	// (e.g., updating gateway.port must not delete gateway.users).
 	var changed []configKeyPath
-	if _, err := a.safeUpdateConfigJSONRecorded(applyFailedSourceRefresh, removingRetiredToolLoadingKeys(func(m map[string]any) error {
+	var imageBefore, imageAfter *config.ImageCreationModel
+	if err := a.saveConfigBody(removingRetiredToolLoadingKeys(func(m map[string]any) error {
 		// #1519 C-3 / C-7: the effective retention and Performance values
 		// before the merge — the baseline checkConfigEffectUnchanged compares.
 		effectBefore, effectErr := storedConfigEffect(m)
@@ -1198,30 +1199,8 @@ func (a *restAPI) updateConfig(w http.ResponseWriter, r *http.Request) {
 			// no baseline to compare against — refuse rather than guess.
 			return fmt.Errorf("stored agents section does not decode: %w", fpErr)
 		}
-		for k, v := range updates {
-			var parsed any
-			if err := json.Unmarshal(v, &parsed); err != nil {
-				return fmt.Errorf("invalid value for %q: %w", k, err)
-			}
-			// Issue #638: strip GET round-trip placeholders from any
-			// tools.mcp.servers.<name>.headers in this write, so a
-			// whole-config read-modify-write never persists "[redacted]" as a
-			// literal (the live value stays under header_refs). Runs after the
-			// literal-value guard above, so anything still standing here is a
-			// placeholder or an empty string.
-			dropRedactedMCPServerHeaderValues(parsed)
-			// S-01: the read-only gateway.log_level_env_override is never stored.
-			dropReadOnlyConfigFields(k, parsed)
-			// Deep merge maps; replace scalars/arrays.
-			if existingMap, ok := m[k].(map[string]any); ok {
-				if newMap, ok := parsed.(map[string]any); ok {
-					for nk, nv := range newMap {
-						existingMap[nk] = nv
-					}
-					continue // merged into existing map
-				}
-			}
-			m[k] = parsed
+		if err := mergeConfigBody(m, updates); err != nil {
+			return err
 		}
 		if err := preserveProtectedAgentDefaults(m, protected); err != nil {
 			return err
@@ -1240,12 +1219,17 @@ func (a *restAPI) updateConfig(w http.ResponseWriter, r *http.Request) {
 		if err := checkConfigEffectUnchanged(effectBefore, m, typedBody); err != nil {
 			return err
 		}
+		if err := refuseLeftOutMCPServers(stored, m); err != nil {
+			return err
+		}
+		var imageErr error
+		if imageBefore, imageAfter, imageErr = a.checkImageModelInDocument(stored, m); imageErr != nil {
+			return imageErr
+		}
 		changed = changedConfigKeys(stored, m)
 		return nil
 	}), func() []configKeyPath { return changed }); err != nil {
-		var refusal *requestRefusalError
-		if errors.As(err, &refusal) {
-			jsonErr(w, http.StatusBadRequest, refusal.Error())
+		if writeRequestRefusal(w, err) {
 			return
 		}
 		// #995 / FR-102: config.json was written, the live refresh failed —
@@ -1253,6 +1237,7 @@ func (a *restAPI) updateConfig(w http.ResponseWriter, r *http.Request) {
 		// the write lock (safeUpdateConfigJSONRecorded).
 		var refreshErr *configRefreshError
 		if errors.As(err, &refreshErr) {
+			a.auditImageModelChange(imageModelChangeByRequest(r), imageBefore, imageAfter)
 			logsafeError("rest: save config: written but not applied", "error", err)
 			writeSavedNotRefreshed(w, savedNotRefreshedText, changed)
 			return
@@ -1264,9 +1249,13 @@ func (a *restAPI) updateConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		logsafeError("rest: save config", "error", err)
+		if writeUnreadableAgentRecords(w, err) {
+			return
+		}
 		jsonServerFailure(w, http.StatusInternalServerError, "could not save config", err)
 		return
 	}
+	a.auditImageModelChange(imageModelChangeByRequest(r), imageBefore, imageAfter)
 
 	a.getConfig(w)
 }

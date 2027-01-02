@@ -12,11 +12,11 @@
 //	developer mode, a LIVE sign-in cookie, an ordinary authenticated GET
 //	(/api/v1/config — not the preview mint, not the sign-in list): ZERO
 //	bcrypt compares, and the answer is still 200.
-//	TestBrowserSessions_BypassMintPaysExactlyOneCompare — T2: the same
+//	TestBrowserSessions_BypassMintPaysNoBcryptCompare — T2: the same
 //	setup, the preview-mint POST driven through the REAL route (the
 //	httptest server's full middleware chain — bypass resolution, CSRF —
 //	never a handler call, so a second lookup hidden in a context re-wrap
-//	is counted): EXACTLY ONE compare, and the minted grant is keyed to
+//	is counted): ZERO bcrypt compares, and the minted grant is keyed to
 //	that sign-in — the link serves before the sign-in ends and is refused
 //	after it (the same checks the bypass matrix makes in
 //	browser_sessions_bypass_mint_test.go).
@@ -68,9 +68,9 @@ func TestBrowserSessions_BypassOrdinaryRequestPaysNoCompare(t *testing.T) {
 			"(only preview links and the sign-in list need the sign-in); counted %d", compares)
 }
 
-// TestBrowserSessions_BypassMintPaysExactlyOneCompare — T2: the mint pays
-// exactly one compare and its grant is keyed to the sign-in.
-func TestBrowserSessions_BypassMintPaysExactlyOneCompare(t *testing.T) {
+// TestBrowserSessions_BypassMintPaysNoBcryptCompare — T2: the mint pays
+// zero bcrypt compares and its grant is keyed to the sign-in.
+func TestBrowserSessions_BypassMintPaysNoBcryptCompare(t *testing.T) {
 	home := t.TempDir()
 	laneCBypassMintFixture(t, home)
 	_, entry := laneCSeedStoreUser(t, home, laneCUsername)
@@ -85,6 +85,15 @@ func TestBrowserSessions_BypassMintPaysExactlyOneCompare(t *testing.T) {
 	})
 	t.Cleanup(restore)
 
+	wrongEntry := entry
+	wrongEntry.Secret = laneCWrongSecret(entry.Secret)
+	wrong := laneCBrowserFromEntry(t, srv, wrongEntry)
+	refused := wrong.do(http.MethodPost, "/api/v1/library/preview-token", laneCBypassMintBodyWire(), true)
+	defer refused.Body.Close()
+	laneCRequireStatus(t, refused, http.StatusUnauthorized, "a correct id with a wrong secret must not mint a preview token")
+	require.NotContains(t, laneCDecode(t, refused), "token", "a wrong secret grants no preview token")
+	require.EqualValues(t, 0, compares, "a wrong browser secret must be refused without bcrypt")
+
 	// The mint through the REAL route: the full middleware chain resolves the
 	// bypass identity and the CSRF pair; the count therefore sees every
 	// lookup the request performs, wherever it hides.
@@ -95,8 +104,8 @@ func TestBrowserSessions_BypassMintPaysExactlyOneCompare(t *testing.T) {
 	minted := laneCDecode(t, res)
 	mintedURL, _ := minted["url"].(string)
 	require.NotEmpty(t, mintedURL, "the 201 mint must return the preview url (the mint's response shape)")
-	require.EqualValues(t, 1, compares,
-		"the mint request must pay EXACTLY ONE bcrypt compare (the sign-in lookup runs once, on first use); counted %d", compares)
+	require.EqualValues(t, 0, compares,
+		"the mint request must perform zero bcrypt comparisons; counted %d", compares)
 
 	// The grant is keyed to that sign-in (FR-092): the link serves before the
 	// end and is refused after it. These are the bypass matrix's own checks,

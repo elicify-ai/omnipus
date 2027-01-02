@@ -273,6 +273,54 @@ func CoversForGrant(container, candidate string) bool {
 	return coversForGrantChain(container, candidate, chain, ok)
 }
 
+// GrantedRootOf returns the one of roots that path lies in, and the length of
+// the leading part of path that names it, which may be another spelling of the
+// same folder: an accent, upper or lower case, a link. No root gives "" and 0.
+//
+// The file system decides which folder a name means. Where it cannot, because
+// the root or that part of path is missing or cannot be reached, only exactly
+// the same text counts. The same holds for a root whose own path now leads
+// through a link: it no longer names the folder that was granted.
+//
+// The shortest part wins: a link inside one root that leads to another is part
+// of the first. path is absolute and judged as written; a caller that must not
+// follow a link out of the root checks the resolved path.
+func GrantedRootOf(path string, roots []string) (root string, length int) {
+	if !filepath.IsAbs(path) {
+		return "", 0
+	}
+	folders := make([]os.FileInfo, len(roots)) // nil: by text only
+	for i, root := range roots {
+		info, err := os.Stat(root)
+		if err != nil {
+			continue
+		}
+		if resolved, linkErr := filepath.EvalSymlinks(root); linkErr == nil && resolved == root {
+			folders[i] = info
+		}
+	}
+	exists := true
+	top := len(filepath.VolumeName(path)) + 1
+	for end := top; end <= len(path); end++ {
+		if rest := path[end:]; end > top && rest != "" && !os.IsPathSeparator(rest[0]) {
+			continue
+		}
+		part := path[:end]
+		var info os.FileInfo
+		if exists {
+			var err error
+			info, err = os.Stat(part)
+			exists = err == nil // nothing below a missing part exists either
+		}
+		for i, root := range roots {
+			if part == root || exists && folders[i] != nil && os.SameFile(info, folders[i]) {
+				return root, end
+			}
+		}
+	}
+	return "", 0
+}
+
 // coversForGrantChain is CoversForGrant with a caller-supplied ancestor chain.
 func coversForGrantChain(container, candidate string, chain []os.FileInfo, chainOK bool) bool {
 	switch identityRelation(chain, chainOK, container) {

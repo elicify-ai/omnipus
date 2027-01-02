@@ -1696,6 +1696,12 @@ func (va *agentLoopRunVerifierAdjudication) resolveJudge(attempt int) agentLoopR
 		va.ret6 = nil
 		return agentLoopRunVerifierAdjudicationReturn
 	}
+	if va.judgeInst.MaxTokens > 0 {
+		va.prompt = fmt.Sprintf("Each of your answers has room for at most %d tokens, your thinking included. "+
+			"An answer that is cut off can't be used. Think briefly, keep quotes and reasons short, "+
+			"and make sure the JSON is complete with a verdict for every criterion.\n\n%s",
+			va.judgeInst.MaxTokens, va.prompt)
+	}
 	return agentLoopRunVerifierAdjudicationNext
 }
 
@@ -1704,7 +1710,8 @@ func (va *agentLoopRunVerifierAdjudication) dispatchTurn() {
 	// The Judge keeps its own check time limit (founder, issue #1306), tagged
 	// with ErrJudgeTimeLimit so its expiry is reported as exactly that —
 	// never as "the model provider didn't answer".
-	callCtx, cancel := context.WithTimeoutCause(va.ctx, va.al.judgeTurnTimeout(), ErrJudgeTimeLimit)
+	judgeLimit := va.al.judgeTurnTimeout()
+	callCtx, cancel := context.WithTimeoutCause(va.ctx, judgeLimit, newJudgeTimeLimitCause(int(judgeLimit/time.Second)))
 	// FR-033/R3-10/R3-11 (F2 half): plumb the engine-set inspect_session
 	// target scope onto the verifier's own turn ctx BEFORE dispatch — the
 	// ctx propagates through processTaskDirect's own derivation
@@ -1983,8 +1990,8 @@ func truncatedVerdictIsComplete(partial string, proseCriteria []task.AcceptanceC
 // turnState.turnID — see verifier_budget.go's package doc comment for the
 // (sound) reasons turnID rather than a context.Context value: the byte-cap
 // consumer is admitToolResult, which is handed a *turnState and no ctx. But
-// turnID is minted INSIDE runAgentLoop (al.newTurnEventScope, "<agentID>-turn
-// -<seq>" off a process-wide atomic), so processTaskDirect's caller cannot
+// turnID is minted INSIDE runAgentLoop (al.newTurnEventScope: the saved boot
+// counter plus a process-wide atomic, see verifier_budget.go), so processTaskDirect's caller cannot
 // know it, cannot predict it, and has nowhere to register anything. The
 // result was that RegisterVerifierBudget and RegisterVerifierCapture had no
 // production call site at all: verifierBudgetForTurn returned nil on every

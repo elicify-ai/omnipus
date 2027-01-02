@@ -9,10 +9,13 @@
 
 import { useCallback, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { X } from '@phosphor-icons/react'
+import { Button } from '@/components/ui/button'
 import { EffortControl } from '@/components/ui/model-effort-picker'
 import { fetchConfig, type Agent } from '@/lib/api'
 import { providersCatalogQueryOptions } from '@/lib/providersCatalogQuery'
 import { chatInheritedEffort } from '@/lib/effort/chatEffort'
+import { effortLabel } from '@/lib/effort/mapEffort'
 import { findServedRow } from '@/lib/effort/servedReasoning'
 import { useEffortSwitch, type EffortPair, type EffortSwitch } from '@/lib/effort/useEffortSwitch'
 import { useChatStore } from '@/store/chat'
@@ -31,6 +34,8 @@ export interface ComposerEffort {
   inherit: string
   note: string | null
   setNote: (note: string | null) => void
+  /** The model catalog is loaded; until then the control shows its own loading or failed line. */
+  catalogReady: boolean
 }
 
 /** The chat's effort state and its model-switch transaction. */
@@ -55,8 +60,9 @@ export function useComposerEffort({ agent, model, provider, commitPair }: Compos
     [commitPair, setNextEffort, nextEffort, nextEffortByCommand],
   )
   const value = useMemo(() => ({ provider, model, effort: nextEffort }), [provider, model, nextEffort])
-  const switcher = useEffortSwitch({ value, inherit, lookup, onCommit, ready: catalogQuery.status === 'success' })
-  return { switcher, inherit, note, setNote }
+  const catalogReady = catalogQuery.status === 'success'
+  const switcher = useEffortSwitch({ value, inherit, lookup, onCommit, ready: catalogReady })
+  return { switcher, inherit, note, setNote, catalogReady }
 }
 
 interface ComposerEffortChipProps {
@@ -74,7 +80,36 @@ export function ComposerEffortChip({ effort, model, provider, disabled = false, 
   const nextEffort = useChatStore((s) => s.nextEffort)
   const nextEffortByCommand = useChatStore((s) => s.nextEffortByCommand)
   const setNextEffort = useChatStore((s) => s.setNextEffort)
-  if (!model && !effort.switcher.pending) return null
+  function pickEffort(value: string) {
+    setNextEffort(value, false, 'user')
+    effort.setNote(null)
+    onSaved()
+  }
+  if (!model && !effort.switcher.pending) {
+    if (!nextEffort) return null
+    // The model is not known yet, so there are no levels to offer. The chat's
+    // effort still goes out with the next message: show it, and let it be cleared.
+    if (effort.catalogReady) {
+      const clearLabel = `Effort: ${effortLabel(nextEffort)}. Clear it for this chat`
+      return (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={disabled}
+          tabIndex={tabIndex}
+          aria-label={clearLabel}
+          title={clearLabel}
+          onClick={() => pickEffort('')}
+          data-testid="effort-chip"
+          className="shrink-0 gap-[var(--space-1)] border border-solid border-[var(--color-border)]"
+        >
+          {effortLabel(nextEffort)}
+          <X size={12} aria-hidden="true" className="shrink-0" />
+        </Button>
+      )
+    }
+  }
   return (
     <EffortControl
       scope="chat"
@@ -87,11 +122,7 @@ export function ComposerEffortChip({ effort, model, provider, disabled = false, 
       cancelFocusTarget={() => document.querySelector<HTMLElement>('[data-testid="composer-model-selector"]')}
       note={effort.note}
       announcement={effort.switcher.announcement}
-      onChange={(value) => {
-        setNextEffort(value, false, 'user')
-        effort.setNote(null)
-        onSaved()
-      }}
+      onChange={pickEffort}
       disabled={disabled}
       tabIndex={tabIndex}
       data-testid="effort-chip"

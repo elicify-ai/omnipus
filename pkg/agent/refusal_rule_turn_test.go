@@ -122,7 +122,7 @@ func TestRefusalRule_StatusExceptionsKeepTheirMessage(t *testing.T) {
 	}{
 		{402, CodeQuotaBilling},
 		{429, CodeRateLimited},
-		{503, CodeNetwork},
+		{503, CodeProviderError},
 		{403, CodeContentPolicy}, // control: the exception list is exactly 402, 429 and 5xx
 	} {
 		got := TranslateTurnError(&common.ProviderError{Status: tc.status, Body: policyBody}).Code

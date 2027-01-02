@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Warning, Clock, X } from '@phosphor-icons/react'
-import { cn } from '@/lib/utils'
-import { IconButton } from '@/components/ui/icon-button'
+import { carrierToSystemLine, type SystemLineContent } from '@/lib/system-line-adapter'
+import { SystemLine, systemLineAnnouncement } from './SystemLine'
 
 export interface RateLimitIndicatorProps {
   scope: 'agent' | 'channel' | 'global'
@@ -23,8 +22,24 @@ function formatSeconds(raw: number): string {
   return rem > 0 ? `${m}m ${rem}s` : `${m}m`
 }
 
+/** Omnipus's own model-request limit ends the reply; its failed reply is the one line (§11.2, agent_request_limit). */
+function isModelRequestLimit(resource: string, tool?: string): boolean {
+  return resource === 'llm_call' && !tool
+}
+
+export const RATE_LIMIT_CLEARED_TEXT = 'Retry available — rate limit cleared'
+
+/**
+ * Omnipus's own tool-call limit (SEC-26) as one amber SystemLine with the
+ * countdown, then a grey line once the wait is over, until dismissed. The
+ * model-request limit draws nothing here: the reply fails with the server's
+ * sentence, and that failed reply is the only line. Each state gets a new
+ * live region, so a screen reader hears it once and never the countdown.
+ */
 export function RateLimitIndicator({
+  scope,
   resource,
+  policyRule,
   retryAfterSeconds,
   tool,
   onDismiss,
@@ -50,54 +65,35 @@ export function RateLimitIndicator({
     return () => clearInterval(id)
   }, [remaining])
 
-  const isToolCall = resource === 'tool_call' || !!tool
-  const label = isToolCall
-    ? `Tool call rate limited${tool ? ` (${tool})` : ''}`
-    : 'LLM call rate limited'
+  if (isModelRequestLimit(resource, tool)) return null
 
+  const waiting = carrierToSystemLine({
+    type: 'rate_limit',
+    session_id: '',
+    scope,
+    resource,
+    policy_rule: policyRule,
+    retry_after_seconds: retryAfterSeconds,
+    ...(tool ? { tool } : {}),
+  })
+  if (!waiting) return null
   const canRetry = remaining <= 0
+  const line: SystemLineContent = canRetry
+    ? { line_id: waiting.line_id, line_type: 'warning', text: RATE_LIMIT_CLEARED_TEXT, min_level: 'normal' }
+    : { ...waiting, text: `${waiting.text} — Retry in ${formatSeconds(remaining)}` }
 
   return (
-    <div
-      className={cn(
-        'flex items-start gap-[var(--space-2)] px-[var(--space-2-5)] py-[var(--space-2)] rounded-lg border text-[length:var(--type-utility-xs-size)]',
-        canRetry
-          ? 'border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-success)_5%,transparent)] text-[var(--color-success)]'
-          : 'border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_5%,transparent)] text-[var(--color-warning)]',
-      )}
-      role="status"
-      aria-live="polite"
-    >
-      {canRetry ? (
-        <Clock size={13} className="mt-[var(--space-0-5)] shrink-0 text-[var(--color-success)]" />
-      ) : (
-        <Warning size={13} className="mt-[var(--space-0-5)] shrink-0 text-[var(--color-warning)]" weight="fill" />
-      )}
-
-      <div className="flex-1 min-w-0">
-        {canRetry ? (
-          <span className="font-medium">Retry available — rate limit cleared</span>
-        ) : (
-          <>
-            <span className="font-medium">{label}</span>
-            <span className="mx-[var(--space-1)] text-[var(--color-muted)]">—</span>
-            <span>
-              Retry in{' '}
-              <span className="font-mono font-semibold">{formatSeconds(remaining)}</span>
-            </span>
-          </>
-        )}
-      </div>
-
-      <IconButton
-        size="sm"
-        variant="ghost"
-        onClick={onDismiss}
-        className="shrink-0 mt-[var(--space-0-5)]"
-        aria-label="Dismiss rate limit notice"
-      >
-        <X size={12} />
-      </IconButton>
+    <div className="min-w-0" data-testid="rate-limit-indicator">
+      {/* Replace only the announcement on clearing, keeping dismiss focus. */}
+      <SystemLine
+        line={line}
+        provenance="live"
+        announcement={systemLineAnnouncement(canRetry ? line : waiting)}
+        announcementKey={canRetry ? 'cleared' : 'waiting'}
+        settled={canRetry}
+        testId="rate-limit-line"
+        dismiss={{ label: 'Dismiss rate limit notice', onClick: onDismiss }}
+      />
     </div>
   )
 }

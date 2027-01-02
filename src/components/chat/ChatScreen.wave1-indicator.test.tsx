@@ -241,7 +241,7 @@ describe('live inline indicator', () => {
   beforeEach(() => {
     vi.stubGlobal('ResizeObserver', ResizeObserverStub)
     useToolApprovalStore.setState({ queue: [], resolvedIds: [] })
-    useChatPreferencesStore.getState().setVerboseChatEnabled(false)
+    useChatPreferencesStore.getState().setDetailLevel('normal')
   })
 
   afterEach(() => {
@@ -422,11 +422,11 @@ describe('live inline indicator', () => {
     const bubble = assistantBubble(await mount())
     expect(within(bubble).getByTestId('reply-status-fallback')).toHaveTextContent('Thinking…')
     expectMarkMotion(bubble, 'working')
-    act(() => useChatPreferencesStore.getState().setVerboseChatEnabled(true))
+    act(() => useChatPreferencesStore.getState().setDetailLevel('verbose'))
     expect(within(bubble).getByTestId('reply-status-fallback')).toHaveTextContent('Thinking…')
     expect(within(bubble).queryByText(description)).not.toBeInTheDocument()
     expectMarkMotion(bubble, 'working')
-    act(() => useChatPreferencesStore.getState().setVerboseChatEnabled(false))
+    act(() => useChatPreferencesStore.getState().setDetailLevel('normal'))
     expect(within(bubble).getByTestId('reply-status-fallback')).toHaveTextContent('Thinking…')
     expectMarkMotion(bubble, 'working')
   })
@@ -564,7 +564,7 @@ describe('current todo yields to notices in the real live runtime — round 2', 
   beforeEach(() => {
     vi.stubGlobal('ResizeObserver', ResizeObserverStub)
     useToolApprovalStore.setState({ queue: [], resolvedIds: [] })
-    useChatPreferencesStore.getState().setVerboseChatEnabled(false)
+    useChatPreferencesStore.getState().setDetailLevel('normal')
   })
 
   afterEach(() => {
@@ -629,7 +629,7 @@ describe('plain, replay, and idle bubbles', () => {
     // Feature-detect is at render time. Undefined selects PlainMessageList.
     ;(globalThis as { ResizeObserver?: unknown }).ResizeObserver = undefined
     useToolApprovalStore.setState({ queue: [], resolvedIds: [] })
-    useChatPreferencesStore.getState().setVerboseChatEnabled(false)
+    useChatPreferencesStore.getState().setDetailLevel('normal')
   })
 
   afterEach(() => {

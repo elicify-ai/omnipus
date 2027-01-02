@@ -495,6 +495,7 @@ func (fc *FallbackChain) Execute(
 				left = 1
 			}
 			attemptCtx, attemptCancel := fc.candidateBudget(ctx, left, candidate)
+			attemptCtx = withAttemptPosition(attemptCtx, AttemptPosition{Candidate: i, RetryRound: attemptNo - 1})
 			resp, err := run(attemptCtx, candidate.Provider, candidate.Model)
 			attemptCancel() // release resources immediately; do not defer inside the loop
 
@@ -543,8 +544,7 @@ func (fc *FallbackChain) Execute(
 					Error:    err,
 					Duration: fc.since(candStart),
 				})
-				return nil, fmt.Errorf("fallback: unclassified error from %s/%s: %w",
-					candidate.Provider, candidate.Model, err)
+				return nil, &UnclassifiedAttemptError{Provider: candidate.Provider, Model: candidate.Model, Err: err}
 			}
 
 			// Non-retriable error: abort immediately.
@@ -592,6 +592,7 @@ func (fc *FallbackChain) Execute(
 						Reason:      plan.reason,
 						SentAt:      sentAt,
 						RetryAt:     sentAt.Add(plan.wait),
+						Err:         err,
 					})
 				}
 				if werr := fc.sleepCtx(ctx, plan.wait); werr != nil {
@@ -771,6 +772,21 @@ func (fc *FallbackChain) ExecuteImage(
 
 	return nil, &FallbackExhaustedError{Attempts: result.Attempts}
 }
+
+// UnclassifiedAttemptError is a candidate's failure the chain could not
+// classify, so it stopped there. It names the candidate, so the final line
+// can name the provider (notifications spec §13.8 row A3, R-4).
+type UnclassifiedAttemptError struct {
+	Provider string
+	Model    string
+	Err      error
+}
+
+func (e *UnclassifiedAttemptError) Error() string {
+	return fmt.Sprintf("fallback: unclassified error from %s/%s: %v", e.Provider, e.Model, e.Err)
+}
+
+func (e *UnclassifiedAttemptError) Unwrap() error { return e.Err }
 
 // FallbackExhaustedError indicates all fallback candidates were tried and failed.
 type FallbackExhaustedError struct {

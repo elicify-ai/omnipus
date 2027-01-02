@@ -496,6 +496,9 @@ jobs:
         with:
           chrome-version: stable
 
+      - name: Install ffmpeg (two tests read the pictures of a recorded video with it)
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
       - name: Verify and pin the declared Chrome for measurement gates
         # One source of truth: setup-chrome's exact chrome-path output.
         # requireBrowserOrFail reads this pin before any PATH probe and fails
@@ -634,12 +637,12 @@ jobs:
         #
         # Targeted -run rather than a whole-package run, deliberately: unlike
         # pkg/tools/browser (a package that IS the browser feature),
-        # pkg/gateway is a ~2,000-test package where only these four tests
+        # pkg/gateway is a ~2,000-test package where only these three tests
         # are Chrome-gated. A whole-package pass-floor here would either be
         # guessed without ever having been measured (this job cannot run the
         # full gateway suite twice just to derive one), or duplicate the main
         # "Tests" job's own (now-fixed) assertion pass-for-pass for zero new
-        # signal. Naming the four exactly means the floor below is exact and
+        # signal. Naming the three exactly gives an exact count below,
         # verified by grep, not estimated — but it also means a FUTURE test
         # gated by browserWSSkipIfNoBrowser won't be swept in here
         # automatically; grep for new call sites the next time this list is
@@ -647,7 +650,7 @@ jobs:
         run: |
           set -euo pipefail
           go test -v -tags goolm,stdjson -count=1 -timeout 300s \
-            -run '^(TestBrowserWS_Input_Navigate_SSRFBlocked_FullRoundTrip|TestBrowserWS_Control_ControlledByOther_BroadcastsToSecondConnection|TestBrowserWS_Attach_AnnouncesWebRTCAvailabilityOnSameConnection|TestHandleBrowserInspect_Success_MarshalsTagTextHtml)$' \
+            -run '^(TestBrowserWS_Input_Navigate_SSRFBlocked_FullRoundTrip|TestBrowserWS_Attach_AnnouncesWebRTCAvailabilityOnSameConnection|TestHandleBrowserInspect_Success_MarshalsTagTextHtml)$' \
             ./pkg/gateway 2>&1 | tee /tmp/gateway-browser-e2e.log
 
           if grep -qE 'skipping browser E2E test|no managed Chrome for' /tmp/gateway-browser-e2e.log; then
@@ -656,10 +659,10 @@ jobs:
             exit 1
           fi
 
-          passes=$(grep -c -- '--- PASS' /tmp/gateway-browser-e2e.log || true)
+          passes=$(grep -c -- '^--- PASS:' /tmp/gateway-browser-e2e.log || true)
           echo "pkg/gateway real-Chrome passing tests: $passes"
-          if [ "$passes" -lt 4 ]; then
-            echo "::error::Only $passes of the 4 known browserWSSkipIfNoBrowser-gated pkg/gateway tests passed. Coverage has silently shrunk (or one of the four was renamed/removed without updating this step)." >&2
+          if [ "$passes" -ne 3 ]; then
+            echo "::error::Expected exactly 3 passing Chrome-gated pkg/gateway tests, got $passes. Check the test results and the named selector." >&2
             exit 1
           fi
 
@@ -786,18 +789,20 @@ jobs:
 
   browser-e2e-outside:
     name: "Real-Chrome tests outside pkg/tools/browser"
-    # tests/browserpages and pkg/agent have real-Chrome tests of their own. On
+    # tests/browserpages, pkg/agent and pkg/gateway have real-Chrome tests of their own. On
     # linux/arm64 there is no Chrome and they skip; this job is where each of
     # them has to pass by name (scripts/chrome-tests-outside-browser.txt).
+    # The ordinary agent shard leaves its listed tests to this job, so Go
+    # changes must not depend on the fast-tier verdict. Keep that prerequisite
+    # for other code changes.
     runs-on: ubuntu-latest
     timeout-minutes: 45
     needs: [changes, fast-tier]
-    # Same shape as browser-e2e-parts, for the reason given there.
     if: >-
       !cancelled() &&
       needs.changes.outputs.code == 'true' &&
       needs.changes.result == 'success' &&
-      needs.fast-tier.result == 'success'
+      (needs.changes.outputs.go == 'true' || needs.fast-tier.result == 'success')
     env:
       CGO_ENABLED: "0"
     steps:
@@ -814,6 +819,10 @@ jobs:
         uses: browser-actions/setup-chrome@v2
         with:
           chrome-version: stable
+
+      - name: Stub the SPA folder pkg/gateway embeds
+        run: |
+          mkdir -p pkg/gateway/spa/assets && echo '<!doctype html>' > pkg/gateway/spa/index.html && touch pkg/gateway/spa/assets/.keep
 
       - name: Run them and require a pass from each
         env:
@@ -1017,8 +1026,8 @@ jobs:
           node --input-type=module -e '
             import { readFileSync } from "node:fs";
             const { stats } = JSON.parse(readFileSync("input-fixture-results.json", "utf8"));
-            if (stats.expected !== 4 || stats.unexpected !== 0 || stats.skipped !== 0 || stats.flaky !== 0) {
-              throw new Error("Expected four passing local fixture tests: " + JSON.stringify(stats));
+            if (stats.expected !== 7 || stats.unexpected !== 0 || stats.skipped !== 0 || stats.flaky !== 0) {
+              throw new Error("Expected seven passing local fixture tests: " + JSON.stringify(stats));
             }
           '
 
@@ -1040,6 +1049,24 @@ jobs:
             }
           '
 
+      - name: Run live view Retry button test in Playwright
+        # #2334: real mouse and key presses on Retry in the live browser view.
+        # The spec builds and serves its own harness page and has its own
+        # config; it is not collected by the shared playwright.config.ts.
+        # Chromium is already installed by the step above.
+        if: matrix.group == 'lib-store'
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ github.workspace }}/retry-press-results.json
+        run: |
+          npx playwright test --config=tests/browser-acceptance/retry-press.config.ts --reporter=list,json
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const { stats } = JSON.parse(readFileSync("retry-press-results.json", "utf8"));
+            if (stats.expected !== 3 || stats.unexpected !== 0 || stats.skipped !== 0 || stats.flaky !== 0) {
+              throw new Error("Expected three passing Retry button tests: " + JSON.stringify(stats));
+            }
+          '
+
       - name: Upload local input fixture failure evidence
         if: failure() && matrix.group == 'lib-store'
         uses: actions/upload-artifact@v7
@@ -1048,6 +1075,7 @@ jobs:
           path: |
             input-fixture-results.json
             agent-profile-sheet-results.json
+            retry-press-results.json
             test-results/
           retention-days: 7
 
@@ -1184,11 +1212,19 @@ jobs:
           fi
       - run: npm run build:storybook
       - name: Run browser checks for ${{ matrix.project }}
-        run: npx playwright test --config=playwright.design-system.config.ts tests/design-system/browser.spec.ts --project=${{ matrix.project }}
+        id: browser-checks
+        run: npx playwright test --config=playwright.design-system.config.ts tests/design-system/browser.spec.ts tests/design-system/system-line-layout.browser.spec.ts --project=${{ matrix.project }}
         timeout-minutes: 27
         env:
           STORYBOOK_STATIC_DIR: dist/storybook
           CI: "true"
+      - name: Upload failed WebKit Storybook traces
+        if: failure() && matrix.project == 'webkit' && steps.browser-checks.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: design-system-webkit-failure-traces-${{ github.run_attempt }}
+          path: test-results/design-system-browser-artifacts/**/trace.zip
+          retention-days: 7
       - name: Move per-project browser evidence (for merge)
         if: always()
         run: |
@@ -2042,13 +2078,8 @@ jobs:
           echo "race_shards=$race_shards" >> "$GITHUB_OUTPUT"
 
       - name: Test the sharded-runner partitioner and completeness check
-        # scripts/gateway-test-shards.py is what both sharded runners
-        # (run-gateway-sharded.sh, run-agent-sharded.sh) use to decide which
-        # tests each shard binary runs (`list`) and to prove after the run
-        # that every listed test produced a result (`verify`). A bug there
-        # silently narrows EVERY Go shard at once, so the tool carries its
-        # own unit tests (stdlib-only, ~0.1s) and they run where the shard
-        # matrix is computed.
+        # The partitioner selects the tests for each shard and checks their
+        # results afterwards. Test both steps before using the shard matrix.
         run: python3 scripts/gateway-test-shards_test.py
 
   chat-history-core:
@@ -2320,11 +2351,8 @@ jobs:
           # 20m ceiling. The shard now compiles once and runs pkg/agent in 4
           # parallel shard binaries with a 10m PER-SHARD budget (see the
           # branch below); the primary hang signal therefore fires at 10m.
-          # $go_timeout=20m now applies ONLY to the flake-filter isolated
-          # re-run below, where a serial pkg/agent re-run needs the full
-          # ~11-12 min measured budget — keeping it avoids recreating the
-          # documented "re-run died before it could classify" bug (the
-          # gateway 10m03s evidence above).
+          # The isolated agent repeat keeps its 20-minute budget and uses
+          # the same test selection as the parallel run.
           packages=$(python3 scripts/go-test-shards.py test "$SHARD") || exit 1
           mapfile -t pkgs <<< "$packages"
           parallel=()
@@ -2333,11 +2361,9 @@ jobs:
           shard_code=0
           rest_code=0
           if [ "$SHARD" = "agent" ]; then
-            # Compile-once sharded execution for pkg/agent (#1487, part 2) —
-            # the same mechanism the gateway shard uses (#1487, part 1):
-            # one `go test -c`, N parallel copies with disjoint -run regexes
-            # (scripts/run-agent-sharded.sh, partitioner
-            # scripts/gateway-test-shards.py is package-agnostic).
+            # Compile once and run disjoint shards in parallel. The ordinary
+            # agent shard and its isolated repeat leave the listed real-Chrome
+            # tests to the dedicated job.
             #
             # Evidence (before this change): pkg/agent measured 889.116s on
             # run 40958296852 (job 123755261549) with -p 1 — 165s
@@ -2360,29 +2386,13 @@ jobs:
             # pkg/agent — so 10m holds ~1.6-2x headroom on runner hardware
             # and no limit was raised anywhere.
             #
-            # go_timeout (20m) below is now ONLY the flake-filter isolated
-            # re-run budget: a serial pkg/agent re-run measured ~11-12 min
-            # after the projection cut (889s CI minus ~215s projection
-            # saving), so a tighter re-run budget would recreate the
-            # documented misclassification bug where the re-run dies before
-            # it can classify (see the gateway 10m03s evidence above).
-            #
-            # The runner script also hardens the path (2026-10-30 run-test
-            # review): each shard runs from pkg/agent itself (`go test` runs
-            # tests with the package dir as cwd — tests read
-            # testdata/todo_rule_q2.txt relative to it), a failed partition
-            # step is FATAL (the old process substitution could yield a
-            # green zero-shard run), and after the run the partitioner's
-            # `verify` completeness check fails the job unless every
-            # runnable listed test produced a --- PASS/FAIL/SKIP result
-            # line. On failure the runner also prints go test's
-            # `FAIL <pkg import path>` summary line — a test binary run ends
-            # in a bare `FAIL` with no package path, which the flake filter
-            # below cannot extract a package from — so the DATA RACE /
-            # --- FAIL carve-outs and the flake filter keep working on this
-            # step's output exactly as they did for the plain go test call.
-            # The race step below reuses the same script with --race.
-            shard_out=$(bash scripts/run-agent-sharded.sh --shards 4 --timeout 10m --tags goolm,stdjson,s1seams 2>&1)
+            # Each shard runs from its package directory. The completeness
+            # check requires a result for every test not left to the Chrome
+            # job and makes sure no excluded test ran. The runner also
+            # prints a package-level failure line for the isolated retry.
+            # The race jobs use the same runner without the exclusion.
+            chrome_exclusion=(--exclude-agent-chrome scripts/chrome-tests-outside-browser.txt)
+            shard_out=$(bash scripts/run-agent-sharded.sh --shards 4 --timeout 10m --tags goolm,stdjson,s1seams "${chrome_exclusion[@]}" 2>&1)
             shard_code=$?
             rest_out=""
             other_pkgs=()
@@ -2405,6 +2415,8 @@ jobs:
             code=$?
           fi
           echo "$out"
+          # An exclusion error is a coverage failure, not a timing failure.
+          if [[ $SHARD == agent && $'\n'$shard_out == *$'\nCHROME EXCLUSION ERROR: '* ]]; then exit 1; fi
           # DATA RACE is checked BEFORE the exit-code short-circuit on purpose: a
           # race can be reported without flipping the overall `go test` exit code
           # (e.g. a test that shells out with -race and only inspects the child's
@@ -2491,11 +2503,22 @@ jobs:
             # race step's pattern: success requires BOTH a clean exit AND no
             # DATA RACE marker in the re-run log; failure prints both kinds of
             # evidence. The two flake-filters stay in lockstep.
-            if go test -tags goolm,stdjson,s1seams -count=1 -timeout "$go_timeout" -p 1 "$p" >/tmp/rr.log 2>&1 \
-               && ! grep -aq "DATA RACE" /tmp/rr.log; then
+            rerun=(go test -tags goolm,stdjson,s1seams -count=1 -timeout "$go_timeout" -p 1 "$p")
+            if [ "$SHARD" = agent ] && [ "$p" = "$agent_root" ]; then
+              # One shard keeps the repeat isolated without running delegated tests.
+              rerun=(bash scripts/run-agent-sharded.sh --shards 1 --timeout "$go_timeout"
+                     --tags goolm,stdjson,s1seams "${chrome_exclusion[@]}")
+            fi
+            if "${rerun[@]}" >/tmp/rr.log 2>&1 && ! grep -aq "DATA RACE" /tmp/rr.log; then
               echo "FLAKE (passed isolated): $p"
             else
-              echo "REAL FAILURE (failed twice): $p"; grep -aE '^--- FAIL|DATA RACE' /tmp/rr.log | head; rc=1
+              echo "REAL FAILURE (failed twice): $p"
+              if [ "$SHARD" = agent ] && [ "$p" = "$agent_root" ]; then
+                grep -am 10 -E '^--- FAIL|DATA RACE|^CHROME EXCLUSION ERROR:|^  MISSING RESULT:|^FATAL:' /tmp/rr.log
+              else
+                grep -aE '^--- FAIL|DATA RACE' /tmp/rr.log | head
+              fi
+              rc=1
             fi
           done
           exit $rc
@@ -2745,15 +2768,16 @@ jobs:
   test:
     name: Tests
     runs-on: ubuntu-latest
-    needs: [changes, test-shards]
+    needs: [changes, test-shards, browser-e2e-outside]
     if: always()
     steps:
-      - name: Require every Go test shard to succeed
+      - name: Require every Go test shard and its delegated Chrome tests to succeed
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           CODE_CHANGED: ${{ needs.changes.outputs.code }}
           GO_CHANGED: ${{ needs.changes.outputs.go }}
           SHARDS_RESULT: ${{ needs.test-shards.result }}
+          CHROME_RESULT: ${{ needs.browser-e2e-outside.result }}
         run: |
           set -euo pipefail
           if [ "$CHANGES_RESULT" != "success" ]; then
@@ -2770,6 +2794,10 @@ jobs:
             exit 1
           fi
           echo "Go test shards: $SHARDS_RESULT (expected $expected)."
+          if [ "$expected" = success ] && [ "$CHROME_RESULT" != success ]; then
+            echo "::error::Real-Chrome tests outside the browser package: $CHROME_RESULT (expected success)." >&2
+            exit 1
+          fi
 
   # Split out of `test` (ADR-067 parallelism pass). Measured on a real run,
   # the single Tests job spent 355s on `go test` and then a further 648s on
@@ -4114,9 +4142,27 @@ jobs:
             echo "$var is set."
           done
 
+      - name: Key the preview-isolation Apt cache
+        if: matrix.group == 'preview-isolation'
+        id: preview-apt
+        continue-on-error: true
+        run: |
+          version=$(node -p "require('playwright/package.json').version")
+          printf 'key=preview-isolation-apt-%s-%s-%s-deb\n' "$version" "${ImageOS:?}" "${ImageVersion:?}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore preview-isolation Apt archives
+        if: matrix.group == 'preview-isolation' && steps.preview-apt.outputs.key != ''
+        id: preview-apt-restore
+        continue-on-error: true
+        uses: actions/cache/restore@v5
+        with:
+          path: /tmp/omnipus-playwright-apt/*.deb
+          key: ${{ steps.preview-apt.outputs.key }}
+
       - name: Install Playwright browsers
-        # timeout-minutes: 6 (#1786) bounds the WHOLE step: both attempts of
-        # scripts/ci-retry-once.sh plus its 15 s pause. A hung attempt 1 is ended
+        id: install-browsers
+        # timeout-minutes: 6 (#1786) bounds the WHOLE step: both attempts
+        # plus the 15 s pause. A hung attempt 1 is ended
         # at 6 min and not retried; the retry only covers a fast failure (a short
         # network or apt-mirror blip). Slowest install seen on a green run: 49 s
         # here, 115 s elsewhere; a hang held four PRs for 75+ min on 11 Nov.
@@ -4130,7 +4176,20 @@ jobs:
           if [ "${{ matrix.group }}" = "preview-isolation" ]; then
             # firefox and webkit DO need system libraries the runner image
             # does not ship, so this branch keeps --with-deps.
-            bash scripts/ci-retry-once.sh npx playwright install --with-deps chromium firefox webkit
+            use_archives() {
+              printf 'Dir::Cache::archives "%s";\n' "$1" | sudo tee /etc/apt/apt.conf.d/99-omnipus-playwright-apt >/dev/null
+            }
+            mkdir -p /tmp/omnipus-playwright-apt
+            use_archives /tmp/omnipus-playwright-apt
+            # The second attempt runs without the store, in case a stored package is damaged.
+            npx playwright install --with-deps chromium firefox webkit || {
+              printf 'retried=true\n' >> "$GITHUB_OUTPUT"
+              echo "::warning::browser install failed (attempt 1 of 2); retrying without the package store in ${CI_RETRY_PAUSE:-15}s"
+              sleep "${CI_RETRY_PAUSE:-15}"
+              mkdir -m 0755 /tmp/omnipus-playwright-apt-retry
+              use_archives /tmp/omnipus-playwright-apt-retry
+              npx playwright install --with-deps chromium firefox webkit
+            }
           else
             # NO --with-deps: chromium's shared libraries are already present
             # on ubuntu-24.04 runners. --with-deps runs `apt-get update` as
@@ -4144,6 +4203,18 @@ jobs:
             # which reads like a test failure and is not one.
             bash scripts/ci-retry-once.sh npx playwright install chromium
           fi
+
+      - name: Save preview-isolation Apt archives on release
+        # Never save the first folder after a retry.
+        if: >-
+          matrix.group == 'preview-isolation' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/release/v0.1.1' && steps.preview-apt.outputs.key != '' &&
+          steps.preview-apt-restore.outputs.cache-hit != 'true' && steps.install-browsers.outputs.retried != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v5
+        with:
+          path: /tmp/omnipus-playwright-apt/*.deb
+          key: ${{ steps.preview-apt.outputs.key }}
 
       - name: Verify Playwright browser binaries exist (preview-isolation shard)
         # Defensive check on top of the conditional install above: the original

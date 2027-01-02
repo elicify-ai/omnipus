@@ -1,3 +1,4 @@
+import { tabId, tabOperand } from '../../../tests/browser-live-tab-operand'
 // BrowserLiveView.fillContainer.test.tsx — BUG 1 fix (live UAT re-run
 // 2026-07-28): the fullscreen pop-out route rendered the live video tiny and
 // letterboxed (measured live: 639×316 inside a 1600×880 window) because the
@@ -23,30 +24,39 @@
 //      false in-content coordinate the way the pre-fix, uncorrected
 //      `rect` math would.
 
-import { installBrowserFrameCallbacks, confirmBrowserFrame, emitBrowserFrame } from './browserFrameTestUtils'
+import { confirmBrowserFrame } from '../../../tests/browser-live-picture-fixture'
+import { installBrowserFrameCallbacks, emitBrowserFrame } from './browserFrameTestUtils'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { act } from 'react'
 import type { BrowserLiveWsCallbacks } from '@/lib/browserLiveWs'
 import type { BrowserInputFrame } from '@/lib/api/generated/asyncapi-types'
 
-const { mockSendControl, mockSendInput, mockSendViewport, mockInputStart, inputStateCallback, callbacksRef } = vi.hoisted(() => ({
+const { mockSendControl, mockSendInput, mockSendViewport, inputStateCallback, callbacksRef } = vi.hoisted(() => ({
   mockSendControl: vi.fn(() => true),
   mockSendInput: vi.fn((_input: Omit<BrowserInputFrame, 'type'>) => {
     void _input // present only to give the mock the real call-argument type it's asserted against below
     return true
   }),
   mockSendViewport: vi.fn(() => true),
-  mockInputStart: vi.fn(),
-  inputStateCallback: { current: null as ((state: 'ready' | 'paused' | 'failed', reason?: string) => void) | null },
+  inputStateCallback: { current: null as ((state: 'ready' | 'failed', reason?: string) => void) | null },
   callbacksRef: { current: null as BrowserLiveWsCallbacks | null },
 }))
 
-vi.mock('@/lib/browserInputWebRTC', async () => {
+vi.mock('@/lib/browserInputWebRTC', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/browserInputWebRTC')>()
   const { dedicatedInputSessionStub } = await import('./dedicatedInputTestUtils')
-  return { BrowserInputWebRTCSession: class extends dedicatedInputSessionStub(mockSendInput) {
-    constructor(options: { onState(state: 'ready' | 'paused' | 'failed', reason?: string): void }) { super(); inputStateCallback.current = (state, reason) => { this.state = state; options.onState(state, reason) }; queueMicrotask(() => options.onState('ready')) }
-    start() { super.start(); mockInputStart() }
+  return { ...actual, BrowserInputWebRTCSession: class extends dedicatedInputSessionStub(mockSendInput) {
+    constructor(options: ConstructorParameters<typeof actual.BrowserInputWebRTCSession>[0]) {
+      super()
+      inputStateCallback.current = (state, reason) => {
+        this.state = state
+        options.onState(state, reason)
+        // Simulate the negotiated transport reporting retirement as well as state.
+        if (state === 'failed') options.onFailure?.()
+      }
+      queueMicrotask(() => { if (this.state === 'ready') options.onState('ready') })
+    }
     cancelAutomaticRecovery() {}
   } }
 })
@@ -99,13 +109,13 @@ function decodeFirstFrame() {
     confirmBrowserFrame(callbacksRef.current, video)
 }
 
-function connectFrameAndDrive() {
+function connectAndDecodeFrame() {
   act(() => {
     callbacksRef.current?.onConnected?.()
+    callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
   })
   act(() => {
     decodeFirstFrame()
-    callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
   })
 }
 
@@ -142,6 +152,7 @@ function classTokens(el: Element): Set<string> {
 function emitFirstFrame() {
   act(() => {
     callbacksRef.current?.onConnected?.()
+    callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
     decodeFirstFrame()
   })
 }
@@ -151,23 +162,22 @@ beforeEach(() => {
   callbacksRef.current = null
 })
 
-describe('BrowserLiveView — control hand-back survives input failure', () => {
-  it('releases control on Escape even after the dedicated input connection fails', () => {
+describe('BrowserLiveView — keyboard exit survives input failure', () => {
+  it('retires the failed input once and lets F6 focus the address', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-    connectFrameAndDrive()
+    connectAndDecodeFrame()
     const frame = screen.getByTestId('browser-live-frame')
     act(() => inputStateCallback.current?.('failed', 'Input connection failed. Retry input.'))
-    mockSendControl.mockClear()
-
-    act(() => fireEvent.keyDown(frame, { key: 'Escape' }))
-
+    expect(mockSendControl).toHaveBeenCalledExactlyOnceWith('release')
+    fireEvent.keyDown(frame, { key: 'F6', code: 'F6', keyCode: 117 })
+    fireEvent.keyUp(frame, { key: 'F6', code: 'F6', keyCode: 117 })
     expect(mockSendControl).toHaveBeenCalledExactlyOnceWith('release')
     expect(screen.getByLabelText('Address bar')).toHaveFocus()
   })
 
   it('keeps IME cancellation local after the dedicated input connection fails', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-    connectFrameAndDrive()
+    connectAndDecodeFrame()
     const sink = screen.getByRole('textbox', { name: 'Remote browser text input' })
     act(() => sink.focus())
     fireEvent.compositionStart(sink)
@@ -250,7 +260,7 @@ describe('BrowserLiveView — letterbox-corrected coordinate mapping (BUG 1 reve
   // Padding is outside the page; it cannot authorize a remote click.
   it('ignores a click inside the pillarboxed dead zone', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} fillContainer />)
-    connectFrameAndDrive()
+    connectAndDecodeFrame()
     const container = stubMismatchedContainerRect()
     // A 1280×720 page contained in a 1000×500 box starts at x=55.56.
     // A click at x=20 is padding and must never become a page-edge click.
@@ -262,7 +272,7 @@ describe('BrowserLiveView — letterbox-corrected coordinate mapping (BUG 1 reve
 
   it('maps a click at the exact box center to the exact content center (sanity check both pre- and post-fix agree here)', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} fillContainer />)
-    connectFrameAndDrive()
+    connectAndDecodeFrame()
     const container = stubMismatchedContainerRect()
 
     mockSendInput.mockClear()
@@ -275,7 +285,7 @@ describe('BrowserLiveView — letterbox-corrected coordinate mapping (BUG 1 reve
 
   it('maps a click just inside the visible content edge to a small-but-correct offset (not the raw-box offset)', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} fillContainer />)
-    connectFrameAndDrive()
+    connectAndDecodeFrame()
     const container = stubMismatchedContainerRect()
 
     // 10 CSS px into the visible content past its left edge (55.56):
@@ -682,7 +692,7 @@ describe('BrowserLiveView — resize preserves active input', () => {
     vi.useFakeTimers()
     try {
       render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-      connectFrameAndDrive()
+      connectAndDecodeFrame()
       const frame = screen.getByTestId('browser-live-frame')
       let width = 1280
       frame.getBoundingClientRect = () => ({ width, height: 720, top: 0, left: 0, right: width, bottom: 720, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
@@ -698,56 +708,31 @@ describe('BrowserLiveView — resize preserves active input', () => {
       width = 1400 // Final geometry must be remeasured even without another resize event.
       fireEvent.keyUp(frame, { key: 'ArrowLeft', code: 'ArrowLeft', keyCode: 37 })
       expect(mockSendInput.mock.calls.map(([input]) => input.kind)).toEqual([...Array(8).fill('key_down'), 'key_up'])
-      expect(frame.closest('[data-input-mode]')).toHaveAttribute('data-input-state', 'resizing')
-      act(() => inputStateCallback.current?.('paused'))
-      expect(frame.closest('[data-input-mode]')).toHaveAttribute('data-input-state', 'resizing')
-      act(() => inputStateCallback.current?.('paused', 'Browser fell behind. Input paused.'))
-      expect(frame.closest('[data-input-mode]')).toHaveAttribute('data-input-state', 'paused')
-      expect(screen.getByRole('alert')).toHaveTextContent('Browser fell behind')
-      act(() => inputStateCallback.current?.('failed', 'Input connection failed.'))
-      expect(frame.closest('[data-input-mode]')).toHaveAttribute('data-input-state', 'failed')
-      act(() => inputStateCallback.current?.('ready'))
       const releaseOrder = mockSendInput.mock.invocationCallOrder.at(-1)!
       await act(async () => { await vi.advanceTimersByTimeAsync(800) })
       expect(mockSendViewport).toHaveBeenCalledTimes(1)
       expect(mockSendViewport).toHaveBeenLastCalledWith(1400, 720, window.devicePixelRatio || 1)
       expect(mockSendViewport.mock.invocationCallOrder[0]).toBeGreaterThan(releaseOrder)
-      const video = screen.getByTestId('browser-live-video') as HTMLVideoElement
-      confirmBrowserFrame(callbacksRef.current, video)
-      expect(frame.closest('[data-input-mode]')).toHaveAttribute('data-input-state', 'resizing')
-      act(() => {
-        callbacksRef.current?.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'recovered', capture_id: 'capture-test', capture_generation: 2, rtp_timestamp: 200, css_width: 1200, css_height: 720 })
-        emitBrowserFrame(video, { rtpTimestamp: 200, expectedDisplayTime: performance.now() })
-      })
-      expect(frame.closest('[data-input-mode]')).toHaveAttribute('data-input-state', 'resizing')
-      act(() => callbacksRef.current?.onInputControlAck?.({ type: 'browser_input_control_ack', session_id: 's1', input_epoch: 99, control_epoch: 0, ok: true, capture_id: 'capture-test', capture_generation: 2 }))
-      expect(frame.closest('[data-input-mode]')).toHaveAttribute('data-input-state', 'resizing')
-      if (startDelay === 0) {
-        act(() => {
-          callbacksRef.current?.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'recovered', capture_id: 'capture-test', capture_generation: 3, rtp_timestamp: 300, css_width: 1385, css_height: 720 })
-          callbacksRef.current?.onInputControlAck?.({ type: 'browser_input_control_ack', session_id: 's1', input_epoch: 1, control_epoch: 0, ok: true, capture_id: 'capture-test', capture_generation: 3 })
-          emitBrowserFrame(video, { rtpTimestamp: 300, expectedDisplayTime: performance.now() })
-        })
-        expect(frame.closest('[data-input-mode]')).toHaveAttribute('data-input-state', 'ready')
-      } else {
-        await act(async () => { await vi.advanceTimersByTimeAsync(15000) })
-        expect(frame.closest('[data-input-mode]')).toHaveAttribute('data-input-state', 'failed')
-        expect(screen.getByRole('alert')).toHaveTextContent('Browser resize did not finish')
-      }
+
+      // #2334 B1/Q5: resizing does not gate the next input. The transport
+      // must still carry both transitions without a new picture or Retry.
+      expect(frame.closest('[data-input-mode]')).toHaveAttribute('data-input-state', 'ready')
+      fireEvent.keyDown(frame, { key: 'ArrowRight', code: 'ArrowRight', keyCode: 39 })
+      fireEvent.keyUp(frame, { key: 'ArrowRight', code: 'ArrowRight', keyCode: 39 })
+      expect(mockSendInput.mock.calls.slice(-2).map(([input]) => [input.kind, input.key, input.code])).toEqual([
+        ['key_down', 'ArrowRight', 'ArrowRight'], ['key_up', 'ArrowRight', 'ArrowRight'],
+      ])
+      expect(screen.queryAllByRole('alert')).toEqual([])
     } finally { vi.useRealTimers() }
   })
 
-  // Regression (ui-browser shard UAT-13/14/15, 2026-09-18): the viewport ACK
-  // pins the generation the gateway had committed at admission, but a later
-  // transition — here a navigate whose document transition outruns the resized
-  // picture — advances the capture past it. The handoff must complete on that
-  // NEWER picture (it postdates the resize); demanding the exact acked
-  // generation wedged every gesture behind "Browser resize did not finish."
-  it('completes the viewport handoff when the presented picture is newer than the acked generation', async () => {
+  // UAT-13/14/15 and #2334 S7: a navigation can produce a newer picture
+  // than the viewport ACK names. Input should use the picture actually shown.
+  it('maps input to the presented picture when it is newer than the viewport ACK', async () => {
     vi.useFakeTimers()
     try {
       render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-      connectFrameAndDrive()
+      connectAndDecodeFrame()
       const frame = screen.getByTestId('browser-live-frame')
       let width = 1280
       frame.getBoundingClientRect = () => ({ width, height: 720, top: 0, left: 0, right: width, bottom: 720, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
@@ -756,21 +741,29 @@ describe('BrowserLiveView — resize preserves active input', () => {
       width = 1200
       fireEvent(window, new Event('resize'))
       await act(async () => { await vi.advanceTimersByTimeAsync(800) })
-      expect(mockSendViewport).toHaveBeenCalled()
+      expect(mockSendViewport).toHaveBeenCalledExactlyOnceWith(1200, 720, window.devicePixelRatio || 1)
       const video = screen.getByTestId('browser-live-video') as HTMLVideoElement
       act(() => {
         callbacksRef.current?.onInputControlAck?.({ type: 'browser_input_control_ack', session_id: 's1', input_epoch: 1, control_epoch: 0, ok: true, capture_id: 'capture-test', capture_generation: 2 })
-        callbacksRef.current?.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'recovered', capture_id: 'capture-test', capture_generation: 3, rtp_timestamp: 300, css_width: 1280, css_height: 720 })
+        callbacksRef.current?.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'recovered', ...tabOperand(tabId.a), capture_id: 'capture-test', capture_generation: 3, rtp_timestamp: 300, css_width: 1360, css_height: 720 })
+        Object.defineProperty(video, 'videoWidth', { value: 1360, configurable: true })
+        fireEvent.loadedMetadata(video)
         emitBrowserFrame(video, { rtpTimestamp: 300, expectedDisplayTime: performance.now() })
       })
       expect(frame.closest('[data-input-mode]')).toHaveAttribute('data-input-state', 'ready')
+      mockSendInput.mockClear()
+      fireEvent.pointerDown(frame, { button: 0, clientX: 600, clientY: 360, pointerId: 1 })
+      fireEvent.pointerUp(frame, { button: 0, clientX: 600, clientY: 360, pointerId: 1 })
+      expect(mockSendInput.mock.calls.map(([input]) => [input.kind, input.x, input.y, input.capture_width, input.capture_height])).toEqual([
+        ['mouse_down', 680, 360, 1360, 720], ['mouse_up', 680, 360, 1360, 720],
+      ])
     } finally { vi.useRealTimers() }
   })
   it.each(['composition', 'paste', 'composition-after-key', 'blur', 'drag'])('commits a deferred resize after %s ends without another resize event', async (mode) => {
     vi.useFakeTimers()
     try {
       render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-      connectFrameAndDrive()
+      connectAndDecodeFrame()
       const frame = screen.getByTestId('browser-live-frame')
       let width = 1280
       frame.getBoundingClientRect = () => ({ width, height: 720, top: 0, left: 0, right: width, bottom: 720, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
@@ -811,7 +804,7 @@ describe('BrowserLiveView — resize preserves active input', () => {
     vi.useFakeTimers()
     try {
       render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-      connectFrameAndDrive()
+      connectAndDecodeFrame()
       const frame = screen.getByTestId('browser-live-frame')
       let width = 1280
       frame.getBoundingClientRect = () => ({ width, height: 720, top: 0, left: 0, right: width, bottom: 720, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
@@ -831,58 +824,4 @@ describe('BrowserLiveView — resize preserves active input', () => {
     } finally { vi.useRealTimers() }
   })
 
-})
-
-
-describe('BrowserLiveView — explicit failed viewport recovery', () => {
-  it.each(['complete', 'detach', 'supersede', 'late-picture'])('retries the latest viewport before input restart and fences completion (%s)', async (outcome) => {
-    vi.useFakeTimers()
-    try {
-      const view = render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-      connectFrameAndDrive()
-      const frame = screen.getByTestId('browser-live-frame')
-      let width = 1280
-      frame.getBoundingClientRect = () => ({ width, height: 720, top: 0, left: 0, right: width, bottom: 720, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
-      await act(async () => { await vi.advanceTimersByTimeAsync(800) })
-      width = 1200
-      fireEvent(window, new Event('resize'))
-      await act(async () => { await vi.advanceTimersByTimeAsync(800) })
-      act(() => inputStateCallback.current?.('failed', 'Browser control failed. Retry input.'))
-      const latePicture = outcome === 'late-picture'
-      const video = screen.getByTestId('browser-live-video') as HTMLVideoElement
-      if (latePicture) act(() => {
-        callbacksRef.current?.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'recovered', capture_id: 'capture-test', capture_generation: 2, rtp_timestamp: 200, css_width: 1200, css_height: 720 })
-        emitBrowserFrame(video, { rtpTimestamp: 200, expectedDisplayTime: performance.now() })
-      })
-      mockSendViewport.mockClear(); mockInputStart.mockClear(); mockSendInput.mockClear()
-      fireEvent.click(screen.getByRole('button', { name: 'Retry input' }))
-      expect(mockInputStart).not.toHaveBeenCalled()
-      if (outcome === 'detach' || outcome === 'supersede') {
-        if (outcome === 'detach') view.unmount()
-        else act(() => callbacksRef.current?.onTabs?.({ type: 'browser_tabs', active_index: 1, tabs: [{ index: 0, url: 'https://example.com/' }, { index: 1, url: 'https://example.org/' }] }))
-        await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
-        expect(mockSendViewport).not.toHaveBeenCalled()
-        expect(mockInputStart).not.toHaveBeenCalled()
-        return
-      }
-      await act(async () => { await vi.advanceTimersByTimeAsync(800) })
-      expect(mockSendViewport).toHaveBeenCalledExactlyOnceWith(1200, 720, window.devicePixelRatio || 1)
-      expect(mockInputStart).toHaveBeenCalledTimes(1)
-      expect(mockInputStart.mock.invocationCallOrder[0]).toBeGreaterThan(mockSendViewport.mock.invocationCallOrder[0])
-      act(() => inputStateCallback.current?.('ready'))
-      expect(frame.closest('[data-input-mode]')).toHaveAttribute('data-input-state', 'resizing')
-      act(() => {
-        if (!latePicture) {
-          callbacksRef.current?.onVideoHealth({ type: 'browser_video_health', session_id: 's1', state: 'recovered', capture_id: 'capture-test', capture_generation: 2, rtp_timestamp: 200, css_width: 1200, css_height: 720 })
-          emitBrowserFrame(video, { rtpTimestamp: 200, expectedDisplayTime: performance.now() })
-        }
-        callbacksRef.current?.onInputControlAck?.({ type: 'browser_input_control_ack', session_id: 's1', input_epoch: 99, control_epoch: 0, ok: true, capture_id: 'capture-test', capture_generation: 2 })
-      })
-      expect(frame.closest('[data-input-mode]')).toHaveAttribute('data-input-state', 'resizing')
-      fireEvent.keyDown(frame, { key: 'ArrowLeft', code: 'ArrowLeft', keyCode: 37 })
-      expect(mockSendInput).not.toHaveBeenCalled()
-      act(() => callbacksRef.current?.onInputControlAck?.({ type: 'browser_input_control_ack', session_id: 's1', input_epoch: 1, control_epoch: 0, ok: true, capture_id: 'capture-test', capture_generation: 2 }))
-      expect(frame.closest('[data-input-mode]')).toHaveAttribute('data-input-state', 'ready')
-    } finally { vi.useRealTimers() }
-  })
 })

@@ -2,7 +2,6 @@ package webrtc
 
 import (
 	"context"
-	"sync"
 	"testing"
 	"time"
 
@@ -11,157 +10,60 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Keep the native data channels and queue real. The controlled Chrome boundary
-// blocks an admitted key while its release waits; this test does not simulate
-// DOM-held-state cleanup, which remains the gateway's source-drain contract.
+// A stalled key and waiting release retire their source, not its native peer.
+// This sink observes key dispatch, not Chrome's separate held-key cleanup.
 func TestDedicatedInputPeerExpiryRecoversOnSameNativeChannels(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	type deliveredInput struct {
-		source context.Context
+	type delivery struct {
 		frame  generated.BrowserInputFrame
+		source context.Context
 	}
-	delivered := make(chan deliveredInput, 4)
-	states := make(chan string, 8)
-	failures := make(chan int, 2)
-	canceled, finish := make(chan struct{}), make(chan struct{})
-	var finishOnce sync.Once
-	release := func() { finishOnce.Do(func() { close(finish) }) }
-	defer release()
-	peer := NewDedicatedInputPeer(ctx, Config{}, 1, 0, func(source context.Context, frame generated.BrowserInputFrame) {
-		delivered <- deliveredInput{source, frame}
-		if *frame.ControlEpoch == 0 {
-			<-source.Done()
-			close(canceled)
-			<-finish
+	seen := make(chan delivery, 5)
+	f := openInputFeedbackConnection(t, InputBinaryProtocol, func(ctx context.Context, frame generated.BrowserInputFrame) {
+		seen <- delivery{frame, ctx}
+		if *frame.ReliableSeq == 1 {
+			<-ctx.Done()
 		}
-	}, nil, func(reason string) { states <- reason })
-	peer.SetControlFailureHandler(func(control int, reason string) {
-		if reason != "reliable input queue expired" {
-			t.Errorf("control failure=%q", reason)
-		}
-		failures <- control
 	})
-	defer func() {
-		release()
-		peer.Close()
-		select {
-		case <-peer.Closed():
-		case <-time.After(5 * time.Second):
-			t.Error("peer cleanup did not join")
-		}
-	}()
-	settings := pion.SettingEngine{}
-	settings.SetIncludeLoopbackCandidate(true)
-	client, err := pion.NewAPI(pion.WithSettingEngine(settings)).NewPeerConnection(pion.Configuration{})
-	require.NoError(t, err)
-	defer client.Close()
-	protocol := InputBinaryProtocol
-	reliable, err := client.CreateDataChannel("input-reliable", &pion.DataChannelInit{Protocol: &protocol})
-	require.NoError(t, err)
-	ordered, retries := false, uint16(0)
-	hover, err := client.CreateDataChannel("input-hover", &pion.DataChannelInit{Protocol: &protocol, Ordered: &ordered, MaxRetransmits: &retries})
-	require.NoError(t, err)
-	opened := make(chan struct{})
-	reliable.OnOpen(func() { close(opened) })
-	offer, err := client.CreateOffer(nil)
-	require.NoError(t, err)
-	gathered := pion.GatheringCompletePromise(client)
-	require.NoError(t, client.SetLocalDescription(offer))
-	select {
-	case <-gathered:
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	answer, err := peer.Answer(ctx, client.LocalDescription().SDP)
-	require.NoError(t, err)
-	nativePeer := peer.pc
-	require.NoError(t, client.SetRemoteDescription(pion.SessionDescription{Type: pion.SDPTypeAnswer, SDP: answer}))
-	select {
-	case state := <-states:
-		require.Equal(t, "ready", state)
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	select {
-	case <-opened:
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	send := func(control, seq int, kind string) {
-		t.Helper()
-		frame := pressureWheel(seq, 0, 0)
-		frame.Kind = kind
-		frame.ControlEpoch = &control
-		frame.GestureBarrier = &seq
-		key, code := "a", "KeyA"
-		frame.Key, frame.Code = &key, &code
-		packet, encodeErr := EncodeInputPacket(frame)
-		require.NoError(t, encodeErr)
-		require.NoError(t, reliable.Send(packet))
-	}
-	receive := func() deliveredInput {
+	require.Equal(t, "ready", f.state(t))
+	f.peer.SetActiveDispatchBudget(3 * time.Second)
+	nativePeer := f.peer.pc
+	next := func(want generated.BrowserInputFrame) context.Context {
 		t.Helper()
 		select {
-		case event := <-delivered:
-			return event
-		case <-ctx.Done():
-			t.Fatal("input was not delivered")
-			return deliveredInput{}
+		case got := <-seen:
+			require.Equal(t, want, got.frame)
+			return got.source
+		case <-f.ctx.Done():
+			t.Fatal("expected key command did not run")
+			return nil
 		}
 	}
-	send(0, 1, "key_down")
-	first := receive()
-	require.Equal(t, 1, *first.frame.ReliableSeq)
-	send(0, 2, "key_up")
-	select {
-	case control := <-failures:
-		require.Equal(t, 0, control)
-	case <-ctx.Done():
-		t.Fatal("queue did not explicitly report expiry")
+	key := func(kind string, seq int) generated.BrowserInputFrame {
+		frame := releaseBudgetFrame(kind, seq, seq)
+		frame.Type = "browser_input"
+		frame.TabId = "t1"
+		return frame
 	}
-	select {
-	case <-canceled:
-	case <-ctx.Done():
-		t.Fatal("old source was not canceled")
-	}
-	require.NoError(t, peer.ctx.Err(), "expiry canceled the healthy input peer")
+	first := key("key_down", 1)
+	f.send(t, first)
+	retired := next(first)
+	f.send(t, key("key_up", 2))
+	f.next(t, feedbackPacket(8, 0, 1, false))
+	f.next(t, feedbackPacket(9, 0, 2, true))
+	require.Error(t, retired.Err(), "expired dispatch retained its old source")
+	fresh := key("key_down", 3)
+	f.send(t, fresh)
+	newSource := next(fresh)
+	require.NotSame(t, retired, newSource)
+	f.next(t, feedbackPacket(8, 0, 3, false))
+	up := key("key_up", 4)
+	f.send(t, up)
+	next(up)
+	f.next(t, feedbackPacket(8, 0, 4, false))
+	require.Same(t, nativePeer, f.peer.pc)
 	require.Equal(t, pion.PeerConnectionStateConnected, nativePeer.ConnectionState())
-	require.Equal(t, pion.DataChannelStateOpen, reliable.ReadyState())
-	require.Equal(t, pion.DataChannelStateOpen, hover.ReadyState())
-	source, done, err := peer.PauseControl(1)
-	require.NoError(t, err)
-	require.Same(t, first.source, source)
-	require.Error(t, peer.ResumeControl(1), "old dispatch must join before new control")
-	// Unblock the original command's cleanup, without releasing a new source.
-	release()
-	select {
-	case <-done:
-	case <-ctx.Done():
-		t.Fatal("old dispatch did not join")
-	}
-	require.NoError(t, peer.ResumeControl(1))
-	send(0, 3, "key_down") // A late old packet must not consume new sequence 1.
-	send(1, 1, "key_down")
-	fresh := receive()
-	require.Equal(t, 1, *fresh.frame.ControlEpoch)
-	require.Equal(t, 1, *fresh.frame.ReliableSeq)
-	require.NotSame(t, first.source, fresh.source)
-	send(1, 2, "key_up")
-	released := receive()
-	require.Equal(t, 1, *released.frame.ControlEpoch)
-	require.Equal(t, 2, *released.frame.ReliableSeq)
-	require.Same(t, nativePeer, peer.pc)
-	require.Equal(t, pion.PeerConnectionStateConnected, nativePeer.ConnectionState())
-	require.Equal(t, pion.DataChannelStateOpen, reliable.ReadyState())
-	select {
-	case duplicate := <-delivered:
-		t.Fatalf("old/duplicate input replayed: %+v", duplicate.frame)
-	default:
-	}
-	select {
-	case reason := <-states:
-		t.Fatalf("healthy peer failed: %s", reason)
-	default:
-	}
+	require.Equal(t, pion.DataChannelStateOpen, f.reliable.ReadyState())
+	require.Equal(t, pion.DataChannelStateOpen, f.hover.ReadyState())
+	require.Empty(t, seen, "old or duplicate key command replayed")
+	require.Empty(t, f.states)
 }

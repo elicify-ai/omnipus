@@ -5,24 +5,23 @@ import (
 	"testing"
 )
 
-// FR-009's oracle is the display identity protocol: input remains rejected
-// between a target/layout transition and its matching forwarded frame.
+// A target/layout transition stays pending until its matching forwarded frame.
 // The real state machine is tested without relay, clock, or browser mocks.
 func TestCaptureFrameGenerationTransitions(t *testing.T) {
 	var frames captureFrameTracker
-	if frames.accepts(0) || frames.commit(0, "page-a", 0) {
-		t.Fatal("uninitialized capture authorized input or media")
+	if frames.commit(0, "page-a", 0) {
+		t.Fatal("uninitialized capture accepted media")
 	}
 	a := captureFrameGeometry{TargetID: "page-a", Width: 800, Height: 600, Scale: 1}
 	first, err := frames.begin(a)
 	if err != nil || first.Generation != 1 || first.Ready || first.Geometry != a {
 		t.Fatalf("initial transition = %+v, %v", first, err)
 	}
-	if frames.accepts(1) || frames.commit(1, "page-b", 90) {
-		t.Fatal("input or wrong-target media accepted before matching frame")
+	if frames.commit(1, "page-b", 90) {
+		t.Fatal("wrong-target media accepted before matching frame")
 	}
-	if !frames.commit(1, "page-a", 0) || !frames.accepts(1) {
-		t.Fatal("matching frame with timestamp zero did not authorize generation")
+	if !frames.commit(1, "page-a", 0) || !frames.snapshot().Ready {
+		t.Fatal("matching frame with timestamp zero did not publish picture")
 	}
 	again, err := frames.begin(a)
 	if err != nil || again.Generation != 1 || !again.Ready {
@@ -31,23 +30,23 @@ func TestCaptureFrameGenerationTransitions(t *testing.T) {
 	a.Width = 600
 	a.Height = 800
 	resized, err := frames.begin(a)
-	if err != nil || resized.Generation != 2 || resized.Ready || frames.accepts(1) || frames.accepts(2) {
-		t.Fatalf("resize retained old input authorization: %+v, %v", resized, err)
+	if err != nil || resized.Generation != 2 || resized.Ready {
+		t.Fatalf("resize retained old picture readiness: %+v, %v", resized, err)
 	}
-	if frames.commit(1, "page-a", 900) || !frames.commit(2, "page-a", 1000) || !frames.accepts(2) {
+	if frames.commit(1, "page-a", 900) || !frames.commit(2, "page-a", 1000) || !frames.snapshot().Ready {
 		t.Fatal("resize boundary failed to distinguish old and new media")
 	}
 	a.TargetID = "page-b"
 	switched, err := frames.begin(a)
-	if err != nil || switched.Generation != 3 || frames.accepts(2) || frames.accepts(3) {
+	if err != nil || switched.Generation != 3 || switched.Ready {
 		t.Fatalf("same-size target switch reused old proof: %+v, %v", switched, err)
 	}
-	if frames.commit(3, "page-a", 2000) || !frames.commit(3, "page-b", 2000) || !frames.accepts(3) {
+	if frames.commit(3, "page-a", 2000) || !frames.commit(3, "page-b", 2000) || !frames.snapshot().Ready {
 		t.Fatal("target switch accepted wrong target or rejected matching target")
 	}
 	a.Scale = 2
 	scaled, err := frames.begin(a)
-	if err != nil || scaled.Generation != 4 || scaled.Ready || frames.accepts(3) {
+	if err != nil || scaled.Generation != 4 || scaled.Ready {
 		t.Fatalf("device scale change retained old proof: %+v, %v", scaled, err)
 	}
 }
