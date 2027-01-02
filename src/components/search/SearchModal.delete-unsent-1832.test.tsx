@@ -496,9 +496,26 @@ describe('#1832 deleting a chat removes its unsent messages', () => {
 
   it('(d) after a successful delete a Not sent row of the chat becomes kind deleted', async () => {
     createUnsentNotSentRowForChatA()
+    openChat(CHAT_B)
     seedDescriptorForChatA()
     renderScreen({ withNotice: true })
+    const user = userEvent.setup()
 
+    // Positive control before the delete: the page behind an open modal is
+    // aria-hidden by Radix, so close the search window the way a person does
+    // and find the Not sent row's "Open" button by the very query used below
+    // for its absence. This proves that query can fail.
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const noticeBefore = screen.getByTestId('unsent-notice')
+    await waitFor(() => expect(within(noticeBefore).queryByRole('button', { name: 'Open' }),
+      'positive control: the Not sent row offers Open before the delete').not.toBeNull())
+
+    // Open the search window again through the same store action the sidebar
+    // uses, then delete chat A.
+    act(() => { useUiStore.getState().openSearchModal() })
+    await waitForDeleteButtonForChatA()
     await deleteChatAThroughModal()
     await waitFor(() => expect(useSessionStore.getState().sessionByWorkspace[WORKSPACE_ID]).toBeNull())
 
@@ -507,13 +524,16 @@ describe('#1832 deleting a chat removes its unsent messages', () => {
     expect(unsent[0], 'spec rule 5: the row gets the existing kind deleted').toMatchObject({
       kind: 'deleted', key: CHAT_A, text: UNSENT_TEXT,
     })
-    await act(async () => {})
+    // Close the search window again the way a person does, wait until it is
+    // gone, and only then look for the row's buttons on the page behind it.
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     const notice = screen.getByTestId('unsent-notice')
     await waitFor(() => expect(within(notice).queryByText('Deleted chat'),
       'the notice shows the Deleted chat row').not.toBeNull())
     expect(within(notice).queryByText('This chat no longer exists'), 'the row says the chat no longer exists').not.toBeNull()
-    expect(within(notice).queryByRole('button', { name: 'Move text here' }),
-      'the Deleted chat row offers Move text here').not.toBeNull()
+    await waitFor(() => expect(within(notice).queryByRole('button', { name: 'Move text here' }),
+      'the Deleted chat row offers Move text here').not.toBeNull())
     expect(within(notice).queryByRole('button', { name: 'Open' }),
       'the Deleted chat row no longer offers Open to the gone chat').toBeNull()
   })
