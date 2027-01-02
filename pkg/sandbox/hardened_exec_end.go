@@ -29,16 +29,17 @@ const waitDelay = 5 * time.Second
 // Wait collects its result.
 const endedByItselfGrace = 500 * time.Millisecond
 
-// endedByStop holds the commands whose cmd.Cancel really reached something.
+// endedByStop remembers each command whose cmd.Cancel really reached something.
 // os/exec watches the context too and can call cmd.Cancel first, so that the
 // result of cmd.Wait is there before WaitForCommand has seen the stop. Asking
 // cmd.Cancel again would tell, but it would signal a group that may be gone if
 // nobody had called it yet; looking here never sends a signal. WaitForCommand
-// removes its command again.
-var endedByStop sync.Map // *exec.Cmd -> struct{}
+// removes its entry again. The key is the process, not the command: the spawn
+// guard (wu19) allows a command to be passed only to code it can check.
+var endedByStop sync.Map // *os.Process -> struct{}
 
 func wasEndedByStop(cmd *exec.Cmd) bool {
-	_, ended := endedByStop.Load(cmd)
+	_, ended := endedByStop.Load(cmd.Process)
 	return ended
 }
 
@@ -67,7 +68,7 @@ func PrepareCommandForTermination(cmd *exec.Cmd) {
 	cmd.Cancel = sync.OnceValue(func() error {
 		err := end()
 		if err == nil {
-			endedByStop.Store(cmd, struct{}{})
+			endedByStop.Store(cmd.Process, struct{}{})
 		}
 		return err
 	})
@@ -109,7 +110,7 @@ type CommandEnd struct {
 //
 // No signal is sent after it has returned.
 func WaitForCommand(ctx context.Context, cmd *exec.Cmd) CommandEnd {
-	defer endedByStop.Delete(cmd)
+	defer endedByStop.Delete(cmd.Process)
 	waited := make(chan error, 1)
 	go func() { waited <- cmd.Wait() }()
 
