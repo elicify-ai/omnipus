@@ -1,0 +1,1 @@
+{"v":1,"job":"20270102T164419Z-6a2ad7","team":"b","root":"/workspace/scratch/2487-final-20270102","cwd":"","argv":["env","CGO_ENABLED=0","go","test","-tags","goolm,stdjson,s1seams","-p","1","-v","-timeout","30m","-count=20","-run","^TestRefusedToolStartConfirmationFailsTurnWithAgreedSentence$","./pkg/agent"],"timeout_s":7200}

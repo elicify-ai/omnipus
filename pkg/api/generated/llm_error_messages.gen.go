@@ -328,7 +328,8 @@ var LLMErrorMessageVariants = map[string]map[string]string{
 		"mcp": "I couldn't get my tools ready: two tools have the same name, and one comes from a connected MCP server. Check this agent's tools and MCP servers.",
 	},
 	"transcript_save_failed": {
-		"no_final_reply": "I couldn't save the record of this turn, which ended without a final reply. Check what already ran before deciding to repeat anything.",
+		"no_final_reply":  "I couldn't save the record of this turn, which ended without a final reply. Check what already ran before deciding to repeat anything.",
+		"storage_refused": "Sorry, I couldn't save this chat. Repair the storage and restart Omnipus, then send your message again.",
 	},
 	"reply_not_saved": {
 		"not_sent": "I couldn't save your message, so it wasn't sent. Try sending it again.",
@@ -424,7 +425,8 @@ var LLMErrorNeutralVariants = map[string]map[string]string{
 		"mcp": "The agent's tools could not be made ready: two tools have the same name, and one comes from a connected MCP server. Check the agent's tools and MCP servers.",
 	},
 	"transcript_save_failed": {
-		"no_final_reply": "The record of this turn, which ended without a final reply, could not be saved. Check what already ran before deciding to repeat anything.",
+		"no_final_reply":  "The record of this turn, which ended without a final reply, could not be saved. Check what already ran before deciding to repeat anything.",
+		"storage_refused": "This chat couldn't be saved. Repair the storage and restart Omnipus, then try again.",
 	},
 	"reply_not_saved": {
 		"not_sent": "The message could not be saved, so it was not sent. Try sending it again.",

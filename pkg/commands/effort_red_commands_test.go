@@ -86,6 +86,7 @@ func newEffortRedBinding(t *testing.T, store *session.UnifiedStore, conversation
 		if err != nil {
 			t.Fatalf("command fixture session store: %v", err)
 		}
+		closeStoreAtCleanup(t, store)
 		conversations = make(map[string]string)
 		for _, chatID := range []string{"conv-a", "conv-b"} {
 			meta, createErr := store.NewSession(session.SessionTypeChat, "telegram", "mia")
@@ -334,6 +335,7 @@ func TestT_CMD_Effort_S39_ConversationValueSurvivesRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reopen command conversation store: %v", err)
 	}
+	closeStoreAtCleanup(t, reopened)
 	rebuilt := newEffortRedBinding(t, reopened, original.conversations)
 	if rebuilt.runtime == original.runtime || rebuilt.store == original.store {
 		t.Fatal("restart must replace both the Runtime and the session-store instance")

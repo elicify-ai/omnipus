@@ -6,9 +6,11 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/session"
 )
 
 // The race test hits the deadline by chance. These tests place each step on a
@@ -116,7 +119,12 @@ func TestWSStopDeadline_SecondSaveNotBegun_EndsTheOldTurnAsExpired(t *testing.T)
 
 	c.readUntil(c.deadline.Add(-wsStopDeadlineLead))
 	c.hold.release()
-	park.await(t, c.deadline.Add(-wsStopDeadlineMargin), c.setup("the first save must finish before the deadline"))
+	park.await(t, c.deadline.Add(-wsStopDeadlineMargin), c.setup("the first live end must appear before the deadline"))
+	beforeDeadline := c.stopSent.Add(wsStopExpiryGrace + wsStopRaceCutLimit - wsStopDeadlineMargin)
+	ctx, cancel := context.WithDeadline(context.Background(), beforeDeadline)
+	defer cancel()
+	require.NoError(t, r.h.agentLoop.GetSessionStore().WaitSaved(ctx, c.sid), c.setup("the first end must confirm before the deadline"))
+	require.True(t, time.Now().Before(beforeDeadline), c.setup("confirmation must be observed before the earliest deadline"))
 	require.Zero(t, c.secondSaves.Load(), c.setup("the second save must not have begun"))
 
 	_, ended := c.read.wait(c.deadline.Add(wsStopDeadlineGrace), wsStopExpiryKind("done"))
@@ -153,6 +161,15 @@ func TestWSStopDeadline_EverySaveInTime_KeepsTheOrdinaryDone(t *testing.T) {
 			c.hold.release()
 			park.await(t, c.deadline.Add(-wsStopDeadlineMargin), c.setup("every save must finish before the deadline"))
 			require.Equal(t, int32(1), c.secondSaves.Load(), c.setup("the second end must have been saved once"))
+			// The live end proves admission on the joined saver, not physical
+			// confirmation. The saver can confirm the fixed prefix while the cut
+			// is still parked in the event tap and unable to observe the result.
+			beforeDeadline := c.stopSent.Add(wsStopExpiryGrace + wsStopRaceCutLimit - wsStopDeadlineMargin)
+			ctx, cancel := context.WithDeadline(context.Background(), beforeDeadline)
+			defer cancel()
+			require.NoError(t, r.h.agentLoop.GetSessionStore().WaitSaved(ctx, c.sid),
+				c.setup("the admitted ends must be confirmed while parked, before the earliest possible deadline"))
+			require.True(t, time.Now().Before(beforeDeadline), c.setup("confirmation must be observed before the earliest deadline"))
 
 			c.readUntil(c.deadline.Add(wsStopDeadlineSlow))
 			require.Less(t, time.Since(c.deadline), wsStopDeadlineGrace-wsStopDeadlineSlow,
@@ -167,6 +184,216 @@ func TestWSStopDeadline_EverySaveInTime_KeepsTheOrdinaryDone(t *testing.T) {
 			assert.Equal(t, int32(1), c.secondSaves.Load(), "one saved end for the second call")
 		})
 	}
+}
+
+// A live end can reach the browser with the actual tool-end file sync still
+// held. It supplies no positive timing evidence until that sync returns.
+func TestWSStopDeadline_LiveEndIsNotSaveConfirmation(t *testing.T) {
+	r := startWSStopRace(t, 0, 1, wsStopRaceLanes)
+	waiting := make(chan struct{})
+	r.observeMu.Lock()
+	r.firstWaitEntered = waiting
+	r.observeMu.Unlock()
+	c := r.chats[0]
+	store := r.h.agentLoop.GetSessionStore()
+	ledger := newSavAGatewayLedger()
+	blocked := make(chan savAGwCall, 1)
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	var held atomic.Bool
+	ledger.handle = func(call savAGwCall, _ *os.File) error {
+		if wsStopTranscriptSync(call, c.sid) {
+			_, ends := wsStopSavedRecords(call.Text, c.turn)
+			if len(ends[wsStopExpiryA]) == 1 && ends[wsStopExpiryA][0] == "success" && held.CompareAndSwap(false, true) {
+				blocked <- call
+				<-gate
+			}
+		}
+		return nil
+	}
+	ledger.install(store)
+	t.Cleanup(func() {
+		release()
+		store.SetSyncChatFileForTest(nil)
+	})
+
+	c.stopWithHeldSave(t)
+	c.awaitHardCut(t)
+	by := c.stopSent.Add(wsStopExpiryGrace + wsStopRaceCutLimit - wsStopDeadlineMargin)
+	c.hold.release()
+	var syncCall savAGwCall
+	select {
+	case syncCall = <-blocked:
+	case <-time.After(time.Until(by)):
+		t.Fatal(c.setup("the first terminal end did not reach its real file sync"))
+	}
+	live := c.read.mustWait(by, "the first live end must arrive with its save held", func(f wsStopExpiryFrame) bool {
+		if f.kind != "tool_call_result" {
+			return false
+		}
+		card := decodeWSStopExpiry[generated.ToolCallResultFrame](t, f)
+		return card.CallId == wsStopExpiryA && card.SessionId == c.sid && card.Status == "success"
+	})
+	require.True(t, live.at.Before(by), "the live frame must precede the earliest possible deadline")
+	require.False(t, ledger.completed(syncCall.Seq), "the selected sync must still be held with the live frame already visible")
+	require.Equal(t, wsStopRaceFact{inTime: wsStopRaceUnclear, status: "success"}, c.facts()[wsStopExpiryA],
+		"a live end with its sync held must not count as a confirmed save")
+	select {
+	case <-waiting:
+	case <-time.After(time.Until(by)):
+		t.Fatal("the observer did not wait for the addressed end's unconfirmed prefix")
+	}
+	require.False(t, ledger.completed(syncCall.Seq), "the observed prefix must still be held at the selected sync")
+
+	releasedAt := time.Now()
+	release()
+	r.drain(t)
+	require.True(t, ledger.completed(syncCall.Seq), "the selected real sync must complete after release")
+	savedBy := c.saves[wsStopExpiryA].savedBy // drain joined the observers and stopped the writers
+	require.False(t, savedBy.Before(releasedAt), "the confirmation observation must follow the actual sync release")
+	require.Equal(t, wsStopRaceRelease, c.judge(t, r.provider), "an end confirmed in time must keep the ordinary ending")
+}
+
+// TestWSStopDeadline_FinalStopNoteWaitsPastGrace_KeepsTheOrdinaryDone covers
+// #2486 B7 together with #2487 FR-002: the cut bounds unfinished tool ends,
+// not the last chat save once those ends have been confirmed.
+func TestWSStopDeadline_FinalStopNoteWaitsPastGrace_KeepsTheOrdinaryDone(t *testing.T) {
+	r := startWSStopRace(t, 0, 1, wsStopRaceLanes)
+	c := r.chats[0]
+	store := r.h.agentLoop.GetSessionStore()
+	ledger := newSavAGatewayLedger()
+	blocked := make(chan savAGwCall, 1)
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	var held atomic.Bool
+	ledger.handle = func(call savAGwCall, _ *os.File) error {
+		if !wsStopTranscriptSync(call, c.sid) {
+			return nil
+		}
+		notes, _ := wsStopSavedRecords(call.Text, c.turn)
+		if notes > 0 && held.CompareAndSwap(false, true) {
+			blocked <- call
+			<-gate
+		}
+		return nil
+	}
+	ledger.install(store)
+	t.Cleanup(func() {
+		release()
+		store.SetSyncChatFileForTest(nil)
+	})
+
+	c.stopWithHeldSave(t)
+	c.awaitHardCut(t)
+	c.hold.release()
+	// Use the earliest possible deadline, not the later arrival of the hard frame.
+	confirmedBy := c.stopSent.Add(wsStopExpiryGrace + wsStopRaceCutLimit - wsStopDeadlineMargin)
+	var note savAGwCall
+	select {
+	case note = <-blocked:
+		require.True(t, time.Now().Before(confirmedBy), c.setup("the Stop note must reach sync before the tool deadline"))
+	case <-time.After(time.Until(confirmedBy)):
+		t.Fatal(c.setup("the matching turn_canceled note never reached its real file sync before the tool deadline"))
+	}
+	notes, ends := wsStopSavedRecords(note.Text, c.turn)
+	require.Equal(t, 1, notes, "one Stop note for the stopped turn")
+	wantEnds := map[string][]string{wsStopExpiryA: {"success"}, wsStopExpiryB: {"cancelled"}}
+	require.Equal(t, wantEnds, ends, "one terminal record per started call")
+	var endsSyncedBeforeNote bool
+	for _, call := range ledger.snapshot() {
+		if call.Seq >= note.Seq || !call.Completed || !wsStopTranscriptSync(call, c.sid) {
+			continue
+		}
+		priorNotes, priorEnds := wsStopSavedRecords(call.Text, c.turn)
+		if priorNotes == 0 && len(priorEnds[wsStopExpiryA]) == 1 && len(priorEnds[wsStopExpiryB]) == 1 {
+			endsSyncedBeforeNote = true
+		}
+	}
+	require.True(t, endsSyncedBeforeNote, "SETUP OPEN: both tool ends must have passed a real transcript sync before the held note sync")
+
+	// Hold the actual confirmation two seconds past B7's additional second.
+	holdUntil := c.deadline.Add(wsStopDeadlineGrace + 2*time.Second)
+	c.readUntil(holdUntil)
+	require.NoError(t, c.read.err, "the socket must remain connected while the note saves")
+	require.False(t, ledger.completed(note.Seq), "the witnessed Stop-note sync must still be held")
+	require.False(t, time.Now().Before(holdUntil), "must observe the full hold interval")
+	for _, frame := range c.read.frames[c.start:] {
+		assert.NotContains(t, []string{"done", "error"}, frame.kind, "no terminal frame or error while the final note is unconfirmed")
+	}
+
+	releasedAt := time.Now()
+	release()
+	done := c.read.mustWait(releasedAt.Add(wsStopRaceDoneBound), "the stopped turn must end after the note sync is released", wsStopExpiryKind("done"))
+	assert.False(t, done.at.Before(releasedAt), "done must follow release of the Stop-note sync")
+	assert.True(t, ledger.completed(note.Seq), "the actual Stop-note file sync must have completed at done")
+	r.drain(t)
+	frames := c.read.frames[c.start:]
+	winner, problems := judgeWSStopRaceEnding(frames, c.sid, c.turn)
+	assert.Equal(t, wsStopRaceRelease, winner, "expected the ordinary done, not the deadline fallback")
+	assert.Empty(t, problems, "exactly one ordinary done and no error; frames seen:\n%s", describeWSStopRace(frames, c.deadline))
+	for _, frame := range frames {
+		if frame.kind == "cancel_stage" {
+			assert.NotEqual(t, "detached", decodeWSStopExpiry[generated.CancelStageFrame](t, frame).Stage,
+				"a turn waiting only for its Stop note must not be detached")
+		}
+	}
+}
+
+// #2486 B7: once the deadline publishes the terminal pair, a finalizer that
+// loses the claim cannot publish even when its own late save reports an error.
+func TestWSStopDeadline_LosingFinalizerCannotPublishAnotherEnding(t *testing.T) {
+	h := wu22GatewayFinalizeFixture(t)
+	wsf := &wsStreamerFinalize{s: h.streamer}
+	wsf.prepareFinalize()
+	require.NotEmpty(t, wsf.turnID)
+	require.False(t, wsf.shadow, "the claim, not a shadow stream, must prevent publication")
+	hub := h.handler.hubs.lookup(h.sid)
+	require.NotNil(t, hub)
+	observer := newSavAGwObserver(nil)
+	_, bound := hub.bindLive(observer)
+	require.True(t, bound)
+
+	h.handler.publishOrdinaryToolSaveDeadline(h.sid, wsf.turnID, "", wsf.messageID, "", true)
+	before, _, _ := observer.snapshot()
+	require.Len(t, before, 2, "the actual deadline publisher must hand off a notice and done")
+	frames := []wsStopExpiryFrame{{kind: "error", data: before[0]}, {kind: "done", data: before[1]}}
+	require.Equal(t, "error", savAFrameType(t, before[0]))
+	require.Equal(t, "done", savAFrameType(t, before[1]))
+	winner, problems := judgeWSStopRaceEnding(frames, h.sid, wsf.turnID)
+	require.Equal(t, wsStopRaceExpiry, winner)
+	require.Empty(t, problems)
+	cursor := hub.snapshotHead()
+
+	attempts := 0
+	wsf.publishDone(func() bool { attempts++; return false }, errors.New("late save failed"))
+	require.Equal(t, 1, attempts, "the ordinary finalizer attempted the claim")
+	after, _, _ := observer.snapshot()
+	require.Equal(t, before, after, "the lost claim must suppress every late live frame, including the save notice")
+	require.Equal(t, cursor, hub.snapshotHead(), "the lost claim must not add anything to replay")
+}
+
+func wsStopTranscriptSync(call savAGwCall, sid string) bool {
+	base := filepath.Base(call.Path)
+	return !call.IsDir && savAGwCallInChatFolder(call, sid) && (base == "transcript.jsonl" || savAGwDayFile.MatchString(base))
+}
+
+func wsStopSavedRecords(text, turn string) (int, map[string][]string) {
+	notes := 0
+	ends := make(map[string][]string, 2)
+	for _, line := range strings.Split(text, "\n") {
+		var rec session.ArchiveRecord
+		if json.Unmarshal([]byte(line), &rec) != nil {
+			continue
+		}
+		if rec.Type == session.EntryTypeTurnCancelled && rec.TurnID == turn && rec.CancelMethod == "hard" {
+			notes++
+		}
+		if effect := rec.ToolCallEffect; effect != nil && effect.Settle != nil {
+			call := effect.Settle.ToolCall
+			ends[string(call.ID)] = append(ends[string(call.ID)], call.Status)
+		}
+	}
+	return notes, ends
 }
 
 // breakWSStopWindow puts a directory where the chat keeps the state of its model

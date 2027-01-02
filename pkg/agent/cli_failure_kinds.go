@@ -197,6 +197,13 @@ func neutralCatalogueSentence(code LLMErrorCode, variant string) string {
 	return defaultUserMessage(code)
 }
 
+// chatSaveRefusedNeutralSentence is the neutral-voice storage_refused variant
+// of transcript_save_failed: the sentence surfaces outside a chat use for a
+// chat save the storage refused to confirm.
+func chatSaveRefusedNeutralSentence() string {
+	return neutralCatalogueSentence(CodeTranscriptSaveFailed, "storage_refused")
+}
+
 // cliFailure is the CLI-only classifier's verdict on one runner error: the
 // code, its catalogue variant, and the safe facts the sentence and the
 // technical details may name (E1 B / E3 A — never the CLI's own text).

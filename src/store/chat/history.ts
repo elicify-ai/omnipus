@@ -9,6 +9,7 @@ import { mergeRecordedSessionTokens } from './session-usage'
 import { isPendingTailMessage } from './cursor'
 import { emptyHistoryState, historyRowsPatch, retainedPending } from './history-state'
 import { applySavedToolOwnership, savedToolCallOwners, savedToolOwnerPatch, applyHistoryPageToBucket, HistoryPageDeferredError, reachedClosedClear, releaseHistoryProtection, rememberHistoryReadFacts, settleHistorySpans, beginHistoryReadTick, bindHistoryEntries, lastBoundOccurrence } from './history-merge'
+import { keepUnsavedNotices } from './unsaved-notices'
 import { foldTurnSegments, rekeyBucketIndexes, rekeyToolOwners } from './history-fold'
 export { emptyHistoryState } from './history-state'
 export type { HistorySlice, HistorySliceContext, HistoryActionKind, HistoryPageSizing, SessionHistoryState, SessionHistoryRange, HistoryRequestState } from './types'
@@ -125,7 +126,7 @@ export function createHistorySlice(context: HistorySliceContext): HistorySlice {
     if (!valid()) return
     validateReadDomain(page, query, kind)
     return () => {
-      withBucket(sid, b => applyHistoryPageToBucket(b, page, kind, owner.baseline, owner.readTick))
+      withBucket(sid, b => keepUnsavedNotices(b, applyHistoryPageToBucket(b, page, kind, owner.baseline, owner.readTick)))
       // #1452 D2 A2.4: an authoritative commit voids older full-content reads.
       advanceHistoryEntryGenerations(sid, page.entries.map(entry => entry.historyPosition))
     }
@@ -189,13 +190,13 @@ export function createHistorySlice(context: HistorySliceContext): HistorySlice {
       const patch = historyRowsPatch(b, [...spans.rows, ...live], ordered)
       patch.toolCallOwnerMessageId = savedToolOwnerPatch(patch.toolCallOwnerMessageId, toolOwners, patch.messagesById)
       patch.historySourceAliases = Object.fromEntries(positioned.flatMap(row => patch.messagesById?.[row.id] ? [[row.historyPosition!, row.id]] : []))
-      return { ...patch, messageOrder: [...new Set(spans.rows.map(row => row.id))], historyLiveOrder: liveOrder,
+      return keepUnsavedNotices(original, { ...patch, messageOrder: [...new Set(spans.rows.map(row => row.id))], historyLiveOrder: liveOrder,
         spanBySpanId: { ...patch.spanBySpanId, ...spans.index },
         sessionTokens: mergeRecordedSessionTokens(b.sessionTokens, recordedTokens),
         historyNotice: ordered.length < oldLength ? (ordered.length ? 'Some loaded messages have expired.' : 'These loaded messages have expired.') : undefined,
         history: { ...patch.history!, serverState: { status: 'available' }, historyLoaded: true,
           olderBoundary: ordered[0] ?? null, newerBoundary: ordered.at(-1) ?? null,
-          ...(ordered.length ? {} : { hasEarlier: null, hasLater: null }) } }
+          ...(ordered.length ? {} : { hasEarlier: null, hasLater: null }) } })
     })
   }
   const sizing = (value?: HistoryPageSizing) => value ?? { limit: 20, min_rows: 20 }

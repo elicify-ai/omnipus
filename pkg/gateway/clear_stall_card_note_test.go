@@ -489,6 +489,12 @@ func TestChat_RefusalWithoutTurnAfterSilentTurnCarriesNoOldNumber(t *testing.T) 
 	} else {
 		time.Sleep(time.Second) // no end-of-turn hand-off in this code; let the turn's tail run
 	}
+	// The turn can settle before its frames have reached the log: wait for one
+	// that carries its number before copying what has arrived.
+	_, _, numbered := env.log.waitDecodedWithin(0, clearStallWaitReplyWindow, func(f clearStallFrame) bool {
+		return f.TurnId != ""
+	})
+	require.Truef(t, numbered, "instrument: a frame with the silent turn's number arrives; frames: %s", env.log.describeFrom(0))
 	before := env.log.snapshotLen()
 	oldTurns := map[string]bool{}
 	oldMessages := map[string]bool{}

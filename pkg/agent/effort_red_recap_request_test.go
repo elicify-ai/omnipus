@@ -108,6 +108,7 @@ func buildEffortRecapLoop(t *testing.T, cfg *config.Config, prov providers.LLMPr
 
 	store, err := session.NewUnifiedStore(filepath.Join(home, "sessions"))
 	require.NoError(t, err)
+	closeLoopAndStoreAtCleanup(t, al)
 	al.sharedSessionStore = store
 
 	id, ag := seedEffortRecapSession(t, cfg, prov, al, home, store)

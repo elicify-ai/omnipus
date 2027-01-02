@@ -218,7 +218,9 @@ type e2eHarness struct {
 	// (newE2EHarnessWithProvider's other callers).
 	boundaryProvider *e2eBoundaryProvider
 	// upward records upward deliveries as they happen (see recordingUpwardDeliverer).
-	upward *recordingUpwardDeliverer
+	upward    *recordingUpwardDeliverer
+	stopRun   func()
+	closeLoop func()
 }
 
 func newE2EHarness(t *testing.T) *e2eHarness {
@@ -324,7 +326,8 @@ func newE2EHarnessCustom(
 	if err != nil {
 		t.Fatalf("NewAgentLoop: %v", err)
 	}
-	t.Cleanup(al.Close)
+	closeLoop := sync.OnceFunc(al.Close)
+	t.Cleanup(closeLoop)
 	// Mint before the tree's real dispatches; never stamp fixture identities.
 	boot := session.NewBootEpochStore(home)
 	epoch, err := boot.Mint()
@@ -381,17 +384,7 @@ func newE2EHarnessCustom(
 	// it — in production it is always running. Without it a completing
 	// grandchild's follow-up sat in the queue for ever and its ancestors
 	// never re-entered, so every level above the deepest stayed `running`.
-	runCtx, stopLoop := context.WithCancel(context.Background())
-	loopDone := make(chan struct{})
-	go func() { defer close(loopDone); _ = al.Run(runCtx) }()
-	// Cancel AND WAIT. t.Cleanup runs BEFORE t.TempDir's own removal, so a
-	// loop still draining its inbox keeps writing into a directory Go is
-	// deleting: "TempDir RemoveAll cleanup: directory not empty" fails the
-	// test for a reason unrelated to anything it asserts.
-	t.Cleanup(func() {
-		stopLoop()
-		<-loopDone
-	})
+	stopRun := runE2ELoop(t, al)
 
 	harness := &e2eHarness{
 		al:   al,
@@ -399,6 +392,7 @@ func newE2EHarnessCustom(
 		lifecycle: lifecycle, inbox: inbox, audience: audience, deliverer: deliverer,
 		canceller: canceller, classifier: classifier, launcher: launcher,
 		recorder: recorder, probe: probe, msgBus: msgBus, upward: recordingDeliverer,
+		stopRun: stopRun, closeLoop: closeLoop,
 	}
 	// [ADR-091 fix/adr091-stop-survives-restart-race, Finding 3] Canceller and
 	// Classifier were built once above, wired to the PRE-CRASH `lifecycle`
@@ -417,6 +411,20 @@ func newE2EHarnessCustom(
 	}
 	t.Cleanup(func() { harness.waitForTreeTurns() })
 	return harness
+}
+
+func runE2ELoop(t *testing.T, al *agent.AgentLoop) func() {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = al.Run(ctx) }()
+	// Join the inbox consumer before the fixture's directory is removed.
+	stop := func() {
+		cancel()
+		<-done
+	}
+	t.Cleanup(stop)
+	return stop
 }
 
 func (h *e2eHarness) waitForTreeTurns() {
@@ -1084,12 +1092,40 @@ func TestE2E_Restart_ParentToldOnce(t *testing.T) {
 	if first.MessageID == "" {
 		t.Fatal("first terminal delivery has empty message id")
 	}
-	if crashErr := h.tree.Crash(); crashErr != nil {
-		t.Fatalf("Crash: %v", crashErr)
+	h.al.Stop()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if !h.al.WaitForActiveRequestsContext(ctx) {
+		t.Fatal("active requests did not drain before restart")
 	}
-	if rebootErr := h.tree.Reboot(context.Background()); rebootErr != nil {
-		t.Fatalf("Reboot: %v", rebootErr)
+	h.stopRun()
+	h.closeLoop()
+
+	msgBus := bus.NewMessageBus()
+	t.Cleanup(msgBus.Close)
+	restarted, err := agent.NewAgentLoop(h.al.GetConfig(), msgBus, h.boundaryProvider)
+	if err != nil {
+		t.Fatalf("restart agent loop: %v", err)
 	}
+	t.Cleanup(restarted.Close)
+	sessions := restarted.GetSessionStore()
+	if sessions == nil || sessions == h.sessions || sessions.BaseDir() != h.sessions.BaseDir() {
+		t.Fatal("restart must open a new session store on the same folder")
+	}
+	home := filepath.Dir(sessions.BaseDir())
+	boot := session.NewBootEpochStore(home)
+	if _, mintErr := boot.Mint(); mintErr != nil {
+		t.Fatalf("mint restart boot epoch: %v", mintErr)
+	}
+	restarted.SetBootEpochStore(boot)
+	lifecycle := session.NewLifecycleStore(h.lifecycle.Dir())
+	restarted.SetSessionMessagingStores(session.NewMessageInboxStore(filepath.Join(home, "inbox")), lifecycle)
+	deliverer := agent.NewSteerUpwardDeliverer()
+	restarted.SetSteerAudienceDeps(agent.NewSteerAudienceResolver(agent.NewSteerRecordClassifier(lifecycle, sessions)), h.recorder, deliverer)
+	runE2ELoop(t, restarted)
+
+	// QueueWake keeps the original session IDs; only its delivery target changes.
+	h.upward.inner = deliverer
 	second, err := h.tree.QueueWake(h.tree.B.SessionID, h.tree.B.Generation)
 	if err != nil {
 		t.Fatalf("repair terminal handback after reboot: %v", err)

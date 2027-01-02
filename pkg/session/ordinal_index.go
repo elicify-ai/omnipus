@@ -101,9 +101,13 @@ func (s *ArchiveDayStore) OrdinalCount() (int, error) {
 }
 
 func (s *ArchiveDayStore) ordinalCountLocked() (int, error) {
-	if err := s.repairOrdinalIndexLocked(); err != nil {
+	if err := s.repairOrdinalIndexLocked(nil); err != nil {
 		return 0, err
 	}
+	return s.ordinalCountOnDisk()
+}
+
+func (s *ArchiveDayStore) ordinalCountOnDisk() (int, error) {
 	fi, err := os.Stat(s.ordinalOffsetsPath())
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
@@ -145,7 +149,7 @@ func readRowAt(f *os.File, off int64) (ordinalRow, int, error) {
 // repairOrdinalIndexLocked makes the row log and the offsets table agree, from
 // the saved tail forward. It reads the last offset entry and the end of the row
 // log; it never walks earlier rows.
-func (s *ArchiveDayStore) repairOrdinalIndexLocked() error {
+func (s *ArchiveDayStore) repairOrdinalIndexLocked(report *chatRepairReport) error {
 	rows, err := os.OpenFile(s.ordinalRowsPath(), os.O_RDWR, 0o600)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -172,6 +176,7 @@ func (s *ArchiveDayStore) repairOrdinalIndexLocked() error {
 		if err := offs.Truncate(osize); err != nil {
 			return fmt.Errorf("ordinal index: trim torn offset: %w", err)
 		}
+		report.recordCut(rem, 0)
 	}
 	n := int(osize / ordinalOffsetSize)
 	// Where the next unindexed row would start: the end of the last indexed row.
@@ -188,7 +193,7 @@ func (s *ArchiveDayStore) repairOrdinalIndexLocked() error {
 			// rebuilt from the rows rather than trusted.
 			rows.Close()
 			offs.Close()
-			return s.rebuildOffsetsLocked()
+			return s.rebuildOffsetsReportingLocked(report)
 		}
 		next = last + int64(l)
 	}
@@ -217,6 +222,7 @@ func (s *ArchiveDayStore) repairOrdinalIndexLocked() error {
 			if err := rows.Truncate(next); err != nil {
 				return fmt.Errorf("ordinal index: cut torn row log: %w", err)
 			}
+			report.recordCut(size-next, 1)
 			return rows.Sync()
 		}
 		var buf [ordinalOffsetSize]byte
@@ -224,6 +230,7 @@ func (s *ArchiveDayStore) repairOrdinalIndexLocked() error {
 		if _, err := offs.WriteAt(buf[:], int64(n)*ordinalOffsetSize); err != nil {
 			return fmt.Errorf("ordinal index: complete offset %d: %w", n, err)
 		}
+		report.markFixed()
 		n++
 		next += int64(l)
 	}
@@ -252,6 +259,10 @@ func tornRowTail(f *os.File, from, size int64) (bool, error) {
 // published and is cut off; a framed row that does not decode or is out of
 // sequence, or a read error, is returned as an error with the log untouched.
 func (s *ArchiveDayStore) rebuildOffsetsLocked() error {
+	return s.rebuildOffsetsReportingLocked(nil)
+}
+
+func (s *ArchiveDayStore) rebuildOffsetsReportingLocked(report *chatRepairReport) error {
 	rows, err := os.OpenFile(s.ordinalRowsPath(), os.O_RDWR, 0o600)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -262,11 +273,12 @@ func (s *ArchiveDayStore) rebuildOffsetsLocked() error {
 	defer rows.Close()
 	br := bufio.NewReaderSize(rows, 64*1024)
 	var table []byte
-	var off int64
+	var off, partial int64
 	for n := 0; ; n++ {
 		line, err := br.ReadBytes('\n')
 		if err != nil {
 			if errors.Is(err, io.EOF) {
+				partial = int64(len(line))
 				break // the end of the log; any partial last row was never published
 			}
 			return fmt.Errorf("ordinal index: read rows for rebuild: %w", err)
@@ -283,9 +295,13 @@ func (s *ArchiveDayStore) rebuildOffsetsLocked() error {
 	if err := rows.Truncate(off); err != nil {
 		return fmt.Errorf("ordinal index: cut row log: %w", err)
 	}
+	if partial > 0 {
+		report.recordCut(partial, 1)
+	}
 	if err := fileutil.WriteFileAtomic(s.ordinalOffsetsPath(), table, 0o600); err != nil {
 		return fmt.Errorf("ordinal index: write rebuilt offsets: %w", err)
 	}
+	report.markFixed()
 	return nil
 }
 
@@ -360,6 +376,12 @@ func (s *ArchiveDayStore) readOrdinalRowsLocked(from, to int) ([]ordinalRow, err
 	if from < 0 || from > to {
 		return nil, fmt.Errorf("ordinal index: invalid range [%d,%d) over %d slots", from, to, n)
 	}
+	return s.readOrdinalSpan(from, to)
+}
+
+// readOrdinalSpan reads a range already checked against a fixed row count.
+// In particular, a read after refusal must not repair or confirm a tail.
+func (s *ArchiveDayStore) readOrdinalSpan(from, to int) ([]ordinalRow, error) {
 	if from == to {
 		return nil, nil
 	}
@@ -394,6 +416,12 @@ func (s *ArchiveDayStore) readOrdinalRowsLocked(from, to int) ([]ordinalRow, err
 // appendOrdinalRowLocked publishes the next ordinal. row.Ordinal and
 // row.UserTurn are assigned here from the saved tail.
 func (s *ArchiveDayStore) appendOrdinalRowLocked(row ordinalRow) (ordinalRow, error) {
+	return s.stageOrdinalRowLocked(row, nil)
+}
+
+var errOrdinalStagingUndo = errors.New("ordinal index: could not undo staged row")
+
+func (s *ArchiveDayStore) stageOrdinalRowLocked(row ordinalRow, batch *chatSaveBatch) (_ ordinalRow, resultErr error) {
 	last, n, ok, err := s.lastOrdinalRowLocked()
 	if err != nil {
 		return ordinalRow{}, err
@@ -425,21 +453,59 @@ func (s *ArchiveDayStore) appendOrdinalRowLocked(row ordinalRow) (ordinalRow, er
 	if err != nil {
 		return ordinalRow{}, fmt.Errorf("ordinal index: seek rows: %w", err)
 	}
+	var offsetEnd int64 = -1
+	if batch != nil {
+		if !batch.rows {
+			batch.firstRow = n
+		}
+		batch.rows = true
+		batch.names = batch.names || off == 0
+		// An ordinary staging error has not crossed the confirmation
+		// boundary. Undo only this row and its unadmitted offset.
+		defer func() {
+			if resultErr == nil {
+				return
+			}
+			undoErr := os.Truncate(s.ordinalRowsPath(), off)
+			if offsetEnd >= 0 {
+				undoErr = errors.Join(undoErr, os.Truncate(s.ordinalOffsetsPath(), offsetEnd))
+			}
+			if undoErr != nil {
+				resultErr = errors.Join(resultErr, errOrdinalStagingUndo, undoErr)
+			}
+		}()
+	}
 	if _, wErr := rows.Write(append(line, '\n')); wErr != nil {
 		return ordinalRow{}, fmt.Errorf("ordinal index: write row %d: %w", n, wErr)
 	}
-	if sErr := rows.Sync(); sErr != nil {
-		return ordinalRow{}, fmt.Errorf("ordinal index: fsync rows: %w", sErr)
+	if batch == nil {
+		if sErr := rows.Sync(); sErr != nil {
+			return ordinalRow{}, fmt.Errorf("ordinal index: fsync rows: %w", sErr)
+		}
+	} else if closeErr := rows.Close(); closeErr != nil {
+		return ordinalRow{}, closeErr
 	}
 	offs, err := os.OpenFile(s.ordinalOffsetsPath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return ordinalRow{}, fmt.Errorf("ordinal index: open offsets: %w", err)
 	}
 	defer offs.Close()
+	if batch != nil {
+		end, seekErr := offs.Seek(0, io.SeekEnd)
+		if seekErr != nil {
+			return ordinalRow{}, fmt.Errorf("ordinal index: seek offsets: %w", seekErr)
+		}
+		offsetEnd = end
+	}
 	var buf [ordinalOffsetSize]byte
 	binary.BigEndian.PutUint64(buf[:], uint64(off))
 	if _, err := offs.Write(buf[:]); err != nil {
 		return ordinalRow{}, fmt.Errorf("ordinal index: write offset %d: %w", n, err)
+	}
+	if batch != nil {
+		if closeErr := offs.Close(); closeErr != nil {
+			return ordinalRow{}, fmt.Errorf("ordinal index: close offsets: %w", closeErr)
+		}
 	}
 	return row, nil
 }
@@ -455,33 +521,36 @@ func (r ArchiveRecord) holdsModelSlot() bool {
 }
 
 // AppendIndexed appends rec and, when it takes a model slot, publishes its
-// ordinal row. The archive append comes first: a crash before the row leaves a
-// retained-but-excluded record that no window can reach (never a published
-// slot without content). It returns the record address and, for a model slot,
-// its published row (nil otherwise).
+// ordinal row. The archive append comes first: a crash before the row leaves
+// a retained record for first-open repair. It returns the record address and,
+// for a model slot, its published row (nil otherwise).
 func (s *ArchiveDayStore) AppendIndexed(rec ArchiveRecord) (ArchiveAddress, *ordinalRow, error) {
-	addr, row, err := s.appendIndexed(rec)
-	if addr.EntryID != "" && s.historyAccepted != nil {
-		s.historyAccepted(addr, rec)
-	}
-	return addr, row, err
+	return s.appendIndexed(rec, nil)
 }
 
-func (s *ArchiveDayStore) appendIndexed(rec ArchiveRecord) (ArchiveAddress, *ordinalRow, error) {
+func (s *ArchiveDayStore) resolveOrdinalSource(rec ArchiveRecord) (*ArchiveRecord, error) {
 	var src *ArchiveRecord
 	if rec.ModelRef != nil {
 		ref, ok := rec.ReferenceAddress()
 		if !ok {
-			return ArchiveAddress{}, nil, errors.New("archive: model_ref without an address")
+			return nil, errors.New("archive: model_ref without an address")
 		}
 		resolved, err := s.ReadAt(ref)
 		if err != nil {
-			return ArchiveAddress{}, nil, fmt.Errorf("archive: resolve model_ref source: %w", err)
+			return nil, fmt.Errorf("archive: resolve model_ref source: %w", err)
 		}
 		if resolved.ModelMessage == nil {
-			return ArchiveAddress{}, nil, fmt.Errorf("archive: model_ref source %s carries no model payload", ref.EntryID)
+			return nil, fmt.Errorf("archive: model_ref source %s carries no model payload", ref.EntryID)
 		}
 		src = &resolved
+	}
+	return src, nil
+}
+
+func (s *ArchiveDayStore) appendIndexed(rec ArchiveRecord, batch *chatSaveBatch) (ArchiveAddress, *ordinalRow, error) {
+	src, err := s.resolveOrdinalSource(rec)
+	if err != nil {
+		return ArchiveAddress{}, nil, err
 	}
 	line, err := encodeArchiveLine(rec)
 	if err != nil {
@@ -491,13 +560,37 @@ func (s *ArchiveDayStore) appendIndexed(rec ArchiveRecord) (ArchiveAddress, *ord
 	// can never publish ordinals in an order that differs from archive order.
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	addr, err := s.appendLineLocked(rec.ID, line)
+	if batch != nil && rec.holdsModelSlot() && s.rowGap != nil {
+		return ArchiveAddress{}, nil, s.rowGap
+	}
+	addr, err := s.appendLineLocked(rec.ID, line, batch)
 	if err != nil {
 		return ArchiveAddress{}, nil, err
 	}
 	if !rec.holdsModelSlot() {
 		return addr, nil, nil
 	}
+	published, err := s.stageOrdinalRowLocked(rowForArchiveRecord(addr, rec, src), batch)
+	if err != nil {
+		if batch == nil {
+			return addr, nil, err
+		}
+		if !errors.Is(err, errOrdinalStagingUndo) {
+			// No row can refer to this unadmitted suffix. The worker still
+			// confirms the undo, after the archive and chat locks are free.
+			undoErr := os.Truncate(filepath.Join(s.dir(), archiveCurrentFile), batch.start)
+			if undoErr == nil {
+				return ArchiveAddress{}, nil, err
+			}
+			err = errors.Join(err, fmt.Errorf("archive: undo unadmitted record: %w", undoErr))
+		}
+		s.rowGap = fmt.Errorf("archive: model order could not be published: %w", err)
+		return ArchiveAddress{}, nil, err
+	}
+	return addr, &published, nil
+}
+
+func rowForArchiveRecord(addr ArchiveAddress, rec ArchiveRecord, src *ArchiveRecord) ordinalRow {
 	row := ordinalRow{Slot: addr}
 	payload := rec.ModelMessage
 	ts := rec.Timestamp
@@ -517,9 +610,5 @@ func (s *ArchiveDayStore) appendIndexed(rec ArchiveRecord) (ArchiveAddress, *ord
 	if !ts.IsZero() {
 		row.TS = ts.Unix()
 	}
-	published, err := s.appendOrdinalRowLocked(row)
-	if err != nil {
-		return addr, nil, err
-	}
-	return addr, &published, nil
+	return row
 }

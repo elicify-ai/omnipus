@@ -69,8 +69,17 @@ func (rz *agentLoopRunTurnFinalize) finalizeTurn() (turnResult, error) {
 		}
 	}
 
-	rz.rc.rx.rr.rq.ri.rf.rt.ts.setPhase(TurnPhaseFinalizing)
-	rz.rc.rx.rr.rq.ri.rf.rt.ts.setFinalContent(rz.rc.rx.finalContent)
+	ts := rz.rc.rx.rr.rq.ri.rf.rt.ts
+	ts.setPhase(TurnPhaseFinalizing)
+	ts.setFinalContent(rz.rc.rx.finalContent)
+	// Capture before the answer's save boundary, while this turn still owns
+	// the reply. A descendant can settle while those writes are confirmed.
+	descendants := rz.rc.rx.rr.rq.ri.rf.rt.al.captureSteeredDescendantWait(ts, turnResult{
+		finalContent: rz.rc.rx.finalContent,
+		status:       rz.rc.rx.rr.rq.ri.turnStatus,
+		turnFailed:   ts.turnFailed,
+		stopped:      ts.stopRequested.Load(),
+	})
 	// Harness notices are chat-only. A hidden system-role model slot would be
 	// sanitized away and break later archive-address mapping and context relief.
 	// #1534: a stopped turn with nothing new to say adds no empty answer.
@@ -196,13 +205,14 @@ func (rz *agentLoopRunTurnFinalize) finalizeTurn() (turnResult, error) {
 
 	rz.rc.rx.rr.rq.ri.rf.rt.ts.setPhase(TurnPhaseCompleted)
 	return turnResult{
-		finalContent: rz.rc.rx.finalContent,
-		status:       rz.rc.rx.rr.rq.ri.turnStatus,
-		followUps:    append([]bus.InboundMessage(nil), rz.rc.rx.rr.rq.ri.rf.rt.ts.followUps...),
-		turnFailed:   rz.rc.rx.rr.rq.ri.rf.rt.ts.turnFailed,
-		stopped:      rz.rc.rx.rr.rq.ri.rf.rt.ts.stopRequested.Load(),
-		turnID:       rz.rc.rx.rr.rq.ri.rf.rt.ts.turnID,
-		goalID:       rz.rc.rx.rr.rq.ri.rf.rt.ts.goalID,
+		finalContent:       rz.rc.rx.finalContent,
+		status:             rz.rc.rx.rr.rq.ri.turnStatus,
+		followUps:          append([]bus.InboundMessage(nil), ts.followUps...),
+		turnFailed:         ts.turnFailed,
+		stopped:            ts.stopRequested.Load(),
+		turnID:             ts.turnID,
+		goalID:             ts.goalID,
+		steeredDescendants: descendants,
 	}, nil
 }
 
@@ -982,7 +992,7 @@ func (rq *agentLoopRunTurnRequest) prepareToolSurface() agentLoopRunTurnRequestF
 			// the denial never reached the archive, so reporting it as a
 			// persisted denial would be a second false statement. Same
 			// messageNotSavedError wrap, markTurnFailed and existing exit.
-			if addErr := rq.ri.rf.rt.ts.agent.Sessions.AddFullMessage(rq.ri.rf.rt.ts.sessionKey, syntheticDenyMsg); addErr != nil {
+			if addErr := rq.ri.rf.rt.ts.addOwnTurnModelMessage(syntheticDenyMsg); addErr != nil {
 				notSaved := &messageNotSavedError{role: syntheticDenyMsg.Role, cause: addErr}
 				rq.ri.rf.rt.al.reportSessionSaveFailure(rq.ri.rf.rt.ts, notSaved)
 				rq.ri.turnStatus = TurnEndStatusError
