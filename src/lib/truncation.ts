@@ -110,6 +110,34 @@ export function getMessageStatusSuffix(message: StatusSuffixInput, endingNoticeO
   return null
 }
 
+export interface NoAnswerInput extends StatusSuffixInput { // not-wire-format: render-layer pick of ChatMessage fields consumed by hasNoAnswerAtOutputLimit
+  content?: string
+  tool_calls?: readonly { id: string; textOffset?: number }[]
+}
+
+/**
+ * True when the turn hit the output limit without writing an answer: nothing
+ * but white space after the last tool step. Text before a step ("Let me look
+ * …") is not the answer. It sits in the same bubble while the person watches
+ * and in an earlier one after a reload, so counting it would make the two
+ * differ. A step without a known place leaves the whole text counting.
+ */
+export function hasNoAnswerAtOutputLimit(message: NoAnswerInput): boolean {
+  if (getMessageStatusSuffix(message) !== CUT_OFF_SUFFIX_TEXT) return false
+  const lastStep = Math.max(0, ...(message.tool_calls ?? []).map((call) => call.textOffset ?? 0))
+  return (message.content ?? '').slice(lastStep).trim() === ''
+}
+
+/**
+ * Said in place of the answer. It names what the person can change, because the
+ * same request unchanged would end the same way; the effort level only where
+ * the chat's model has one.
+ */
+export function noAnswerText(hasEffortLevel: boolean): string {
+  const choice = hasEffortLevel ? 'Choose a lower effort level or another model' : 'Choose another model'
+  return `No answer: the model reached its output limit before it could answer. ${choice}, then send your message again.`
+}
+
 /**
  * Id prefix of the user entry the gateway stores for a `/stop-redirect`
  * instruction (pkg/agent/stop_redirect_root.go::continueOrdinaryAfterStop:

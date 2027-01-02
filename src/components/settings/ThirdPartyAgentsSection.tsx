@@ -22,7 +22,7 @@ import { Card } from '@/components/ui/card'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
-import { ReadErrorCallout } from './ReadErrorCallout'
+import { CHANGES_KEPT_ACTION, ReadErrorCallout } from './ReadErrorCallout'
 import {
   fetchCliValidate,
   getErrorMessage,
@@ -177,8 +177,11 @@ export function ThirdPartyAgentsSection() {
         }
       : null
 
+  const readFailed = useRef(false)
+  readFailed.current = isError
   const part: FormSavePart = {
     id: 'third-party-agents',
+    blocked: () => readFailed.current,
     count: changedCount,
     invalidCount: 0,
     write: async () => {
@@ -291,7 +294,7 @@ export function ThirdPartyAgentsSection() {
 
   if (isPending) return <SectionLoading label="Third-party agents" cards={CLI_ROWS.length} data-testid="third-party-agents-loading" />
 
-  if (isError) {
+  if (!data) {
     return (
       <ReadErrorCallout
         title="The third-party agent settings could not be loaded"
@@ -319,6 +322,17 @@ export function ThirdPartyAgentsSection() {
         The program each third-party CLI runs, and the standard parameters Omnipus adds to every run of that CLI,
         after the agent&apos;s own flags. Each program path is checked when you save.
       </p>
+
+      {isError && (
+        <ReadErrorCallout
+          title="The third-party agent settings could not be loaded"
+          error={error}
+          onRetry={() => void refetch()}
+          retrying={isFetching}
+          data-testid="third-party-agents-error"
+          action={CHANGES_KEPT_ACTION}
+        />
+      )}
 
       {CLI_ROWS.map(({ cli, label }) => {
         const pathValue = body.clis[cli]?.path ?? ''

@@ -11,8 +11,12 @@ import { createContext, useContext } from 'react'
 import type { RestartOfferItem } from './restartOffer'
 
 export interface SettingsShellApi { // not-wire-format: React context contract inside the SPA
-  /** Polite page-level announcement (one live region for the whole page). */
-  announce: (text: string) => void
+  /**
+   * Polite page-level announcement (one live region for the whole page).
+   * `saved` marks a text that says the changes are saved: it is spoken only
+   * when no unsaved change is left on the page at that moment.
+   */
+  announce: (text: string, opts?: { saved?: boolean }) => void
   /** Reports how many unsaved drafts one Save bar (owner) holds; the page sums them. */
   setDraftCount: (owner: string, count: number) => void
   /**
