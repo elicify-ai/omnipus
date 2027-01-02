@@ -17,8 +17,8 @@ type ProviderAttempt struct {
 	Class string
 	// Reason is the §14.1 failure reason (FailureReason contract); "" when OK.
 	Reason string
-	// Code is the attempt's LLMError code: "quota_billing", "rate_limited",
-	// "provider_auth_failed", "provider_error" or "network"; "" when OK.
+	// Code is the attempt's LLMError code: "quota_billing", "plan_used_up",
+	// "rate_limited", "provider_auth_failed", "provider_error" or "network"; "" when OK.
 	Code string
 	// Status is the HTTP status of the provider's answer; 0 when there was
 	// none (a connection failure, or an error event inside a 200 stream).
@@ -39,15 +39,17 @@ const (
 	attemptClassNetwork    = "network"
 	attemptClassAPI        = "api"
 	attemptCodeQuota       = "quota_billing"
+	attemptCodePlanUsedUp  = "plan_used_up"
 	attemptCodeRateLimited = "rate_limited"
 	attemptCodeAuthFailed  = "provider_auth_failed"
 	attemptCodeStreamError = "provider_error"
 )
 
 // IncidentKindFor is the one place that decides which §14.1 incident kind a
-// failed attempt belongs to: provider_quota_exhausted, provider_rate_limited
-// (429), provider_error (408, 5xx, a rejected key, or an error event inside
-// a 200 stream) or provider_unreachable (no answer at all). It returns ""
+// failed attempt belongs to: provider_quota_exhausted (missing credit or a
+// used-up plan), provider_rate_limited (any other 429), provider_error (408,
+// 5xx, a rejected key, or an error event inside a 200 stream) or
+// provider_unreachable (no answer at all). It returns ""
 // for a successful attempt and for a failure that opens no incident, such
 // as an ordinary request rejection.
 func IncidentKindFor(a ProviderAttempt) string {
@@ -55,7 +57,7 @@ func IncidentKindFor(a ProviderAttempt) string {
 		return ""
 	}
 	switch {
-	case a.Code == attemptCodeQuota:
+	case a.Code == attemptCodeQuota, a.Code == attemptCodePlanUsedUp:
 		return TypeProviderQuotaExhausted
 	case a.Status == 429 || a.Code == attemptCodeRateLimited:
 		return TypeProviderRateLimited

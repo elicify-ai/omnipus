@@ -311,7 +311,8 @@ func incidentText(a notifications.IncidentAction) (title, body string) {
 	case notifications.TypeProviderError:
 		return name + " returned an error", quotedSays(a.Says)
 	case notifications.TypeProviderQuotaExhausted:
-		return name + ": account out of credit", quotedSays(a.Says)
+		// Missing credit and a used-up plan share this kind (issue #2548).
+		return name + ": balance or quota exhausted", quotedSays(a.Says)
 	case notifications.TypeProviderRateLimited:
 		return name + " is limiting requests", chatsWaiting(a.AffectedChatCount)
 	case notifications.TypeProviderConnectionsFailing:
