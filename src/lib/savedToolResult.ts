@@ -22,9 +22,9 @@ export function savedResultText(result: unknown): unknown {
 
 /** Preview metadata feeds the thumbnail group, not the tool row's result text. */
 export function savedDocumentPreviewText(toolName: string, result: unknown): string | undefined {
-  if (toolName !== 'preview_document' || !result || typeof result !== 'object' || Array.isArray(result)) return
+  if (toolName !== 'preview_document' || !result || typeof result !== 'object' || Array.isArray(result)) return undefined
   const record = result as Record<string, unknown>
-  if (record.presentation === 'page_thumbnails' && typeof record.text === 'string') return record.text
+  return record.presentation === 'page_thumbnails' && typeof record.text === 'string' ? record.text : undefined
 }
 
 /**
