@@ -98,7 +98,6 @@ type agentLoopRunTurnToolsExecute struct {
 	toolResultMsg         providers.Message
 	tcRecord              session.ToolCall
 	started               *startedToolOutcome
-	ret0                  agentLoopRunTurnToolsFlow
 	pictureBody           *tools.PreparedToolExecution
 	endClaimed            bool
 	modelAppendCtx        context.Context

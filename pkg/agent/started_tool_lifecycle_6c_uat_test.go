@@ -293,6 +293,9 @@ func Test6cUAT_UD16_f_AskDispatchKeepsOneRecordThroughPendingRunningDone(t *test
 	done.Status = "success"
 	done.StartedAt = running.StartedAt
 	done.Result = map[string]any{"text": "approved operation completed"} // ToolCall.yaml: the projected content the model saw
+	// The #2313 field: a real tool return is an explicit elapsed measurement,
+	// even when the comparison zeroes DurationMS above.
+	done.DurationMeasured = true
 	assert.Equal(t, []session.ToolCall{done}, calls)
 	doneAddr, doneSource := uat6cOnlyToolSource(t, reloaded, meta.ID)
 	assert.Equal(t, address, doneAddr)

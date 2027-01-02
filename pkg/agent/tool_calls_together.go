@@ -369,7 +369,6 @@ func (b *toolReply) settleSlot(i, end int, slot *toolReplySlot) agentLoopRunTurn
 func (b *toolReply) settleFinishedSlot(i int, frame *agentLoopRunTurnToolsExecute, result *tools.ToolResult, duration time.Duration) agentLoopRunTurnToolsExecuteFlow {
 	frame.toolResult = result
 	frame.toolDuration = duration
-	frame.durationMeasured = frame.measuredToolReturn(frame.rx.ctx)
 	if flow := frame.finishToolDispatch(b.calls[i]); flow != agentLoopRunTurnToolsExecuteNext {
 		return flow
 	}
