@@ -404,7 +404,9 @@ describe('CalendarScreen missing-task notice (#2418)', () => {
     await flushEffects()
     expectNoNotice()
   })
+})
 
+describe('CalendarScreen missing-task notice after later refreshes (#2418)', () => {
   // ── N5: refreshed dates no longer include the missing date ──────────────────
 
   it('N5: hides the notice when refreshed dates no longer contain the missing date', async () => {
