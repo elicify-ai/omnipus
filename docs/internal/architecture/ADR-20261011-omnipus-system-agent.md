@@ -2,6 +2,10 @@
 
 **Correction — 2026-10-12, the sole correction round.** At `4b298976` this ADR said Omnipus's residual injection risk was "a persistent foothold, not direct exfiltration" and that "secrets and host execution stay behind the ask list". The grill (`docs/internal/architecture/ADR-20261011-omnipus-system-agent-review.md` at `cdab144f0`, CRIT-001/CRIT-002) showed that was wrong: allowed file reads plus public web calls can disclose private files, and an allowed `create_agent` can plant an external program that later runs on the host. The correct statement is in OSA-3's threat model: the founder explicitly accepted both risks on 2026-10-12 after a stress test (founder answers FQ-11 A, FQ-12 C). The first draft also proposed a code confirmation check (M-B), a main-only rule for ask calls, a helper-free secret card and a user-settable default agent; founder answers replaced all four. Every grill finding and every founder answer is dispositioned in "Correction round 2026-10-12" below. No second grill runs on this ADR.
 
+**Correction 2026-12-28:** the exec proxy, one of the four spawn sites named under "Gateway environment", was removed. The rule for every remaining spawn site does not change.
+
+**Changed by #2305, 2 January 2027** (fewer-permission-questions-2305-spec.md): In God Mode the tools of the God Mode list still follow their settings, also for Omnipus and also when another agent asked it. For everything else R-A5 and R-A6 stay.
+
 | Header | Value |
 |---|---|
 | Status | **Accepted** — founder approval 2026-10-13 (with the spec `docs/internal/specs/omnipus-system-agent-spec.md`). Earlier status: Proposed, corrected once after the ADR-mode grill and the founder interview; later dated sections record founder answers and fix rounds. Widened R-A1 (Omnipus shell under Auto-approve + cross-workspace reach) founder-accepted 2026-10-13; follow-up issue #1284 |

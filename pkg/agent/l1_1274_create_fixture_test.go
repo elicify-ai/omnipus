@@ -171,8 +171,13 @@ func (f *l11274Fixture) execute(t *testing.T, name string, args map[string]any) 
 	if !ok {
 		t.Fatalf("BLOCKED: %s is not registered on Omnipus — required by #1274 / spec §6.5", name)
 	}
-	if policy := tools.EffectiveToolPolicy(omnipus.LoadToolPolicy(), tool.Scope(), omnipus.AgentType, name); policy != "allow" {
-		t.Fatalf("#1274: Omnipus must reach %s at the default allow ceiling, got %q", name, policy)
+	expected := "allow"
+	switch name {
+	case "create_agent", "update_agent", "update_workspace", "set_config":
+		expected = "ask"
+	}
+	if policy := tools.EffectiveToolPolicy(omnipus.LoadToolPolicy(), tool.Scope(), omnipus.AgentType, name); policy != expected {
+		t.Fatalf("#1274: Omnipus must reach %s at the fresh-install ceiling %q, got %q", name, expected, policy)
 	}
 	// ExecuteWithContext includes the model-facing argument validator; using
 	// NewAgentCreateTool.Execute directly would miss that real entry boundary.

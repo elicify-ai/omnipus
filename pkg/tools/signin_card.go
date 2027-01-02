@@ -34,7 +34,7 @@ func NobodyForSignIn(ctx context.Context) SignInEnd {
 	switch {
 	case ToolTurnOrigin(ctx).ChannelTriggered():
 		return SignInNobodyFromChannel
-	case ToolAutoDenyAsk(ctx):
+	case ToolScheduledRun(ctx):
 		return SignInNobodyInRun
 	case ToolChannel(ctx) != "webchat" && ToolDelegateSessionID(ctx) == "":
 		return SignInNobodyFromChannel

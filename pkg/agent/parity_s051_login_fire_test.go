@@ -269,21 +269,17 @@ func TestParity_S051_13_SignedInBrowser_UnapprovedRunWorksWithoutTyping(t *testi
 // the first browser_type call of the run takes the tick away before the tool
 // runs, then passes the call through unchanged.
 type parityS051TickRemover struct {
-	al      *AgentLoop
-	taskID  string
-	removed chan struct{}
-	once    sync.Once
+	al     *AgentLoop
+	taskID string
+	once   sync.Once
 }
 
 func (h *parityS051TickRemover) BeforeTool(_ context.Context, call *ToolCallHookRequest) (*ToolCallHookRequest, HookDecision, error) {
 	if call != nil && call.Tool == "browser_type" {
 		h.once.Do(func() {
-			_, err := GetTaskStore(h.al).Update(h.taskID, task.Patch{
+			_, _ = GetTaskStore(h.al).Update(h.taskID, task.Patch{
 				ApprovedLogins: &task.LoginApprovals{AgentID: "mia", Logins: nil},
 			})
-			if err == nil {
-				close(h.removed)
-			}
 		})
 	}
 	return nil, HookDecision{Action: HookActionContinue}, nil
@@ -293,33 +289,59 @@ func (h *parityS051TickRemover) AfterTool(_ context.Context, result *ToolResultH
 	return result, HookDecision{Action: HookActionContinue}, nil
 }
 
+// p2305TaskAutoOff sets the task's Auto off. #2305 part one §2/§3: a task run
+// with Auto on may use its saved website login, so the rows that test the
+// Auto-off login rules state Auto off on the task explicitly.
+func p2305TaskAutoOff(t *testing.T, al *AgentLoop, taskID string) {
+	t.Helper()
+	off := true
+	_, err := GetTaskStore(al).Update(taskID, task.Patch{AskBeforeApprovalSteps: &off})
+	require.NoError(t, err, "setup: the task has Auto off")
+}
+
 func TestParity_S051_14_TickTakenMidRun_FillRefusedM56_NothingTyped(t *testing.T) {
 	pages := browserpages.Start(t)
 	w := newParityFireLoop(t, true)
 	logBuf := parityFireLogCapture(t)
-	w.allow(t, "browser_navigate", "browser_type", "browser_click", "browser_get_text")
+	w.allow(t, "browser_navigate", "browser_type", "browser_click", "browser_get_text", "goal_claim")
+	approver := &autoRecordingApprover{approve: false}
+	w.al.SetToolApprover(approver)
 	readAudit := parityS022Audit(t, w.al)
 	site := parityFireSite(pages)
 
 	const taskID = "s051-14-task"
-	sessionID := w.taskSession(t, taskID)
+	w.taskWithGoal(t, taskID,
+		[]task.AcceptanceCriterion{behaviorCriterion("the fill was attempted", "browser_type")},
+		[]task.AcceptanceCriterion{behaviorCriterion("the fill was attempted", "browser_type")})
+	p2305TaskAutoOff(t, w.al, taskID)
 	ref := w.cardLogin(t, site)
 	w.approveLogin(t, taskID, ref, site)
+	start, err := GetTaskStore(w.al).Get(taskID)
+	require.NoError(t, err, "fixture: read the task at the start of the run")
+	require.Len(t, start.ApprovedLogins, 1, "instrument: the run starts with the login approved; the tick is removed only after the run begins")
+	require.Equal(t, ref, start.ApprovedLogins[0].Reference, "instrument: the start approval names this exact login")
 
-	// The run's script: open the login page; then the fill — whose call is
-	// the moment the person's removal lands (the hook above).
+	// The fill is refused with M-56 after one card answered No.
+	require.NoError(t, w.al.MountHook(NamedHook("s051-14-tick-taken", &parityS051TickRemover{
+		al: w.al, taskID: taskID,
+	})), "fixture: mount the forcing hook")
+
+	sessionID := w.startTask(t, taskID)
 	w.provider.setScript(sessionID, []providers.LLMResponse{
 		{ToolCalls: []providers.ToolCall{autoToolCall("s051-14-open", "browser_navigate",
 			fmt.Sprintf(`{"url":%q}`, pages.MainURL("/login")))}},
 		{ToolCalls: []providers.ToolCall{autoToolCall("s051-14-fill", "browser_type",
 			`{"selector":"#password","saved_login":"password"}`)}},
+		{ToolCalls: []providers.ToolCall{autoToolCall("s051-14-claim", "goal_claim",
+			`{"status":"blocked","evidence":"the fill was refused with M-56"}`)}},
 		{Content: "blocked: the login is not approved for this task; I stopped.", FinishReason: "stop"},
 	})
-	require.NoError(t, w.al.MountHook(NamedHook("s051-14-tick-taken", &parityS051TickRemover{
-		al: w.al, taskID: taskID, removed: make(chan struct{}),
-	})), "fixture: mount the forcing hook")
+	_ = waitForUnattendedRunEnd(t, w.al, taskID)
 
-	w.fire(t, taskID, sessionID, "sign in to the shop")
+	// Exactly one card (browser_type), answered No by the recording approver.
+	reqs := approver.requests()
+	require.Len(t, reqs, 1, "exactly one login card is raised (S-051.14)")
+	require.Equal(t, "browser_type", reqs[0].ToolName, "the card names browser_type (S-051.14)")
 
 	// The fill is refused with M-56, word for word (FR-051 "Without approval"
 	// row's refusal; the message list's M-56).
@@ -364,25 +386,33 @@ func TestParity_S051_19_HelperTypesNoLogin_M76_NothingTyped(t *testing.T) {
 	pages := browserpages.Start(t)
 	w := newParityFireLoop(t, true)
 	logBuf := parityFireLogCapture(t)
-	w.allow(t, "browser_navigate", "browser_type", "browser_get_text", "delegate", "request_secret")
+	w.allow(t, "browser_navigate", "browser_type", "browser_get_text", "delegate", "request_secret", "goal_claim")
+	approver := &autoRecordingApprover{approve: false}
+	w.al.SetToolApprover(approver)
 	readAudit := parityS022Audit(t, w.al)
 	site := parityFireSite(pages)
 
 	const taskID = "s051-19-task"
-	sessionID := w.taskSession(t, taskID)
+	w.taskWithGoal(t, taskID,
+		[]task.AcceptanceCriterion{behaviorCriterion("the helper was launched", "delegate")},
+		[]task.AcceptanceCriterion{behaviorCriterion("the helper was launched", "delegate")})
+	p2305TaskAutoOff(t, w.al, taskID)
 	ref := w.cardLogin(t, site)
 	w.approveLogin(t, taskID, ref, site)
 
-	// The fired run: the task's agent starts a helper for the sign-in and
-	// ends its own turn. No default script is set: the helper's model edge
-	// holds until its script is installed, so the child can never consume
-	// the parent's scripted responses.
+	// The fired run: the task agent starts a helper for the sign-in and ends
+	// its turn. No default script is set: the helper model edge holds until
+	// its script is installed, so the child can never consume the parent
+	// responses.
+	sessionID := w.startTask(t, taskID)
 	w.provider.setScript(sessionID, []providers.LLMResponse{
 		{ToolCalls: []providers.ToolCall{autoToolCall("s051-19-helper", "delegate",
 			`{"action":"run","agent_id":"mia","task":"sign in to the shop page","label":"s051-19-helper"}`)}},
+		{ToolCalls: []providers.ToolCall{autoToolCall("s051-19-claim", "goal_claim",
+			`{"status":"blocked","evidence":"the helper was launched"}`)}},
 		{Content: "I asked a helper to sign in.", FinishReason: "stop"},
 	})
-	w.fire(t, taskID, sessionID, "sign in to the shop")
+	_ = waitForUnattendedRunEnd(t, w.al, taskID)
 
 	// The helper's session id comes from the real launch result.
 	raw := w.provider.resultForCall(sessionID, "s051-19-helper")
@@ -414,6 +444,7 @@ func TestParity_S051_19_HelperTypesNoLogin_M76_NothingTyped(t *testing.T) {
 		"M-76's fixed part with the label and the site; got: %s", fill)
 	require.Contains(t, fill, "so nothing was typed. Report this to the agent that started you; it can sign in itself.",
 		"M-76's last part; got: %s", fill)
+	require.Empty(t, approver.requests(), "the helper raises no card: the task approval does not pass to it (S-051.19)")
 
 	// Nothing was typed.
 	require.Empty(t, pages.Of("login"), "the helper typed nothing (S-051.19)")

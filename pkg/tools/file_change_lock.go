@@ -23,15 +23,15 @@ func FilePathKey(realPath string) string {
 var errFileTargetChanged = errors.New("the path leads to a different file now; check the path and try again")
 
 func (t *WriteFileTool) changePath(path string) fileChangePath {
-	return fileChangePath{t.agentHome, t.restrict, t.Name(), path, t.patterns, fspolicy.PathGrantAccessWrite}
+	return fileChangePath{t.agentHome, t.restrict, t.Name(), path, t.patterns}
 }
 
 func (t *EditFileTool) changePath(path string) fileChangePath {
-	return fileChangePath{t.agentHome, t.restrict, t.Name(), path, t.patterns, fspolicy.PathGrantAccessRead | fspolicy.PathGrantAccessWrite}
+	return fileChangePath{t.agentHome, t.restrict, t.Name(), path, t.patterns}
 }
 
 func (t *AppendFileTool) changePath(path string) fileChangePath {
-	return fileChangePath{t.agentHome, t.restrict, t.Name(), path, t.patterns, fspolicy.PathGrantAccessRead | fspolicy.PathGrantAccessWrite}
+	return fileChangePath{t.agentHome, t.restrict, t.Name(), path, t.patterns}
 }
 
 func writeFileChange(ctx context.Context, handle *PathHandle, data []byte) error {
@@ -47,7 +47,6 @@ type fileChangePath struct {
 	toolName  string
 	path      string
 	patterns  []*regexp.Regexp
-	access    uint64
 }
 
 func (p fileChangePath) authorize(ctx context.Context) (*PathHandle, fspolicy.FSPolicy, *ToolResult) {
@@ -60,7 +59,7 @@ func (p fileChangePath) authorize(ctx context.Context) (*PathHandle, fspolicy.FS
 			return nil, policy, denied
 		}
 	}
-	handle, err := resolveAutoCheckedPath(ctx, policy, p.toolName, FSOpWrite, p.path, p.patterns, p.access)
+	handle, err := ResolvePathAllowingPatterns(ctx, policy, p.toolName, "", FSOpWrite, p.path, p.patterns)
 	if err != nil {
 		return nil, policy, PermissionDeniedResult(p.toolName, err, err.Error())
 	}
