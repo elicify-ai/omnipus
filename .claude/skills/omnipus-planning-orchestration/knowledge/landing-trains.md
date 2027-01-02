@@ -62,7 +62,8 @@ it rides a train; review real conflict resolutions proportionately. Track each g
 rounds and send fixes only to the reviewers whose findings changed. Retain the
 whole-epic gate before `main` and on-demand security review for focus areas.
 
-The cut PR starts the one full CI run. Save the run ID, SHA, job names, direct results
+The cut PR starts the one full CI run once it is marked ready. A draft gets only a small
+run without Go tests and Vitest, which is not enough for landing. Save the run ID, SHA, job names, direct results
 and evidence. Re-run failed jobs only; bind each receipt to the commit it actually
 checked. After a fix lands on the frozen branch, never relabel an old green as evidence
 for new code: identify affected jobs and re-check that scope, retaining unaffected

@@ -231,8 +231,8 @@ init_case() {
   "$GIT_BIN" -C "$WORK" add .
   "$GIT_BIN" -C "$WORK" commit -qm fixture-base
   BASE="$("$GIT_BIN" -C "$WORK" rev-parse HEAD)"
-  "$GIT_BIN" -C "$WORK" push -q origin HEAD:refs/heads/release/v0.1.1 HEAD:refs/heads/work/existing
-  "$GIT_BIN" -C "$WORK" checkout -qb work/existing
+  "$GIT_BIN" -C "$WORK" push -q origin HEAD:refs/heads/release/v0.1.1 HEAD:refs/heads/landing/existing
+  "$GIT_BIN" -C "$WORK" checkout -qb landing/existing
   [[ "$("$GIT_BIN" -C "$WORK" rev-parse origin/release/v0.1.1)" == "$BASE" ]]
   printf 'SETUP: base=%s remote release and existing ref seeded\n' "$BASE"
   make_tool_path bin
@@ -250,7 +250,7 @@ change_alpha() {
 }
 
 existing_input() {
-  printf 'refs/heads/work/existing %s refs/heads/work/existing %s\n' "$LOCAL" "$BASE" > "$INPUT"
+  printf 'refs/heads/landing/existing %s refs/heads/landing/existing %s\n' "$LOCAL" "$BASE" > "$INPUT"
 }
 
 capture_hook() {
@@ -361,9 +361,9 @@ case_g() {
   commit_fixture release-only-beta
   "$GIT_BIN" -C "$WORK" push -q origin HEAD:refs/heads/release/v0.1.1
   RELEASE_TIP="$LOCAL"
-  "$GIT_BIN" -C "$WORK" checkout -qb work/new "$BASE"
+  "$GIT_BIN" -C "$WORK" checkout -qb landing/new "$BASE"
   change_alpha
-  printf 'refs/heads/work/new %s refs/heads/work/new %s\n' "$LOCAL" "$ZERO" > "$INPUT"
+  printf 'refs/heads/landing/new %s refs/heads/landing/new %s\n' "$LOCAL" "$ZERO" > "$INPUT"
   [[ "$("$GIT_BIN" -C "$WORK" merge-base "$LOCAL" origin/release/v0.1.1)" == "$BASE" ]]
   [[ "$RELEASE_TIP" != "$BASE" ]]
   # The hook must use the pushed SHA, not the current checkout's files or HEAD.
@@ -374,7 +374,7 @@ case_g() {
 }
 
 case_h() {
-  printf '(delete) %s refs/heads/work/existing %s\n' "$ZERO" "$BASE" > "$INPUT"
+  printf '(delete) %s refs/heads/landing/existing %s\n' "$ZERO" "$BASE" > "$INPUT"
   mkdir -p "$CASE_DIR/delete-bin"
   ln -s "$TMP/fake-tool" "$CASE_DIR/delete-bin/make"
   TEST_PATH="$CASE_DIR/delete-bin:$TMP/system-bin"
@@ -473,12 +473,12 @@ case_wiring() {
   cp "$LEDGER_SRC" "$WORK/.git/hooks/pre-push-ledger-check"
   chmod +x "$WORK/.git/hooks/pre-push" "$WORK/.git/hooks/pre-push-lint-changed" "$WORK/.git/hooks/pre-push-ledger-check"
   [[ ! -e "$WORK/scripts/hooks" ]] || fail_assert 'fixture accidentally provides a source-tree hook fallback'
-  export OMNIPUS_INTEGRATION_BRANCH=work/existing OMNIPUS_SQUAD_ID=hook-selftest
+  export OMNIPUS_INTEGRATION_BRANCH=landing/existing OMNIPUS_SQUAD_ID=hook-selftest
   export OMNIPUS_COORDINATION_DIR="$CASE_DIR/coordination"
   mkdir -p "$OMNIPUS_COORDINATION_DIR"
   printf '' > "$OMNIPUS_COORDINATION_DIR/HOLDS.md"
-  printf 'squad=hook-selftest branch=work/existing taken-at=2026-12-10T18:21:00Z\n' > "$OMNIPUS_COORDINATION_DIR/LANDING-LOCK"
-  if (cd "$WORK"; PATH="$TEST_PATH" "$GIT_BIN" push origin HEAD:refs/heads/work/existing) > "$OUTPUT" 2>&1; then
+  printf 'squad=hook-selftest branch=landing/existing taken-at=2026-12-10T18:21:00Z\n' > "$OMNIPUS_COORDINATION_DIR/LANDING-LOCK"
+  if (cd "$WORK"; PATH="$TEST_PATH" "$GIT_BIN" push origin HEAD:refs/heads/landing/existing) > "$OUTPUT" 2>&1; then
     ACTUAL=0
   else
     ACTUAL=$?
@@ -486,7 +486,7 @@ case_wiring() {
   printf '%s\n' "$ACTUAL" > "$CASE_DIR/hook.exit"
   printf 'GIT PUSH: raw-exit=%s output=%s\n' "$ACTUAL" "$OUTPUT"
   assert_exit allow; assert_checks pkg/alpha
-  [[ "$("$GIT_BIN" --git-dir="$REMOTE" rev-parse refs/heads/work/existing)" == "$LOCAL" ]] || fail_assert 'installed hook push did not update the remote ref'
+  [[ "$("$GIT_BIN" --git-dir="$REMOTE" rev-parse refs/heads/landing/existing)" == "$LOCAL" ]] || fail_assert 'installed hook push did not update the remote ref'
 }
 
 case_missing_linter() {
@@ -512,22 +512,22 @@ case_no_bypass() {
 
 case_existing_range() {
   change_alpha
-  "$GIT_BIN" -C "$WORK" push -q origin HEAD:refs/heads/work/existing
+  "$GIT_BIN" -C "$WORK" push -q origin HEAD:refs/heads/landing/existing
   REMOTE_SHA="$LOCAL"
   printf 'package beta\nconst Value = 2\n' > "$WORK/pkg/beta/one.go"
   commit_fixture beta-only-update
-  printf 'refs/heads/work/existing %s refs/heads/work/existing %s\n' "$LOCAL" "$REMOTE_SHA" > "$INPUT"
+  printf 'refs/heads/landing/existing %s refs/heads/landing/existing %s\n' "$LOCAL" "$REMOTE_SHA" > "$INPUT"
   require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
   assert_exit allow; assert_checks pkg/beta
 }
 
 case_multi_ref() {
   change_alpha; existing_input
-  "$GIT_BIN" -C "$WORK" checkout -qb work/second "$BASE"
-  "$GIT_BIN" -C "$WORK" push -q origin HEAD:refs/heads/work/second
+  "$GIT_BIN" -C "$WORK" checkout -qb landing/second "$BASE"
+  "$GIT_BIN" -C "$WORK" push -q origin HEAD:refs/heads/landing/second
   printf 'package beta\nconst Value = 2\n' > "$WORK/pkg/beta/one.go"
   commit_fixture second-ref-beta
-  printf 'refs/heads/work/second %s refs/heads/work/second %s\n' "$LOCAL" "$BASE" >> "$INPUT"
+  printf 'refs/heads/landing/second %s refs/heads/landing/second %s\n' "$LOCAL" "$BASE" >> "$INPUT"
   require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
   assert_exit allow; assert_checks pkg/alpha pkg/beta
 }
@@ -674,7 +674,7 @@ ta2_divergent_branch() {
   commit_fixture ta2-release-only-beta
   "$GIT_BIN" -C "$WORK" push -q origin HEAD:refs/heads/release/v0.1.1
   local release_tip="$LOCAL"
-  "$GIT_BIN" -C "$WORK" checkout -qb work/new "$BASE"
+  "$GIT_BIN" -C "$WORK" checkout -qb landing/new "$BASE"
   change_alpha
   [[ "$("$GIT_BIN" -C "$WORK" rev-parse HEAD)" == "$LOCAL" ]]
   [[ "$LOCAL" != "$release_tip" ]]
@@ -684,7 +684,7 @@ ta2_divergent_branch() {
 
 case_ta2_new_branch_head() {
   ta2_divergent_branch
-  printf 'refs/heads/work/new %s refs/heads/work/new %s\n' "$LOCAL" "$ZERO" > "$INPUT"
+  printf 'refs/heads/landing/new %s refs/heads/landing/new %s\n' "$LOCAL" "$ZERO" > "$INPUT"
   require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
   assert_exit allow; assert_ta2_targets pkg/alpha; assert_checks pkg/alpha
 }
@@ -699,7 +699,7 @@ case_ta2_remote_absent() {
     fail_assert 'HARNESS ERROR: unavailable remote SHA unexpectedly exists'
   fi
   printf 'SETUP: non-zero remote=%s absent locally; fallback base=%s\n' "$unavailable" "$BASE"
-  printf 'refs/heads/work/existing %s refs/heads/work/existing %s\n' "$LOCAL" "$unavailable" > "$INPUT"
+  printf 'refs/heads/landing/existing %s refs/heads/landing/existing %s\n' "$LOCAL" "$unavailable" > "$INPUT"
   require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
   assert_exit allow; assert_ta2_targets pkg/alpha; assert_checks pkg/alpha
 }
@@ -750,7 +750,7 @@ case_ta2_deleted_package() {
   [[ "$("$GIT_BIN" -C "$WORK" diff --diff-filter=D --name-only "$remote_sha" "$LOCAL")" == pkg/retired/one.go ]]
   [[ ! -e "$WORK/pkg/retired" ]]
   printf 'SETUP: parent=%s child=%s; git reports deleted pkg/retired/one.go; no physical file deleted\n' "$remote_sha" "$LOCAL"
-  printf 'refs/heads/work/existing %s refs/heads/work/existing %s\n' "$LOCAL" "$remote_sha" > "$INPUT"
+  printf 'refs/heads/landing/existing %s refs/heads/landing/existing %s\n' "$LOCAL" "$remote_sha" > "$INPUT"
   ta2_strict_linter_path
   # Test the additional instrument with its own trace so probe calls cannot
   # satisfy or contaminate the hook assertions. Exit 64 is this fake's contract.
@@ -901,7 +901,7 @@ case_ta3_last_go_deleted() {
   "$GIT_BIN" -C "$WORK" cat-file -e "$remote_sha:pkg/retired/last.go"
   [[ "$("$GIT_BIN" -C "$WORK" diff --name-status "$remote_sha" "$LOCAL")" == $'D\tpkg/retired/last.go' ]]
   [[ -f "$WORK/pkg/retired/README.md" && ! -e "$WORK/pkg/retired/last.go" ]]
-  printf 'refs/heads/work/existing %s refs/heads/work/existing %s\n' "$LOCAL" "$remote_sha" > "$INPUT"
+  printf 'refs/heads/landing/existing %s refs/heads/landing/existing %s\n' "$LOCAL" "$remote_sha" > "$INPUT"
   ta3_strict_linter_path
   ta3_linter_control empty-directory "$WORK" 66 ./pkg/retired
   grep -Fq 'no go files to analyze' "$CASE_DIR/empty-directory.out"
@@ -934,7 +934,7 @@ case_ta3_bad_local_sha() {
   [[ "$code" -ne 0 ]] || fail_assert 'HARNESS ERROR: invalid local SHA unexpectedly accepted by git diff'
   grep -Fq "bad object $bad" "$CASE_DIR/bad-diff.out"
   printf 'CONTROL: valid git diff exit=0; missing-local-object git diff exit=%s\n' "$code"
-  printf 'refs/heads/work/existing %s refs/heads/work/existing %s\n' "$bad" "$BASE" > "$INPUT"
+  printf 'refs/heads/landing/existing %s refs/heads/landing/existing %s\n' "$bad" "$BASE" > "$INPUT"
   require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
   assert_exit block; assert_message 'git diff'; assert_message failed; assert_message "$bad"
   assert_no_checks; assert_no_run
@@ -985,7 +985,7 @@ ta3_rename_fixture() {
   cmp -s "$CASE_DIR/rename-control.expected" "$CASE_DIR/rename-control.out" || fail_assert 'HARNESS ERROR: fixture is not an exact-content Git rename'
   [[ -f "$WORK/pkg/old/README.md" && ! -e "$WORK/pkg/old/moved.go" ]]
   printf 'CONTROL: real git detects R100 rename; keep-old-go=%s\n' "$keep_old"
-  printf 'refs/heads/work/existing %s refs/heads/work/existing %s\n' "$LOCAL" "$remote_sha" > "$INPUT"
+  printf 'refs/heads/landing/existing %s refs/heads/landing/existing %s\n' "$LOCAL" "$remote_sha" > "$INPUT"
 }
 
 case_ta3_rename_retains_old() {
@@ -1057,7 +1057,7 @@ case_ta4_child_source_not_parent() {
   [[ "$("$GIT_BIN" -C "$WORK" diff --name-status "$remote_sha" "$LOCAL")" == $'D\tpkg/retired/last.go' ]]
   [[ "$("$GIT_BIN" -C "$WORK" rev-parse "$remote_sha:pkg/retired/sub/x.go")" == "$("$GIT_BIN" -C "$WORK" rev-parse "$LOCAL:pkg/retired/sub/x.go")" ]]
   [[ -f "$WORK/pkg/retired/sub/x.go" && ! -e "$WORK/pkg/retired/last.go" ]]
-  printf 'refs/heads/work/existing %s refs/heads/work/existing %s\n' "$LOCAL" "$remote_sha" > "$INPUT"
+  printf 'refs/heads/landing/existing %s refs/heads/landing/existing %s\n' "$LOCAL" "$remote_sha" > "$INPUT"
   ta3_strict_linter_path
   ta3_linter_control parent-has-no-direct-source "$WORK" 66 ./pkg/retired
   grep -Fq 'no go files to analyze' "$CASE_DIR/parent-has-no-direct-source.out"
@@ -1105,7 +1105,7 @@ case_ta4_status_not_root_path() {
   printf 'package rootfixture\nconst Value = 1\n' > "$WORK/unchanged_root.go"
   commit_fixture ta4-seed-unchanged-root
   BASE="$LOCAL"
-  "$GIT_BIN" -C "$WORK" push -q origin HEAD:refs/heads/work/existing
+  "$GIT_BIN" -C "$WORK" push -q origin HEAD:refs/heads/landing/existing
   change_alpha; existing_input
   [[ "$("$GIT_BIN" -C "$WORK" diff --name-only "$BASE" "$LOCAL")" == pkg/alpha/one.go ]]
   [[ "$("$GIT_BIN" -C "$WORK" rev-parse "$BASE:unchanged_root.go")" == "$("$GIT_BIN" -C "$WORK" rev-parse "$LOCAL:unchanged_root.go")" ]]
@@ -1147,9 +1147,10 @@ ta4_ignored_source_fixture() {
 case_ta4_underscore_only() { ta4_ignored_source_fixture pkg/underscoreonly _only.go; }
 case_ta4_dot_only() { ta4_ignored_source_fixture pkg/dotonly .only.go; }
 
-# Round 5: the lint block runs ONE heavy golangci-lint call per changed
-# package, one after another in collected order; the first failing package
-# stops the hook, and the BLOCKED message names that package and its code.
+# Round 5, changed 2 Jan 2027 (Chief Architect): ONE heavy job lints all changed
+# packages. Inside it each package gets its own lint call, in collected order; a
+# finding never ends the job early, and the last job line names each package that
+# is not clean, with its exit code.
 assert_targets_sequence() {
   printf '%s\n' "$@" > "$CASE_DIR/seq.expected"
   if [[ -f "$SELFTEST_TRACE/run-targets" ]]; then
@@ -1161,11 +1162,16 @@ assert_targets_sequence() {
     fail_assert "lint call targets differ from the expected sequence ($*); see $SELFTEST_TRACE/run-targets"
 }
 
-assert_block_message() {
-  # The BLOCKED line must end with the failing package, so a message that
-  # lists every package can never satisfy this assertion.
-  grep -Eq "heavy golangci-lint run exited $1 \(lint findings above, or a heavy runner failure\) for: $2\$" "$OUTPUT" ||
-    fail_assert "BLOCKED message must name exit code $1 and end with the failing package $2; see $OUTPUT"
+assert_not_clean() {
+  # The whole line must match, so a clean package named here fails the row.
+  grep -Fxq "pre-push-lint-changed: not clean: $1" "$OUTPUT" ||
+    fail_assert "expected the line 'not clean: $1'; see $OUTPUT"
+}
+
+assert_one_heavy_job() {
+  local jobs
+  jobs="$(grep -c '^heavy' "$SELFTEST_TRACE/calls.tsv")"
+  [[ "$jobs" -eq 1 ]] || fail_assert "expected exactly 1 heavy job for the whole push, got $jobs"
 }
 
 two_changed_packages() {
@@ -1175,53 +1181,98 @@ two_changed_packages() {
   require_source "$LINT_SRC"
 }
 
-case_split_two_calls() {
+case_one_job_two_packages() {
   two_changed_packages
   capture_hook "$LINT_SRC"
   assert_exit allow; assert_checks pkg/alpha pkg/beta
-  # Exactly two heavy lint calls, one package each, in collection order.
+  # One heavy job; in it two lint calls, one package each, in collection order.
+  assert_one_heavy_job
   assert_lines "$SELFTEST_TRACE/run-argv" 2
   assert_targets_sequence pkg/alpha pkg/beta
-  [[ "$(grep -c '^heavy' "$SELFTEST_TRACE/calls.tsv")" -eq 2 ]] ||
-    fail_assert "expected exactly 2 heavy calls, got $(grep -c '^heavy' "$SELFTEST_TRACE/calls.tsv")"
   grep -Fxq 'run --build-tags=goolm,stdjson,s1seams ./pkg/alpha' "$SELFTEST_TRACE/run-argv" ||
     fail_assert 'first lint call was not exactly one package (pkg/alpha)'
   grep -Fxq 'run --build-tags=goolm,stdjson,s1seams ./pkg/beta' "$SELFTEST_TRACE/run-argv" ||
     fail_assert 'second lint call was not exactly one package (pkg/beta)'
 }
 
-case_split_first_fails() {
+case_one_job_first_fails() {
   two_changed_packages
-  export SELFTEST_GOLANGCI_EXIT=1
+  export SELFTEST_GOLANGCI_PKG_EXIT='pkg/alpha=1'
   capture_hook "$LINT_SRC"
-  assert_exit block; assert_message pkg/alpha
-  assert_block_message 1 '\./pkg/alpha'
-  # The first package failed, so the second was never linted.
-  assert_lines "$SELFTEST_TRACE/run-targets" 1
-  assert_targets_sequence pkg/alpha
+  assert_exit block; assert_message BLOCKED
+  assert_not_clean './pkg/alpha (exit 1)'
+  # The finding in the first package does not hide the second package.
+  assert_targets_sequence pkg/alpha pkg/beta
+  assert_one_heavy_job
 }
 
-case_split_last_fails() {
+case_one_job_last_fails() {
   two_changed_packages
   export SELFTEST_GOLANGCI_PKG_EXIT='pkg/beta=1'
   capture_hook "$LINT_SRC"
-  assert_exit block; assert_message pkg/beta
-  assert_message 'SELFTEST_GOLANGCI_FINDING'
-  assert_block_message 1 '\./pkg/beta'
-  assert_lines "$SELFTEST_TRACE/run-targets" 2
+  assert_exit block; assert_message BLOCKED
+  assert_not_clean './pkg/beta (exit 1)'
   assert_targets_sequence pkg/alpha pkg/beta
+  assert_one_heavy_job
 }
 
-case_split_137() {
-  # A lint call ended by the runner (137) is reported like a finding: the
-  # hook cannot and must not distinguish the two causes.
+case_one_job_all_fail() {
   two_changed_packages
-  export SELFTEST_GOLANGCI_PKG_EXIT='pkg/beta=137'
+  export SELFTEST_GOLANGCI_PKG_EXIT='pkg/alpha=1,pkg/beta=137'
   capture_hook "$LINT_SRC"
-  assert_exit block; assert_message 137; assert_message pkg/beta
-  assert_block_message 137 '\./pkg/beta'
-  assert_lines "$SELFTEST_TRACE/run-targets" 2
+  assert_exit block
+  assert_not_clean './pkg/alpha (exit 1) ./pkg/beta (exit 137)'
+  assert_message 'pkg/alpha/fixture.go:1: SELFTEST_GOLANGCI_FINDING'
+  assert_message 'pkg/beta/fixture.go:1: SELFTEST_GOLANGCI_FINDING'
   assert_targets_sequence pkg/alpha pkg/beta
+  assert_one_heavy_job
+}
+
+# Round 6 (Chief Architect, 2 Jan 2027): only a push whose branch name ON GITHUB
+# is landing/*, release/* or main is linted. Anything else prints one line.
+ref_input() {
+  # ref_input LOCAL_REF REMOTE_REF: one more pushed ref for the last commit.
+  printf '%s %s %s %s\n' "$1" "$LOCAL" "$2" "$BASE" >> "$INPUT"
+}
+
+assert_left_out() {
+  assert_exit allow; assert_message 'lint left out'; assert_message "$1"; assert_message draft
+  assert_lines "$OUTPUT" 1; assert_no_checks; assert_no_run
+}
+
+left_out_fixture() {
+  # A finding would be reported, and heavy is missing: neither may matter.
+  change_alpha; ref_input "$1" "$2"
+  export SELFTEST_GOLANGCI_EXIT=1
+  make_tool_path ref-no-heavy heavy
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_left_out "$3"
+}
+
+linted_fixture() {
+  change_alpha; ref_input "$1" "$2"
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_checks pkg/alpha
+}
+
+case_ref_other() { left_out_fixture refs/heads/work/x refs/heads/work/x work/x; }
+case_ref_local_name() { left_out_fixture refs/heads/landing/x refs/heads/work/x work/x; }
+case_ref_inner_name() { left_out_fixture refs/heads/x refs/heads/work/landing/x work/landing/x; }
+case_ref_no_slash() { left_out_fixture refs/heads/x refs/heads/landing-x landing-x; }
+case_ref_main_prefix() { left_out_fixture refs/heads/x refs/heads/maintenance maintenance; }
+case_ref_tag() { left_out_fixture refs/tags/main refs/tags/main refs/tags/main; }
+case_ref_remote_name() { linted_fixture refs/heads/work/x refs/heads/landing/x; }
+case_ref_release() { linted_fixture refs/heads/x refs/heads/release/v0.1.1; }
+case_ref_main() { linted_fixture refs/heads/x refs/heads/main; }
+
+case_ref_mixed() {
+  # Only the range of the landing ref counts, also when it comes second.
+  change_alpha; ref_input refs/heads/work/x refs/heads/work/x
+  "$GIT_BIN" -C "$WORK" checkout -qb landing/second "$BASE"
+  printf 'package beta\nconst Value = 2\n' > "$WORK/pkg/beta/one.go"
+  commit_fixture landing-beta; ref_input refs/heads/landing/second refs/heads/landing/second
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_checks pkg/beta
 }
 
 run_case a nonzero pkg/alpha case_a
@@ -1282,14 +1333,57 @@ run_case ta4-readme-in-package 0 'nothing to lint; README-only inside a Go packa
 run_case ta4-underscore-only 0 'nothing to lint; Go ignores _only.go' case_ta4_underscore_only
 run_case ta4-dot-only 0 'nothing to lint; Go ignores .only.go' case_ta4_dot_only
 printf '[selftest] round-4 combined: %s passed, %s failed, %s harness errors; 48 product rows (41 previous + 7 additional)\n' "$PASS_COUNT" "$FAIL_COUNT" "$HARNESS_ERRORS"
-# All 48 earlier rows and their summaries above remain unchanged. These four
-# rows pin the per-package lint loop: one heavy call per package, first
-# failure stops, message names the failing package and its exit code.
-run_case split-two-calls 0 '(exactly two single-package lint calls, in order)' case_split_two_calls
-run_case split-first-fails nonzero 'names pkg/alpha + exit 1; pkg/beta never linted' case_split_first_fails
-run_case split-last-fails nonzero 'names pkg/beta; finding above; both linted' case_split_last_fails
-run_case split-137 nonzero 'names pkg/beta and exit 137' case_split_137
+# These four rows pin the lint job: one heavy job per push, one lint call per
+# package in it, every package linted, every package that is not clean named.
+run_case one-job-two-packages 0 '(one heavy job; two lint calls, in order)' case_one_job_two_packages
+run_case one-job-first-fails nonzero 'names pkg/alpha; pkg/beta still linted' case_one_job_first_fails
+run_case one-job-last-fails nonzero 'names pkg/beta only' case_one_job_last_fails
+run_case one-job-all-fail nonzero 'both findings; names both with exit 1 and 137' case_one_job_all_fail
 printf '[selftest] round-5 combined: %s passed, %s failed, %s harness errors; 52 product rows (48 previous + 4 additional)\n' "$PASS_COUNT" "$FAIL_COUNT" "$HARNESS_ERRORS"
+run_case ref-other 0 'lint left out; no tool runs' case_ref_other
+run_case ref-local-name 0 'lint left out: a local landing name does not count' case_ref_local_name
+run_case ref-inner-name 0 'lint left out: landing/ inside another name' case_ref_inner_name
+run_case ref-no-slash 0 'lint left out: landing-x' case_ref_no_slash
+run_case ref-main-prefix 0 'lint left out: maintenance' case_ref_main_prefix
+run_case ref-tag 0 'lint left out: a tag named main' case_ref_tag
+run_case ref-remote-name 0 '(linted: landing name on GitHub only)' case_ref_remote_name
+run_case ref-release 0 '(linted: release branch)' case_ref_release
+run_case ref-main 0 '(linted: main)' case_ref_main
+run_case ref-mixed 0 '(exact pkg/beta; the other ref left out)' case_ref_mixed
+printf '[selftest] round-6 combined: %s passed, %s failed, %s harness errors; 62 product rows (52 previous + 10 additional)\n' "$PASS_COUNT" "$FAIL_COUNT" "$HARNESS_ERRORS"
+
+# Round 7 (test author, 2 Jan 2027; order of the Chief Architect, job 2): "Several
+# refs in one push: only the ranges of the refs that match count", and "Any other
+# push: one line that says the lint is left out, exit 0."
+case_ref_mixed_linted_first() {
+  # The matching ref is listed first; the other one carries its own change.
+  change_alpha; ref_input refs/heads/landing/existing refs/heads/landing/existing
+  "$GIT_BIN" -C "$WORK" checkout -qb work/x "$BASE"
+  printf 'package beta\nconst Value = 2\n' > "$WORK/pkg/beta/one.go"
+  commit_fixture work-beta; ref_input refs/heads/work/x refs/heads/work/x
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_checks pkg/alpha
+}
+case_ref_two_left_out() {
+  change_alpha; ref_input refs/heads/work/x refs/heads/work/x
+  ref_input refs/heads/spike refs/heads/spike
+  export SELFTEST_GOLANGCI_EXIT=1
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_left_out work/x; assert_message spike
+}
+case_ref_deleted_landing_plus_other() {
+  # A deleted landing ref pushes nothing; it must not switch the lint on.
+  change_alpha
+  printf '(delete) %s refs/heads/landing/existing %s\n' "$ZERO" "$BASE" > "$INPUT"
+  ref_input refs/heads/work/x refs/heads/work/x
+  export SELFTEST_GOLANGCI_EXIT=1
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_left_out work/x
+}
+run_case ref-mixed-linted-first 0 '(exact pkg/alpha; the later ref left out)' case_ref_mixed_linted_first
+run_case ref-two-left-out 0 'one line naming both; no tool runs' case_ref_two_left_out
+run_case ref-deleted-landing-plus-other 0 'lint left out; no tool runs' case_ref_deleted_landing_plus_other
+printf '[selftest] round-7 combined: %s passed, %s failed, %s harness errors; 65 product rows (62 previous + 3 additional)\n' "$PASS_COUNT" "$FAIL_COUNT" "$HARNESS_ERRORS"
 if [[ "$HARNESS_ERRORS" -ne 0 ]]; then exit 99; fi
 if [[ "$FAIL_COUNT" -ne 0 ]]; then exit 1; fi
 exit 0

@@ -6,12 +6,17 @@ Uses a real YAML parser (PyYAML, for this local proof only). Actions uses YAML
 Unknown trigger shapes fail the instrument instead of defaulting to eligible.
 """
 import fnmatch
+import os
 from pathlib import Path
 import unittest
 
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
+# The workflow tree under audit. CI_TEST_WORKFLOW_DIR points the suite at a
+# saved snapshot of the pre-change workflows (efa91322d1) for the RED proof;
+# by default this checkout's own .github/workflows is audited.
+WORKFLOW_DIR = Path(os.environ.get('CI_TEST_WORKFLOW_DIR', str(ROOT / '.github/workflows')))
 WORKFLOWS = ('pr.yml', 'build.yml', 'cross-platform.yml', 'codeql.yml', 'shellcheck.yml')
 
 
@@ -63,7 +68,7 @@ class TriggersTest(unittest.TestCase):
             ('schedule', 'main', '', None),
         ]
         for name in WORKFLOWS:
-            doc = yaml.load((ROOT / '.github/workflows' / name).read_text(), Loader=yaml.BaseLoader)
+            doc = yaml.load((WORKFLOW_DIR / name).read_text(), Loader=yaml.BaseLoader)
             events = doc['on']
             for event, branch, base, expected in rows:
                 for state in ('draft', 'ready') if event == 'pull_request' else ('n/a',):
@@ -75,12 +80,18 @@ class TriggersTest(unittest.TestCase):
                 with self.subTest(workflow=name, action=action):
                     self.assertTrue(eligible(events, 'pull_request', 'feature/1266-chat-history-paging',
                                              'release/v0.1.1', action))
-            # No source-branch/draft job conditions may override the on: filters.
+            # No source-branch job condition may override the on: filters. The
+            # draft-fact ban stays for pr.yml only, which decides through
+            # needs.changes.outputs: the small-run spec (CHANGE A and CHANGE 2,
+            # coordination sprint-20270102/small-run/SPEC.md) requires the
+            # job-level `if` of build.yml and cross-platform.yml to read the
+            # draft fact directly.
             for job in doc['jobs'].values():
                 condition = job.get('if', '')
                 self.assertNotIn('head_ref', condition)
-                self.assertNotIn('.draft', condition)
                 self.assertNotIn('pull_request.head.ref', condition)
+                if name == 'pr.yml':
+                    self.assertNotIn('.draft', condition)
 
 
 if __name__ == '__main__':

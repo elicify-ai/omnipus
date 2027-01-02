@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
 # scripts/hooks/pre-push-lint-changed
 #
-# git pre-push hook: lints the Go packages a push changes, before the push
-# leaves the machine (Team A plan v5, founder rule 4). CI lints the whole
-# tree only at the cut; this hook catches a lint finding in the packages you
-# touched at push time, so a landing branch never carries one.
+# git pre-push hook: lints the Go packages that a push to a landing branch, a
+# release branch or main changes, before the push leaves the machine (Team A
+# plan v5, founder rule 4), so a landing branch never carries a lint finding.
+# A push to any other branch is not linted here (Chief Architect, 2 Jan 2027):
+# the small CI run of its draft pull request lints the whole tree.
 #
 # WHAT IT DOES
 #   1. Reads git's pre-push stdin, one line per pushed ref:
 #        <local ref> <local sha> <remote ref> <remote sha>
 #      - local sha all zeros (a ref deletion): skipped.
+#      - remote ref (the name on GitHub, not the local name) other than
+#        refs/heads/landing/*, refs/heads/release/* or refs/heads/main:
+#        skipped. If that leaves nothing to check, one line says that the
+#        lint is left out and the hook exits 0 without running any tool.
 #      - remote sha all zeros (a new branch), or a remote sha this clone does
 #        not have: the range starts at the merge-base of the pushed commit
 #        and origin/release/v0.1.1.
@@ -38,11 +43,14 @@
 #           PATH at the version pinned in Makefile::GOLANGCI_LINT_VERSION,
 #           the same version .github/workflows/pr.yml pins for CI;
 #        c. `make lint-tool-error-status`;
-#        d. `heavy golangci-lint run --build-tags=goolm,stdjson,s1seams
-#           <package>` -- one heavy call per package, run one after another
-#           in the order the packages were collected; the first package
-#           whose call exits non-zero stops the hook (the build tags CI's
-#           lint job uses).
+#        d. ONE heavy job for all packages, so a push waits in the queue only
+#           once. Inside it `golangci-lint run
+#           --build-tags=goolm,stdjson,s1seams <package>` (the build tags
+#           CI's lint job uses) runs once per package, one after another: a
+#           single call over many packages could exceed the build machine's
+#           memory. A finding does not end the job: every package is linted,
+#           every finding is shown, and one last line names each package that
+#           is not clean, with its exit code.
 #      Any failure (missing heavy, missing or wrong-version golangci-lint, a
 #      finding, a runner failure) prints the cause and exits non-zero, which
 #      stops the whole push.
@@ -67,10 +75,23 @@ top="$(git rev-parse --show-toplevel)" || fail "cannot find the top of the git w
 cd "$top" || fail "cannot enter $top"
 
 changed=()
+linted_refs=0
+left_out=""
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ -n "${local_sha:-}" ] || continue
   # Deleted ref: nothing is pushed, nothing to lint.
   [[ "$local_sha" =~ ^0+$ ]] && continue
+
+  # The name on GitHub decides, not the local one.
+  case "$remote_ref" in
+    refs/heads/landing/* | refs/heads/release/* | refs/heads/main)
+      linted_refs=$((linted_refs + 1))
+      ;;
+    *)
+      left_out="$left_out ${remote_ref#refs/heads/}"
+      continue
+      ;;
+  esac
 
   if [[ "$remote_sha" =~ ^0+$ ]] || ! git cat-file -e "${remote_sha}^{commit}" 2>/dev/null; then
     base="$(git merge-base "$local_sha" "$RELEASE_REF")" ||
@@ -102,6 +123,11 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   [ "$diff_rc" = "0" ] ||
     fail "git diff $base $local_sha failed for $local_ref (exit ${diff_rc:-unknown})"
 done
+
+if [ "$linted_refs" -eq 0 ] && [ -n "$left_out" ]; then
+  echo "pre-push-lint-changed: lint left out for$left_out (only landing/*, release/* and main are linted before a push); the draft pull request does it"
+  exit 0
+fi
 
 # go_ignored_dir DIR: true when the go tool ignores DIR as a package, so
 # CI's `golangci-lint run ./...` never lints it: any path part named
@@ -206,15 +232,29 @@ make GOLANGCI_LINT=golangci-lint golangci-lint-version-check ||
 make lint-tool-error-status ||
   fail "make lint-tool-error-status reported a finding or failed"
 
-total="${#packages[@]}"
+# The job. The package names are arguments of it, because heavy gives a job
+# that names a very big package (pkg/agent, pkg/gateway) a machine to itself.
+# SHARE=1 tells heavy that this script starts no server and no browser.
+# shellcheck disable=SC2016  # expanded by the bash inside the job
+lint_job='
+tags="$1"
+shift
 index=0
-for pkg in "${packages[@]}"; do
+red=""
+for pkg in "$@"; do
   index=$((index + 1))
-  echo "pre-push-lint-changed: linting $pkg ($index of $total)"
-  heavy golangci-lint run --build-tags="$BUILD_TAGS" "$pkg"
+  echo "pre-push-lint-changed: linting $pkg ($index of $#)"
+  golangci-lint run --build-tags="$tags" "$pkg"
   status=$?
-  [ "$status" -eq 0 ] ||
-    fail "heavy golangci-lint run exited $status (lint findings above, or a heavy runner failure) for: $pkg"
+  [ "$status" -eq 0 ] || red="$red $pkg (exit $status)"
 done
+[ -n "$red" ] || exit 0
+echo "pre-push-lint-changed: not clean:$red" >&2
+exit 1
+'
+heavy env SHARE=1 bash -c "$lint_job" pre-push-lint-changed "$BUILD_TAGS" "${packages[@]}"
+status=$?
+[ "$status" -eq 0 ] ||
+  fail "the lint job exited $status (lint findings above, or a heavy runner failure) for: ${packages[*]}"
 
 exit 0
