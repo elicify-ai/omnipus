@@ -96,7 +96,7 @@ func (t *UploadFileTool) Execute(ctx context.Context, args map[string]any) *tool
 	err = onElement(c, t.Name(), loc, want, drop, func(el *foundElement) (err error) {
 		el.addPlace(result)
 		if drop {
-			err = dropFiles(el, files, taken, c.change.act)
+			err = dropFiles(el, t.Name(), files, taken, c.change.act)
 			unsure = "Whether the page took all of the dropped files can't be checked."
 		} else {
 			field, unsure, err = putFiles(el, t.Name(), files, taken, c.change.act)

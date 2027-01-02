@@ -426,7 +426,7 @@ var valueForms = map[string]string{
 
 // setChecked switches a check box on or off, with a click only when it is not
 // that way already.
-func (el *foundElement) setChecked(want bool, s fieldState, p *pointer) error {
+func (el *foundElement) setChecked(tool string, want bool, s fieldState, p *pointer) error {
 	switch {
 	case s.Kind != "check" && s.Kind != "radio":
 		return errors.New("this is not a check box")
@@ -439,6 +439,9 @@ func (el *foundElement) setChecked(want bool, s fieldState, p *pointer) error {
 	}
 	x, y, err := el.restingPoint()
 	if err != nil {
+		return err
+	}
+	if err = el.checkInView(tool); err != nil {
 		return err
 	}
 	_, err = el.enter(p, 0, func() error {
@@ -842,7 +845,7 @@ func (ff *formFill) fill(el *foundElement, f *formField) (err error) {
 	case "option":
 		return el.chooseByLabelOrValue(ff.tool, f.options, p)
 	case "checked":
-		return el.setChecked(f.checked, before, p)
+		return el.setChecked(ff.tool, f.checked, before, p)
 	case "ask_person":
 		if f.text, err = ff.asked.check(el, f.text); err != nil {
 			return err

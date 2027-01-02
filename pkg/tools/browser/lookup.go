@@ -33,6 +33,10 @@ const (
 	refusalMargin = 500 * time.Millisecond
 	// maxListedMatches is how many matches a refusal describes.
 	maxListedMatches = 10
+	// maxCheckedMatches is how many matches a refusal checks for being in view, and
+	// matchCheckTime how long that may take.
+	maxCheckedMatches = 50
+	matchCheckTime    = 2 * time.Second
 )
 
 // ---------------------------------------------------------------------------
@@ -132,6 +136,8 @@ type foundElements struct {
 	els []*foundElement
 	// total is how many elements match.
 	total int
+	// all holds the matches in the order that index counts.
+	all []match
 }
 
 // maxFoundElements is how many matches a tool gets to read.
@@ -455,7 +461,7 @@ func (l *lookup) pick(all []match) (*foundElements, error) {
 			return nil, err
 		}
 	}
-	res := &foundElements{total: len(all)}
+	res := &foundElements{total: len(all), all: all}
 	if i := l.loc.Index; i != nil {
 		if *i >= len(all) {
 			if l.want == lookToWait {
@@ -534,19 +540,60 @@ func count(n int, noun string) string {
 }
 
 func (l *lookup) severalMatches(all []match) error {
-	shown := all[:min(len(all), maxListedMatches)]
-	lines := make([]string, len(shown))
-	at := make([]int, len(shown))
-	for i := range at {
-		at[i] = i
+	return fmt.Errorf("%s: %d elements match %s, nothing was done: %s. Add index, or narrow the locator.",
+		l.tool, len(all), l.loc, listMatches(all, indexesOf(len(all))))
+}
+
+// indexesOf returns the numbers from 0 to n-1.
+func indexesOf(n int) []int {
+	numbers := make([]int, n)
+	for i := range numbers {
+		numbers[i] = i
 	}
-	atOnce(at, func(i int) { lines[i] = fmt.Sprintf("%d. %s", i, shown[i].describe(shown[i].in.page.ctx)) })
+	return numbers
+}
+
+// listMatches describes the matches at the places in at, each with its index.
+func listMatches(all []match, at []int) string {
+	shown := at[:min(len(at), maxListedMatches)]
+	lines := make([]string, len(shown))
+	atOnce(indexesOf(len(shown)), func(i int) {
+		m := all[shown[i]]
+		lines[i] = fmt.Sprintf("%d. %s", shown[i], m.describe(m.in.page.ctx))
+	})
 	list := strings.Join(lines, "; ")
-	if more := len(all) - len(shown); more > 0 {
+	if more := len(at) - len(shown); more > 0 {
 		list += fmt.Sprintf("; and %d more", more)
 	}
-	return fmt.Errorf("%s: %d elements match %s, nothing was done: %s. Add index, or narrow the locator.",
-		l.tool, len(all), l.loc, list)
+	return list
+}
+
+// inView lists the matches whose middle is in the visible part and not covered, ""
+// when there is none. The one at the place refused is left out, and so is a match
+// that can't be checked.
+func (f *foundElements) inView(refused int) string {
+	checked := f.all[:min(len(f.all), maxCheckedMatches)]
+	fits := make([]bool, len(checked))
+	limit, cancel := context.WithTimeout(context.Background(), matchCheckTime)
+	defer cancel()
+	atOnce(indexesOf(len(checked)), func(i int) {
+		m := checked[i]
+		ctx, stop := within(limit, m.in.page.ctx)
+		defer stop()
+		id, err := m.object(ctx)
+		if err != nil {
+			return
+		}
+		p, err := (&foundElement{ctx: ctx, id: id, page: m.in.page}).probe(true)
+		fits[i] = err == nil && p.Visible && p.Hit != hitOutside && p.Hit != hitOccluded
+	})
+	var at []int
+	for i, fit := range fits {
+		if fit && i != refused {
+			at = append(at, i)
+		}
+	}
+	return listMatches(f.all, at)
 }
 
 func (l *lookup) noSuchIndex() error {
@@ -682,6 +729,12 @@ func onElement(c tabCall, tool string, loc Locator, want lookFor, gate bool,
 		}
 		if err == nil {
 			err = act(el)
+		}
+		// During a drag the error can be about the other end, which has a search of
+		// its own.
+		var refused *ErrNotActionable
+		if errors.As(err, &refused) && refused.outside == el && loc.Index != nil {
+			refused.inView = found.inView(*loc.Index)
 		}
 		done()
 		switch {
