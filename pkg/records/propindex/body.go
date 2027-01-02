@@ -275,16 +275,20 @@ func maskedBody(src []byte) string {
 
 	// Fenced code blocks. The closing fence must be at least as long as the
 	// opening one and of the same character, which is what lets a ```` ``` ````
-	// example live inside a ```` ```` ```` block.
+	// example live inside a ```` ```` ```` block, and only blanks may follow it.
+	// Backticks with another backtick behind them on the line are code inside
+	// the line and open no block. Same rules as the note scanner in
+	// pkg/knowledge (handleLineStart).
 	var fence string
 	for i, line := range lines {
-		m := codeFence.FindStringSubmatch(strings.TrimRight(line, " \t\r"))
+		trimmed := strings.TrimRight(line, " \t\r")
+		m := codeFence.FindStringSubmatch(trimmed)
 		switch {
-		case fence == "" && m != nil:
+		case fence == "" && m != nil && (m[1][0] != '`' || !strings.Contains(trimmed[len(m[0]):], "`")):
 			fence = m[1]
 			lines[i] = ""
 		case fence != "":
-			if m != nil && m[1][0] == fence[0] && len(m[1]) >= len(fence) {
+			if m != nil && trimmed == m[0] && m[1][0] == fence[0] && len(m[1]) >= len(fence) {
 				fence = ""
 			}
 			lines[i] = ""
