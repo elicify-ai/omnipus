@@ -60,7 +60,9 @@ Use a plan when several tasks depend on each other and you can state a checkable
 5. Press **Execute** on the plan tile and confirm. Before anything runs, the plan is checked: every member needs a criterion, parallel tasks may not write the same path, and parallel work may not converge on an unmarked merge point. A refusal names the offending tasks.
 6. Watch the tile: the plan turns Approved, then Running once the engine admits it, with quiet phase chips (dispatching, judging, synthesizing) while it runs.
 
-After Execute, nothing further needs your approval: tasks run, are checked, and are retried on their own.
+After Execute, tasks run, are checked, and are retried on their own. Each member task follows its own **Auto** switch: with Auto on (the default) its run works by itself and waits only before it changes the setup or destroys something, such as deleting a task; with Auto off its run starts with Auto-approve off and waits at a step set to Ask that no earlier approval covers. A denied step is refused, not waited for. A waiting member shows an approval card and has no time limit. See [tasks](tasks.md#tasks-run-by-themselves).
+
+A task added during a plan correction starts with the **Auto** switch off if the task it replaces or the task whose run made the correction has it off.
 
 ### Agents reading and changing a plan
 

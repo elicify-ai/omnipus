@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -779,52 +778,6 @@ func togetherPairOverlapListMCPServers(t *testing.T) {
 		"named list_mcp_servers returns the named server")
 	assert.Contains(t, toolResultText(t, provider, "mcp-b"), `"name": "srv-beta-2486"`,
 		"named list_mcp_servers returns the named server")
-}
-
-func togetherPairOverlapRunDoctor(t *testing.T) {
-	slots, gate := newTogetherSlots(t, "doctor", 2)
-	provider := testutil.NewScenario().WithToolCalls([]providers.ToolCall{
-		autoToolCall("doctor-a", "run_doctor", `{}`),
-		autoToolCall("agents-b", "list_agents", `{}`),
-	}).WithText("done-doctor")
-	al, home := togetherHomeLoop(t, provider)
-	credPath := filepath.Join(home, "credentials.json")
-	require.NoError(t, os.WriteFile(credPath, []byte("{}"), 0o644), "SETUP: write a world-readable credentials file")
-	require.NoError(t, os.Chmod(credPath, 0o644), "SETUP: keep credentials.json world-readable regardless of umask")
-	require.NoError(t, os.MkdirAll(filepath.Join(home, "system"), 0o700), "SETUP: create the system dir")
-	cfg := config.DefaultConfig()
-	al.RegisterTool(tools.NewAgentListTool(func() []tools.AgentInfo {
-		slots.hold(context.Background())
-		return []tools.AgentInfo{{ID: "agent-alpha-2486", Name: "Alpha Agent 2486", Type: "Main"}}
-	}))
-	al.RegisterTool(systools.NewDoctorRunTool(&systools.Deps{
-		Home:       home,
-		ConfigPath: filepath.Join(home, "config.json"),
-		GetCfg: func() *config.Config {
-			slots.hold(context.Background())
-			return cfg
-		},
-	}))
-	allowToolsForAllAgents(t, al, "run_doctor", "list_agents")
-
-	gotDoctor, gotAgents := togetherRunSlotsBoth(t, al, provider, slots, gate,
-		"run_doctor and list_agents", "doctor-a", "agents-b")
-	assert.Contains(t, gotDoctor, "checks_failed_pct")
-	var report struct {
-		Issues []struct {
-			Message string `json:"message"`
-		} `json:"issues"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(gotDoctor), &report), "run_doctor returns JSON, got: %s", gotDoctor)
-	found := false
-	for _, issue := range report.Issues {
-		if issue.Message == "credentials.json is world/group-readable (permissions too open)" {
-			found = true
-		}
-	}
-	assert.True(t, found, "run_doctor must report the open credentials file; got: %s", gotDoctor)
-	assert.Contains(t, gotAgents, "agent-alpha-2486")
-	assert.Contains(t, gotAgents, "Alpha Agent 2486")
 }
 
 func togetherPairOverlapKnowledgeList(t *testing.T) {

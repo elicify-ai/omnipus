@@ -4,6 +4,7 @@
 import type {
   ModelVisibility, Skill, SkillCategory, ToolPolicy, ToolRegistryEntry,
 } from '@/lib/api/generated/openapi-types'
+import { isAlwaysAskTool } from '@/lib/alwaysAskTools'
 import type { PermissionSaveQueue, PermissionSection } from '@/lib/permissionSaveQueue'
 
 /** Line length of running text on this page: about 65 to 75 characters in its small text sizes. */
@@ -65,9 +66,6 @@ export function toolGroup(category: string): { id: string; label: string } {
   const words = category.replace(/[_-]+/g, ' ').trim() || 'other'
   return { id: words.toLowerCase(), label: words.charAt(0).toUpperCase() + words.slice(1) }
 }
-
-/** Tools that ask for every call and so can never be Allow (FR-036). */
-export const ALWAYS_ASK_NO_ALLOW: readonly string[] = ['set_channel_outbound']
 
 export const DISCOVERY_SENTENCE = 'Always available for discovery. The tools it finds still follow their own permissions.'
 export const SKILL_TOOL_SENTENCE = 'Permissions are set per skill on the Skills tab.'
@@ -133,7 +131,7 @@ export function toolItems(tools: readonly ToolRegistryEntry[]): CatalogItem[] {
         : {}),
       levelLocked: tool.visibility_locked,
       defaultLevel: tool.visibility,
-      refused: ALWAYS_ASK_NO_ALLOW.includes(tool.name) ? ['allow'] : [],
+      refused: isAlwaysAskTool(tool.name) ? ['allow'] : [],
     }
   })
 }

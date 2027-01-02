@@ -205,7 +205,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   S('limits', 'Model overrides', 'Context length per provider and model.'),
   S('protection', 'Security health', 'Score and issues to fix.'),
   S('protection', 'Auto-approve', 'Agents run tools set to Ask without stopping for you.'),
-  S('protection', 'God Mode', 'Lets every agent do anything without asking. For test installs only.'),
+  S('protection', 'God Mode', 'Lets every agent do almost anything without asking. For test installs only.'),
   S('protection', 'Prompt injection defense', 'Defense level for text from web pages and files.'),
   S('protection', 'Rate limits', 'Model calls per hour and tool calls per minute for each agent.'),
   S('protection', 'Audit log', 'Every tool call and permission decision.'),
@@ -214,7 +214,6 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   S('sandbox', 'Shell workspace limit', 'Where shell commands may run.'),
   S('sandbox', 'Allowed folders', 'Folders agents may use outside their working folder.'),
   S('sandbox', 'Internal network addresses', 'Private addresses agents may reach (SSRF protection).'),
-  S('sandbox', 'Network proxy for shell commands', 'Routes network calls from shell commands through the address rules.'),
   S('keys', 'Stored keys', 'Keys and secrets for agents and connectors.'),
   S('keys', 'Master key', 'Encrypts every stored key.'),
   // Programs keeps S1's layout and behaviour; its three setting rows carry

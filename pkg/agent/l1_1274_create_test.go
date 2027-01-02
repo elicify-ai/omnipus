@@ -123,8 +123,8 @@ func l11274AssertCreated(t *testing.T, f *l11274Fixture, result *tools.ToolResul
 		t.Fatal(err)
 	}
 	var saved config.Config
-	if err := json.Unmarshal(data, &saved); err != nil || saved.Sandbox.ToolPolicies["create_agent"] != "allow" {
-		t.Errorf("real saved config is unreadable or lost the ceiling: err=%v, create_agent=%q", err, saved.Sandbox.ToolPolicies["create_agent"])
+	if err := json.Unmarshal(data, &saved); err != nil || saved.Sandbox.ToolPolicies["create_agent"] != "ask" {
+		t.Errorf("real saved config is unreadable or lost the ceiling (#2305 §7: create_agent ships ask): err=%v, create_agent=%q", err, saved.Sandbox.ToolPolicies["create_agent"])
 	}
 	return id
 }

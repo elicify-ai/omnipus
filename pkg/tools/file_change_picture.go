@@ -56,7 +56,7 @@ func (t *CreateImageTool) lockPictureOutput(ctx context.Context, opened *os.Root
 	if _, ok := pathsafe.FindFold(taken, candidate); ok {
 		return nil, fs.ErrExist
 	}
-	file, err := resolveAutoCheckedPath(ctx, policy, t.Name(), FSOpWrite, filepath.Join(createImageFolder, candidate), nil, fspolicy.PathGrantAccessWrite)
+	file, err := ResolvePathAllowingPatterns(ctx, policy, t.Name(), "", FSOpWrite, filepath.Join(createImageFolder, candidate), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +71,7 @@ func (t *CreateImageTool) lockPictureOutput(ctx context.Context, opened *os.Root
 }
 
 func (t *CreateImageTool) recheckPictureFolder(ctx context.Context, policy fspolicy.FSPolicy, opened *os.Root, realPath string) error {
-	folder, err := resolveAutoCheckedPath(ctx, policy, t.Name(), FSOpWrite, createImageFolder, nil, fspolicy.PathGrantAccessWrite)
+	folder, err := ResolvePathAllowingPatterns(ctx, policy, t.Name(), "", FSOpWrite, createImageFolder, nil)
 	if err != nil {
 		return err
 	}

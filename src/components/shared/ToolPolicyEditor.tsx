@@ -84,6 +84,11 @@ export interface ToolPolicyEditorProps {
    * nothing is locked.
    */
   globalPolicies?: ToolPolicyValue
+  /**
+   * What the rows show when that differs from the stored values (God Mode in
+   * force). Display only: an edit still starts from `value`.
+   */
+  shownPolicies?: Record<string, ToolPolicy>
   /** Local override names. Tools in this list can be returned to global inheritance. */
   overrideNames?: string[]
   /** Remove a local override so the tool inherits the global ceiling. */
@@ -181,11 +186,10 @@ function resolvesExecutePlanAllow(toolId: string, p: ToolPolicy, globalPolicies?
 //
 // A tool's `auto_approve` field (ToolRegistryEntry, ADR-092 D9) reports what
 // Auto-approve does for THIS tool once its policy resolves to "ask":
-//   "runs"          — always runs with no prompt under Auto.
-//   "runs_if_args"  — runs only when the call's own arguments meet the
-//                     tool's condition (in practice: a file path resolves
-//                     inside the workspace or a mount); otherwise it asks.
-//   "asks"          — always asks under Auto too.
+//   "runs"  — always runs with no prompt under Auto.
+//   "asks"  — always asks under Auto too, in a chat and in a task.
+//   "asks_in_chats" — asks in a chat, runs in the run of a task whose Auto
+//   is on (the two email tools; founder's table, #2305).
 // The field is absent for `bash` (its own per-command D3/D7/D8 mechanism)
 // and for any tool the registry hasn't classified — both cases render no
 // marker, not a fabricated "asks". Shown only on rows whose EFFECTIVE
@@ -193,8 +197,8 @@ function resolvesExecutePlanAllow(toolId: string, p: ToolPolicy, globalPolicies?
 // unaffected by Auto either way, so the marker would be noise there.
 const AUTO_APPROVE_MARKER_LABEL: Record<NonNullable<RegistryTool['auto_approve']>, string> = {
   runs: 'Auto: runs',
-  runs_if_args: 'Auto: runs inside workspace',
   asks: 'Auto: asks',
+  asks_in_chats: 'Auto: asks in chats',
 }
 
 /** The rolled-up policy shown in a category's summary pill. */
@@ -345,8 +349,8 @@ function CategoryToolRow({
     // flex-wrap: at phone width the controls take their own line instead of
     // pushing the link out of the row (V-5, 390 px).
     <div className="flex flex-wrap items-center justify-between py-[var(--space-1)] gap-[var(--space-2)]" data-testid={`tool-row-${tool.name}`}>
-      <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)] font-mono truncate flex-1 min-w-[8rem] flex items-center gap-[var(--space-1)]" title={tool.name}>
-        <span className="truncate">{tool.name}</span>
+      <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)] font-mono truncate flex-1 min-w-[8rem] flex flex-wrap items-center gap-[var(--space-1)]" title={tool.name}>
+        <span className="truncate max-w-full">{tool.name}</span>
         {effective === undefined && !isDiscovery && (
           <span
             title="This tool has no explicit policy entry — needs attention."
@@ -696,8 +700,9 @@ function McpServerSection({
 type PendingExecutePlanGrant =
   { kind: 'tool'; toolId: string; policy: ToolPolicy }
 
-export function ToolPolicyEditor({ tools, value, onChange, disabled, globalPolicies, overrideNames, onInherit }: ToolPolicyEditorProps) {
+export function ToolPolicyEditor({ tools, value, onChange, disabled, globalPolicies, shownPolicies, overrideNames, onInherit }: ToolPolicyEditorProps) {
   const { policies } = value
+  const shown = shownPolicies ?? policies
   const [pendingGrant, setPendingGrant] = useState<PendingExecutePlanGrant | null>(null)
 
   // ── Partition tools into two buckets ─────────────────────────────────────────
@@ -790,7 +795,7 @@ export function ToolPolicyEditor({ tools, value, onChange, disabled, globalPolic
                 key={cat}
                 categoryKey={cat}
                 tools={catTools}
-                policies={policies}
+                policies={shown}
                 onToolChange={handleToolPolicy}
                 disabled={disabled}
                 globalPolicies={globalPolicies}
@@ -812,7 +817,7 @@ export function ToolPolicyEditor({ tools, value, onChange, disabled, globalPolic
                 key={server}
                 server={server}
                 serverTools={serverTools}
-                policies={policies}
+                policies={shown}
                 onToolChange={handleToolPolicy}
                 onWildcardPolicy={handleWildcardPolicy}
                 disabled={disabled}

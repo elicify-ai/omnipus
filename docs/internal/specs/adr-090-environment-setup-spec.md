@@ -1,5 +1,7 @@
 # ADR-090 — Environment setup specification
 
+**Changed by #2305, 2 January 2027** (fewer-permission-questions-2305-spec.md): In a task with its Auto on `environment_setup` runs; with its Auto off the task waits. Heartbeats and schedules without a task still refuse when it would ask.
+
 Status: Implemented
 
 - **Status:** Implemented and verified, 2026-09-18; see the [verification record](adr-090-environment-setup-verification.md) for executed evidence and platform boundaries. Not released by this work.
