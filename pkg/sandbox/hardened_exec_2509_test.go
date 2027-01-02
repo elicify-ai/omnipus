@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -453,4 +454,183 @@ func TestSandbox2509_CommandEndedCompletelyBeforeCancelStaysSuccess(t *testing.T
 	assert.False(t, res.TimedOut)
 	assert.False(t, res.OutputCutOff)
 	assert.Contains(t, string(res.Stdout), "done-before-cancel")
+}
+
+// --- SPEC-3: os/exec watches the same context and can be the first to stop ---
+//
+// These tests call WaitForCommand and stopCommand directly. The order "os/exec
+// has ended the group and the result of Wait is already there" is forced by
+// events, not left to the scheduler.
+
+const (
+	// sandbox2509Rounds repeats the WaitForCommand cases: both branches of its
+	// select are ready then, and Go picks one of them at random.
+	sandbox2509Rounds = 20
+	// sandbox2509HandOver is the moment given to the goroutine that reaped the
+	// shell to pass on the result of Wait. If it is ever too short, the round
+	// takes the ordinary stop path; it cannot turn a right result into a failure.
+	sandbox2509HandOver = 100 * time.Millisecond
+	// sandbox2509ReadyScript says that it is ready, answers the polite stop
+	// signal with its own exit code 7, and starts a program of its own.
+	sandbox2509ReadyScript = "trap 'exit 7' TERM; sleep 25 & : > ready; wait"
+)
+
+// sandbox2509Context is a context the test ends itself, with the error it picks.
+type sandbox2509Context struct {
+	context.Context
+	done chan struct{}
+	err  error
+}
+
+func sandbox2509NewContext() *sandbox2509Context {
+	return &sandbox2509Context{Context: context.Background(), done: make(chan struct{})}
+}
+
+func (c *sandbox2509Context) end(err error) {
+	c.err = err
+	close(c.done)
+}
+
+func (c *sandbox2509Context) Done() <-chan struct{} { return c.done }
+
+func (c *sandbox2509Context) Err() error {
+	select {
+	case <-c.done:
+		return c.err
+	default:
+		return nil
+	}
+}
+
+// sandbox2509LateLook is the context handed to WaitForCommand: its watcher gets
+// to look only after the shell has been reaped, as on a busy machine.
+type sandbox2509LateLook struct {
+	context.Context
+	t        *testing.T
+	shellPID int
+	then     func()
+}
+
+func (c sandbox2509LateLook) Done() <-chan struct{} {
+	sandbox2509RequireShellExited(c.t, c.shellPID, 30*time.Second)
+	time.Sleep(sandbox2509HandOver)
+	if c.then != nil {
+		c.then()
+	}
+	return c.Context.Done()
+}
+
+// sandbox2509StartArmed starts script as both shell modes do and ends whatever
+// is left of its process group when the test is over.
+func sandbox2509StartArmed(t *testing.T, ctx context.Context, script string) (*exec.Cmd, string) {
+	t.Helper()
+	dir := t.TempDir()
+	cmd := exec.CommandContext(ctx, "sh", "-c", script)
+	cmd.Dir = dir
+	PrepareCommandForTermination(cmd)
+	require.NoError(t, cmd.Start())
+	pid := cmd.Process.Pid
+	t.Cleanup(func() {
+		if err := syscall.Kill(-pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) &&
+			!errors.Is(err, syscall.EPERM) {
+			t.Logf("cleanup: kill(-%d, SIGKILL) failed: %v", pid, err)
+		}
+	})
+	return cmd, dir
+}
+
+func sandbox2509WaitReady(t *testing.T, dir string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(dir, "ready"))
+		return err == nil
+	}, 30*time.Second, 10*time.Millisecond, "SETUP: the shell did not get ready")
+}
+
+func sandbox2509RequireExitCode(t *testing.T, waitErr error, want int) {
+	t.Helper()
+	var exitErr *exec.ExitError
+	require.ErrorAs(t, waitErr, &exitErr)
+	require.Equal(t, want, exitErr.ExitCode())
+}
+
+func TestSandbox2509_ResultAlreadyThereAfterStopReachedGroupIsStopped(t *testing.T) {
+	ctx := sandbox2509NewContext()
+	cmd, dir := sandbox2509StartArmed(t, ctx, sandbox2509ReadyScript)
+	sandbox2509WaitReady(t, dir)
+
+	ctx.end(context.Canceled) // os/exec calls cmd.Cancel, which ends the group
+	waitErr := cmd.Wait()
+	sandbox2509RequireExitCode(t, waitErr, 7) // SETUP: the stop signal reached the shell
+
+	waited := make(chan error, 1)
+	waited <- waitErr
+	stopped, got := stopCommand(cmd, waited)
+
+	assert.True(t, stopped, "the stop reached the group, so the run is stopped although the result was already there")
+	assert.Equal(t, waitErr, got, "the result of Wait is passed on")
+}
+
+func TestSandbox2509_WaitForCommandStopSeenFirstByOSExec(t *testing.T) {
+	cases := []struct {
+		name   string
+		ctxErr error
+		want   CommandEnd
+	}{
+		{name: "stop", ctxErr: context.Canceled, want: CommandEnd{ExitCode: -1}},
+		{name: "time limit", ctxErr: context.DeadlineExceeded, want: CommandEnd{ExitCode: -1, TimedOut: true}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for round := range sandbox2509Rounds {
+				ctx := sandbox2509NewContext()
+				cmd, dir := sandbox2509StartArmed(t, ctx, sandbox2509ReadyScript)
+				sandbox2509WaitReady(t, dir)
+				ctx.end(tc.ctxErr)
+
+				end := WaitForCommand(sandbox2509LateLook{Context: ctx, t: t, shellPID: cmd.Process.Pid}, cmd)
+
+				require.Equal(t, tc.want, end, "round %d", round)
+			}
+		})
+	}
+}
+
+func TestSandbox2509_FinishedByItselfThenStopKeepsItsExitCode(t *testing.T) {
+	t.Run("result waiting in stopCommand", func(t *testing.T) {
+		ctx := sandbox2509NewContext()
+		cmd, _ := sandbox2509StartArmed(t, ctx, "exit 7")
+		signals := 0
+		cancelGroup := cmd.Cancel
+		cmd.Cancel = func() error {
+			signals++
+			return cancelGroup()
+		}
+		waitErr := cmd.Wait()
+		sandbox2509RequireExitCode(t, waitErr, 7)
+		waited := make(chan error, 1)
+		waited <- waitErr
+
+		ctx.end(context.DeadlineExceeded)
+		stopped, got := stopCommand(cmd, waited)
+
+		assert.False(t, stopped, "the command finished by itself before the stop")
+		assert.Equal(t, waitErr, got)
+		assert.Zero(t, signals, "no signal may go to a group that may be gone")
+	})
+
+	t.Run("through WaitForCommand", func(t *testing.T) {
+		for round := range sandbox2509Rounds {
+			ctx := sandbox2509NewContext()
+			cmd, _ := sandbox2509StartArmed(t, ctx, "exit 7")
+			look := sandbox2509LateLook{
+				Context: ctx, t: t, shellPID: cmd.Process.Pid,
+				then: func() { ctx.end(context.DeadlineExceeded) },
+			}
+
+			end := WaitForCommand(look, cmd)
+
+			require.Equal(t, CommandEnd{ExitCode: 7}, end, "round %d", round)
+		}
+	})
 }
