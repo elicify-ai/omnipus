@@ -1502,6 +1502,15 @@ describe('ToolPolicyEditor — ADR-092 J14 "Under Auto" marker', () => {
     expect(within(row).getByTestId('auto-approve-marker-delete_task')).toHaveTextContent('Auto: asks')
   })
 
+  it('shows "Auto: asks in chats" for a tool classified asks_in_chats', async () => {
+    const user = userEvent.setup()
+    const tool = makeTool({ name: 'send_email', category: 'communication', auto_approve: 'asks_in_chats' })
+    renderEditor([tool], { policies: { send_email: 'ask' } })
+    await user.click(within(screen.getByTestId('category-grid')).getByRole('button', { name: /communication/i }))
+    const row = screen.getByTestId('tool-row-send_email')
+    expect(within(row).getByTestId('auto-approve-marker-send_email')).toHaveTextContent('Auto: asks in chats')
+  })
+
   it('renders no marker when the tool is resolved to Allow, even though it carries auto_approve', async () => {
     const user = userEvent.setup()
     const tool = makeTool({ name: 'send_message', category: 'communication', auto_approve: 'runs' })
