@@ -285,9 +285,10 @@ func (ex *agentLoopRunTurnToolsExecute) startCall(tc providers.ToolCall, at time
 	if o == nil {
 		return false, false
 	}
-	// Show the start and attempt its write outside the admission lock.
-	// The cut joins this attempt before saving or publishing an end.
+	// Publish the live start outside the admission lock. A cut can show
+	// cancellation now, but must join the running write before settling it.
 	ex.announceStart(tc)
+	close(o.startShown)
 	o.writeStartedReceipt()
 	testseam.AfterToolStart(tc.ID)
 	// A hard cut can win while the start is shown or saved. The call then ends

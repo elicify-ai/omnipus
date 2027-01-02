@@ -260,6 +260,12 @@ func TestReadTranscript_PartitionListFailureIsAnError(t *testing.T) {
 		t.Skip("needs a symlink; creating one is privileged on Windows")
 	}
 	s, sid := newEffectsSession(t)
+	closeStore := func(store *UnifiedStore) {
+		t.Helper()
+		require.NoError(t, store.Close())
+		require.True(t, store.Closed(), "session store must finish closing before directory cleanup")
+	}
+	defer closeStore(s)
 	day := time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC)
 	setArchiveDay(s, &day)
 	for i, d := range []time.Time{day, day.AddDate(0, 0, 1)} {
@@ -281,11 +287,15 @@ func TestReadTranscript_PartitionListFailureIsAnError(t *testing.T) {
 	// silently proved nothing.
 	target := filepath.Join(t.TempDir(), "not-a-directory")
 	require.NoError(t, os.WriteFile(target, []byte("x"), 0o600))
+	closeStore(s)
 	require.NoError(t, os.RemoveAll(dir))
 	require.NoError(t, os.Symlink(target, dir))
 	t.Cleanup(func() { _ = os.Remove(dir) })
 
-	_, err = s.ReadTranscript(sid)
+	reopened, err := NewUnifiedStore(s.baseDir)
+	require.NoError(t, err)
+	defer closeStore(reopened)
+	_, err = reopened.ReadTranscript(sid)
 	require.Error(t, err, "a failed partition listing must not read as a one-day transcript")
 	require.False(t, errors.Is(err, os.ErrNotExist),
 		"the failure must be the unlistable directory, not a missing transcript")

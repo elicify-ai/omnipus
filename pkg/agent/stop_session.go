@@ -98,12 +98,13 @@ type StopResult struct {
 	BackgroundKilled, BackgroundFailed int
 	// Selected holds each reached session's accepted execution/control pair.
 	Selected map[string]session.StopSelection
-	// Discarded lists the person's queued web/channel messages this Stop
-	// discarded before delivery (FR-024); DiscardErr is a failure to label any
-	// of them. A discarded message is never consumed either way.
+	// Discarded lists the queued messages this Stop removed before delivery.
+	// DiscardErr covers immediate errors; background save failures are reported
+	// to the chat rather than delaying this result.
 	Discarded  []DiscardedInput
 	DiscardErr error
-	// RedirectsDropped counts the redirected instructions this Stop dropped
+	// RedirectsDropped counts the redirected instructions, and the messages
+	// sent after the old turn's end (stop_waiting_input.go), this Stop dropped
 	// while they waited for the old turn to end (#2043 FR-036): the Stop
 	// touched them even when no turn was running, so it is not idle.
 	RedirectsDropped int
@@ -161,6 +162,9 @@ func (al *AgentLoop) StopSession(ctx context.Context, req StopRequest) (StopResu
 	}
 	// The deferred settle above is then a no-op; it stays for a panic.
 	res.RedirectsDropped = held.settle(accepted)
+	if accepted {
+		al.dropWaitingInputs(req.SessionID, req.OnInputDiscarded, (*waitingInput).stopped)
+	}
 	return res, err
 }
 
@@ -286,9 +290,10 @@ func (al *AgentLoop) stopSessionAccepted(ctx context.Context, req StopRequest) (
 	if lifecycle == nil {
 		// No lifecycle store: no durable helper edges exist, so the session's
 		// own turn is the whole tree.
-		res.Discarded, res.DiscardErr = al.discardUndeliveredHumanInput(req.SessionID)
-		notifyDiscarded(req.OnInputDiscarded, res.Discarded)
-		res.Root, res.RootErr = al.RequestCancel(ctx, CancelScope{SessionID: req.SessionID, TurnOnly: true, Shown: req.rootShown()}, canceller, hooksFor(req.SessionID))
+		res.Discarded, res.DiscardErr = al.discardUndeliveredHumanInput(req.SessionID, func(discarded []DiscardedInput) {
+			notifyDiscarded(req.OnInputDiscarded, discarded)
+			res.Root, res.RootErr = al.RequestCancel(ctx, CancelScope{SessionID: req.SessionID, TurnOnly: true, Shown: req.rootShown()}, canceller, hooksFor(req.SessionID))
+		})
 		return al.finishPlainStop(res), nil
 	}
 	var mu sync.Mutex
@@ -303,13 +308,16 @@ func (al *AgentLoop) stopSessionAccepted(ctx context.Context, req StopRequest) (
 		}
 		// FR-024: input admitted but not yet committed into the model input is
 		// discarded by this Stop, and labelled.
-		discarded, discardErr := al.discardUndeliveredHumanInput(id)
-		notifyDiscarded(req.OnInputDiscarded, discarded)
 		scope := CancelScope{SessionID: id, TurnOnly: true, Generation: generation}
 		if id == req.SessionID {
 			scope.Shown = req.rootShown()
 		}
-		outcome, err := al.RequestCancel(effectCtx, scope, canceller, hooksFor(id))
+		var outcome CancelOutcome
+		var err error
+		discarded, discardErr := al.discardUndeliveredHumanInput(id, func(discarded []DiscardedInput) {
+			notifyDiscarded(req.OnInputDiscarded, discarded)
+			outcome, err = al.RequestCancel(effectCtx, scope, canceller, hooksFor(id))
+		})
 		mu.Lock()
 		res.Discarded = append(res.Discarded, discarded...)
 		res.DiscardErr = errors.Join(res.DiscardErr, discardErr)
@@ -357,9 +365,10 @@ func (al *AgentLoop) stopSessionAccepted(ctx context.Context, req StopRequest) (
 				return res, fmt.Errorf("resolve Stop-all tree: %w", listErr)
 			}
 		}
-		res.Discarded, res.DiscardErr = al.discardUndeliveredHumanInput(req.SessionID)
-		notifyDiscarded(req.OnInputDiscarded, res.Discarded)
-		res.Root, res.RootErr = al.RequestCancel(ctx, CancelScope{SessionID: req.SessionID, TurnOnly: true, Shown: req.rootShown()}, canceller, hooksFor(req.SessionID))
+		res.Discarded, res.DiscardErr = al.discardUndeliveredHumanInput(req.SessionID, func(discarded []DiscardedInput) {
+			notifyDiscarded(req.OnInputDiscarded, discarded)
+			res.Root, res.RootErr = al.RequestCancel(ctx, CancelScope{SessionID: req.SessionID, TurnOnly: true, Shown: req.rootShown()}, canceller, hooksFor(req.SessionID))
+		})
 		res = al.finishPlainStop(res)
 		for _, child := range children {
 			report, stopErr := stopper.StopTurnsWithCause(ctx, child.SessionID, req.By, true, session.StopCauseCascade, stopTurn)

@@ -60,6 +60,9 @@ func healFixPublicationWarningEpisode(t *testing.T) {
 		a, err := f.store.AppendTranscriptAddressed(f.sid, historyUserEntry(fmt.Sprintf("warning-episode-%d", episode), selfHealBody, episode))
 		require.NoError(t, err, "a successful canonical fsync must never be relabeled unsaved by a derived failure")
 		f.addresses = append(f.addresses, a)
+		// The P3 warning is written when the live page step fails; wait for
+		// that attempt to end and demand the planted error before counting it.
+		settleChatPagesExpect(t, f.store, f.sid, fault)
 		healFixRequireP3Warnings(t, logs, f.sid, episode, "storage_error", fault.Error()) // acceptance path, before any readiness logger can mask its absence
 		for i := 0; i < 5; i++ {
 			err = f.store.CheckChatHistoryReadiness(context.Background(), f.sid)

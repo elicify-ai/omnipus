@@ -29,14 +29,19 @@ func (rc *agentLoopRequestCancel) detachStuckTurns(hardAt time.Time) {
 	}
 
 	var ending []*turnState
+	reported := false
 	for _, ts := range stillAlive {
-		if ts.savedAfterHardCut() {
+		saved := ts.savedAfterHardCut()
+		if ts.waitingForLiveSaveAfterCut(saved) {
+			continue
+		}
+		if saved {
 			ending = append(ending, ts)
 		} else {
 			ts.MarkAbandoned()
+			reported = true
 		}
 	}
-	reported := len(ending) < len(stillAlive)
 	if reported {
 		rc.reportDetached(hardAt)
 	}
@@ -52,7 +57,7 @@ func (rc *agentLoopRequestCancel) detachStuckTurns(hardAt time.Time) {
 		case <-ts.Finished():
 		case <-limit.Done():
 		}
-		if ts.IsAlive() {
+		if ts.IsAlive() && !ts.waitingForLiveSaveAfterCut(true) {
 			ts.MarkAbandoned()
 			late = true
 		}
@@ -71,6 +76,18 @@ func (rc *agentLoopRequestCancel) reportDetached(hardAt time.Time) {
 		"turn_id":                         rc.turnID,
 		"goroutine_age_after_hard_cancel": time.Since(hardAt).String(),
 	})
+}
+
+// waitingForLiveSaveAfterCut exempts only the live completion's final save
+// wait. A provider, inline tool body or failed tool cut is still detachable.
+func (ts *turnState) waitingForLiveSaveAfterCut(endsSaved bool) bool {
+	if !ts.liveSaveWaiting.Load() || !ts.cancelFired.Load() || !ts.stopRequested.Load() || ts.inlineToolBodies.Load() != 0 {
+		return false
+	}
+	ts.mu.RLock()
+	cut := ts.toolCut
+	ts.mu.RUnlock()
+	return cut == nil || endsSaved && cut.err == nil
 }
 
 // savedAfterHardCut reports whether the save of every end the hard cut found

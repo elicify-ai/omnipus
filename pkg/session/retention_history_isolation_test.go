@@ -153,16 +153,19 @@ func TestRetentionHistory_HealthySweepPreservesExistingBehavior(t *testing.T) {
 func retentionHistoryGap(t *testing.T, f *selfHealFixture, prefix string, count int) {
 	t.Helper()
 	before := historyCheckpointOf(t, f.store, f.sid)
-	owner := f.store.historyOwner(f.sid)
-	func() {
-		owner.mu.Lock()
-		defer owner.mu.Unlock()
-		for i := 0; i < count; i++ {
-			address, err := f.store.AppendTranscriptAddressed(f.sid, historyUserEntry(fmt.Sprintf("retention-%s-%03d", prefix, i), selfHealBody, len(f.addresses)))
-			require.NoError(t, err)
-			f.addresses = append(f.addresses, address)
-		}
-	}()
+	archive, err := f.store.archiveStore(f.sid)
+	require.NoError(t, err)
+	// Accepted canonical rows go straight to the archive (the same append path
+	// historyUnpublishedArchive uses), so no live page step is queued: the
+	// rows really stay unindexed instead of being published a few 64-fact
+	// steps later, with no derived-failure warning ahead of the sweep's own.
+	for i := 0; i < count; i++ {
+		entry := historyUserEntry(fmt.Sprintf("retention-%s-%03d", prefix, i), selfHealBody, len(f.addresses))
+		entry.ViewMembership = ViewMembershipChat
+		address, appendErr := archive.Append(ArchiveRecord{TranscriptEntry: entry})
+		require.NoError(t, appendErr)
+		f.addresses = append(f.addresses, address)
+	}
 	require.Equal(t, before, historyCheckpointOf(t, f.store, f.sid), "positive control: real accepted suffix has not reached the index")
 }
 
