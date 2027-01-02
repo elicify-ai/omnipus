@@ -2,10 +2,11 @@
  * AutoApproveAskList — the collapsed "Always asks when set to Ask" list on the
  * Auto-approve card (SecuritySection.tsx::AutoApproveControl).
  *
- * It names exactly the tools the server labels `asks`
- * (ToolRegistryEntry.auto_approve): the ones that destroy something, so they
- * ask even with Auto-approve on. There is no second list in the app. The
- * heading names a condition, because a tool set to Allow never asks.
+ * It names exactly the tools the server labels `asks` or `asks_in_chats`
+ * (ToolRegistryEntry.auto_approve): they change the setup, destroy something
+ * or send an email, so they ask even with Auto-approve on. There is no second
+ * list in the app. The heading names a condition, because a tool set to Allow
+ * never asks.
  *
  * The tools are read when the list is opened, not with the page.
  */
@@ -67,7 +68,7 @@ function AskingTools() {
   }
 
   const asking = data
-    .filter((tool) => tool.auto_approve === 'asks')
+    .filter((tool) => tool.auto_approve === 'asks' || tool.auto_approve === 'asks_in_chats')
     .sort((a, b) => a.name.localeCompare(b.name))
   if (asking.length === 0) return <p>No tool always asks.</p>
   return (
@@ -75,6 +76,7 @@ function AskingTools() {
       {asking.map((tool) => (
         <li key={tool.name} className="wrap-anywhere">
           <AskingToolName tool={tool} />
+          {tool.auto_approve === 'asks_in_chats' && ', in chats'}
         </li>
       ))}
     </ul>

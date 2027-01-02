@@ -68,7 +68,8 @@ import { SectionLoading } from './SectionLoading'
 // Auto-approve is a SEPARATE setting from tool policy (allow/deny/ask) — it
 // only has meaning for a tool currently resolved to "ask". It covers every
 // such tool, not just shell commands: all of them run, except an action that
-// destroys something. The server labels those tools `asks`
+// changes the setup, destroys something or sends an email from a chat. The
+// server labels those tools `asks` or `asks_in_chats`
 // (ToolRegistryEntry.auto_approve), and AutoApproveAskList lists them.
 // The switch counts for chats; each task has its own setting.
 //

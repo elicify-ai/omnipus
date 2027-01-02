@@ -118,7 +118,7 @@ In **Settings → Protection**, the Auto-approve switch carries this description
 
 > Agents work without asking. They still ask before they change the setup, send an email from a chat or destroy something. Each chat can turn this off with its Auto button. Tasks don't follow this switch. Each task has its own setting.
 
-Below the switch, expand **Always asks when set to Ask** to see which tools still ask under Auto-approve. This list describes Auto-approve only; it does not apply when God Mode is active.
+Below the switch, expand **Always asks when set to Ask** to see which tools still ask under Auto-approve. Email tools say “in chats” there: they ask in a chat and run in a task. This list describes Auto-approve only; it does not apply when God Mode is active.
 
 The note underneath says:
 
