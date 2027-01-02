@@ -9,6 +9,11 @@ import (
 	"time"
 )
 
+// noProcessPID is a process number no process can have: Linux gives out none
+// above 4194304. Closing a registry sends real stop signals to the registered
+// numbers, so an invented smaller one could hit another program.
+const noProcessPID = 4194305
+
 // TestDevServerRegistry_PerAgentCap exercises the single-active-server
 // rule. A second registration for the same agent gets
 // ErrPerAgentCap.
@@ -16,10 +21,10 @@ func TestDevServerRegistry_PerAgentCap(t *testing.T) {
 	r := NewDevServerRegistry()
 	defer r.Close()
 
-	if _, err := r.Register("agent1", 18000, 1, "next dev", 10); err != nil {
+	if _, err := r.Register("agent1", 18000, 0, "next dev", 10); err != nil {
 		t.Fatalf("first Register: %v", err)
 	}
-	_, err := r.Register("agent1", 18001, 2, "next dev", 10)
+	_, err := r.Register("agent1", 18001, 0, "next dev", 10)
 	if !errors.Is(err, ErrPerAgentCap) {
 		t.Errorf("second Register err = %v; want ErrPerAgentCap", err)
 	}
@@ -31,10 +36,10 @@ func TestDevServerRegistry_GatewayCap(t *testing.T) {
 	r := NewDevServerRegistry()
 	defer r.Close()
 
-	if _, err := r.Register("a", 18000, 1, "next dev", 1); err != nil {
+	if _, err := r.Register("a", 18000, 0, "next dev", 1); err != nil {
 		t.Fatalf("first Register: %v", err)
 	}
-	_, err := r.Register("b", 18001, 2, "next dev", 1)
+	_, err := r.Register("b", 18001, 0, "next dev", 1)
 	capErr, ok := err.(GatewayCapError)
 	if !ok {
 		t.Fatalf("expected exactly GatewayCapError (Register returns it unwrapped), got %T: %v", err, err)
@@ -56,7 +61,7 @@ func TestDevServerRegistry_GatewayCap(t *testing.T) {
 func TestDevServerRegistry_LookupTouchesActivity(t *testing.T) {
 	r := NewDevServerRegistry()
 	defer r.Close()
-	reg, err := r.Register("a", 18000, 1, "next dev", 5)
+	reg, err := r.Register("a", 18000, 0, "next dev", 5)
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -77,7 +82,7 @@ func TestDevServerRegistry_LookupTouchesActivity(t *testing.T) {
 func TestDevServerRegistry_Unregister(t *testing.T) {
 	r := NewDevServerRegistry()
 	defer r.Close()
-	reg, regErr := r.Register("a", 18000, 1, "next dev", 5)
+	reg, regErr := r.Register("a", 18000, 0, "next dev", 5)
 	if regErr != nil {
 		t.Fatalf("Register: %v", regErr)
 	}
@@ -97,7 +102,7 @@ func TestDevServerRegistry_Unregister(t *testing.T) {
 func TestDevServerRegistry_UnregisterByAgent(t *testing.T) {
 	r := NewDevServerRegistry()
 	defer r.Close()
-	if _, err := r.Register("agent1", 18000, 1, "next dev", 5); err != nil {
+	if _, err := r.Register("agent1", 18000, 0, "next dev", 5); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	if !r.UnregisterByAgent("agent1") {
@@ -114,7 +119,7 @@ func TestDevServerRegistry_UnregisterByAgent(t *testing.T) {
 func TestDevServerRegistry_JanitorExpiresIdle(t *testing.T) {
 	r := NewDevServerRegistry()
 	defer r.Close()
-	reg, regErr := r.Register("a", 18000, 1, "next dev", 5)
+	reg, regErr := r.Register("a", 18000, 0, "next dev", 5)
 	if regErr != nil {
 		t.Fatalf("Register: %v", regErr)
 	}
@@ -133,7 +138,7 @@ func TestDevServerRegistry_JanitorExpiresIdle(t *testing.T) {
 func TestDevServerRegistry_JanitorExpiresHardCap(t *testing.T) {
 	r := NewDevServerRegistry()
 	defer r.Close()
-	reg, regErr := r.Register("a", 18000, 1, "next dev", 5)
+	reg, regErr := r.Register("a", 18000, 0, "next dev", 5)
 	if regErr != nil {
 		t.Fatalf("Register: %v", regErr)
 	}
@@ -157,7 +162,7 @@ func TestDevServerRegistry_TokenIsRandom(t *testing.T) {
 	defer r.Close()
 	tokens := make(map[string]bool)
 	for i := 0; i < 20; i++ {
-		reg, err := r.Register(fakeID(i), int32(18000+i), 1000+i, "next dev", 100)
+		reg, err := r.Register(fakeID(i), int32(18000+i), noProcessPID, "next dev", 100)
 		if err != nil {
 			t.Fatalf("Register %d: %v", i, err)
 		}
@@ -175,7 +180,7 @@ func TestDevServerRegistry_LookupFreshEntry(t *testing.T) {
 	r := NewDevServerRegistry()
 	defer r.Close()
 
-	reg, err := r.Register("agent-fresh", 18100, 9001, "vite", 5)
+	reg, err := r.Register("agent-fresh", 18100, noProcessPID, "vite", 5)
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -199,7 +204,7 @@ func TestDevServerRegistry_LookupExpiredHardTimeout(t *testing.T) {
 	r := NewDevServerRegistry()
 	defer r.Close()
 
-	reg, err := r.Register("agent-hard", 18101, 9002, "vite", 5)
+	reg, err := r.Register("agent-hard", 18101, noProcessPID, "vite", 5)
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -231,7 +236,7 @@ func TestDevServerRegistry_LookupExpiredIdleTimeout(t *testing.T) {
 	r := NewDevServerRegistry()
 	defer r.Close()
 
-	reg, err := r.Register("agent-idle", 18102, 9003, "vite", 5)
+	reg, err := r.Register("agent-idle", 18102, noProcessPID, "vite", 5)
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}

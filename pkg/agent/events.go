@@ -497,6 +497,8 @@ type ToolExecEndPayload struct {
 	// Result is the tool's ForLLM content, forwarded to the browser via WebSocket
 	// so rich tool UIs (e.g., browser screenshot preview) can render the result.
 	Result string
+	// DisplayText is optional preview-card copy, not model input.
+	DisplayText string
 	// ParentSpawnCallID is non-empty when this tool call fires inside a sub-turn.
 	// It equals the parent spawn tool call's ToolCall.ID (FR-H-002).
 	// The WebSocket forwarder propagates this as parent_call_id on outbound frames (FR-H-005).

@@ -30,9 +30,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"os"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
@@ -44,6 +42,8 @@ import (
 type DevServerRegistration struct {
 	// AgentID is the owning agent (Default uniqueness: one per agent).
 	AgentID string
+	// workspaceID records the workspace of the turn that reserved the preview.
+	workspaceID string
 	// Token is the URL path component used to authenticate dev-proxy
 	// requests in addition to cookie/bearer auth. 32 bytes of randomness
 	// base64-RawURL encoded (43 chars).
@@ -64,6 +64,10 @@ type DevServerRegistration struct {
 	// Command is the user-supplied command for diagnostics; not used in
 	// auth decisions.
 	Command string
+
+	// child is the owner of the server's program (ConfirmStart). A stop
+	// signals through it. nil when only a process number was registered.
+	child *DevServerChild
 }
 
 // IdleTimeout is the duration of inactivity that expires a registration.
@@ -85,6 +89,36 @@ const devServerTokenBytes = 32
 // ErrPerAgentCap is returned by Register when the agent already has an
 // active dev-server registration. Tier 3 is per-agent capped to 1.
 var ErrPerAgentCap = errors.New("dev_servers: agent already has an active dev server")
+
+// ErrRegistryClosed is returned by Register and ReservePort after Close: a
+// closed registry tracks no new dev server.
+var ErrRegistryClosed = errors.New("dev_servers: the registry is closed")
+
+// ErrDevServerWorkspaceGone means the workspace was deleted before reservation.
+var ErrDevServerWorkspaceGone = errors.New("dev_servers: the workspace no longer exists")
+
+// ErrDevServerStillRunning is the outcome of a stop after which something of
+// the dev server still runs: the forced stop was refused, or the processes
+// were still there when its wait ended. The server's link is dead either way.
+var ErrDevServerStillRunning = errors.New("dev_servers: the dev server is still running after the forced stop")
+
+// ErrDevServerStopPending is what a caller gets that waited for a stop another
+// caller runs, when that stop had not ended within devServerCloseWait. The
+// stop is neither confirmed nor failed.
+var ErrDevServerStopPending = errors.New("dev_servers: the stop of the dev server has not ended yet")
+
+// ErrDevServerNotRegistered is returned by FinishStart when the dev server's
+// reservation has ended (its agent was removed, or it was stopped).
+var ErrDevServerNotRegistered = errors.New("dev_servers: the dev server is no longer registered")
+
+// devServerCloseWait is the one time limit of Close, counted from its start,
+// for everything it waits for. It is longer than the two waits of one stop
+// together. A caller that waits for somebody else's stop waits as long.
+const devServerCloseWait = 6 * time.Second
+
+// Keep a small window for late token-only lookups. Active stops and callers
+// that already own the stop record never rely on this cache.
+const recentDevServerFailures = 32
 
 // GatewayCapError is returned by Register when the gateway-wide concurrency
 // cap (cfg.Sandbox.MaxConcurrentDevServers) is reached. The error message
@@ -123,11 +157,54 @@ type DevServerRegistry struct {
 	stopped   chan struct{}
 	closeOnce sync.Once
 
+	// closed is set by Close: from then on no registration is taken.
+	closed bool
+	// stopping counts the stops in progress (a removed registration whose
+	// server is being ended). Close waits until it is 0.
+	stopping int
+	// stops holds active stops and the last recentDevServerFailures completed
+	// failures. Only completed failures enter the eviction ring: waiters own
+	// their stop pointer and still read its outcome if the ring wraps.
+	stops      map[string]*devServerStop
+	recent     [recentDevServerFailures]*devServerStop
+	recentNext int
+	// starting holds the reservations of ReserveStart whose start is still
+	// under way. Close waits until it is empty.
+	starting        map[string]*devServerStop
+	workspaceExists func(string) bool
+
 	// onEvict is called (outside mu) after each token is removed from the
 	// registry (idle/TTL expiry, manual Unregister, Close). Wired at boot
 	// by the gateway to purge the firstServedTokens audit set (F-9 fix).
 	// May be nil.
 	onEvict func(token string)
+
+	// hooks are observation points of the stop path. They are empty unless a
+	// test build sets them.
+	hooks devServerStopHooks
+}
+
+// devServerStop is one stop: whose server it ends, done, closed when the stop
+// is over, and err, the stop's outcome for everybody who waits for it. err is
+// set before done is closed and read only afterwards.
+type devServerStop struct {
+	token       string
+	agentID     string
+	workspaceID string
+	done        chan struct{}
+	err         error
+}
+
+// devServerStopHooks are the observation points of the stop path.
+type devServerStopHooks struct {
+	// beforeSignal runs right before each stop signal goes out. An error
+	// stands in for the signal's own result; the signal is then not sent.
+	beforeSignal func() error
+	// beforeHardStop runs right before the forced stop. An error stands in
+	// for the forced stop's result; it is then not sent.
+	beforeHardStop func() error
+	// joined runs when a caller starts to wait for a stop another caller runs.
+	joined func()
 }
 
 // NewDevServerRegistry constructs an empty registry and starts its janitor.
@@ -135,6 +212,7 @@ type DevServerRegistry struct {
 func NewDevServerRegistry() *DevServerRegistry {
 	r := &DevServerRegistry{
 		entries: make(map[string]*DevServerRegistration),
+		stops:   make(map[string]*devServerStop),
 		stop:    make(chan struct{}),
 		stopped: make(chan struct{}),
 	}
@@ -176,6 +254,9 @@ func (r *DevServerRegistry) Register(
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	if r.closed {
+		return nil, ErrRegistryClosed
+	}
 	// Per-agent cap: 1 active.
 	for _, e := range r.entries {
 		if e.AgentID == agentID {
@@ -219,7 +300,8 @@ func (r *DevServerRegistry) Register(
 // inserting a placeholder registration (PID 0) under the registry lock so that
 // concurrent callers cannot pick the same port. The caller MUST follow up with
 // ConfirmReservation(token, pid, command) once the child has spawned, or
-// Unregister(token) if the spawn (or bind probe) fails.
+// Unregister(token) if the spawn (or bind probe) fails. After Close it returns
+// ErrRegistryClosed.
 //
 // wantPort > 0 reserves that exact port if it is free; wantPort == 0
 // auto-selects the lowest free port in [lo, hi], skipping ports already held by
@@ -235,6 +317,41 @@ func (r *DevServerRegistry) ReservePort(
 	wantPort, lo, hi int32,
 	maxConcurrent int,
 ) (string, int32, error) {
+	return r.reserve(agentID, "", wantPort, lo, hi, maxConcurrent, false)
+}
+
+// ReserveStart is ReservePort for a start that is under way. Until that start
+// ends, Close waits for it (bounded). The start ends with exactly one of:
+// ConfirmReservation that returns true, StopUntracked after one that returned
+// false, or ReleaseReservation when no process was started.
+func (r *DevServerRegistry) ReserveStart(
+	agentID string,
+	wantPort, lo, hi int32,
+	maxConcurrent int,
+) (string, int32, error) {
+	return r.ReserveWorkspaceStart(agentID, "", wantPort, lo, hi, maxConcurrent)
+}
+
+// SetWorkspaceLookup installs the gateway's workspace record check. The
+// callback runs under the registry lock and must not call into the registry.
+func (r *DevServerRegistry) SetWorkspaceLookup(exists func(string) bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.workspaceExists = exists
+}
+
+// ReserveWorkspaceStart records the workspace before spawning the child.
+func (r *DevServerRegistry) ReserveWorkspaceStart(agentID, workspaceID string, wantPort, lo, hi int32, maxConcurrent int) (string, int32, error) {
+	return r.reserve(agentID, workspaceID, wantPort, lo, hi, maxConcurrent, true)
+}
+
+// reserve is ReservePort; start also notes the reservation as a start under way.
+func (r *DevServerRegistry) reserve(
+	agentID, workspaceID string,
+	wantPort, lo, hi int32,
+	maxConcurrent int,
+	start bool,
+) (string, int32, error) {
 	if agentID == "" {
 		return "", 0, errors.New("dev_servers: agentID is required")
 	}
@@ -242,6 +359,14 @@ func (r *DevServerRegistry) ReservePort(
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	if r.closed {
+		return "", 0, ErrRegistryClosed
+	}
+	// Workspace teardown removes the record before taking this lock. It
+	// either sees this reservation or this check rejects the late start.
+	if workspaceID != "" && r.workspaceExists != nil && !r.workspaceExists(workspaceID) {
+		return "", 0, ErrDevServerWorkspaceGone
+	}
 	// Per-agent cap: 1 active.
 	for _, e := range r.entries {
 		if e.AgentID == agentID {
@@ -294,33 +419,150 @@ func (r *DevServerRegistry) ReservePort(
 		Token:        token,
 		Port:         port,
 		PID:          0, // populated by ConfirmReservation once the child spawns
+		workspaceID:  workspaceID,
 		CreatedAt:    now,
 		LastActivity: now,
+	}
+	if start {
+		if r.starting == nil {
+			r.starting = make(map[string]*devServerStop)
+		}
+		r.starting[token] = &devServerStop{token: token, agentID: agentID, workspaceID: workspaceID, done: make(chan struct{})}
 	}
 	slog.Info("dev_servers: reserved", "agent_id", agentID, "port", port)
 	return token, port, nil
 }
 
-// ConfirmReservation attaches the spawned child's PID and command to a prior
-// ReservePort reservation. It is a no-op if the token is unknown — e.g. the
-// reservation was already released via Unregister after a spawn failure.
-func (r *DevServerRegistry) ConfirmReservation(token string, pid int, command string) {
+// ConfirmReservation attaches a process number and command to a prior
+// reservation and reports whether the reservation was still there. false means
+// the reservation has ended in the meantime (Unregister, UnregisterByAgent or
+// Close removed it): the registry does not track the process, and the caller
+// stops it (StopUntracked) and fails the start.
+//
+// The registry knows only the number here, so a later stop addresses that
+// number as it finds it. A caller that started the program itself uses
+// ConfirmStart, which hands over the program's owner.
+func (r *DevServerRegistry) ConfirmReservation(token string, pid int, command string) bool {
+	return r.confirm(token, pid, nil, command)
+}
+
+// ConfirmStart attaches the started program (child) and its command to a prior
+// reservation and reports whether the reservation was still there. From here
+// on the registry looks after the program: when it ends by itself, what it
+// left in its process group is ended while its number is still held, and then
+// it is collected. false means the reservation has ended in the meantime: the
+// caller stops the program with StopUntrackedChild and fails the start.
+func (r *DevServerRegistry) ConfirmStart(token string, child *DevServerChild, command string) bool {
+	if !r.confirm(token, child.PID(), child, command) {
+		return false
+	}
+	go r.collectWhenEnded(token, child)
+	return true
+}
+
+func (r *DevServerRegistry) confirm(token string, pid int, child *DevServerChild, command string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e, ok := r.entries[token]
 	if !ok {
-		// The reservation is gone (released after a spawn failure, or evicted by
-		// the janitor between ReservePort and here). The child this pid belongs
-		// to is now untracked by the registry — surface it so a leaked dev-server
-		// process is at least visible. The caller (web_serve) only confirms a
-		// token it just reserved and has not released, so in practice this fires
-		// only on the rare expiry race.
-		slog.Warn("dev_servers: ConfirmReservation for unknown token; child PID is now untracked",
-			"pid", pid)
-		return
+		return false
 	}
 	e.PID = pid
+	e.child = child
 	e.Command = command
+	r.finishReservationLocked(token) // the start is over: the server is registered
+	return true
+}
+
+// collectWhenEnded waits for the end of a registered program, ends what is
+// left of its group while the program's number is still held, and collects
+// the program. When somebody else stops the server, it waits for that stop
+// first, however long it takes: nothing is signalled after the collection.
+func (r *DevServerRegistry) collectWhenEnded(token string, child *DevServerChild) {
+	<-child.Ended()
+	if _, err := r.stopToken(token, -1, true, child); err != nil {
+		slog.Warn("dev_servers: the dev server's program ended, and something of it still runs",
+			"pid", child.PID(), "error", err)
+	}
+	child.Collect()
+}
+
+// FinishStart is the last look before a started dev server's link is handed
+// out. Under the registry's lock it checks that the reservation still exists
+// and runs lastLook (the caller's own conditions; it must not block). nil
+// means the link may be handed out: a stop cannot have come in between
+// unnoticed, and one that comes later ends the link like any other stop.
+// Otherwise it returns ErrRegistryClosed, ErrDevServerNotRegistered or
+// lastLook's error.
+func (r *DevServerRegistry) FinishStart(token string, lastLook func() error) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.entries[token]; !ok {
+		if r.closed {
+			return ErrRegistryClosed
+		}
+		return ErrDevServerNotRegistered
+	}
+	if lastLook != nil {
+		return lastLook()
+	}
+	return nil
+}
+
+// StopUntracked ends a started dev server that has no registration, by its
+// process number: the one whose reservation (token) ConfirmReservation no
+// longer found. It returns when the stop is over, and Close waits for it like
+// for every other stop. It ends a start that ReserveStart noted.
+func (r *DevServerRegistry) StopUntracked(token string, pid int) {
+	if err := r.stopUntracked(token, &DevServerRegistration{PID: pid}); err != nil {
+		slog.Warn("dev_servers: an untracked dev server is still running after its stop", "pid", pid, "error", err)
+	}
+}
+
+// StopUntrackedChild ends a started program whose reservation (token)
+// ConfirmStart no longer found, and collects it. It returns the stop's
+// outcome when the stop is over: nil, or ErrDevServerStillRunning. Close waits
+// for it like for every other stop. It ends a start that ReserveStart noted.
+func (r *DevServerRegistry) StopUntrackedChild(token string, child *DevServerChild) error {
+	err := r.stopUntracked(token, &DevServerRegistration{PID: child.PID(), child: child})
+	// After the stop: a program that is still running is collected when it ends.
+	go child.Collect()
+	return err
+}
+
+func (r *DevServerRegistry) stopUntracked(token string, reg *DevServerRegistration) error {
+	r.mu.Lock()
+	start := r.starting[token]
+	delete(r.starting, token)
+	if start != nil {
+		reg.AgentID, reg.workspaceID = start.agentID, start.workspaceID
+	}
+	// Under the same lock, so Close and workspace deletion see either the
+	// reservation or the real stop of its child (never a gap between them).
+	stop := r.beginStopLocked(token, reg)
+	r.mu.Unlock()
+	err := r.runStop(stop, reg)
+	if start != nil {
+		start.err = err
+		close(start.done)
+	}
+	return err
+}
+
+// ReleaseReservation gives a reservation back when its start failed before a
+// process existed. It ends a start that ReserveStart noted.
+func (r *DevServerRegistry) ReleaseReservation(token string) {
+	r.Unregister(token)
+	r.mu.Lock()
+	r.finishReservationLocked(token)
+	r.mu.Unlock()
+}
+
+func (r *DevServerRegistry) finishReservationLocked(token string) {
+	if start := r.starting[token]; start != nil {
+		delete(r.starting, token)
+		close(start.done)
+	}
 }
 
 // portAvailable reports whether a loopback TCP port can currently be bound. The
@@ -397,8 +639,11 @@ func (r *DevServerRegistry) LookupByLabel(label string) *DevServerRegistration {
 	return nil
 }
 
-// Unregister removes the registration matching token and SIGTERMs its
-// child process. Returns true when an entry was removed.
+// Unregister removes the registration matching token and stops its server.
+// Returns true when an entry was removed. When another caller has removed it
+// and is still stopping the server, it waits for that stop and returns false.
+// A stop after which something still runs is logged here; StopPreview returns
+// that outcome instead.
 //
 // Used by:
 // - The agent-deletion handler (/B6 — kill any active dev server
@@ -406,20 +651,64 @@ func (r *DevServerRegistry) LookupByLabel(label string) *DevServerRegistration {
 // - The janitor (idle/hard-cap expiry).
 // - Operators via a future admin endpoint.
 func (r *DevServerRegistry) Unregister(token string) bool {
+	removed, err := r.stopToken(token, devServerCloseWait, false, nil)
+	if err != nil {
+		slog.Warn("dev_servers: the dev server's stop did not end it", "error", err)
+	}
+	return removed
+}
+
+// StopPreview ends the dev server registered under token and returns the
+// stop's outcome: nil when nothing of it runs any more (also when there was
+// nothing to stop), ErrDevServerStillRunning when something still runs after
+// the forced stop, ErrDevServerStopPending when another caller's stop had not
+// ended in time. The server's link is dead as soon as the stop starts. Late
+// token-only callers get the outcome while it is in the recent-failure window.
+func (r *DevServerRegistry) StopPreview(token string) error {
+	_, err := r.stopToken(token, devServerCloseWait, false, nil)
+	return err
+}
+
+// StopStartedPreview is StopPreview for the tool that started child. Unlike a
+// token-only lookup, it can read its own outcome even after cache eviction.
+func (r *DevServerRegistry) StopStartedPreview(token string, child *DevServerChild) error {
+	_, err := r.stopToken(token, devServerCloseWait, false, child)
+	return err
+}
+
+// stopToken is Unregister and StopPreview: removed says whether this call
+// removed the registration, err is the stop's outcome. A caller that finds a
+// stop of that token instead of a registration waits for it, at most wait
+// (without limit when wait is negative). byItself says that the caller stops
+// the server because its program has ended by itself; when this call then
+// removes the registration, the program's owner is told so in the same step
+// (DevServerChild.EndedByItself).
+func (r *DevServerRegistry) stopToken(token string, wait time.Duration, byItself bool, child *DevServerChild) (removed bool, err error) {
 	r.mu.Lock()
 	reg, ok := r.entries[token]
 	if !ok {
+		stop := r.stops[token]
+		if child != nil {
+			if owned := child.stop.Load(); owned != nil && owned.token == token {
+				stop = owned
+			}
+		}
 		r.mu.Unlock()
-		return false
+		if stop == nil {
+			return false, nil
+		}
+		return false, r.awaitStop(stop, wait)
 	}
 	delete(r.entries, token)
+	if byItself && reg.child != nil {
+		reg.child.byItself.Store(true)
+	}
+	stop := r.beginStopLocked(token, reg)
 	cb := r.onEvict
 	r.mu.Unlock()
 
-	// SIGTERM outside the lock so the kernel call can't deadlock the
-	// registry. Best-effort: if the process has already exited (PID
-	// recycled or never existed), the error is logged but not surfaced.
-	r.signalProcess(reg)
+	// The signals go out outside the lock: a stop may wait some seconds.
+	err = r.runStop(stop, reg)
 	slog.Info("dev_servers: unregistered",
 		"agent_id", reg.AgentID,
 		"port", reg.Port,
@@ -429,30 +718,77 @@ func (r *DevServerRegistry) Unregister(token string) bool {
 	if cb != nil {
 		cb(token)
 	}
-	return true
+	return true, err
 }
 
-// UnregisterByAgent removes any registration owned by agentID and signals
-// its child. Returns true when an entry was removed. Idempotent.
+// UnregisterByAgent removes any registration owned by agentID and stops its
+// server. Returns true when an entry was removed. Idempotent. When none is
+// left it waits for the stops in progress of that agent's servers, like
+// Unregister, and returns false.
 func (r *DevServerRegistry) UnregisterByAgent(agentID string) bool {
 	r.mu.Lock()
-	var found *DevServerRegistration
 	var foundToken string
 	for tok, e := range r.entries {
 		if e.AgentID == agentID {
-			found = e
 			foundToken = tok
 			break
 		}
 	}
-	if found == nil {
-		r.mu.Unlock()
-		return false
+	var running []*devServerStop
+	if foundToken == "" {
+		for _, s := range r.stops {
+			if s.agentID == agentID {
+				running = append(running, s)
+			}
+		}
 	}
-	delete(r.entries, foundToken)
 	r.mu.Unlock()
-	r.signalProcess(found)
-	return true
+	if foundToken != "" {
+		// Another caller may take the registration first; this call then
+		// waits for that caller's stop.
+		return r.Unregister(foundToken)
+	}
+	limit := time.Now().Add(devServerCloseWait)
+	for _, s := range running {
+		if err := r.awaitStop(s, max(time.Until(limit), 0)); err != nil {
+			slog.Warn("dev_servers: a stop of the agent's dev server did not end it",
+				"agent_id", agentID, "error", err)
+		}
+	}
+	return false
+}
+
+// StopWorkspace revokes only previews in the removed workspace and waits for
+// their existing stop path. A reservation without a registered child is also
+// revoked; its caller releases it or stops the child when the spawn returns.
+func (r *DevServerRegistry) StopWorkspace(workspaceID string) error {
+	if workspaceID == "" {
+		return nil
+	}
+	limit := time.Now().Add(devServerCloseWait)
+	r.mu.Lock()
+	taken := r.takeLocked(func(reg *DevServerRegistration) bool { return reg.workspaceID == workspaceID })
+	cb := r.onEvict
+	var pending []*devServerStop
+	for _, stop := range r.stops {
+		if stop.workspaceID == workspaceID {
+			pending = append(pending, stop)
+		}
+	}
+	for _, start := range r.starting {
+		if start.workspaceID == workspaceID {
+			pending = append(pending, start)
+		}
+	}
+	r.mu.Unlock()
+	for _, item := range taken {
+		go r.runTaken(item, cb)
+	}
+	var outcome error
+	for _, stop := range pending {
+		outcome = errors.Join(outcome, r.awaitStop(stop, max(time.Until(limit), 0)))
+	}
+	return outcome
 }
 
 // Count returns the number of active registrations.
@@ -462,33 +798,98 @@ func (r *DevServerRegistry) Count() int {
 	return len(r.entries)
 }
 
-// Close stops the janitor goroutine and unregisters every active server.
-// Safe to call multiple times via sync.Once.
+// Close stops the janitor goroutine and every registered server. From then
+// on the registry takes no registration (ErrRegistryClosed). It has one time
+// limit, devServerCloseWait from its start, for everything it waits for, side
+// by side: the stops of the servers it found registered, an expiry sweep that
+// is running, the stops other callers have in progress, and the starts under
+// way (ReserveStart): such a start finds its reservation gone and stops what
+// it started. What has not ended at the limit is logged. Safe to call
+// multiple times via sync.Once.
 func (r *DevServerRegistry) Close() {
 	r.closeOnce.Do(func() {
-		// Snapshot active tokens under the lock, then signal the
-		// janitor and run the per-token cleanup outside the lock so
-		// signalProcess (called by Unregister) doesn't reacquire mu.
+		limit := time.Now().Add(devServerCloseWait)
+
+		// Everything registered leaves the registry in one step, under the
+		// lock, so each server is stopped by exactly one caller.
 		r.mu.Lock()
-		tokens := make([]string, 0, len(r.entries))
-		for tok := range r.entries {
-			tokens = append(tokens, tok)
-		}
+		r.closed = true
+		taken := r.takeLocked(func(*DevServerRegistration) bool { return true })
+		cb := r.onEvict
 		r.mu.Unlock()
 
-		// Tell the janitor to stop.
+		// Tell the janitor to stop. A sweep it is in the middle of has its
+		// stops counted like every other stop.
 		close(r.stop)
 
-		// H5: wait for the janitor goroutine to exit BEFORE the cleanup
-		// loop. Without this, the janitor's sweepExpired → Unregister path
-		// may run concurrently with the loop below and send SIGTERM twice
-		// to the same PID (which may have been recycled by the OS).
-		<-r.stopped
-
-		for _, tok := range tokens {
-			r.Unregister(tok)
+		for _, t := range taken {
+			go r.runTaken(t, cb)
 		}
+		r.awaitQuiet(limit)
 	})
+}
+
+// devServerTaken is a registration taken out of the registry, with its stop.
+type devServerTaken struct {
+	token string
+	reg   *DevServerRegistration
+	stop  *devServerStop
+}
+
+// takeLocked removes the registrations pick chooses and begins their stops.
+// Caller MUST hold r.mu, and runs each stop afterwards (runTaken).
+func (r *DevServerRegistry) takeLocked(pick func(*DevServerRegistration) bool) []devServerTaken {
+	var taken []devServerTaken
+	for tok, reg := range r.entries {
+		if !pick(reg) {
+			continue
+		}
+		delete(r.entries, tok)
+		taken = append(taken, devServerTaken{token: tok, reg: reg, stop: r.beginStopLocked(tok, reg)})
+	}
+	return taken
+}
+
+// runTaken runs the stop of a taken registration.
+func (r *DevServerRegistry) runTaken(t devServerTaken, onEvict func(token string)) {
+	// F-9: the link is dead already; the audit set learns it without
+	// waiting for the processes.
+	if onEvict != nil {
+		onEvict(t.token)
+	}
+	if err := r.runStop(t.stop, t.reg); err != nil {
+		slog.Warn("dev_servers: the dev server's stop did not end it",
+			"agent_id", t.reg.AgentID, "port", t.reg.Port, "error", err)
+	}
+	slog.Info("dev_servers: unregistered",
+		"agent_id", t.reg.AgentID,
+		"port", t.reg.Port,
+		"pid", t.reg.PID,
+	)
+}
+
+// awaitQuiet waits until the janitor has ended, no stop is in progress and no
+// start is under way, at most until limit.
+func (r *DevServerRegistry) awaitQuiet(limit time.Time) {
+	for ; ; time.Sleep(20 * time.Millisecond) {
+		sweeping := true
+		select {
+		case <-r.stopped:
+			sweeping = false
+		default:
+		}
+		r.mu.Lock()
+		stopping, starting := r.stopping, len(r.starting)
+		r.mu.Unlock()
+		if !sweeping && stopping == 0 && starting == 0 {
+			return
+		}
+		if !time.Now().Before(limit) {
+			slog.Warn("dev_servers: close reached its time limit while stops or starts were still in progress",
+				"stops", stopping, "starts", starting, "sweep_running", sweeping)
+			return
+		}
+	}
 }
 
 // runJanitor sweeps expired registrations every JanitorInterval. Exits
@@ -507,29 +908,31 @@ func (r *DevServerRegistry) runJanitor() {
 	}
 }
 
-// sweepExpired removes registrations that have hit either timer. It calls
-// Unregister for each so the SIGTERM path runs uniformly.
+// sweepExpired removes the registrations that have hit either timer and
+// stops their servers side by side. It returns when those stops are over.
+// After Close it does nothing: Close has taken every registration.
 func (r *DevServerRegistry) sweepExpired() {
 	now := time.Now()
-	expired := r.expiredTokens(now)
-	for _, tok := range expired {
-		r.Unregister(tok)
-	}
-}
-
-// expiredTokens collects tokens whose registration has hit either timer,
-// taking the lock once and returning a snapshot. Performed without
-// signaling so signaling can happen outside the lock.
-func (r *DevServerRegistry) expiredTokens(now time.Time) []string {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	var expired []string
-	for tok, e := range r.entries {
-		if now.Sub(e.LastActivity) >= IdleTimeout || now.Sub(e.CreatedAt) >= HardTimeout {
-			expired = append(expired, tok)
-		}
+	if r.closed {
+		r.mu.Unlock()
+		return
 	}
-	return expired
+	taken := r.takeLocked(func(e *DevServerRegistration) bool {
+		return now.Sub(e.LastActivity) >= IdleTimeout || now.Sub(e.CreatedAt) >= HardTimeout
+	})
+	cb := r.onEvict
+	r.mu.Unlock()
+
+	var stops sync.WaitGroup
+	for _, t := range taken {
+		stops.Add(1)
+		go func(t devServerTaken) {
+			defer stops.Done()
+			r.runTaken(t, cb)
+		}(t)
+	}
+	stops.Wait()
 }
 
 // earliestExpiryLocked returns the soonest deadline (idle or hard) across
@@ -553,37 +956,88 @@ func (r *DevServerRegistry) earliestExpiryLocked() time.Time {
 	return earliest
 }
 
-// signalProcess sends SIGTERM to the registered PID. Best-effort: errors
-// (process already exited, PID recycled, permission denied) are logged
-// but not surfaced. Linux-only — Tier 3 is gated to Linux at the tool
-// level so this code only runs on Linux in practice. The build is still
-// cross-platform via the syscall.SIGTERM constant being defined on all
-// targets we support.
+// beginStopLocked counts the stop of reg, whose entry the caller has just
+// removed under r.mu (or which never had one), and notes it under its token
+// for callers that come while it runs. Caller MUST hold r.mu; runStop ends it.
+func (r *DevServerRegistry) beginStopLocked(token string, reg *DevServerRegistration) *devServerStop {
+	r.stopping++
+	stop := &devServerStop{token: token, agentID: reg.AgentID, workspaceID: reg.workspaceID, done: make(chan struct{})}
+	r.stops[token] = stop
+	if reg.child != nil {
+		reg.child.stop.Store(stop)
+	}
+	return stop
+}
+
+// runStop publishes the outcome before waking waiters. Failed stops have a
+// bounded token cache; an owned child and any existing waiters keep the exact
+// outcome independently of the cache.
+func (r *DevServerRegistry) runStop(stop *devServerStop, reg *DevServerRegistration) error {
+	r.mu.Lock()
+	hooks := r.hooks
+	r.mu.Unlock()
+	err := stopDevServerProcess(reg.PID, reg.child, hooks)
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	stop.err = err
+	close(stop.done)
+	r.stopping--
+	if r.stops[stop.token] != stop {
+		return err // a later stop of this token is already tracked
+	}
+	if err == nil {
+		delete(r.stops, stop.token)
+		return nil
+	}
+	old := r.recent[r.recentNext]
+	if old != nil && r.stops[old.token] == old {
+		delete(r.stops, old.token)
+	}
+	r.recent[r.recentNext] = stop
+	r.recentNext = (r.recentNext + 1) % len(r.recent)
+	return err
+}
+
+// awaitStop waits, without r.mu and without a signal of its own, until stop
+// is over, and returns its outcome. It waits at most wait (without limit when
+// wait is negative) and then returns ErrDevServerStopPending.
+func (r *DevServerRegistry) awaitStop(stop *devServerStop, wait time.Duration) error {
+	select {
+	case <-stop.done:
+		return stop.err
+	default:
+	}
+	r.mu.Lock()
+	joined := r.hooks.joined
+	r.mu.Unlock()
+	if joined != nil {
+		joined()
+	}
+	var limit <-chan time.Time
+	if wait >= 0 {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		limit = timer.C
+	}
+	select {
+	case <-stop.done:
+		return stop.err
+	case <-limit:
+		return fmt.Errorf("%w (agent %s)", ErrDevServerStopPending, stop.agentID)
+	}
+}
+
+// signalProcess stops the registered dev server and the processes of its group
+// (stopDevServerProcess, one file per platform), outside any stop the registry
+// counts. An outcome with something still running is logged.
+// Tier 3 is gated to Linux at the tool level, so in practice this runs there.
 func (r *DevServerRegistry) signalProcess(reg *DevServerRegistration) {
-	if reg.PID <= 0 {
-		return
-	}
-	proc, err := os.FindProcess(reg.PID)
-	if err != nil {
-		slog.Debug("dev_servers: FindProcess failed (may have exited)",
-			"pid", reg.PID, "error", err)
-		return
-	}
-	if err := proc.Signal(syscall.SIGTERM); err != nil {
-		// On unix, ESRCH / os.ErrProcessDone means the process is already
-		// gone — that's fine and stays at Debug. Other errors (EPERM,
-		// surprise EINVAL) are worth logging at Warn so operators can
-		// investigate; the file-level comment already promises Warn here.
-		// HIGH-4 (silent-failure-hunter): a chronic SIGTERM-permission
-		// failure means dev servers leak past their expiry, which is a
-		// resource issue operators must see.
-		if errors.Is(err, os.ErrProcessDone) {
-			slog.Debug("dev_servers: SIGTERM target already exited",
-				"pid", reg.PID, "error", err)
-		} else {
-			slog.Warn("dev_servers: SIGTERM failed",
-				"pid", reg.PID, "error", err)
-		}
+	r.mu.Lock()
+	hooks := r.hooks
+	r.mu.Unlock()
+	if err := stopDevServerProcess(reg.PID, reg.child, hooks); err != nil {
+		slog.Warn("dev_servers: the dev server's stop did not end it", "pid", reg.PID, "error", err)
 	}
 }
 

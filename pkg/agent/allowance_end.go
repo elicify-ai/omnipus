@@ -67,11 +67,29 @@ func (al *AgentLoop) EndAllowancesFor(ctx context.Context, logger *audit.Logger,
 }
 
 // EndAgentAllowances drops every allowance of a deleted agent and revokes
-// its live egress tokens (C-26 "End").
+// its live egress tokens (C-26 "End"). The agent's preview servers end with
+// it too (#2353): every way of deleting an agent calls this.
 func (al *AgentLoop) EndAgentAllowances(agentID string) {
 	for _, tok := range al.approvalGrants.ClearAgent(agentID) {
 		al.sandboxEgressProxy.RevokeRunToken(tok)
 	}
+	al.stopAgentPreviews(agentID)
+}
+
+// stopAgentPreviews stops the dev servers a deleted agent started, in the
+// background: a stop may wait some seconds for the server to end, and the
+// deletion and its answer don't wait for that. The registry logs a stop that
+// fails; the deletion stands either way.
+func (al *AgentLoop) stopAgentPreviews(agentID string) {
+	deps := al.tier13Deps
+	if deps == nil || deps.DevServerRegistry == nil {
+		return
+	}
+	servers := deps.DevServerRegistry
+	go func() {
+		for servers.UnregisterByAgent(agentID) {
+		}
+	}()
 }
 
 // allowanceSweepInterval is how often RunAllowanceExpirySweep looks for
