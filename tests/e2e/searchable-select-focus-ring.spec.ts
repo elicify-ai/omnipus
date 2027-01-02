@@ -10,7 +10,7 @@
  * and must pass, so a broken measurement is caught as well.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { focusRingContrast } from './fixtures/contrast'
+import { focusRingContrast, type FocusRingSample } from './fixtures/contrast'
 
 const BASE_URL = process.env.OMNIPUS_URL || 'http://localhost:6060'
 
@@ -179,7 +179,14 @@ async function expectWholeRing(locator: Locator, label: string): Promise<void> {
     report.clippedBy,
     `${label}: the focus ring is cut off — ${JSON.stringify(report)}`,
   ).toEqual([])
-  const contrast = focusRingContrast(report)
+  const sample: FocusRingSample = {
+    selector: label,
+    outlineColor: report.outlineColor,
+    outlineStyle: report.outlineStyle,
+    outlineWidth: `${report.outlineWidth}px`,
+    backgroundColor: report.backgroundColor,
+  }
+  const contrast = focusRingContrast(sample)
   expect(contrast, `${label}: the ring colour is measurable (${report.outlineColor})`).not.toBeNull()
   expect(
     contrast as number,
