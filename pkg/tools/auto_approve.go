@@ -3,8 +3,9 @@
 //
 // Under Auto, a call whose effective policy is "ask" runs without a prompt
 // when this file's table says so. The table is the one source of the label:
-// every tool runs, except the few that destroy something for good
-// (AutoAsks). A tool this file does not know still asks.
+// changing the setup and destroying something asks (AutoAsks), the two email
+// tools ask in a chat and run in the run of a task (AutoAsksInChats), and
+// every other tool runs. A tool this file does not know still asks.
 //
 // This file never decides whether Auto is active (the agent loop does), and
 // it never turns an allow or a deny into anything else. It is no check on
@@ -80,9 +81,10 @@ const (
 )
 
 // autoApproveClasses is the table: every built-in tool is listed by name.
-// Only what destroys something for good asks: deleting an agent, a workspace
-// or a task. MCP tools are not listed here; their own annotations decide
-// (MCPTool.AutoApproveVerdict).
+// Changing the setup and destroying something asks (AutoAsks); the two email
+// tools ask in a chat and run in the run of a task whose Auto is on
+// (AutoAsksInChats); everything else runs. MCP tools are not listed here;
+// their own annotations decide (MCPTool.AutoApproveVerdict).
 var autoApproveClasses = map[string]AutoApproveClass{
 
 	// Files
@@ -96,7 +98,7 @@ var autoApproveClasses = map[string]AutoApproveClass{
 	"library_read":   AutoRuns,
 	"create_image":   AutoRuns,
 	"list_mounts":    AutoRuns,
-	"request_mount":  AutoRuns,
+	"request_mount":  AutoAsks,
 	// preview_document only reads the file it is given (office-preview spec
 	// AD-1); it writes nothing into the workspace, so it runs like read_file.
 	"preview_document": AutoRuns,
@@ -105,7 +107,7 @@ var autoApproveClasses = map[string]AutoApproveClass{
 	"search_web":        AutoRuns,
 	"fetch_url":         AutoRuns,
 	"find_skills":       AutoRuns,
-	"install_skill":     AutoRuns,
+	"install_skill":     AutoAsks,
 	"environment_setup": AutoRuns,
 	"serve_web":         AutoRuns,
 
@@ -118,8 +120,8 @@ var autoApproveClasses = map[string]AutoApproveClass{
 	// show_to_user opens a viewer on a file the agent can already read; it
 	// reads and sends nothing (chat-links FR-019).
 	"show_to_user": AutoRuns,
-	"send_email":   AutoRuns,
-	"reply":        AutoRuns,
+	"send_email":   AutoAsksInChats,
+	"reply":        AutoAsksInChats,
 	// create_email_draft only appends to the mailbox's own Drafts folder;
 	// this entry covers the whole call, attachments included.
 	"create_email_draft": AutoRuns,
@@ -199,55 +201,55 @@ var autoApproveClasses = map[string]AutoApproveClass{
 
 	// System (settings)
 	"get_config": AutoRuns,
-	"set_config": AutoRuns,
+	"set_config": AutoAsks,
 	"run_doctor": AutoRuns,
 	"get_usage":  AutoRuns,
 
 	// System (providers)
 	"list_providers":     AutoRuns,
 	"list_models":        AutoRuns,
-	"configure_provider": AutoRuns,
+	"configure_provider": AutoAsks,
 	"test_provider":      AutoRuns,
 
 	// System (channels)
 	"list_channels":     AutoRuns,
-	"enable_channel":    AutoRuns,
+	"enable_channel":    AutoAsks,
 	"disable_channel":   AutoRuns,
-	"configure_channel": AutoRuns,
+	"configure_channel": AutoAsks,
 	"test_channel":      AutoRuns,
 
 	// System (MCP)
 	"list_mcp_servers":  AutoRuns,
-	"add_mcp_server":    AutoRuns,
-	"remove_mcp_server": AutoRuns,
+	"add_mcp_server":    AutoAsks,
+	"remove_mcp_server": AutoAsks,
 
 	// System (agents)
 	"get_agent":    AutoRuns,
-	"create_agent": AutoRuns,
-	"update_agent": AutoRuns,
+	"create_agent": AutoAsks,
+	"update_agent": AutoAsks,
 	"delete_agent": AutoAsks,
 
 	// System (workspaces)
 	"list_workspaces":  AutoRuns,
 	"get_workspace":    AutoRuns,
 	"create_workspace": AutoRuns,
-	"update_workspace": AutoRuns,
+	"update_workspace": AutoAsks,
 	"delete_workspace": AutoAsks,
 
 	// System (skills)
 	"list_skills": AutoRuns,
 	"get_skill":   AutoRuns, // skills spec r15 §10: a read
-	"edit_skill":  AutoRuns,
+	"edit_skill":  AutoAsks,
 
 	// Connections, permissions, secrets and the agent's own conversations.
 	// request_secret shows a card of its own that only a person can fill in.
-	"connect_channel": AutoRuns,
+	"connect_channel": AutoAsks,
 	// Explicit entry, never the unknown-name fallback.
-	"set_channel_outbound":  AutoRuns,
-	"connect_mailbox":       AutoRuns,
-	"set_agent_permissions": AutoRuns,
-	"remove_secret":         AutoRuns,
-	"select_secret_version": AutoRuns,
+	"set_channel_outbound":  AutoAsks,
+	"connect_mailbox":       AutoAsks,
+	"set_agent_permissions": AutoAsks,
+	"remove_secret":         AutoAsks,
+	"select_secret_version": AutoAsks,
 	"request_secret":        AutoRuns,
 	"list_secrets":          AutoRuns,
 	"list_mailboxes":        AutoRuns,

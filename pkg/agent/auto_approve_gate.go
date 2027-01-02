@@ -13,9 +13,7 @@ import (
 	"context"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
-	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
-	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -78,21 +76,22 @@ func (ex *agentLoopRunTurnToolsExecute) autoApproveFor() tools.AutoVerdict {
 	if ex.toolName == "bash" {
 		return tools.AutoVerdict{Class: tools.AutoVerdictClassAsks, Reason: "bash is decided by its own shell permission mode"}
 	}
+	// The two email tools (class AutoAsksInChats) ask in a chat and run in
+	// the run of a task whose Auto is on. God Mode leaves the stored settings
+	// of a listed tool alone, so here the chat-or-task question decides, not
+	// autoApproveActive (which is always false in God Mode). A task that
+	// cannot be read counts as a chat and asks; a task whose Auto is off has
+	// a stored per-chat Auto-approve off, so SessionAutoApprove answers it.
+	if tools.AutoApproveClassOf(ex.toolName) == tools.AutoAsksInChats {
+		if taskID, err := rt.al.taskRunOfSession(ts.transcriptSessionID); err == nil && taskID != "" &&
+			rt.al.SessionAutoApprove(ts.transcriptSessionID) {
+			return tools.AutoVerdict{Run: true, Class: tools.AutoVerdictClassAsksInChats,
+				Reason: ex.toolName + " runs under Auto in the run of a task"}
+		}
+		return tools.AutoVerdict{Class: tools.AutoVerdictClassAsksInChats, Reason: ex.toolName + " asks in a chat"}
+	}
 	if !rt.al.autoApproveActiveFor(ts) {
 		return tools.AutoVerdict{Class: tools.AutoVerdictClassAsks, Reason: "Auto-approve is not active"}
-	}
-	if name := ex.toolName; name != "create_workspace" &&
-		(coreagent.IsManagementTool(name) || name == systools.ChannelOutboundToolName) &&
-		coreagent.CoreAgentID(ts.agentID) != coreagent.IDOmnipus {
-		var policy *tools.ToolPolicyCfg
-		if registry := rt.al.GetRegistry(); registry != nil {
-			if current, ok := registry.GetAgent(ts.agentID); ok {
-				policy = current.LoadToolPolicy()
-			}
-		}
-		if !policy.HasOwnPolicy(name) {
-			return tools.AutoVerdict{Class: tools.AutoVerdictClassAsks, Reason: "No matching permission is set for this agent"}
-		}
 	}
 	var instance tools.Tool
 	if ts.agent != nil && ts.agent.Tools != nil {
