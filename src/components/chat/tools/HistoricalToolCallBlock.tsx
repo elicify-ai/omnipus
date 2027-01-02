@@ -157,6 +157,8 @@ function renderSavedToolCall({
         key={callId}
         args={(tc.params ?? {}) as { path?: string; command?: string; port?: number; duration_seconds?: number }}
         result={tc.result ?? null}
+        // The saved text of a failed or stopped start, so the card shows it.
+        error={tc.error}
         isRunning={running}
         // Issue #617: replay must reflect the tool call's real
         // outcome, mirroring GenericToolCall's `error={tc.error}`

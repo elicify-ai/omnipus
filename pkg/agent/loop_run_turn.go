@@ -463,8 +463,8 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 	// EventKindError below is what the SPA actually renders. Returning
 	// before registerActiveTurn left the user with silence and a classifier
 	// result nobody ever saw.
-	var wsErr error
-	rp.rc.rx.rr.rq.ri.wsDir, wsErr = resolveTurnWorkDirOrRefuse(rp.rc.rx.rr.rq.ri.rf.rt.turnCtx, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Home, rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.WorkspaceID)
+	wsDir, wsID, wsErr := resolveTurnWorkDirAndWorkspaceOrRefuse(rp.rc.rx.rr.rq.ri.rf.rt.turnCtx, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Home, rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.WorkspaceID)
+	rp.rc.rx.rr.rq.ri.wsDir = wsDir
 	if wsErr != nil {
 		rp.rc.rx.rr.rq.ri.turnStatus = TurnEndStatusError
 		// §13.7: the refusal names the agent.
@@ -486,7 +486,7 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 		rp.rc.ret1 = wsErr
 		return agentLoopRunTurnConductorReturn, true
 	}
-	rp.rc.rx.rr.rq.ri.rf.rt.turnCtx = tools.WithTurnWorkspaceDir(rp.rc.rx.rr.rq.ri.rf.rt.turnCtx, rp.rc.rx.rr.rq.ri.wsDir)
+	rp.rc.rx.rr.rq.ri.rf.rt.turnCtx = tools.WithResolvedTurnWorkspace(rp.rc.rx.rr.rq.ri.rf.rt.turnCtx, wsDir, wsID)
 	// Skills `needs` (r15 §5.7) checks the PATH this agent's bash child gets.
 	turnTools := rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Tools
 	rp.rc.rx.rr.rq.ri.rf.rt.turnCtx = tools.WithAgentBashPATH(rp.rc.rx.rr.rq.ri.rf.rt.turnCtx, func(ctx context.Context) string {

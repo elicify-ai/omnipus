@@ -281,6 +281,9 @@ func (h *WSHandler) hubToolExecEnd(evt agent.Event) {
 			structuredErr = reason
 		}
 	}
+	if p.DisplayText != "" {
+		liveResult = map[string]any{"display_text": p.DisplayText}
+	}
 	if liveResult == any(p.Result) && len(p.Result) > InlineToolResultMaxBytes {
 		if encoded, merr := json.Marshal(p.Result); merr == nil {
 			if sentinel, offloaded := maybeOffloadResult(h.toolStore, evtSID, encoded); offloaded {
@@ -313,7 +316,7 @@ func (h *WSHandler) hubToolExecEnd(evt agent.Event) {
 	case structuredErr != "":
 		se := truncateRunesForFrame(structuredErr, maxLiveErrorChars)
 		resultF.Error = &se
-	case status == "error" && p.Result != "" && liveResult != any(p.Result):
+	case status == "error" && p.DisplayText == "" && p.Result != "" && liveResult != any(p.Result):
 		liveErr := truncateRunesForFrame(p.Result, maxLiveErrorChars)
 		resultF.Error = &liveErr
 	}

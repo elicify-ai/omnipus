@@ -511,7 +511,7 @@ func TestResolveContextWindow_ByLocality(t *testing.T) {
 	t.Run("gate order: the window gate sits after the workspace gate, before the first budget check", func(t *testing.T) {
 		src := readLoopSourcesForTest(t)
 		runTurnStages := sliceFromMarkerForTest(t, src, "func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel(")
-		wsGate := strings.Index(runTurnStages, "resolveTurnWorkDirOrRefuse(")
+		wsGate := strings.Index(runTurnStages, "resolveTurnWorkDirAndWorkspaceOrRefuse(")
 		windowGateMatch := regexp.MustCompile(`windowErr\s*:=\s*(?:withErrorFacts\(\s*)?rp\.unknownWindowError\(\)`).FindStringIndex(runTurnStages)
 		// Either form of the predicate: the pre-turn site uses the
 		// measured-token overload (isOverContextBudgetTokens) so it charges

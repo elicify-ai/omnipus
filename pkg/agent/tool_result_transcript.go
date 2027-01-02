@@ -108,6 +108,13 @@ func (ex *agentLoopRunTurnToolsExecute) projectRecordedResult() {
 		result["text"] = text
 		ex.tcRecord.Result = result
 	}
+	if display := ex.previewCardText(); display != "" {
+		if ex.tcRecord.Result == nil {
+			ex.tcRecord.Result = make(map[string]any)
+		}
+		// Projections may later rewrite text/error, but not card copy.
+		ex.tcRecord.Result["display_text"] = display
+	}
 	if ex.admitted.Capped {
 		ex.tcRecord.ContentState = string(memory.ProjectionCapped)
 		if ex.admitted.Projection == memory.ProjectionEmptied {

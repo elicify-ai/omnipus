@@ -37,10 +37,10 @@ vi.mock('@/lib/memory-observer', () => ({
 const SID = 'session-steps-2313'
 const REPLY = 'reply-steps-2313'
 const TURN = 'turn-steps-2313'
-const USAGE = /get(?:[_ ]token)?[_ ]usage/i
-const RECALL = /recall[_ ]memory/i
-const METADATA = /read[_ ]agent[_ ]metadata/i
-const REMEMBER = /\bremember\b/i
+const USAGE = /^get(?:[_ ]token)?[_ ]usage$/i // anchored: the collapsed Step line carries this description too
+const RECALL = /^recall[_ ]memory$/i // anchored: the collapsed Step line now carries this description too
+const METADATA = /^read[_ ]agent[_ ]metadata$/i // anchored: same reason
+const REMEMBER = /^remember$/i // anchored: same reason
 const FAILURE = /\b(?:fail(?:ed|ure)?|error)\b/i
 const NUMBERED_FAILURE = /\b(?:1|one)\b.{0,24}\b(?:failed|failures?|errors?)\b|\b(?:failures?|errors?|failed)\b\s*[:(]?\s*(?:1|one)\b/i
 
