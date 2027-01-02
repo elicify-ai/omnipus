@@ -29,6 +29,19 @@ const waitDelay = 5 * time.Second
 // Wait collects its result.
 const endedByItselfGrace = 500 * time.Millisecond
 
+// endedByStop holds the commands whose cmd.Cancel really reached something.
+// os/exec watches the context too and can call cmd.Cancel first, so that the
+// result of cmd.Wait is there before WaitForCommand has seen the stop. Asking
+// cmd.Cancel again would tell, but it would signal a group that may be gone if
+// nobody had called it yet; looking here never sends a signal. WaitForCommand
+// removes its command again.
+var endedByStop sync.Map // *exec.Cmd -> struct{}
+
+func wasEndedByStop(cmd *exec.Cmd) bool {
+	_, ended := endedByStop.Load(cmd)
+	return ended
+}
+
 // PrepareCommandForTermination arms cmd so that WaitForCommand can end all of
 // it: the shell AND the programs it started. Call it as the last step before
 // the start, after Stdout, Stderr and the program variables are set. cmd must
@@ -38,8 +51,8 @@ const endedByItselfGrace = 500 * time.Millisecond
 //     SysProcAttr is kept, and the later God Mode floor steps
 //     (ApplyChildKernelPolicy, StartLockedWithPolicy) keep the group.
 //   - cmd.Cancel ends that group, and does so at most once, however many
-//     callers ask. Windows has no process groups in os/exec: there it ends
-//     only the shell.
+//     callers ask, and endedByStop remembers that it reached something.
+//     Windows has no process groups in os/exec: there it ends only the shell.
 //   - cmd.WaitDelay bounds the wait for output.
 //   - Stdout and Stderr remember whether that limit cut them off. They must
 //     not be one shared writer: each gets its own wrapper.
@@ -50,7 +63,14 @@ const endedByItselfGrace = 500 * time.Millisecond
 func PrepareCommandForTermination(cmd *exec.Cmd) {
 	setChildProcessGroup(cmd)
 	installProcessGroupCancel(cmd)
-	cmd.Cancel = sync.OnceValue(cmd.Cancel)
+	end := cmd.Cancel
+	cmd.Cancel = sync.OnceValue(func() error {
+		err := end()
+		if err == nil {
+			endedByStop.Store(cmd, struct{}{})
+		}
+		return err
+	})
 	cmd.WaitDelay = waitDelay
 	if cmd.Stdout != nil {
 		cmd.Stdout = &capturedOutput{Writer: cmd.Stdout}
@@ -89,17 +109,20 @@ type CommandEnd struct {
 //
 // No signal is sent after it has returned.
 func WaitForCommand(ctx context.Context, cmd *exec.Cmd) CommandEnd {
+	defer endedByStop.Delete(cmd)
 	waited := make(chan error, 1)
 	go func() { waited <- cmd.Wait() }()
 
+	var stopped bool
 	var waitErr error
 	select {
 	case waitErr = <-waited:
+		stopped = ctx.Err() != nil && wasEndedByStop(cmd)
 	case <-ctx.Done():
-		var stopped bool
-		if stopped, waitErr = stopCommand(cmd, waited); stopped {
-			return CommandEnd{ExitCode: -1, TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded)}
-		}
+		stopped, waitErr = stopCommand(cmd, waited)
+	}
+	if stopped {
+		return CommandEnd{ExitCode: -1, TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded)}
 	}
 
 	end := CommandEnd{OutputCutOff: outputCutOff(cmd.Stdout) || outputCutOff(cmd.Stderr)}
@@ -117,11 +140,12 @@ func WaitForCommand(ctx context.Context, cmd *exec.Cmd) CommandEnd {
 
 // stopCommand ends cmd and waits for cmd.Wait, whose result arrives on waited.
 // stopped is false when the command had already ended by itself with nothing
-// left to wait for; the stop then came too late and changes nothing.
+// left to wait for; the stop then came too late and changes nothing. A result
+// that is already there is no proof of that: os/exec may have ended cmd.
 func stopCommand(cmd *exec.Cmd, waited <-chan error) (stopped bool, waitErr error) {
 	select {
 	case waitErr = <-waited:
-		return false, waitErr
+		return wasEndedByStop(cmd), waitErr
 	default:
 	}
 
