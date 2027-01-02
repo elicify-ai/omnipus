@@ -5,7 +5,7 @@ package preview
 // T6 (office preview, CI triage round 3): a CPU-limit kill of a preview
 // program is the time-limit outcome, never "PDF renderer failed (protocol)".
 //
-// The launcher arms RLIMIT_CPU with soft = hard = programCPUSeconds before
+// The launcher arms RLIMIT_CPU with soft = hard = programCPULimit() before
 // execve of the target (launcher/child_unix.go::applyCommonLimits), and on
 // Linux the kernel kills at the hard limit with SIGKILL (posix-cpu-timers).
 // The Go ProcessState text of that death is "signal: killed" — it never
@@ -22,8 +22,11 @@ package preview
 
 import (
 	"crypto/sha256"
+	"errors"
+	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -47,7 +50,7 @@ func init() {
 	switch os.Args[1] {
 	case "__cpu-limit-spin":
 		// Burn CPU until the hard RLIMIT_CPU (soft = hard,
-		// programCPUSeconds) kills us. The hash loop is real work: a bare
+		// programCPULimit()) kills us. The hash loop is real work: a bare
 		// counter risks being optimised, and nothing here sleeps, so every
 		// wall second is a CPU second.
 		for {
@@ -69,7 +72,7 @@ func init() {
 // TestProgramCPULimitKillClassifiesAsTheTimeLimitOutcome drives the
 // production call site (protocolProgram.run's exchange failure path) with a
 // real launcher start of this binary under the real program budgets
-// (programMemory, programCPUSeconds, programFileSize, programOpenFile), the
+// (programMemory, programCPULimit, programFileSize, programOpenFile), the
 // real go-byte, and the real protocol ReadResponse — then asserts the
 // classification classifyProgramError gives that death.
 func TestProgramCPULimitKillClassifiesAsTheTimeLimitOutcome(t *testing.T) {
@@ -106,9 +109,13 @@ func TestProgramCPULimitKillClassifiesAsTheTimeLimitOutcome(t *testing.T) {
 				Args:   []string{row.mode},
 				Env:    []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "TMPDIR=" + dir},
 				Dir:    dir,
-				Limits: launcher.Limits{MemoryBytes: programMemory, CPUSeconds: programCPUSeconds, FileSizeBytes: programFileSize, OpenFiles: programOpenFile, Processes: 2},
+				Limits: launcher.Limits{MemoryBytes: programMemory, CPUSeconds: programCPULimit(), FileSizeBytes: programFileSize, OpenFiles: programOpenFile, Processes: 2},
 			})
 			require.NoError(t, err)
+			var cpuStarted time.Time
+			if row.mode == "__cpu-limit-spin" {
+				cpuStarted = time.Now()
+			}
 			require.NoError(t, proc.Go())
 
 			// A loud guard against a silently unenforced limit: if the
@@ -143,7 +150,20 @@ func TestProgramCPULimitKillClassifiesAsTheTimeLimitOutcome(t *testing.T) {
 			proc.Kill("protocol")
 			_ = proc.Stdin.Close()
 			_, _ = io.Copy(io.Discard, proc.Stdout)
-			_ = proc.Wait()
+			waitErr := proc.Wait()
+			var cpuAccounting string
+			if row.mode == "__cpu-limit-spin" {
+				wall := time.Since(cpuStarted)
+				var exitErr *exec.ExitError
+				require.True(t, errors.As(waitErr, &exitErr) && exitErr.ProcessState != nil,
+					"missing parent wait accounting: wall=%s wait=%v", wall, waitErr)
+				user, system := exitErr.UserTime(), exitErr.SystemTime()
+				used := user + system
+				limit := programCPUSeconds * time.Second
+				cpuAccounting = fmt.Sprintf("limit=%s user=%s system=%s sum=%s wall=%s limit-minus-sum=%s wait=%v",
+					limit, user, system, used, wall, limit-used, waitErr)
+				t.Log(cpuAccounting)
+			}
 			f := classifyProgramError(readErr, proc)
 			require.NotNil(t, f)
 			if row.want == "" {
@@ -154,7 +174,7 @@ func TestProgramCPULimitKillClassifiesAsTheTimeLimitOutcome(t *testing.T) {
 				return
 			}
 			require.Equal(t, row.want, f.Message,
-				"a CPU-limit kill (signalled, at least programCPUSeconds of CPU) is the CPU time limit outcome")
+				"a CPU-limit kill (signalled, at least programCPUSeconds of CPU) is the CPU time limit outcome; %s", cpuAccounting)
 			require.Equal(t, failProgram, f.Kind,
 				"a renderer limit outcome routes as a program failure, not a document failure")
 			require.NotContains(t, f.Message, "protocol",

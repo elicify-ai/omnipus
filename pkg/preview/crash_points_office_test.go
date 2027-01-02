@@ -50,7 +50,7 @@ func gatewayCrashChildMain(stage, home string) {
 		Args:    []string{fakeRendererArg},
 		Env:     []string{},
 		Dir:     c.dir,
-		Limits:  launcher.Limits{MemoryBytes: programMemory, CPUSeconds: programCPUSeconds, FileSizeBytes: programFileSize, OpenFiles: programOpenFile, Processes: 2},
+		Limits:  launcher.Limits{MemoryBytes: programMemory, CPUSeconds: programCPULimit(), FileSizeBytes: programFileSize, OpenFiles: programOpenFile, Processes: 2},
 		Prepare: hooks.prepare,
 		Start:   hooks.start,
 		Stdout:  os.Stdout,

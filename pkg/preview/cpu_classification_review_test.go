@@ -105,7 +105,7 @@ func officeReviewClassifiedProcess(t *testing.T, mode string) (*launcher.Process
 	proc, err := launcher.Start(launcher.Spec{
 		Self: self, Target: target, Args: args,
 		Env: []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "TMPDIR=" + dir}, Dir: dir,
-		Limits: launcher.Limits{MemoryBytes: programMemory, CPUSeconds: programCPUSeconds, FileSizeBytes: programFileSize, OpenFiles: programOpenFile, Processes: 2},
+		Limits: launcher.Limits{MemoryBytes: programMemory, CPUSeconds: programCPULimit(), FileSizeBytes: programFileSize, OpenFiles: programOpenFile, Processes: 2},
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { proc.Kill("test-cleanup"); _ = proc.Stdin.Close(); _ = proc.Wait() })
