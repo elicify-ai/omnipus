@@ -305,6 +305,7 @@ func TestAudit_ProjectSkillWriteRecorded(t *testing.T) {
 // finds, and — since D10.3 removed Part B's project-shelf read denial
 // entirely — the file tool reads the identical, just-written content too.
 func TestProjectSkill_WrittenThenLoadableViaTool(t *testing.T) {
+	t.Setenv("OMNIPUS_HOME", t.TempDir())
 	mountRoot := realTempDir(t)
 	skillFile := writeGateTestSkillFile(t, filepath.Join(mountRoot, ".claude", "skills"), "deploy", "Use when deploying")
 

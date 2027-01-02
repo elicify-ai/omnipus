@@ -47,15 +47,15 @@ func (r *SharedReads) keepBody(skillFile string, content []byte) {
 	}
 }
 
-// LoadSkillFile is the package function LoadSkillFile, answered from the read
-// that listed the skill when there was one.
-func (r *SharedReads) LoadSkillFile(path string) (string, bool) {
-	if r != nil {
-		if body, ok := r.bodies[path]; ok {
+// LoadSkillFile reuses the listing read except for project skills, whose
+// mount boundary must be checked again at load time.
+func (r *SharedReads) LoadSkillFile(skill ResolvedSkill) (string, bool) {
+	if r != nil && skill.Shelf != ShelfProject {
+		if body, ok := r.bodies[skill.Path]; ok {
 			return body, true
 		}
 	}
-	return LoadSkillFile(path)
+	return LoadSkillFile(skill)
 }
 
 // SkillVerified is the package function SkillVerified, which hashes the whole

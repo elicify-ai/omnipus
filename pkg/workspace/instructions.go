@@ -9,12 +9,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
+	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
@@ -115,10 +115,15 @@ func RevisionForInstructions(content string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func readInstructionsBytes(home, id string) ([]byte, error) {
+	root := WorkspaceDir(home, id)
+	return fspolicy.ReadConfinedPrefix(root, instructionsFileName, maxInstructionsBytes, nil)
+}
+
 // ReadInstructions returns the content of the workspace's AGENT.md (Project
 // Instructions). It returns "" with a nil error when the file does not exist —
-// an absent instructions file is a valid empty state, not an error. A read error
-// other than not-exist is returned. The id is validated against traversal.
+// a refused file also yields an empty view. Other read errors are returned.
+// The id is validated against traversal.
 //
 // The read is bounded to maxInstructionsBytes (the same cap enforced at write
 // time). Files that exceed the cap are truncated to that byte limit and a WARN
@@ -128,20 +133,10 @@ func ReadInstructions(home, id string) (string, error) {
 	if !safeID(id) {
 		return "", fmt.Errorf("%w: %q", ErrInvalidWorkspaceID, id)
 	}
-	path := instructionsPath(home, id)
-	f, err := os.Open(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", nil
-		}
-		return "", fmt.Errorf("workspace: read instructions %q: %w", id, err)
+	data, err := readInstructionsBytes(home, id)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, fspolicy.ErrRefused) {
+		return "", nil
 	}
-	defer f.Close()
-
-	// Read at most maxInstructionsBytes+1 so we can detect whether the file
-	// exceeds the cap without reading the whole thing.
-	lr := io.LimitReader(f, int64(maxInstructionsBytes)+1)
-	data, err := io.ReadAll(lr)
 	if err != nil {
 		return "", fmt.Errorf("workspace: read instructions %q: %w", id, err)
 	}
@@ -166,16 +161,10 @@ func ReadInstructionsForManagement(home, id string) (string, error) {
 	if !safeID(id) {
 		return "", fmt.Errorf("%w: %q", ErrInvalidWorkspaceID, id)
 	}
-	f, err := os.Open(instructionsPath(home, id))
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", nil
-		}
-		return "", fmt.Errorf("workspace: read instructions %q: %w", id, err)
+	data, err := readInstructionsBytes(home, id)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
 	}
-	defer f.Close()
-
-	data, err := io.ReadAll(io.LimitReader(f, int64(maxInstructionsBytes)+1))
 	if err != nil {
 		return "", fmt.Errorf("workspace: read instructions %q: %w", id, err)
 	}

@@ -572,7 +572,7 @@ func TestCopyInterference_CaptureThenStage(t *testing.T) {
 			// the live source. LoadSkillFile must report actual I/O through
 			// §9.5's probe. No second copy, manual probe call or test-owned
 			// read wrapper exists. Even a discarded reread is forbidden.
-			rereadBody, rereadOK = LoadSkillFile(srcPath)
+			rereadBody, rereadOK = LoadSkillFile(ResolvedSkill{Shelf: ShelfRegistry, Path: srcPath})
 			return nil
 		}
 		_, err := copySrcToDst(t, root, "src", "dst") // exactly ONE copy invocation

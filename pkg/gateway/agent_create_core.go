@@ -14,6 +14,7 @@
 package gateway
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -461,8 +462,8 @@ func (b *agentCreateBuild) buildToolConfig() *agentCreateRefusalError {
 
 // persistAgentCreateLocked stores the plan: the #904 D10 re-check of
 // max_tool_iterations against the global in force, then
-// agentstore.Store.CreateState for the record and SOUL.md. A D10 refusal is a
-// *requestRefusalError and a store failure a *configurationMutationError, as
+// agentstore.Store.CreateState for the record and SOUL.md. A D10 or field refusal is a
+// *requestRefusalError and a storage failure a *configurationMutationError, as
 // before the extraction. The caller MUST hold a.configMu.
 func (a *restAPI) persistAgentCreateLocked(p *agentCreatePlan) (agentstore.MutationResult, error) {
 	if err := a.recheckAgentMaxToolIterationsLocked(p); err != nil {
@@ -473,6 +474,10 @@ func (a *restAPI) persistAgentCreateLocked(p *agentCreatePlan) (agentstore.Mutat
 	}
 	result, err := agentstore.New(a.homePath).CreateState(p.Agent.ID, &p.Agent, p.Soul)
 	if err != nil {
+		var fieldErr *agentmutation.FieldError
+		if errors.As(err, &fieldErr) && fieldErr.Code == agentmutation.InvalidInput && len(fieldErr.Fields) > 0 {
+			return result, &requestRefusalError{msg: fieldErr.Error(), field: fieldErr.Fields[0]}
+		}
 		return result, &configurationMutationError{Result: result, Err: fmt.Errorf("create agent state: %w", err)}
 	}
 	return result, nil

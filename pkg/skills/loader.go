@@ -16,6 +16,7 @@ import (
 	"github.com/gomarkdown/markdown/parser"
 	"gopkg.in/yaml.v3"
 
+	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/skillname"
 )
@@ -189,9 +190,14 @@ func (sl *SkillsLoader) ListSkillsShared(shared *SharedReads) []SkillInfo {
 			add(found, source)
 			return
 		}
-		dirs, err := os.ReadDir(dir)
+		root, shelf := dir, "."
+		if dir == sl.workspaceSkills {
+			root = filepath.Dir(dir)
+			shelf = filepath.Base(dir)
+		}
+		dirs, err := fspolicy.ReadConfinedDir(root, shelf, nil)
 		if err != nil {
-			if !errors.Is(err, os.ErrNotExist) {
+			if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, fspolicy.ErrRefused) {
 				slog.Warn("skills: failed to read skills directory", "dir", dir, "source", source, "error", err)
 			}
 			return
@@ -214,10 +220,10 @@ func (sl *SkillsLoader) ListSkillsShared(shared *SharedReads) []SkillInfo {
 			skillFile := filepath.Join(dir, d.Name(), "SKILL.md")
 			// §9.5: resolve the instruction file by Lstat/Readlink only and
 			// read it bounded; an oversized or unresolvable instruction file
-			// is omitted from the loadable set (logged once per scan).
+			// is omitted from the loadable set.
 			metadata, content, metaErr := sl.readSkillMetadataChecked(skillFile)
 			if metaErr != nil {
-				if !errors.Is(metaErr, os.ErrNotExist) {
+				if !errors.Is(metaErr, os.ErrNotExist) && !errors.Is(metaErr, fspolicy.ErrRefused) {
 					slog.Warn("skills: skill omitted from the menu", "skill", d.Name(), "source", source, "error", metaErr)
 				}
 				continue
@@ -266,52 +272,43 @@ func (sl *SkillsLoader) ListSkillsShared(shared *SharedReads) []SkillInfo {
 }
 
 func (sl *SkillsLoader) LoadSkill(name string) (string, bool) {
-	// 1. load from workspace skills first (project-level)
-	if sl.workspaceSkills != "" {
-		skillFile := filepath.Join(sl.workspaceSkills, name, "SKILL.md")
-		if content, err := os.ReadFile(skillFile); err == nil {
+	for _, shelf := range []string{sl.workspaceSkills, sl.globalSkills, sl.builtinSkills} {
+		if shelf == "" {
+			continue
+		}
+		root := shelf
+		if shelf == sl.workspaceSkills {
+			root = filepath.Dir(shelf)
+		}
+		path := filepath.Join(shelf, name, "SKILL.md")
+		content, err := readSkillInstruction("instruction", root, path, filepath.Base(path))
+		if err == nil {
 			return sl.stripFrontmatter(string(content)), true
 		}
-	}
-
-	// 2. then load from global skills (~/.omnipus/skills)
-	if sl.globalSkills != "" {
-		skillFile := filepath.Join(sl.globalSkills, name, "SKILL.md")
-		if content, err := os.ReadFile(skillFile); err == nil {
-			return sl.stripFrontmatter(string(content)), true
+		if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, fspolicy.ErrRefused) {
+			slog.Warn("skills: instruction file not served", "path", path, "error", err)
 		}
 	}
-
-	// 3. finally load from builtin skills
-	if sl.builtinSkills != "" {
-		skillFile := filepath.Join(sl.builtinSkills, name, "SKILL.md")
-		if content, err := os.ReadFile(skillFile); err == nil {
-			return sl.stripFrontmatter(string(content)), true
-		}
-	}
-
 	return "", false
 }
 
-// LoadSkillFile reads the skill body at an ALREADY-RESOLVED on-disk SKILL.md
-// path and strips its YAML frontmatter, returning ok=false if the file
-// cannot be read. Unlike LoadSkill (which re-derives the path by searching
-// this loader's own workspace/global/builtin roots), this loads from a path
-// the caller already resolved — the only way to load a project-shelf skill's
-// content, since a workspace mount's skills directory is not among this
-// loader's three static roots and therefore cannot be found by LoadSkill.
-// pkg/skills.ResolveSkillName's ResolvedSkill.Path is exactly such a
-// resolved path, for every shelf (project, registry, builtin) alike.
-// Exported for the ADR-072 D1 `Skill` tool's load resolver
-// (pkg/agent/loop.go, pkg/tools/skill.go).
+// LoadSkillFile reads a resolved SKILL.md and strips its YAML frontmatter.
+// Project paths are checked again because links can change after discovery.
 //
 // The read is bounded by MaxSkillMarkdownBytes and reported to the §9.5
 // open/consumption probes (op "instruction"); an oversized file is not
 // served (ok=false), never truncated.
-func LoadSkillFile(path string) (string, bool) {
-	content, err := readBoundedInstruction("instruction", path, filepath.Base(path))
+func LoadSkillFile(skill ResolvedSkill) (string, bool) {
+	path := skill.Path
+	var content []byte
+	var err error
+	if skill.Shelf == ShelfProject {
+		content, err = readProjectInstruction("instruction", skill.mountRoot, path, skill.home)
+	} else {
+		content, err = readBoundedInstruction("instruction", path, filepath.Base(path))
+	}
 	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
+		if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, fspolicy.ErrRefused) {
 			slog.Warn("skills: instruction file not served", "path", path, "error", err)
 		}
 		return "", false
@@ -333,9 +330,9 @@ func (e *instructionUnresolvedError) Error() string {
 // is resolved by Lstat/Readlink inside its folder; a target outside the
 // skill, inside control metadata, dangling or non-regular is refused before
 // it is opened.
-func readInstructionForMetadata(skillPath string) ([]byte, error) {
+func readInstructionForMetadata(root, skillPath string) ([]byte, error) {
 	if filepath.Base(skillPath) != "SKILL.md" {
-		return readBoundedInstruction("metadata", skillPath, filepath.Base(skillPath))
+		return readSkillInstruction("metadata", root, skillPath, filepath.Base(skillPath))
 	}
 	dir := filepath.Dir(skillPath)
 	ref, err := resolveInstructionOnDisk(dir)
@@ -348,7 +345,7 @@ func readInstructionForMetadata(skillPath string) ([]byte, error) {
 	case instructionUnresolved:
 		return nil, &instructionUnresolvedError{target: ref.target}
 	}
-	return readBoundedInstruction("metadata", filepath.Join(dir, filepath.FromSlash(ref.rel)), ref.rel)
+	return readSkillInstruction("metadata", root, filepath.Join(dir, filepath.FromSlash(ref.rel)), ref.rel)
 }
 
 func (sl *SkillsLoader) LoadSkillsForContext(skillNames []string) string {
@@ -571,7 +568,14 @@ func (sl *SkillsLoader) getSkillMetadataChecked(skillPath string) (*SkillMetadat
 // readSkillMetadataChecked is getSkillMetadataChecked that also returns the
 // bytes it read.
 func (sl *SkillsLoader) readSkillMetadataChecked(skillPath string) (*SkillMetadata, []byte, error) {
-	content, err := readInstructionForMetadata(skillPath)
+	root := filepath.Dir(filepath.Dir(skillPath))
+	if root == sl.workspaceSkills {
+		root = filepath.Dir(root)
+	}
+	content, err := readInstructionForMetadata(root, skillPath)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, fspolicy.ErrRefused) {
+		return nil, nil, err
+	}
 	if err != nil {
 		logger.WarnCF("skills", "Failed to read skill metadata",
 			map[string]any{

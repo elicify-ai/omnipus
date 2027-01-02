@@ -3,12 +3,14 @@
 package agent
 
 import (
+	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
+	"github.com/elicify-ai/omnipus/pkg/fspolicy"
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/skills"
 )
 
@@ -66,10 +68,12 @@ func resolveDelegateSoul(al *AgentLoop, agentID string) string {
 			return ""
 		}
 		// SOUL.md is the operator's optional persona text for a custom agent.
-		// Read with os; an empty/missing file is a valid worker (soul-less) state.
-		path := filepath.Join(ws, "SOUL.md")
-		data, err := os.ReadFile(path)
+		// An empty or missing file is a valid soul-less worker.
+		data, err := readSoul(ws)
 		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, fspolicy.ErrRefused) {
+				logger.WarnCF("agent", "Could not read delegate SOUL.md", map[string]any{"agent_id": agentID, "error": err.Error()})
+			}
 			return ""
 		}
 		return strings.TrimSpace(string(data))

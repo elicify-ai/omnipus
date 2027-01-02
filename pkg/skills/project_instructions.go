@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -8,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 )
 
 // MaxInstructionsBytes bounds the composed project-instructions block
@@ -39,24 +42,28 @@ type ProjectInstructionMount struct {
 // first and wins if present, regardless of whether AGENTS.md is also
 // present; only when CLAUDE.md is absent is AGENTS.md tried.
 //
+// Declined files count as absent. Mounts containing home forbid links.
+// The extra byte above MaxInstructionsBytes lets the composer detect
+// truncation. os.Root confines relative symlinks to the
+// mount and refuses absolute symlinks even when they point inside the mount.
+//
 // A chosen file that exists but cannot be read (Dataset D row 7: "file
 // present but unreadable") contributes nothing — ok=false — and does NOT
 // fall back to the other name: the selection is by name existence, not by
 // readability, so a permission error on the winning name is not silently
 // papered over by promoting the loser.
-func SelectProjectInstructionFile(mountRoot string) (content, fileName string, ok bool) {
+func SelectProjectInstructionFile(mountRoot, home string) (content, fileName string, ok bool) {
 	for _, name := range projectInstructionFileNames {
-		path := filepath.Join(mountRoot, name)
-		if _, statErr := os.Lstat(path); statErr != nil {
-			continue // this name is not present here — try the next one
+		data, err := fspolicy.ReadConfinedPrefix(mountRoot, name, MaxInstructionsBytes, &home)
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, fspolicy.ErrRefused) {
+			continue
 		}
-		data, readErr := os.ReadFile(path)
-		if readErr != nil {
-			slog.Warn("skills: project instruction file present but unreadable; contributing nothing",
-				"path", path, "error", readErr)
-			return "", "", false
+		if err == nil {
+			return string(data), name, true
 		}
-		return string(data), name, true
+		slog.Warn("skills: project instruction file present but unreadable; contributing nothing",
+			"path", filepath.Join(mountRoot, name), "error", err)
+		return "", "", false
 	}
 	return "", "", false
 }
@@ -76,29 +83,28 @@ func SelectProjectInstructionFile(mountRoot string) (content, fileName string, o
 //
 // A mount contributing no readable instruction file is silently omitted
 // (FR-039-style silence) — this never fails the turn.
-func ComposeProjectInstructions(mounts []ProjectInstructionMount) (composed string, truncated bool) {
+func ComposeProjectInstructions(mounts []ProjectInstructionMount, home string) (composed string, truncated bool) {
 	sorted := make([]ProjectInstructionMount, len(mounts))
 	copy(sorted, mounts)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
 
 	var blocks []string
 	for _, m := range sorted {
-		content, _, ok := SelectProjectInstructionFile(m.Root)
+		content, _, ok := SelectProjectInstructionFile(m.Root, home)
 		if !ok {
 			continue
 		}
-		trimmed := strings.TrimRight(content, "\n")
-		if trimmed == "" {
-			continue
+		if trimmed := strings.TrimRight(content, "\n"); trimmed != "" {
+			blocks = append(blocks, fmt.Sprintf("### %s\n\n%s", m.Name, trimmed))
 		}
-		blocks = append(blocks, fmt.Sprintf("### %s\n\n%s", m.Name, trimmed))
-	}
-	if len(blocks) == 0 {
-		return "", false
+		// Trimming can hide the extra byte that signals a bounded read.
+		if len(content) > MaxInstructionsBytes {
+			truncated = true
+		}
 	}
 
 	composed = strings.Join(blocks, "\n\n---\n\n")
-	if len(composed) <= MaxInstructionsBytes {
+	if !truncated && len(composed) <= MaxInstructionsBytes {
 		return composed, false
 	}
 

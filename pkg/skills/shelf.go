@@ -32,6 +32,16 @@ type ResolvedSkill struct {
 	// MountName is set only when Shelf == ShelfProject, naming the mount the
 	// resolved skill came from.
 	MountName string
+	mountRoot string
+	home      string
+}
+
+// Resolved carries the discovery boundary through to the later instruction read.
+func (ps ProjectSkill) Resolved() ResolvedSkill {
+	return ResolvedSkill{
+		Slug: ps.ID, Shelf: ShelfProject, Path: ps.Path, MountName: ps.MountName,
+		mountRoot: ps.MountRoot, home: ps.home,
+	}
 }
 
 // ResolveSkillName resolves a skill slug (or its display name — matched
@@ -108,10 +118,10 @@ func ResolveSkillName(registryAndBuiltin []SkillInfo, allowed func(slug string) 
 	// branch above, per this function's own doc comment.
 	if projectShelf != nil {
 		if ps, ok := projectShelf[strings.ToLower(trimmed)]; ok {
-			return ResolvedSkill{Slug: ps.ID, Shelf: ShelfProject, Path: ps.Path, MountName: ps.MountName}, true, nil
+			return ps.Resolved(), true, nil
 		}
 		if ps, ok := projectShelf.lookupByName(trimmed); ok {
-			return ResolvedSkill{Slug: ps.ID, Shelf: ShelfProject, Path: ps.Path, MountName: ps.MountName}, true, nil
+			return ps.Resolved(), true, nil
 		}
 	}
 

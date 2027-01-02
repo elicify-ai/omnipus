@@ -545,6 +545,10 @@ func (ac *agentCreateToolExecute) persistAndJoin() (*tools.ToolResult, bool) {
 	mutation, err := agentstore.New(omnipusHome).CreateState(ac.id, &ac.newAgent, ac.soul)
 	ac.mutation = mutation
 	if err != nil {
+		var fieldErr *agentmutation.FieldError
+		if errors.As(err, &fieldErr) {
+			return fieldErrorResult(fieldErr), true
+		}
 		if errors.Is(err, entity.ErrAlreadyExists) {
 			return tools.ErrorResult(errorJSON(
 				"AGENT_ALREADY_EXISTS",

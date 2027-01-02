@@ -88,17 +88,17 @@ func workspaceProjectKeys(home, w string) (map[string]struct{}, bool) {
 	}
 	pm := make([]skills.ProjectMount, 0, len(mounts))
 	for _, m := range mounts {
-		pm = append(pm, skills.ProjectMount{Name: m.Name, Root: m.HostPath})
+		pm = append(pm, skills.ProjectMount{Name: m.Name, Root: m.HostPath, Home: home})
 	}
-	shelf, _, err := skills.MergeProjectSkillsChecked(pm)
+	slugs, err := skills.ProjectSkillSlugs(pm)
 	if err != nil {
 		logger.WarnCF(logComponent, "project skill keys: a mount could not be read in full; its workspace keeps its keys",
 			map[string]any{"workspace_id": w, "error": err.Error()})
 		return nil, false
 	}
-	out := make(map[string]struct{}, len(shelf))
-	for _, ps := range shelf {
-		out[config.ProjectSkillKey(w, ps.ID)] = struct{}{}
+	out := make(map[string]struct{}, len(slugs))
+	for slug := range slugs {
+		out[config.ProjectSkillKey(w, slug)] = struct{}{}
 	}
 	return out, true
 }

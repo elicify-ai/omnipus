@@ -173,6 +173,10 @@ Changes save on their own, with the same messages as Profile → Notifications: 
 - **Deleting a workspace is permanent.** Archive instead: archived workspaces move to the sidebar's Archive section and can be restored from there. The default workspace can be neither archived nor deleted.
 - **A workspace's instructions apply to every agent in it.** Write them in settings, under Workspace / Project Instructions. They layer on top of each agent's own persona.
 
+When a turn reads the workspace's `AGENT.md`, it uses the first 256 KB (262,144 bytes) and marks any cut. Instructions from the root `CLAUDE.md` or `AGENTS.md` files in mounted folders share a separate 256 KB limit, including headings and the note that marks a cut.
+
+If the workspace's `AGENT.md` is not a regular file, or is a link that leads out of its folder, a turn ignores it and a warning is logged. Settings cannot show or save the instructions until you replace it with a regular file.
+
 ## Related pages
 
 - [notifications](notifications.md) — the notification centre, pop-ups and what notifies you.

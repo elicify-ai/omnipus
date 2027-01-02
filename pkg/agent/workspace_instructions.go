@@ -127,7 +127,7 @@ func buildProjectInstructionsNote(home, workspaceID string) string {
 	for _, m := range mounts {
 		pm = append(pm, skills.ProjectInstructionMount{Name: m.Name, Root: m.HostPath})
 	}
-	composed, truncated := skills.ComposeProjectInstructions(pm)
+	composed, truncated := skills.ComposeProjectInstructions(pm, home)
 	if composed == "" {
 		return ""
 	}

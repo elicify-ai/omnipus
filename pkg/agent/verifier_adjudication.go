@@ -40,6 +40,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
+	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/gitevidence"
 	"github.com/elicify-ai/omnipus/pkg/goal"
 	"github.com/elicify-ai/omnipus/pkg/logger"
@@ -324,9 +325,18 @@ func SeedSystemAgentSoulFile(workspace string, id coreagent.CoreAgentID) error {
 		return fmt.Errorf("verifier: no compiled default soul for System Agent %q", id)
 	}
 	soulPath := filepath.Join(workspace, "SOUL.md")
-	if existing, err := os.ReadFile(soulPath); err == nil {
+	if existing, err := readSoul(workspace); err == nil {
 		if strings.TrimSpace(string(existing)) != "" {
 			return nil // operator (or a prior seed) already put real content here
+		}
+	} else if errors.Is(err, fspolicy.ErrConfinedTooLarge) {
+		logger.WarnCF("agent", "verifier: SOUL.md is too large and was left in place", map[string]any{"path": soulPath})
+		return nil
+	} else if errors.Is(err, fspolicy.ErrRefused) {
+		// Atomic replacement is safe for these names even when the link points outside.
+		info, statErr := os.Lstat(soulPath)
+		if statErr != nil || info.Mode()&(os.ModeSymlink|os.ModeNamedPipe) == 0 {
+			return err
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("verifier: read existing %q soul %q: %w", id, soulPath, err)

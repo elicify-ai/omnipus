@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 )
 
 // Folder limits (§7.2 sizes, fixed by the spec). MaxSkillMarkdownBytes is
@@ -516,30 +518,36 @@ func writeTempBlob(blobDir, sum string, data []byte, written map[string]string) 
 // readBoundedInstruction reads an instruction file directly (op
 // "instruction" or "metadata") through the bounded reader.
 func readBoundedInstruction(op, abs, rel string) ([]byte, error) {
+	// The relative instruction can include subdirectories of the skill.
+	dir := abs
+	for range strings.Split(filepath.ToSlash(rel), "/") {
+		dir = filepath.Dir(dir)
+	}
+	return readSkillInstruction(op, filepath.Dir(dir), abs, rel)
+}
+
+func readSkillInstruction(op, root, abs, rel string) ([]byte, error) {
 	probeOpen(op, abs)
-	f, err := os.Open(abs)
+	name, err := filepath.Rel(root, abs)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	buf := make([]byte, captureBufferSize)
-	var out []byte
-	var n int64
-	for {
-		k, rErr := f.Read(buf)
-		if k > 0 {
-			n += int64(k)
-			probeConsumed(abs, n)
-			if n > MaxSkillMarkdownBytes {
-				return nil, &instructionLimitError{rel: rel, n: n}
-			}
-			out = append(out, buf[:k]...)
-		}
-		if rErr == io.EOF {
-			return out, nil
-		}
-		if rErr != nil {
-			return nil, rErr
-		}
+	content, err := fspolicy.ReadConfinedFile(root, name, MaxSkillMarkdownBytes, nil)
+	return finishInstruction(abs, rel, content, err)
+}
+
+func finishInstruction(abs, rel string, content []byte, err error) ([]byte, error) {
+	if errors.Is(err, fspolicy.ErrConfinedTooLarge) {
+		probeConsumed(abs, MaxSkillMarkdownBytes+1)
+		limit := &instructionLimitError{rel: rel, n: MaxSkillMarkdownBytes + 1}
+		return nil, fmt.Errorf("%w: %w", limit, err)
 	}
+	if err != nil {
+		return nil, err
+	}
+	n := int64(len(content))
+	if n > 0 {
+		probeConsumed(abs, n)
+	}
+	return content, nil
 }

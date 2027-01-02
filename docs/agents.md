@@ -232,9 +232,15 @@ If the import saved the agent but the live list did not confirm the reload, the 
 
 For a custom native agent, **Personality** edits its `SOUL.md`: the persona and standing instructions that follow that agent. All native agents read the same global `USER.md` profile. Omnipus does not automatically add that profile to external command-line workers' input. A custom native agent with no non-empty `SOUL.md` uses Omnipus's default assistant identity.
 
+An agent's `SOUL.md` and `AGENT.md` can each hold up to 1 MiB (1,048,576 bytes). If the text is longer, `create_agent` or `update_agent` refuses the save and names the field (`soul` or `agent_md`). The REST limit of 1 MiB covers the whole create or update request.
+
 Project rules belong in **Workspace settings → Project Instructions**, stored in the workspace's `AGENT.md`, or in a mounted project's root `CLAUDE.md` or `AGENTS.md`. When both project files exist, `CLAUDE.md` takes priority. These workspace and project instructions still apply to native turns.
 
 In native turns, an agent's own folder does not supply instructions from `AGENT.md`, `AGENTS.md` or `IDENTITY.md`. Their contents are not added to the system prompt, and changing those files does not refresh the prompt cache. `SOUL.md` and the global `USER.md` still load for native agents.
+
+When building a native prompt, Omnipus skips `SOUL.md` and logs a warning if it leads outside the agent's folder, is anything other than a regular file, or exceeds 1 MiB. The same checks apply to both files when `get_agent` reads them.
+
+At startup, Omnipus replaces the Judge's or Plan Supervisor's `SOUL.md` with the default if it is a link leading outside the agent's folder or a named pipe. It leaves an oversized file in place.
 
 ### What an agent knows about its connectors
 

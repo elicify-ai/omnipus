@@ -55,7 +55,7 @@ func resolveProjectShelfWithCollisions(deps *Deps, wsID, name string) (skills.Pr
 
 	pm := make([]skills.ProjectMount, 0, len(mounts))
 	for _, m := range mounts {
-		pm = append(pm, skills.ProjectMount{Name: m.Name, Root: m.HostPath})
+		pm = append(pm, skills.ProjectMount{Name: m.Name, Root: m.HostPath, Home: home})
 	}
 	shelf, collisions, err := skills.LookupProjectSkillChecked(pm, name)
 	if err != nil {

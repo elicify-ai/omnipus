@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
@@ -47,9 +48,9 @@ func loadAgentDefinition(workspace string) AgentContextDefinition {
 	definition.User = loadUserDefinition()
 
 	soulPath := filepath.Join(workspace, "SOUL.md")
-	if content, err := os.ReadFile(soulPath); err != nil {
+	if content, err := readSoul(workspace); err != nil {
 		// M8: distinguish permission/IO errors from expected absence.
-		if !errors.Is(err, os.ErrNotExist) {
+		if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, fspolicy.ErrRefused) {
 			logger.WarnCF("agent", "Could not read SOUL.md",
 				map[string]any{"path": soulPath, "error": err.Error()})
 		}
@@ -61,6 +62,10 @@ func loadAgentDefinition(workspace string) AgentContextDefinition {
 	}
 
 	return definition
+}
+
+func readSoul(root string) ([]byte, error) {
+	return fspolicy.ReadConfinedFile(root, "SOUL.md", 1<<20, nil)
 }
 
 func loadUserDefinition() *UserDefinition {
