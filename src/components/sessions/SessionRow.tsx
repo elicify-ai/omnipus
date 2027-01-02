@@ -35,17 +35,17 @@ const TONE_VARIANT: Record<SessionStatusTone, 'default' | 'secondary' | 'success
   unavailable: 'muted',
 }
 
+const deleteUnsentId = (sessionId: string) => `session-delete-unsent-${sessionId}`
+
 /**
  * #1832: the delete dialog's own line — how many of this chat's messages still
- * wait to be sent and are deleted with it. Subscribes to the queues, so the
- * count is right while the dialog is open. Renders nothing when none waits,
+ * wait to be sent and are deleted with it. Renders nothing when none waits,
  * which leaves the dialog unchanged.
  */
-function DeleteUnsentSentence({ sessionId }: { sessionId: string }) {
-  const count = useChatStore((state) => countQueuedForChat(state, sessionId))
+function DeleteUnsentSentence({ sessionId, count }: { sessionId: string; count: number }) {
   if (count === 0) return null
   return (
-    <p data-testid={`session-delete-unsent-${sessionId}`} className="text-[length:var(--type-caption-size)] text-[var(--color-secondary)]">
+    <p id={deleteUnsentId(sessionId)} data-testid={`session-delete-unsent-${sessionId}`} className="text-[length:var(--type-caption-size)] text-[var(--color-secondary)]">
       {count === 1
         ? 'It has 1 unsent message. It will be deleted too.'
         : `It has ${count} unsent messages. They will be deleted too.`}
@@ -80,6 +80,8 @@ export function SessionRow({ session, isActive, isHighlighted, onSelect, onRenam
   const [editing, setEditing] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [val, setVal] = useState(session.title || '')
+  // #1832: read from the queues while the dialog is open, so the number stays right.
+  const waitingCount = useChatStore((state) => (confirmDelete ? countQueuedForChat(state, session.id) : 0))
   const renameButtonRef = useRef<HTMLButtonElement>(null)
   const commit = () => {
     const title = val.trim()
@@ -141,6 +143,7 @@ export function SessionRow({ session, isActive, isHighlighted, onSelect, onRenam
             variant="ghost"
             onClick={() => { setConfirmDelete(false); onDelete() }}
             disabled={deleting}
+            aria-describedby={waitingCount > 0 ? deleteUnsentId(session.id) : undefined}
             className={cn('h-auto shrink-0 rounded px-[var(--space-2)] py-[var(--space-1)] font-[var(--font-weight-regular)] text-[length:var(--type-utility-xs-size)] text-[var(--color-error)] hover:bg-[var(--color-error)]/10', COARSE_TARGET)}
           >
             Delete
@@ -153,7 +156,7 @@ export function SessionRow({ session, isActive, isHighlighted, onSelect, onRenam
             Cancel
           </Button>
         </div>
-        <DeleteUnsentSentence sessionId={session.id} />
+        <DeleteUnsentSentence sessionId={session.id} count={waitingCount} />
       </div>
     )
   }

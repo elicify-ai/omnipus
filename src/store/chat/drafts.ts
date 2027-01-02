@@ -218,12 +218,16 @@ function sameFile(a: DraftFile, b: DraftFile): boolean {
   return false
 }
 
-/** Restores input into its origin draft once (spec 4.8, BR-7b). */
+/**
+ * Restores input into its origin draft once (spec 4.8, BR-7b). A deleted chat
+ * has no box any more: there the Unsent item the callers add keeps the input.
+ */
 export function restoreIntoDraft(
   key: string,
   input: { text: string; files: DraftFile[]; libraryPicks: LibraryPick[]; assertedWorkspaceId?: string },
   reason: string | null,
 ): void {
+  if (isChatDeleted(key)) return
   updateDraft(key, (draft) => ({
     ...draft,
     ...withRecoveredAsk(draft, input.text, input.assertedWorkspaceId),
@@ -328,12 +332,19 @@ let itemCounter = 0
 export function addUnsentItem(item: Omit<UnsentItem, 'id' | 'createdAt'>): string {
   itemCounter += 1
   const id = `unsent-${itemCounter}`
-  useDraftStore.setState((state) => ({ unsent: [...state.unsent, { ...item, id, createdAt: Date.now() }] }))
+  // #1832: input that comes back after its chat was deleted has no chat to open.
+  const kind = isChatDeleted(item.key) ? 'deleted' : item.kind
+  useDraftStore.setState((state) => ({ unsent: [...state.unsent, { ...item, kind, id, createdAt: Date.now() }] }))
   return id
 }
 
 export function removeUnsentItem(id: string): void {
   useDraftStore.setState((state) => ({ unsent: state.unsent.filter((item) => item.id !== id) }))
+}
+
+/** #1832: true when the chat this key belongs to was deleted from this page. */
+export function isChatDeleted(key: string): boolean {
+  return !!useDraftStore.getState().deletedChats[canonical(key)]
 }
 
 /**
@@ -343,12 +354,36 @@ export function removeUnsentItem(id: string): void {
  * gone. The text itself stays. Rows of other chats are untouched.
  */
 export function markChatUnsentDeleted(sessionId: string): void {
-  const pending = useDraftStore.getState().unsent.some((item) => item.key === sessionId && item.kind !== 'deleted')
-  if (!pending) return
+  keepBoxOfDeletedChat(sessionId)
   useDraftStore.setState((state) => ({
-    unsent: state.unsent.map((item) =>
-      item.key === sessionId && item.kind !== 'deleted' ? { ...item, kind: 'deleted' } : item),
+    deletedChats: { ...state.deletedChats, [sessionId]: true },
+    unsent: state.unsent.map((item) => (canonical(item.key) === sessionId ? { ...item, kind: 'deleted' } : item)),
   }))
+}
+
+/**
+ * #1832 (spec rule 5): the message box of a deleted chat.
+ * Left behind, its draft would be shown nowhere and still make the browser
+ * warn before leaving. What it holds beyond the chat's restored "Not sent"
+ * rows becomes a "Deleted chat" row; text a person wrote is never dropped silently.
+ */
+function keepBoxOfDeletedChat(sessionId: string): void {
+  const { drafts, unsent } = useDraftStore.getState()
+  const draft = drafts[sessionId]
+  if (!draft) return
+  const rest = unsent
+    .filter((item) => item.kind === 'not_sent' && canonical(item.key) === sessionId)
+    .reduce(withoutRestoredItem, draft)
+  useDraftStore.setState((state) => {
+    const kept = { ...state.drafts }
+    delete kept[sessionId]
+    return { drafts: kept }
+  })
+  if (!hasDraftInput(rest)) return
+  addUnsentItem({
+    kind: 'deleted', key: sessionId, text: rest.text, files: rest.files, libraryPicks: rest.libraryPicks,
+    reason: null, agentId: null, workspaceId: rest.workspaceId,
+  })
 }
 
 /** Undoes mergeRestoredText for one restored block; newer text around it stays. */
@@ -360,6 +395,16 @@ function withoutRestoredText(restored: string, text: string): string {
   const at = text.indexOf(`\n${restored}\n`)
   if (at >= 0) return text.slice(0, at) + text.slice(at + restored.length + 1)
   return text
+}
+
+/** A draft without the text, files and library picks one restored item put into it. */
+function withoutRestoredItem(draft: Draft, item: UnsentItem): Draft {
+  return {
+    ...draft,
+    text: withoutRestoredText(item.text, draft.text),
+    files: draft.files.filter((file) => !item.files.some((gone) => sameFile(gone, file))),
+    libraryPicks: draft.libraryPicks.filter((pick) => !item.libraryPicks.some((gone) => gone.ref === pick.ref)),
+  }
 }
 
 /**
@@ -376,10 +421,7 @@ export function discardUnsentItem(id: string): void {
   if (!useDraftStore.getState().drafts[k]) return
   const others = useDraftStore.getState().unsent.some((have) => have.kind === 'not_sent' && canonical(have.key) === k)
   updateDraft(k, (draft) => ({
-    ...draft,
-    text: withoutRestoredText(item.text, draft.text),
-    files: draft.files.filter((file) => !item.files.some((gone) => sameFile(gone, file))),
-    libraryPicks: draft.libraryPicks.filter((pick) => !item.libraryPicks.some((gone) => gone.ref === pick.ref)),
+    ...withoutRestoredItem(draft, item),
     recovery: others ? draft.recovery : undefined,
   }))
 }

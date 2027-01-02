@@ -64,6 +64,7 @@ import {
   establishNotStopped,
   getDraft,
   hasUnsavedInput,
+  isChatDeleted,
   isNewChatKey,
   keyOfOrigin,
   mirrorOpenDraft,
@@ -417,6 +418,12 @@ function openChatPrepares(): boolean {
 
 /** Capability gate. Returns true when the submission may proceed now. */
 function passGate(sub: Submission): boolean {
+  // #1832: the chat was deleted while this message was on its way (taken out
+  // of the queue, or behind one that uploads): it never goes back into the queue.
+  if (isChatDeleted(keyOfOrigin(sub.origin))) {
+    restoreSubmission(sub, SEND_TEXT.upload404)
+    return false
+  }
   const state = currentSendCapability()
   if (state === 'supported') return true
   if (state === 'unsupported') {
@@ -493,6 +500,8 @@ async function runPipeline(submission: Submission): Promise<void> {
 }
 
 function eligible(sub: Submission): boolean {
+  // #1832: a chat deleted during the upload takes no message, also not one pinned to it.
+  if (isChatDeleted(keyOfOrigin(sub.origin))) return false
   return !sub.navigationSensitive || openDraftKey() === keyOfOrigin(sub.origin)
 }
 
