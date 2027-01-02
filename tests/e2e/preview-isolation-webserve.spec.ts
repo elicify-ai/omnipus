@@ -690,8 +690,12 @@ test.describe('order 31 — US-3 AC1 / S-3.6 / S-3.7 Mode 2 renders a real bundl
 })
 
 test.describe('order 24 — S-2.1/S-2.2/S-8.1 Mode 1 + WebKit fallback', () => {
-  test('S-2.1: Mode 1 (Chromium/Firefox) — the label URL opens the agent-built app with working storage', async ({ page, browserName }) => {
-    test.skip(browserName === 'webkit', 'holdout H-2: Linux WebKit *.localhost resolution is system-resolver-dependent (spec E2E wiring note) — a WebKit pass would say nothing about Safari')
+  // Engine-specific rows are selected by Playwright project settings (the test
+  // tags below plus each isolation project's grepInvert in playwright.config.ts),
+  // never by an inline test.skip: on Linux, WebKit resolves *.localhost through
+  // the system resolver, so a pass there says nothing about Safari; FR-024 gives
+  // WebKit the fallback link pinned by the last row.
+  test('S-2.1: Mode 1 (Chromium/Firefox) — the label URL opens the agent-built app with working storage', { tag: '@chromium-firefox' }, async ({ page }) => {
     test.setTimeout(300_000)
     const dirName = `e2e-m1-${Date.now()}`
     const result = await mintWebServeViaAgent(page, dirName, staticBundleFiles(dirName), false)
@@ -728,8 +732,7 @@ test.describe('order 24 — S-2.1/S-2.2/S-8.1 Mode 1 + WebKit fallback', () => {
     expect(storage.history, 'S-2.1: the History API must work').toBe(true)
   })
 
-  test('S-2.2: Mode 1 (Chromium/Firefox) — the three real controls hold in a real browser', async ({ page, browserName }) => {
-    test.skip(browserName === 'webkit', 'holdout H-2: see the S-2.1 row')
+  test('S-2.2: Mode 1 (Chromium/Firefox) — the three real controls hold in a real browser', { tag: '@chromium-firefox' }, async ({ page }) => {
     test.setTimeout(300_000)
     const dirName = `e2e-ctl-${Date.now()}`
     const result = await mintWebServeViaAgent(page, dirName, staticBundleFiles(dirName), false)
@@ -829,8 +832,7 @@ test.describe('order 24 — S-2.1/S-2.2/S-8.1 Mode 1 + WebKit fallback', () => {
     }
   }
 
-  test('S-8.1 (Chromium/Firefox): a saved serve_web result carrying isolated_url renders the Mode 1 link', async ({ page, browserName }) => {
-    test.skip(browserName === 'webkit', 'FR-024: this expectation is Chromium-family/Firefox-only; the WebKit fallback is the next row')
+  test('S-8.1 (Chromium/Firefox): a saved serve_web result carrying isolated_url renders the Mode 1 link', { tag: '@chromium-firefox' }, async ({ page }) => {
     await mockAbout(page)
     const isolated = isolatedUrlFor(BASE_URL, 'e2e-card')
     const { entries } = servedTranscript('t24a', isolated)
@@ -844,8 +846,7 @@ test.describe('order 24 — S-2.1/S-2.2/S-8.1 Mode 1 + WebKit fallback', () => {
     )
   })
 
-  test('S-8.1 (WebKit pin): the same saved serve_web result renders the Mode 2 fallback link', async ({ page, browserName }) => {
-    test.skip(browserName !== 'webkit', 'the Mode 2 fallback expectation is WebKit-specific (FR-024)')
+  test('S-8.1 (WebKit pin): the same saved serve_web result renders the Mode 2 fallback link', { tag: '@webkit-only' }, async ({ page }) => {
     await mockAbout(page)
     const isolated = isolatedUrlFor(BASE_URL, 'e2e-card')
     const { entries, fakeUrl } = servedTranscript('t24b', isolated)

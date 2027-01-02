@@ -87,114 +87,28 @@ import { execSync } from 'child_process';
 // Each entry exempts one test from the record-and-fail rule.
 // Format: { test: "<exact title>", issue: "<GitHub URL>", until: "YYYY-MM-DD" }
 //
-// Empty by default. Add entries only for genuinely tracked issues with a deadline.
-
-// ── Formally tracked skips ──────────────────────────────────────────────────────
+// EMPTY as of 2027-01-02. Every softSkip() without a non-expired entry here
+// fails the test loudly with an UNAUTHORIZED SKIP error.
 //
-// As of 2026-09-16 the suite contained NO raw test.skip() / test.fixme() calls.
-// A raw fixme/skip bypasses the manifest capture this file otherwise relies on
-// (see the module doc comment above), which is why a raw skip still needs an
-// entry here — the allow-list is the only place tracking it.
-// browser-live-video.spec.ts's test was a raw test.fixme() under issue #1015
-// from 2026-09-28 until it was switched back to test; its entry was removed.
-// Every OTHER former raw skip was converted to one
-// of the three treatments the policy below defines: a preflight that fails fast
-// (missing env var), a BLOCKED failure that goes red (missing implementation /
-// broken environment), or — for genuine configuration preconditions only — a
-// softSkip() call with an entry here. Each entry references the GitHub issue
-// that tracks the underlying condition. Update the `until` date when the issue
-// is resolved or the deadline is formally extended.
-export const SKIP_ALLOWLIST: { test: string; issue: string; until: string; note?: string }[] = [
-  // chat.spec.ts (f) — #105 RESOLVED: investigation found the outbound-queue
-  // store mechanics (useChatStore's outboundQueue/pendingDrainQueue/
-  // enqueueOutboundMessage/drainOutboundQueue) were already fully
-  // implemented and unit-tested; the only gap was ChatScreen.tsx's
-  // `inputEnabled` gate requiring strict `isConnected`, which silently
-  // blocked the only real-UI path into the queue during the
-  // 'reconnecting'/'slow' retry window. Fixed — the composer now stays
-  // usable while reconnecting, messages queue and drain for real. Test
-  // promoted to a real, passing assertion; entry removed.
-  //
-  // contract-counters.spec.ts — #155 RESOLVED: the note on this entry assumed
-  // window.__omnipus_test_hooks was dev-only, but src/lib/ws.ts and
-  // src/lib/api.ts already gate the hooks on `navigator.webdriver === true`
-  // in addition to DEV/test mode. Playwright's Chromium always sets
-  // navigator.webdriver=true, so the hooks ARE present when this spec runs
-  // against the embedded production binary — confirmed directly in the built
-  // bundle (the minified production JS still carries the navigator.webdriver
-  // branch; the DEV/MODE==='test' literals fold away under Terser). The
-  // test's soft-skip fallback was replaced with a hard assertion that the
-  // hooks are available, and a deliberately-injected schema violation
-  // (page.route intercepting GET /api/v1/agents with a malformed body) was
-  // used to confirm the zero-count assertions actually fail on a real
-  // violation, before the injection was reverted. Entry removed; the
-  // underlying assumption was stale, not a real product gap.
+// The last entries were removed because their conditions ended:
+//   - the four #1719 per-engine preview-isolation rows (S-2.1, S-2.2 and both
+//     S-8.1 rows) are now selected per Playwright project by a tag on each test
+//     plus grepInvert in playwright.config.ts, never skipped with an inline
+//     test.skip();
+//   - the #299 entry for '(D) real backend: pairing WS frame delivered after
+//     channel enable' in whatsapp-qr.spec.ts was removed. The test keeps its
+//     softSkip() call, so a build without native WhatsApp now fails visibly
+//     through the allow-list check instead of skipping quietly.
+//
+// Add entries only for genuinely tracked issues with a deadline: the exact test
+// title, a GitHub issue or PR URL, and a YYYY-MM-DD target date. A raw
+// test.skip() / test.fixme() still bypasses the manifest capture this file
+// relies on; the suite currently has no such raw calls.
+export const SKIP_ALLOWLIST: { test: string; issue: string; until: string; note?: string }[] = [];
 
-  // browser-live-video.spec.ts — #613 RESOLVED by deletion of the raw skip
-  // (2026-09-16). The spec contained no skip at all for a time: its test body
-  // was a complete unconditional assertion sequence whose honesty gate THROWS
-  // on a JPEG fallback or a dead capture (see the sink-detection block and the
-  // first-frame readiness bar), so every run of the suite produced exactly
-  // the evidence issue #613 asked for ("confirm browser-live-video e2e passes
-  // post-96419349"). That entry had become stale by the file's own deletion
-  // criterion — its note described a raw test.skip that no longer existed
-  // anywhere in the spec — and was removed. #613 itself is still OPEN and may
-  // be closable; closing it is a human decision, not one made from the
-  // cleanup lane that removed the old entry.
-  //
-  // UPDATE 2026-09-28 (#1015): the same test regained a raw test.fixme() —
-  // a different, unrelated cause (an intermittent CI hang, not the
-  // JPEG-fallback/dead-capture condition #613 covered). This was a NEW
-  // skip, not a reopening of #613: the test body and its honesty gate are
-  // unchanged, and #613's own resolution above still stands. The fixme was
-  // removed when the test was re-enabled, together with its allow-list entry.
-
-  {
-    test: '(D) real backend: pairing WS frame delivered after channel enable',
-    issue: 'https://github.com/elicify-ai/omnipus/issues/299',
-    until: '2027-01-16',
-    note: 'Genuine configuration precondition, not a defect: a -tags lite build deliberately omits whatsmeow (WhatsApp native unavailable by design — issue #299, the lite-build capability-gating issue this spec\'s own header already traces to), so this backend can never emit the pairing QR the test waits on. Converted 2026-09-16 from a raw test.skip() to softSkip() so the skip is counted in every skip-manifest.json instead of bypassing governance. The until date is a forced re-look, not a resolution promise — lite builds will not gain whatsmeow; if no better mechanism exists by then (e.g. a shard-level lite profile), extend the date with justification rather than silently. Extended 2026-12-31 -> 2027-01-16 by founder decision (25 Dec 2026, relayed by the Project Manager).',
-  },
-
-  {
-    test: 'W7 — a manually opened Library tab is not duplicated; the switch affordance shows',
-    issue: 'https://github.com/elicify-ai/omnipus/issues/1180',
-    until: '2027-01-16',
-    note: 'Temporary quarantine: current CI attempt failed before passing on retry. W4 and W5 remain enabled; this is not restored coverage. Extended 2026-10-10 -> 2026-10-17 by founder decision (2026-10-10): the fix is queued behind session-core; the extension is a forced re-look, not a resolution. Extended on 2026-11-15 by founder decision A. Underlying issues #1142, #1180, #1181 are still open. New target 2026-12-05. Extended once more to 2026-12-12 by founder decision Q12 A (5 Dec 2026, https://discord.com/channels/1562043866010959883/1573596177264541766/1578615972569415691). Extended again to 2026-12-26 by founder decision (10 Dec 2026, relayed by the Project Manager). Extended again to 2027-01-16 by founder decision (25 Dec 2026, relayed by the Project Manager). Do not extend again without a founder decision.',
-  },
-  {
-    test: 'S-2.1: Mode 1 (Chromium/Firefox) — the label URL opens the agent-built app with working storage',
-    issue: 'https://github.com/elicify-ai/omnipus/issues/1719',
-    until: '2027-01-16',
-    note: 'Per-engine split by design, skipped on WebKit only: holdout H-2 (Linux WebKit resolves *.localhost through the system resolver, so a pass would say nothing about Safari). Chromium and Firefox run this row. Not a defect: the row runs on the other engine(s); the entry keeps the split visible and is a forced re-look date, not a resolution. Re-look date moved from 2026-12-26 to 2027-01-16 by founder decision (25 Dec 2026, relayed by the Project Manager).',
-  },
-  {
-    test: 'S-2.2: Mode 1 (Chromium/Firefox) — the three real controls hold in a real browser',
-    issue: 'https://github.com/elicify-ai/omnipus/issues/1719',
-    until: '2027-01-16',
-    note: 'Per-engine split by design, skipped on WebKit only: holdout H-2 (see the S-2.1 entry). Chromium and Firefox run this row. Not a defect: the row runs on the other engine(s); the entry keeps the split visible and is a forced re-look date, not a resolution. Re-look date moved from 2026-12-26 to 2027-01-16 by founder decision (25 Dec 2026, relayed by the Project Manager).',
-  },
-  {
-    test: 'S-8.1 (Chromium/Firefox): a saved serve_web result carrying isolated_url renders the Mode 1 link',
-    issue: 'https://github.com/elicify-ai/omnipus/issues/1719',
-    until: '2027-01-16',
-    note: 'Per-engine split by design, skipped on WebKit only: FR-024 gives WebKit the Mode 2 fallback link, which the next row pins. Chromium and Firefox run this row. Not a defect: the row runs on the other engine(s); the entry keeps the split visible and is a forced re-look date, not a resolution. Re-look date moved from 2026-12-26 to 2027-01-16 by founder decision (25 Dec 2026, relayed by the Project Manager).',
-  },
-  {
-    test: 'S-8.1 (WebKit pin): the same saved serve_web result renders the Mode 2 fallback link',
-    issue: 'https://github.com/elicify-ai/omnipus/issues/1719',
-    until: '2027-01-16',
-    note: 'Per-engine split by design, skipped on Chromium and Firefox: the Mode 2 fallback link is the WebKit-specific expectation (FR-024). WebKit runs this row. Not a defect: the row runs on the other engine(s); the entry keeps the split visible and is a forced re-look date, not a resolution. Re-look date moved from 2026-12-26 to 2027-01-16 by founder decision (25 Dec 2026, relayed by the Project Manager).',
-  },
-];
-
-
-// Extended 2026-10-17 by founder ruling (land-now batch): the six expiries lapsed at 2026-10-17T00:00Z and reddened all CI; renewal continues the existing quarantines unchanged under their issues.
-// Extended 2026-10-24 -> 2026-11-14 by founder ruling (Q80, 'extend 3 weeks'): the same six entries reached their 2026-10-24 re-look date and reddened every CI run (seen on #1266 CI run 40066452208); #1142, #1180 and #1181 remain open and are the tracked issues. This is a forced re-look, not a resolution.
-// Extended 2026-11-14 -> 2026-12-05 by founder decision A (2026-11-15): the same six entries reached their 2026-11-14 re-look date and reddened every E2E shard that runs those specs (#1828 run 43529667058); #1142, #1180 and #1181 remain open and are the tracked issues. This is a forced re-look, not a resolution.
-// Extended 2026-12-12 -> 2026-12-26 by founder decision (10 Dec 2026, relayed by the Project Manager): the same six entries; #1142, #1180 and #1181 remain open and are the tracked issues. This is a forced re-look, not a resolution.
-// Extended 2026-12-26 -> 2027-01-16 by founder decision (25 Dec 2026, relayed by the Project Manager): the five #1142 and #1180 entries and the four #1719 per-engine entries. This is a forced re-look, not a resolution.
-// Extended 2026-12-31 -> 2027-01-16 by founder decision (25 Dec 2026, relayed by the Project Manager): the #299 and #1015 entries. This is a forced re-look, not a resolution.
+// Empty. Historical entries (#105, #155, #613, #1015, #1142, #1180, #1181, and
+// the #1719/#299 entries removed on 2027-01-02) were dropped as their
+// conditions ended or the rows moved to per-project selection.
 // ── Validation ──────────────────────────────────────────────────────────────────
 //
 // Runs at module load time. Any malformed SKIP_ALLOWLIST entry causes an
