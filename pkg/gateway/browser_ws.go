@@ -564,7 +564,7 @@ func (s *browserConnState) beginWebRTCOffer() uint64 {
 		return 0
 	}
 	s.webrtcEpoch++
-	s.webrtcRequest = &browserWebRTCOfferRequest{epoch: s.webrtcEpoch, attachment: attachment, ctx: ctx, cancel: cancel}
+	s.webrtcRequest = &browserWebRTCOfferRequest{epoch: s.webrtcEpoch, attachment: attachment, admitted: time.Now(), ctx: ctx, cancel: cancel}
 	return s.webrtcEpoch
 }
 

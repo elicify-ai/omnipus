@@ -14,6 +14,7 @@ import (
 type browserWebRTCOfferRequest struct {
 	epoch      uint64
 	attachment browserAttachmentRequest
+	admitted   time.Time // when the offer was accepted, before its handler started
 	ctx        context.Context
 	cancel     context.CancelFunc
 }
@@ -98,8 +99,9 @@ func sameMeasuredFrame(current, confirmed browser.CaptureFrameState) bool {
 // the same for every page, so a page change while the answer was prepared does
 // not make it worthless: an offer that named no picture is answered for the
 // current one (live view recovery spec, Q10), once that picture has its
-// measured size. The wait for that size shares the time the preparation may
-// take (webrtc.ViewerAnswerLimit, counted from since): it adds none.
+// measured size. The wait for that size ends webrtc.ViewerAnswerLimit after
+// since, the moment the offer was accepted: a slow capture start uses up the
+// same time.
 //
 // In every other case the result is confirmed as it was given: the offer named
 // its picture, nothing changed, or no newer picture was confirmed in time. The

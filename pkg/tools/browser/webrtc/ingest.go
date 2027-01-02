@@ -51,10 +51,11 @@ const gatherTimeout = 10 * time.Second
 // capture_session.go for why THAT retry needed its own alignment fix too).
 const waitForTracksTimeout = 15 * time.Second
 
-// ViewerAnswerLimit is how long the preparation of an answer to a viewer may
-// wait: for the capture's tracks, then for the server's addresses. The gateway
-// keeps its own wait for a newer picture inside the same time, which ends
-// before the panel gives up on its first answer (30s, src/lib/browserWebRTC.ts).
+// ViewerAnswerLimit is as long as the two waits for an answer to a viewer
+// together: for the capture's tracks, then for the server's addresses. The
+// gateway ends its own wait for a newer picture this long after it accepted the
+// offer. The panel counts from its offer too, and gives up on its first answer
+// after 30s (src/lib/browserWebRTC.ts), so the gateway's wait ends before that.
 const ViewerAnswerLimit = waitForTracksTimeout + gatherTimeout
 
 // HandleIngestOffer is the signaling entry point for the ENCODER leg: the
