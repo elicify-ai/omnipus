@@ -60,13 +60,23 @@ Selecting a note opens it in the preview pane as a rendered document, not raw ma
 
 When you rename a note inside its knowledge base, Omnipus updates links to it in note text and header fields, including nested groups. It changes the target, not the displayed text, heading, or embed marker. In a table, the backslash in `[[Name\|shown]]` stays in place, so the link stays in one cell. Escaped links such as `\[[Name]]` and links in code are left alone. A stray backtick does not start a code span unless there is a matching closer in the same paragraph.
 
-If Omnipus can't safely update a link that might point to the renamed note, it leaves that link unchanged and still updates the clear links in the same note. For example, `[[Name` is missing its closing brackets. If a paragraph has too many backtick markers to tell where code starts and ends, Omnipus leaves that paragraph unchanged and still checks the rest of the note. An agent's rename result names the notes with links you may need to check manually.
+If Omnipus can't safely update a link that might point to the renamed note, it leaves that link unchanged and still updates the clear links in the same note. For example, `[[Name` is missing its closing brackets. If a paragraph has too many backtick markers to tell where code starts and ends, Omnipus leaves that paragraph unchanged and still checks the rest of the note. If the new name contains a quote, comma, brace or backslash, Omnipus does not write it into links in the note header; it names the note instead, so you can change those links yourself. An agent's rename result names the notes with links you may need to check manually.
 
 The search bar searches whatever folder you are in. Inside a knowledge base it runs the indexed engine and groups results by **All**, **Notes**, **Records**, **Views**, and **Attachments**; elsewhere it runs a live file search by name and content, with **Type**, **Modified**, **Created** and **Size** filters under the box ([how to search](library.md#how-to-search)). Inside a knowledge base those filters are not shown. Results still indexing say plainly that they are incomplete. Name search matches any file; content search skips binaries. Agents search the same engines through the knowledge tools and a grep tool.
 
 **Notes around a note.** You can ask an agent for the notes around one note, one or two steps away. It follows relations and `[[wikilinks]]`, both in the text and in the header fields, and in both directions: the notes a note links to and the notes that link to it. Pictures and other attachments do not connect notes: two notes that show the same picture are not neighbours because of it. If the knowledge base holds more than 50,000 such links, the question is refused instead of answered in part, and adding filters does not help; ask the agent to read the note and follow its links and backlinks one note at a time, or keep the notes in a smaller knowledge base of their own.
 
-For nearby-note search and the `file.links` and `file.embeds` view fields, a link such as `[[Name\|shown]]` in a Markdown table points to `Name`. An odd number of backslashes before the link or embed turns it into plain text; an even number leaves it active. Links and tags inside inline code are ignored, but a blank line ends the span. Nearby-note search also follows links in nested header groups that are not declared record fields. Header links do not appear in `file.links` or `file.embeds`.
+These examples show what counts as a link in nearby-note search and in a view’s link and embed fields:
+
+- `[[Name]]` is a link to the note named `Name`.
+- `\[[Name]]` is plain text because of the backslash.
+- `\![[Name]]` is an ordinary link to `Name` with a plain `!` in front of it, not an embed.
+- In a table, `[[Name\|shown text]]` links to `Name` and shows “shown text”.
+- Inside code, `` `[[Name]]` `` is plain text, not a link.
+
+An odd number of backslashes directly before `[[` turns the link into plain text; an even number leaves it active. Before an embed, an odd number turns only the `!` into plain text; an even number leaves the embed active. Tags inside code do not count either. Code written between backticks in a paragraph cannot cross a blank line.
+
+Nearby-note search also follows links inside groups in the note’s header, if those groups are not fields defined by the record type. Header links do not appear in `file.links` or `file.embeds`.
 
 **From chat.** When an agent reads a note for you, its reply can link to the note. Selecting the link opens the note in the Library with its side rail; a link to a `.base` file opens the base preview. [Links from chat](library.md#links-from-chat) explains how these links behave.
 

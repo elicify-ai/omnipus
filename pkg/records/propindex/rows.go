@@ -498,8 +498,8 @@ func rawFrontmatterRows(rec records.Record, schema *records.Schema) []PropRow {
 
 // nestedHeaderText keeps occurrence order without copying the text of repeated YAML aliases.
 type nestedHeaderText struct {
-	Values []string
-	Order  []int
+	Values []string `json:"Values"`
+	Order  []int    `json:"Order"`
 }
 
 func nestedHeaderScalars(n records.Node) nestedHeaderText {
@@ -533,9 +533,10 @@ func nestedHeaderScalars(n records.Node) nestedHeaderText {
 		}
 	}
 	// Direct scalar elements already have property rows; only descend into groups.
-	if n.Kind == records.KindMapping {
+	switch n.Kind {
+	case records.KindMapping:
 		visit(n)
-	} else if n.Kind == records.KindSequence {
+	case records.KindSequence:
 		for _, item := range n.Items {
 			if item.Kind == records.KindMapping || item.Kind == records.KindSequence {
 				visit(item)

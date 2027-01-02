@@ -215,8 +215,14 @@ func wikilinksIn(text string) []LinkRow {
 		for start > 0 && text[start-1] == '\\' {
 			start--
 		}
-		if (m[0]-start)%2 != 0 {
-			continue
+		rawStart := m[0]
+		if (rawStart-start)%2 != 0 {
+			if text[rawStart] != '!' {
+				continue
+			}
+			// The backslash makes only the "!" plain text; the link after it
+			// is an ordinary link, not an embed.
+			rawStart++
 		}
 		inner := text[m[2]:m[3]]
 		// Markdown tables escape the alias bar; the backslash is not part of the target or heading.
@@ -235,8 +241,8 @@ func wikilinksIn(text string) []LinkRow {
 			// The RAW form carries the embed marker, so a report quoting the
 			// link shows what the note wrote rather than a reconstruction that
 			// turns every embed into a plain link.
-			Raw:   text[m[0]:m[1]],
-			Embed: text[m[0]] == '!',
+			Raw:   text[rawStart:m[1]],
+			Embed: text[rawStart] == '!',
 		})
 	}
 	return out
