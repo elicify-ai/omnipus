@@ -304,7 +304,8 @@ func (s *noteScanner) handleLineStart(seg []byte, base int64) {
 
 	if !s.seenFirstLine {
 		s.seenFirstLine = true
-		if strings.TrimSpace(trimmed) == "---" {
+		// A byte order mark may stand before the opening line; it stays there.
+		if strings.TrimSpace(strings.TrimPrefix(trimmed, string(utf8BOM))) == "---" {
 			// YAML frontmatter. Its contents are metadata, not body: a "#tag"
 			// line in it is not a heading (US-7 AS-4). Links in it ARE links —
 			// a note can name another note in a frontmatter field, and a
