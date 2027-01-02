@@ -25,14 +25,14 @@ import (
 
 // Input is D1-A's tool input, never a submitted value or a wire type.
 type Input struct {
-	JobOrigin joborigin.Value
-	Purpose   string `json:"purpose"`
-	Endpoint  string `json:"endpoint,omitempty"`
-	Provider  string `json:"provider,omitempty"`
-	Server    string `json:"server,omitempty"`
-	EnvKey    string `json:"env_key,omitempty"`
-	Instance  string `json:"instance,omitempty"`
-	Field     string `json:"field,omitempty"`
+	JobOrigin joborigin.Value `json:"job_origin,omitempty"`
+	Purpose   string          `json:"purpose"`
+	Endpoint  string          `json:"endpoint,omitempty"`
+	Provider  string          `json:"provider,omitempty"`
+	Server    string          `json:"server,omitempty"`
+	EnvKey    string          `json:"env_key,omitempty"`
+	Instance  string          `json:"instance,omitempty"`
+	Field     string          `json:"field,omitempty"`
 	// Variable selects the agent-private kind. WorkspaceID and AgentID are
 	// its owner pair; Registry.Create sets them from the trusted context (or
 	// Omnipus's validated target), never from an ordinary agent's input.
