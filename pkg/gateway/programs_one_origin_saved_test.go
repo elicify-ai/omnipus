@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/task"
+	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 	"github.com/stretchr/testify/require"
 )
@@ -90,11 +92,86 @@ func (w *originSavedWorld) updateTaskFromChat(t *testing.T, web bool, call, mess
 
 func (w *originSavedWorld) taskChat(t *testing.T, web bool, message string) {
 	t.Helper()
+	w.case8Model(t).expectInstruction(w.dev, message)
 	if web {
 		w.web(t, w.dev, "dev", message)
 		return
 	}
 	w.connector(t, message)
+}
+
+// originSavedCase8Model answers only the intended case 8 instruction message.
+// The connector turns also publish a reply-refusal note into the same session;
+// that other turn gets a plain stop answer without a tool call and does not
+// use up the scripted responses.
+type originSavedCase8Model struct {
+	world  *originSavedWorld
+	mu     sync.Mutex
+	expect map[string]string
+	active map[string]bool
+}
+
+func (p *originSavedCase8Model) GetDefaultModel() string { return p.world.model.GetDefaultModel() }
+
+func (p *originSavedCase8Model) expectInstruction(sid, message string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.expect[sid] = message
+	p.active[sid] = false
+}
+
+func (p *originSavedCase8Model) Chat(ctx context.Context, msgs []providers.Message, defs []providers.ToolDefinition, model string, opts map[string]any) (*providers.LLMResponse, error) {
+	sid := tools.ToolTranscriptSessionID(ctx)
+	p.mu.Lock()
+	want := p.expect[sid]
+	active := p.active[sid]
+	p.mu.Unlock()
+	if !active {
+		if want == "" || originSavedInstructionMessage(msgs) != want {
+			response := wu5StopGW("case 8: not the scripted instruction")
+			return &response, nil
+		}
+		p.mu.Lock()
+		p.active[sid] = true
+		p.mu.Unlock()
+	}
+	response, err := p.world.model.Chat(ctx, msgs, defs, model, opts)
+	if err == nil && response != nil && len(response.ToolCalls) == 0 {
+		p.mu.Lock()
+		p.active[sid] = false
+		p.mu.Unlock()
+	}
+	return response, err
+}
+
+// originSavedInstructionMessage returns the current instruction of a turn:
+// the trailing run of user messages, ignoring the request-only volatile
+// context notes and the server's reply-refusal note (which is a separate
+// non-instruction turn or injected steering, never the person's instruction).
+func originSavedInstructionMessage(msgs []providers.Message) string {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		if m.Role != "user" {
+			return ""
+		}
+		if m.Volatile || strings.HasPrefix(m.Content, "Not sent to ") {
+			continue
+		}
+		return m.Content
+	}
+	return ""
+}
+
+func (w *originSavedWorld) case8Model(t *testing.T) *originSavedCase8Model {
+	t.Helper()
+	inst, ok := w.al.GetRegistry().GetAgent("dev")
+	require.True(t, ok)
+	if p, ok := inst.Provider.(*originSavedCase8Model); ok {
+		return p
+	}
+	p := &originSavedCase8Model{world: w, expect: map[string]string{}, active: map[string]bool{}}
+	inst.Provider = p
+	return p
 }
 
 func (w *originSavedWorld) runReadyTask(t *testing.T, id string) string {
