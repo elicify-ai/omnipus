@@ -673,7 +673,7 @@ func pdfRecoveryQualifies(rec pdfAttemptRecord) bool {
 		code = classifyByMessage(err.Error())
 	}
 	switch code {
-	case CodeContentPolicy, CodeProviderAuthFailed, CodeRateLimited, CodeQuotaBilling:
+	case CodeContentPolicy, CodeProviderAuthFailed, CodeRateLimited, CodePlanUsedUp, CodeQuotaBilling:
 		return false
 	case CodeMediaUnsupported:
 		return true

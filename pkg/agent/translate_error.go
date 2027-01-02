@@ -165,6 +165,13 @@ const (
 	// account. Attribution `config` — the operator's fix in Settings.
 	CodeQuotaBilling LLMErrorCode = "quota_billing"
 
+	// CodePlanUsedUp (issue #2548): the plan's usage limit is used up until it
+	// resets, often hours later (common.IsPlanUsedUp). Not CodeRateLimited:
+	// trying again in a moment does not help, so the model is called once. Not
+	// CodeQuotaBilling: no credit is missing. Not retryable for the same
+	// reason; the person can still send the message again, which makes one call.
+	CodePlanUsedUp LLMErrorCode = "plan_used_up"
+
 	// CodeModelRetired (C-24, provider-messages spec §7.3): the provider
 	// answered 404 AND the body carries one of the three retirement
 	// phrases (modelRetiredPhrases) — the model has been withdrawn.
@@ -741,7 +748,7 @@ func isSchemaMessage(body string) bool {
 // it is an API failure, not a network one (notifications spec §7.4; network
 // keeps only failures with no answer — a timeout, a refused or dropped
 // connection, DNS or TLS).
-// 429 / quota → CodeRateLimited.
+// 429 → CodePlanUsedUp, CodeQuotaBilling, else CodeRateLimited.
 // 413 → CodeRequestTooLarge (NOT context_too_long — the model never got as
 // far as the conversation; the request payload itself is oversized, and we
 // built it).
@@ -765,6 +772,11 @@ func classifyByHTTPStatus(pe *ProviderError) LLMErrorCode {
 
 	switch {
 	case status == 429:
+		// Issue #2548, before billing and the rate limit, as the routing
+		// classifier does (providers.ClassifyError).
+		if common.IsPlanUsedUp(status, body, pe.RetryAfterSeconds) {
+			return CodePlanUsedUp
+		}
 		// C-5 on the 429 path, BEFORE rate_limited: a structured
 		// insufficient_quota / C-5-phrase quota exhaustion is BILLING even
 		// on a 429 (dataset D2), while rate-limit quota prose stays
@@ -912,6 +924,9 @@ func classifyByMessage(body string) LLMErrorCode {
 	}
 	if isSchemaMessage(body) {
 		return CodeSchema
+	}
+	if common.IsPlanUsedUp(0, body, 0) {
+		return CodePlanUsedUp
 	}
 	if isRateLimitMessage(body) {
 		return CodeRateLimited
@@ -1170,6 +1185,8 @@ func translateTurnFailure(err, failed error) LLMError {
 			code = CodeRateLimited
 		case common.StreamErrorBilling:
 			code = CodeQuotaBilling
+		case common.StreamErrorPlanUsedUp:
+			code = CodePlanUsedUp
 		case common.StreamErrorAuth:
 			code = CodeProviderAuthFailed
 		case common.StreamErrorInvalidRequest:
@@ -1207,6 +1224,14 @@ func translateTurnFailure(err, failed error) LLMError {
 		// moment", so it is saved as retryable too.
 		if code == CodeProviderError && streamErr.Code != common.StreamCodeSchemaEnforcementFailed {
 			applyStreamProviderAnswer(&llm, failed, streamErr.IsServerFault() || streamErr.UsageOnly)
+		}
+		// Issue #2548: the same sentence as for an HTTP answer, with the
+		// provider's own words and their reset time.
+		if code == CodePlanUsedUp {
+			llm.Provider, llm.Model, llm.Host = attemptIdentity(failed)
+			llm.ProviderSays = attemptProviderSays(failed)
+			llm.FailureClass = string(providers.FailureClassAPI)
+			applyQuotedProviderMessage(&llm)
 		}
 		// The connection dropped after the usage had arrived: the provider said
 		// nothing, so this is the network line with its host.
@@ -1703,6 +1728,9 @@ type ProviderError struct {
 	Provider  string
 	Model     string
 	RequestID string
+	// RetryAfterSeconds is the answer's Retry-After (0 = none): a short one
+	// keeps a limit an ordinary rate limit (common.IsPlanUsedUp).
+	RetryAfterSeconds int
 	// Host is the host name of the failing attempt's endpoint
 	// (notifications spec §7.4 facts.host): no port, user name or password.
 	Host string
@@ -1770,6 +1798,7 @@ func ProviderErrorFromFailover(fe *providers.FailoverError) *ProviderError {
 			// Detail — buildDetail joins Status + body-preview; not
 			// replacing with pp keeps the wrapping context visible.
 			pe.RequestID = pp.RequestID
+			pe.RetryAfterSeconds = pp.RetryAfterSeconds
 		}
 		pe.Host = common.FailureHost(fe.Wrapped)
 	}
@@ -1904,6 +1933,8 @@ func providerErrorFromChain(err error) *ProviderError {
 			Err:       pp,
 			RequestID: pp.RequestID,
 			Host:      common.FailureHost(err),
+
+			RetryAfterSeconds: pp.RetryAfterSeconds,
 		}
 		var fe *providers.FailoverError
 		if errors.As(err, &fe) {
