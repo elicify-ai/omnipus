@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 
@@ -22,14 +23,31 @@ import (
 
 // Program budgets (AD-6).
 const (
-	programCPUSeconds = 60
-	programWall       = 60 * time.Second
+	// Two CPU values, because the kernel stops a program by one clock and
+	// reports the time it used by another: on Linux the reported time was
+	// measured up to 4.9 s below a 60 s limit (coordination repo,
+	// issue-1125/cpu-limit-measured-20270102.md). programCPUSeconds is our
+	// limit, which cpuLimitKilled checks; programCPUKillSeconds is when the
+	// kernel stops the program. In the app programWall usually ends a
+	// program first, with its own message.
+	programCPUSeconds     = 60
+	programCPUKillSeconds = 70
+	programWall           = 60 * time.Second
 	// programFileSize is the renderer/extract file-size limit: they write no
 	// file at all (MV-6); 1 MiB is a guard, not an allowance (the sandbox
 	// denies the writes).
 	programFileSize = 1 << 20
 	programOpenFile = 64
 )
+
+// programCPULimit is the CPU limit a program is started with. Windows keeps
+// programCPUSeconds: cpuLimitKilled does not apply there.
+func programCPULimit() uint64 {
+	if runtime.GOOS == "windows" {
+		return programCPUSeconds
+	}
+	return programCPUKillSeconds
+}
 
 // failure is an MV-1 outcome: Message is the text after "preview_document: ".
 type failure struct {
@@ -87,7 +105,7 @@ func (p protocolProgram) run(ctx context.Context, req protocol.Request, input []
 		Args:    p.args,
 		Env:     []string{},
 		Dir:     p.call.dir,
-		Limits:  launcher.Limits{MemoryBytes: programMemory, CPUSeconds: programCPUSeconds, FileSizeBytes: programFileSize, OpenFiles: programOpenFile, Processes: 2},
+		Limits:  launcher.Limits{MemoryBytes: programMemory, CPUSeconds: programCPULimit(), FileSizeBytes: programFileSize, OpenFiles: programOpenFile, Processes: 2},
 		Prepare: hooks.prepare,
 		Start:   hooks.start,
 	})
@@ -171,9 +189,9 @@ func classifyProgramError(err error, proc *launcher.Process) *failure {
 	case "wall":
 		return programFailure("rendering stopped: time limit exceeded")
 	}
-	// Output the renderer positively got wrong is its fault even near the
-	// CPU limit: the parent killed it for that, and cpuLimitKilled's
-	// accounting slack must not relabel it (SFH-02). Only a stream that
+	// Output the renderer positively got wrong is its fault even after
+	// programCPUSeconds of CPU: the parent killed it for that, and
+	// cpuLimitKilled must not relabel it (SFH-02). Only a stream that
 	// merely ended early is left to the CPU check, which is what a kill at
 	// the limit produces mid-write.
 	if protocol.IsMalformedOutput(err) {
@@ -201,22 +219,10 @@ func protocolFailure(proc *launcher.Process) *failure {
 	return programFailure("PDF renderer failed (protocol)")
 }
 
-// cpuAccountingSlack is how far below programCPUSeconds the CPU time the
-// parent reads after a real CPU-limit kill may lie. On Linux the kernel
-// enforces RLIMIT_CPU against the tick-sampled user+system clock
-// (kernel/time/posix-cpu-timers.c::check_process_timers, CPUCLOCK_PROF),
-// while the wait status's rusage reports user+system scaled to the precise
-// run time (kernel/sched/cputime.c::cputime_adjust). The two clocks differ,
-// so a program the kernel killed at the limit can report slightly less: a
-// 3 s limit measured on Linux read 2.990 s and 2.999 s in 2 of 15 kills.
-// One second keeps the CPU time the discriminator (a signal death with
-// little CPU is never this outcome) while covering that gap at 60 s.
-const cpuAccountingSlack = time.Second
-
-// cpuLimitKilled reports a program ended by its CPU-time limit
-// (programCPUSeconds, RLIMIT_CPU with soft = hard): killed by a signal after
-// using the limit, less cpuAccountingSlack. The signal differs by system:
-// Linux sends SIGKILL at the hard limit (kernel posix-cpu-timers), macOS
+// cpuLimitKilled reports a program ended by its CPU-time limit: killed by a
+// signal after using at least programCPUSeconds (the kernel does that at
+// programCPUKillSeconds, RLIMIT_CPU with soft = hard). The signal differs by
+// system: Linux sends SIGKILL at the hard limit (kernel posix-cpu-timers), macOS
 // SIGXCPU; so the signal's name or the error text cannot tell it apart, the
 // CPU time used can. On Windows a process never ends by a signal, so this is
 // always false there.
@@ -226,7 +232,7 @@ func cpuLimitKilled(waitErr error) bool {
 		return false
 	}
 	used := exitErr.UserTime() + exitErr.SystemTime()
-	return used >= programCPUSeconds*time.Second-cpuAccountingSlack
+	return used >= programCPUSeconds*time.Second
 }
 
 // filteredTail keeps the last lines of a program's stderr, passed through

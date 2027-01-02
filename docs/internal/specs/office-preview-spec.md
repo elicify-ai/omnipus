@@ -145,7 +145,7 @@ Anything else — wrong version, unknown type, oversize, duplicate/out-of-range 
 |---|---|---|
 | Admission | ≤ 2 renderer/extract runs, ≤ 1 LibreOffice per gateway; taken before reading or copying the source | semaphores |
 | Whole call | 120 s incl. queue wait; Stop at any time | deadline / Stop → kill group (Unix) or launcher (Windows), release admission and buffers |
-| Renderer / extract run | 60 s wall, 60 s CPU | deadline; CPU limit (all Unix incl. macOS) / job time limit (Windows) |
+| Renderer / extract run | 60 s wall, 60 s CPU | deadline; CPU limit (all Unix incl. macOS: the kernel stops the program at 70 s, because the time it reports afterwards can be lower than the time it counted; our check stays at 60 s) / job time limit (Windows, 60 s) |
 | Upload rendering | 20 s per PDF | then text fallback |
 | Program memory | renderer and extract 512 MiB; LibreOffice 1 GiB | **Linux**: data limit (`RLIMIT_DATA`, chosen by the O3 measurement, §3.1) plus a stack limit of 8 MiB (never raised above the inherited one); where the kernel cannot enforce the data limit on `mmap` (kernel older than 4.7, or boot option `ignore_rlimit_data`) the memory limit is reported as not enforced (§3.1 D1.4); **Windows**: Job Object memory limit; **macOS: best effort (FQ1 r2)** — CPU limit, wall deadline, pre-allocation bitmap/pixel caps, output caps, Stop, process-group kill, plus a parent-side resident-memory watchdog (kill above the budget, sampled every 250 ms) **only if** S-1 finds a pure-Go sampling method; no hard-cap claim in UI or docs |
 | Program output | renderer stdout ≤ 80 MiB, frames ≤ 4 MiB; LibreOffice PDF ≤ 200 MiB (file-size limit on Unix; checked after on Windows) | protocol reader / limits |

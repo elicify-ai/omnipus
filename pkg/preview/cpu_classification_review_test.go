@@ -31,6 +31,14 @@ import (
 var officeReviewCPUSink byte
 var officeReviewCPURounds uint64
 
+// officeReviewMalformedCPU is how much CPU a malformed-output peer spends
+// before emitting its bad frame: above our 60 s limit (1 s of headroom so the
+// parent's wait accounting is strictly >= 60 s) and below the kernel's 70 s
+// stop (9 s of headroom, above the 7.38 s kernel-clock skew measured under
+// load in #1125), so the classifier must actively preserve the protocol error
+// instead of calling the signal death a CPU time limit.
+const officeReviewMalformedCPU = 61 * time.Second
+
 func init() {
 	if len(os.Args) == 3 && os.Args[1] == "__office-review-classification" {
 		os.Exit(officeReviewClassificationChild(os.Args[2]))
@@ -64,7 +72,7 @@ func officeReviewClassificationChild(mode string) int {
 			return 81
 		}
 		used := time.Duration(usage.Utime.Nano() + usage.Stime.Nano())
-		if used < 59*time.Second+500*time.Millisecond {
+		if used < officeReviewMalformedCPU {
 			continue
 		}
 		// Stop spending CPU after emitting the violation. The parent must
@@ -105,7 +113,7 @@ func officeReviewClassifiedProcess(t *testing.T, mode string) (*launcher.Process
 	proc, err := launcher.Start(launcher.Spec{
 		Self: self, Target: target, Args: args,
 		Env: []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "TMPDIR=" + dir}, Dir: dir,
-		Limits: launcher.Limits{MemoryBytes: programMemory, CPUSeconds: programCPUSeconds, FileSizeBytes: programFileSize, OpenFiles: programOpenFile, Processes: 2},
+		Limits: launcher.Limits{MemoryBytes: programMemory, CPUSeconds: programCPULimit(), FileSizeBytes: programFileSize, OpenFiles: programOpenFile, Processes: 2},
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { proc.Kill("test-cleanup"); _ = proc.Stdin.Close(); _ = proc.Wait() })
@@ -153,15 +161,17 @@ func TestOfficePreview_CPUClassificationPreservesConcreteProtocolFailures(t *tes
 			}
 			switch row.mode {
 			case "unknown-frame", "invalid-meta":
-				require.GreaterOrEqual(t, used, 59*time.Second+500*time.Millisecond)
-				require.Less(t, used, 60*time.Second, "instrument: malformed peer was killed below the actual CPU budget")
+				require.GreaterOrEqual(t, used, officeReviewMalformedCPU,
+					"instrument: malformed peer must spend at least %s so a signal death exceeds the 60 s CPU limit", officeReviewMalformedCPU)
+				require.Less(t, used, 70*time.Second,
+					"instrument: malformed peer was killed below the kernel's 70 s CPU stop")
 				if row.mode == "unknown-frame" {
 					require.ErrorContains(t, readErr, "unknown frame type 99")
 				} else {
 					require.ErrorContains(t, readErr, "META protocol_version 0")
 				}
 			case "cpu-limit":
-				require.GreaterOrEqual(t, used, 59*time.Second, "instrument: genuine kernel CPU kill, not an early crash")
+				require.GreaterOrEqual(t, used, 60*time.Second, "instrument: genuine kernel CPU kill at or above the 60 s CPU limit, not an early crash")
 				require.ErrorContains(t, readErr, "stream ended before DONE", "original EOF case must keep the CPU fix")
 			case "early-signal", "ordinary-exit":
 				require.Less(t, used, time.Second, "instrument: negative control did not spend the CPU budget")
@@ -193,9 +203,10 @@ func TestOfficePreview_EarlyEndedStreamKeepsChildErrorOutput(t *testing.T) {
 	require.Contains(t, f.Message, "office-review simulated crash 2176", "#2176: the child's error output must survive an early-ended stream")
 }
 
-// Exact boundary inputs for the 6270e43ae accounting correction. A real
-// signalled child supplies ProcessState; only the exported OS-usage value
-// is set to controlled observations, and restored. This is a classifier
+// Exact boundary inputs for cpuLimitKilled at the exact 60 s limit (no
+// tolerance: 59.000 s through 59.999999 s are false; 60 s and above are true).
+// A real signalled child supplies ProcessState; only the exported OS-usage
+// value is set to controlled observations, and restored. This is a classifier
 // unit test, NOT a claim that each synthetic duration was spent on CPU.
 // The real full-budget/near-budget processes are tested separately above.
 func TestOfficePreview_CPUAccountingBoundaryInputs(t *testing.T) {
@@ -213,13 +224,16 @@ func TestOfficePreview_CPUAccountingBoundaryInputs(t *testing.T) {
 	}{
 		{"zero", 0, 0, false},
 		{"below-allowance", 58*time.Second + 999999*time.Microsecond, 0, false},
-		{"allowance-edge", 59 * time.Second, 0, true},
-		{"measured-short-59.960", 59*time.Second + 960*time.Millisecond, 0, true},
-		{"measured-short-59.985", 59*time.Second + 985*time.Millisecond, 0, true},
-		{"user-plus-system", 30 * time.Second, 29*time.Second + 970*time.Millisecond, true},
-		{"just-below-budget", 60*time.Second - time.Microsecond, 0, true},
+		{"allowance-edge", 59 * time.Second, 0, false},
+		{"measured-short-59.960", 59*time.Second + 960*time.Millisecond, 0, false},
+		{"measured-short-59.985", 59*time.Second + 985*time.Millisecond, 0, false},
+		{"user-plus-system", 30 * time.Second, 29*time.Second + 970*time.Millisecond, false},
+		{"just-below-budget", 60*time.Second - time.Microsecond, 0, false},
 		{"exact-budget", 60 * time.Second, 0, true},
 		{"above-budget", 60*time.Second + time.Microsecond, 0, true},
+		{"user-plus-system-just-below-budget", 30 * time.Second, 30*time.Second - time.Microsecond, false},
+		{"user-plus-system-exact-budget", 30 * time.Second, 30 * time.Second, true},
+		{"user-plus-system-above-budget", 30 * time.Second, 30*time.Second + time.Microsecond, true},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			usage.Utime = syscall.NsecToTimeval(int64(row.user))

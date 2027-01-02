@@ -1,6 +1,6 @@
 {
   "algorithm": "office-preview-env-pins/go-tokens-v1",
-  "reviewed_source": "803fc37c45c6813c6b23c9e4b30084dc52881173",
+  "reviewed_source": "239cc528a8ebf3f4819544079e30cc995c381d17",
   "files": {
     "cmd/omnipus/main.go": {
       "declarations": {
@@ -156,7 +156,7 @@
       "declarations": {
         "protocolProgram": "7b9a059befd166dd292c4fafee2243afb2b2557b3f7f1017cdf1e363ccc810af",
         "protocolProgram.publishAndGo": "eeaf4f2f6beb3597ea6444f04499fb4be22c264f36a60d9e3d528766ff94bbe8",
-        "protocolProgram.run": "b32fb5a9164ec55ce9cc5d8f73015de253c2256c3c19d6381dc9141b0de5f829"
+        "protocolProgram.run": "c1607c57cb07b8ca357a908f9f64f33ebf8090876e542460da00425ee6bad6ed"
       }
     },
     "pkg/sandbox/backend_darwin_seatbelt.go": {
