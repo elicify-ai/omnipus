@@ -1139,6 +1139,71 @@ class FullRunDecisionTest(unittest.TestCase):
                 self.assertEqual((written['full'], written['browser']), ('false', 'false'))
 
 
+# Audit of the small-run tests: what each big job needs and asks, as on release
+# 5dcc4be75c. Only the `full`/`browser` clause is new; hermetic-build and
+# chat-history-core had no condition, so they also gained `needs: changes`.
+BIG_JOBS_ON_THE_RELEASE = {
+    'design-system': (
+        ('changes', 'setup'),
+        "success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.spa == 'true'"),
+    'design-system-browser': (
+        ('changes', 'setup', 'design-system'),
+        "success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.spa == 'true'"),
+    'design-system-screenshot': (
+        ('changes', 'setup', 'design-system'),
+        "success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.spa == 'true'"),
+    'design-system-audit': (
+        ('changes', 'setup', 'design-system', 'design-system-browser', 'design-system-screenshot'),
+        "success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.spa == 'true'"),
+    'test-race-shards': (
+        ('changes', 'setup', 'go-test-plan'),
+        "success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.go == 'true'"),
+    'history-measurement': (
+        ('changes',),
+        "success() && needs.changes.outputs.code == 'true'"),
+    'hermetic-build': (
+        ('changes',),
+        'success()'),
+    'office-preview-real': (
+        ('changes', 'setup'),
+        "success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.go == 'true'"),
+    'perf-smoke': (
+        ('changes', 'setup'),
+        "success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.go == 'true'"),
+    'test-shards': (
+        ('changes', 'setup', 'go-test-plan'),
+        "success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.go == 'true'"),
+    'vitest': (
+        ('changes', 'setup'),
+        "success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.spa == 'true'"),
+    'chat-history-core': (
+        ('changes',),
+        'success()'),
+    'go-test-plan': (
+        ('changes',),
+        "success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.go == 'true'"),
+    'e2e-plan': (
+        ('changes',),
+        "!cancelled() && needs.changes.outputs.code == 'true' && needs.changes.result == 'success'"),
+    'history-e2e-fixtures': (
+        ('changes',),
+        "success() && needs.changes.outputs.code == 'true'"),
+    'playwright': (
+        ('changes', 'e2e-plan', 'setup', 'history-e2e-fixtures'),
+        "!cancelled() && needs.changes.outputs.code == 'true' && needs.changes.result == 'success' && needs.e2e-plan.result == 'success' && needs.setup.result == 'success'"),
+    'browser-e2e-parts': (
+        ('changes', 'fast-tier', 'setup'),
+        "!cancelled() && needs.changes.outputs.code == 'true' && needs.changes.result == 'success' && needs.fast-tier.result == 'success' && needs.setup.result == 'success'"),
+    'browser-e2e': (
+        ('changes', 'browser-e2e-parts'),
+        'always()'),
+    'browser-e2e-outside': (
+        ('changes', 'fast-tier'),
+        "!cancelled() && needs.changes.outputs.code == 'true' && needs.changes.result == 'success' && (needs.changes.outputs.go == 'true' || needs.fast-tier.result == 'success')"),
+}
+SMALL_RUN_CLAUSE = re.compile(r"\s*&&\s*needs\.changes\.outputs\.(?:full|browser) == 'true'")
+
+
 class DraftRunJobGatingTest(unittest.TestCase):
     """SPEC 3 as amended: which jobs run in the four run kinds, evaluated from
     the parsed conditions with the spec's own decision rule."""
@@ -1197,6 +1262,18 @@ class DraftRunJobGatingTest(unittest.TestCase):
                 self.assertNotIn('needs.changes.outputs.browser', condition)
                 for kind, _, _ in RUN_KINDS:
                     self.assertTrue(self.runs(job_id, kind), kind)
+
+    def test_big_jobs_wait_and_filter_as_on_the_release(self):
+        self.assertLessEqual(set(BIG_FULL_JOBS + BIG_BROWSER_JOBS), set(BIG_JOBS_ON_THE_RELEASE))
+        for job_id, (needs, condition) in BIG_JOBS_ON_THE_RELEASE.items():
+            with self.subTest(job=job_id):
+                job = self.jobs[job_id]
+                waits = job.get('needs', [])
+                self.assertEqual(tuple([waits] if isinstance(waits, str) else waits), needs,
+                                 'a job it now waits for can skip it')
+                self.assertEqual(SMALL_RUN_CLAUSE.sub('', job.get('if', '')), condition,
+                                 'only the full/browser clause may differ from the release')
+                self.assertNotIn('continue-on-error', job, 'its failure would count as success')
 
     def test_the_collecting_jobs_run_in_both_kinds(self):
         for job_id in COLLECTING_JOBS:
