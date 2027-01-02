@@ -1,0 +1,1 @@
+{"v":1,"job":"20270102T130814Z-ac86b2","team":"a","root":"/workspace/devops-gh-trial","cwd":"","argv":["bash","-c","printf \"Authorization: Bearer %s\\n\" \"$OPENROUTER_API_KEY\" | curl -s -o /dev/null -w \"openrouter http %{http_code}\\n\" -H @- https://openrouter.ai/api/v1/key; echo slot=$HEAVY_SLOT"],"timeout_s":7200,"secrets":["OPENROUTER_API_KEY"]}
