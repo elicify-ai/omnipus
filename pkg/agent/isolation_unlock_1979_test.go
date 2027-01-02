@@ -22,7 +22,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/gitevidence"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
-	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 func iso1979SetFault(t *testing.T, stage string, fault error) {
@@ -55,12 +54,9 @@ func TestIsolationAdmission1979_BindingWriteFailsIsDA3(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
-	_, err = f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
 	want := "The helper's isolated copy could not be recorded, so it was removed and the helper stopped; delegate again."
-	iso1979AssertStopped(t, f, res.SessionID, err, want)
-	if !errors.Is(err, fault) {
-		t.Fatalf("Dispatch error %v does not keep the binding failure as its cause", err)
-	}
+	starts2486RefuseFirstCopyWithoutFolder(t, f, res, want)
+	starts2486CheckLegacyAdmissionCause(t, f, fault)
 	if exists, _ := gitevidence.BranchExists(f.proj, gitevidence.ChildCopyBranch(res.SessionID)); exists {
 		t.Fatal("the branch of the removed copy is left behind")
 	}
@@ -80,24 +76,13 @@ func TestIsolationAdmission1979_BindingAndCleanupFailIsDA3Kept(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
-	_, err = f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
 	copyDir := isolationCopyDir(f.home, "ws-1", res.SessionID)
 	want := "The helper's isolated copy could not be recorded; it stays at " + copyDir + ". Remove it by hand when you no longer need it."
-	var stopped *tools.DelegateAdmissionStoppedError
-	if !errors.As(err, &stopped) || stopped.Text != want {
-		t.Fatalf("Dispatch error = %v\nwant outcome %q", err, want)
-	}
-	if !errors.Is(err, fault) || !errors.Is(err, cleanupFault) {
-		t.Fatalf("Dispatch error %v must keep both the binding and the clean-up failure", err)
-	}
+	starts2486CheckLegacyRefusal(t, f, starts2486DispatchFirstCopy(t, f, res), want, "")
 	if _, statErr := os.Stat(copyDir); statErr != nil {
 		t.Fatalf("the copy must stay where the outcome says: %v", statErr)
 	}
-	rec := f.record(t, res.SessionID)
-	if rec.State != session.LifecycleStopped || rec.Isolation.Bound() || rec.Isolation.AdmissionOutcome != want {
-		t.Fatalf("record state %s isolation %+v, want stopped, unbound, outcome recorded", rec.State, rec.Isolation)
-	}
-	iso1979SlotFree(t, f, res.SessionID)
+	starts2486CheckLegacyAdmissionCause(t, f, fault, cleanupFault)
 }
 
 func TestIsolationAdmission1979_BaseWriteFailsLeavesNoFolderAndReportsTheError(t *testing.T) {
@@ -108,22 +93,17 @@ func TestIsolationAdmission1979_BaseWriteFailsLeavesNoFolderAndReportsTheError(t
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
-	_, err = f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
-	if !errors.Is(err, fault) {
-		t.Fatalf("Dispatch error = %v, want the record write failure returned to the caller", err)
-	}
-	var stopped *tools.DelegateAdmissionStoppedError
-	if errors.As(err, &stopped) {
-		t.Fatalf("a store failure is returned as the error, not as a stopped outcome: %q", stopped.Text)
-	}
+	rec := starts2486DispatchFirstCopy(t, f, res)
 	if _, statErr := os.Stat(isolationCopyDir(f.home, "ws-1", res.SessionID)); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("copy folder after a failed base write: %v, want none", statErr)
 	}
-	rec := f.record(t, res.SessionID)
-	if rec.State == session.LifecycleRunning || rec.Isolation.BaseCommit != "" {
-		t.Fatalf("record state %s base %q, want not running and no base written", rec.State, rec.Isolation.BaseCommit)
+	if rec.Isolation.BaseCommit != "" || rec.Isolation.AdmissionOutcome != "" {
+		t.Errorf("recorded base = %q, refusal outcome = %q; both must be empty after a starting-point write fails", rec.Isolation.BaseCommit, rec.Isolation.AdmissionOutcome)
 	}
-	iso1979SlotFree(t, f, res.SessionID)
+	if !strings.HasPrefix(rec.FailedReason, "dispatch_failed:") || !strings.Contains(rec.FailedReason, fault.Error()) {
+		t.Errorf("FailedReason = %q, want a dispatch failure with %q", rec.FailedReason, fault)
+	}
+	starts2486CheckLegacyParentFinal(t, f, res.SessionID, rec.FailedReason, "")
 }
 
 func TestIsolationAdmission1979_RecoveryCheckThatCannotRunSaysSo(t *testing.T) {
@@ -142,18 +122,11 @@ func TestIsolationAdmission1979_RecoveryCheckThatCannotRunSaysSo(t *testing.T) {
 	if wErr := os.WriteFile(filepath.Join(copyDir, ".git", "objects", "info"), []byte("not a folder\n"), 0o600); wErr != nil {
 		t.Fatal(wErr)
 	}
-	_, err = f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
-	// #1979 spec D-A5: "a newly created, continuing or recovery copy fails the
-	// unsafe-copy check (FR-029), or that check cannot decide". D-A1's "could
-	// not be checked" is only for not knowing whether a folder is there, or
-	// whether it is this helper's own leftover.
-	head := "The helper could not start: its isolated copy at " + copyDir + " could not be checked safely ("
-	tail := "). The copy stays at " + copyDir + ". Delegate new work instead."
-	var stopped *tools.DelegateAdmissionStoppedError
-	if !errors.As(err, &stopped) || !strings.HasPrefix(stopped.Text, head) || !strings.HasSuffix(stopped.Text, tail) {
-		t.Fatalf("Dispatch error = %v\nwant outcome %q...%q", err, head, tail)
-	}
-	if strings.Contains(stopped.Text, "Rename or remove that branch") {
+	// #1979 spec D-A5 / FR-029: one fixed reason when the object's data cannot be read.
+	want := "The helper could not start: its isolated copy at " + copyDir + " could not be checked safely (Omnipus could not read all of its git data). The copy stays at " + copyDir + ". Delegate new work instead."
+	rec := starts2486DispatchFirstCopy(t, f, res)
+	starts2486CheckLegacyRefusal(t, f, rec, want, copyDir)
+	if strings.Contains(rec.Isolation.AdmissionOutcome, "Rename or remove that branch") {
 		t.Fatal("an unchecked leftover must never be met with advice to remove a branch")
 	}
 	if _, statErr := os.Lstat(copyDir); statErr != nil {
@@ -193,10 +166,14 @@ func TestIsolationCrashBeforeBinding1979_BaseSavedNoFolder(t *testing.T) {
 
 func TestIsolationAdmission1979_StopCancelsACopyStepThatHangs(t *testing.T) {
 	f := newIso1979Fixture(t)
+	wireSteerCompletionDeps(t, f.al)
+	wakes := observeU1ParentNoticeWakes(t, f.al, f.steerer)
 	entered := make(chan struct{})
+	copyExited := make(chan error, 1)
 	isolationCreateCopy = func(ctx context.Context, _, _, _, _ string) error {
 		close(entered)
 		<-ctx.Done()
+		copyExited <- ctx.Err()
 		return ctx.Err()
 	}
 	t.Cleanup(func() { isolationCreateCopy = gitevidence.CreateChildCopy })
@@ -204,10 +181,14 @@ func TestIsolationAdmission1979_StopCancelsACopyStepThatHangs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
-	dispatched := make(chan error, 1)
+	type reply struct {
+		result steer.DispatchResult
+		err    error
+	}
+	dispatched := make(chan reply, 1)
 	go func() {
-		_, dErr := f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
-		dispatched <- dErr
+		dr, dErr := f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
+		dispatched <- reply{dr, dErr}
 	}()
 	select {
 	case <-entered:
@@ -218,21 +199,34 @@ func TestIsolationAdmission1979_StopCancelsACopyStepThatHangs(t *testing.T) {
 		t.Fatalf("StopTurns: %v", stopErr)
 	}
 	select {
-	case err = <-dispatched:
+	case copyErr := <-copyExited:
+		if !errors.Is(copyErr, context.Canceled) {
+			t.Errorf("the hanging copy ended with %v, want cancellation by Stop", copyErr)
+		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("Stop did not end the hanging copy step")
 	}
-	if !errors.Is(err, steer.ErrDispatchCancelled) {
-		t.Fatalf("Dispatch error = %v, want a settled dispatch", err)
+	select {
+	case got := <-dispatched:
+		if got.err != nil || got.result.State != steer.DispatchRunning {
+			t.Errorf("Dispatch = %+v, %v; want an admitted first copy to answer running", got.result, got.err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("the admitted first copy never answered")
 	}
+	starts2486WaitLegacyRuns(t, f.al)
 	if !w1hWaitFor(t, 10*time.Second, "stopped", func() bool {
 		return f.record(t, res.SessionID).State == session.LifecycleStopped
 	}) {
 		t.Fatalf("state = %s, want stopped", f.record(t, res.SessionID).State)
 	}
 	rec := f.record(t, res.SessionID)
-	if want := "The helper was stopped while its isolated copy was being created; the copy was removed."; rec.Isolation.AdmissionOutcome != want {
-		t.Fatalf("outcome = %q, want %q", rec.Isolation.AdmissionOutcome, want)
+	if want := "The helper was stopped while its isolated copy was being created; the copy was removed."; rec.Isolation == nil || rec.Isolation.AdmissionOutcome != want {
+		t.Fatalf("isolation = %+v, want outcome %q", rec.Isolation, want)
+	}
+	if _, statErr := os.Stat(isolationCopyDir(f.home, "ws-1", res.SessionID)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Errorf("copy folder after Stop: %v; want none", statErr)
 	}
 	iso1979SlotFree(t, f, res.SessionID)
+	starts2486CheckQuietStop(t, f.al, f.steerer, res.SessionID, wakes)
 }

@@ -414,7 +414,7 @@ export function ActivityPanel({
           )}
 
           {queued.length > 0 && (
-            <ActivitySection title="Queued" testId="activity-section-queued">
+            <ActivitySection title="Waiting to start" testId="activity-section-queued">
               {queued.map((item, index) => (
                 <div key={item.key} className="flex items-start gap-[var(--space-2)]">
                   <span
