@@ -1,5 +1,7 @@
 # Feature Specification: The Omnipus system agent
 
+**Changed by #2305, 2 January 2027** (fewer-permission-questions-2305-spec.md): D5: in God Mode `add_mcp_server`, `connect_channel` and `select_secret_version` ask; under Auto `environment_setup` runs. FR-023 holds except for the God Mode list. A task waits instead of being refused.
+
 **Created**: 2026-10-12 · **Fix rounds 1–4**: 2026-10-13 · **Fix after the independent Opus review**: 2026-10-13 (§0.16) · **Landing-1 amendments**: 2026-10-13 (§0.17)
 **Status**: Approved
 **Approval**: founder approval 2026-10-13, after the ADR grill, four GPT spec grill rounds, an independent Opus review and their fix rounds
@@ -3401,7 +3403,7 @@ The product's central behaviours (ask before a change, ask on genuine ambiguity,
 
 ### C. Approval and permissions
 - **FR-020**: The shipped ceiling MUST set `delete_agent`, `remove_skill`, `add_mcp_server`, `configure_provider`, `enable_channel`, `configure_channel` to `ask`.
-- **FR-021**: `connect_channel`, `connect_mailbox`, `set_agent_permissions`, `remove_secret`, `select_secret_version` MUST ship `ask` and be on the Auto ask-list; `request_secret` and `list_secrets` MUST ship `allow`. *30 Dec 2026:* Under Auto-approve these tools run without a card since #2305; with Auto-approve off they ask as before. This amendment covers FR-077, FR-086, FR-232, the class table rows `connect_channel`, `set_agent_permissions`, `select_secret_version`, and EQ-1.
+- **FR-021**: `connect_channel`, `connect_mailbox`, `set_agent_permissions`, `remove_secret`, `select_secret_version` MUST ship `ask` and be on the Auto ask-list; `request_secret` and `list_secrets` MUST ship `allow`. **Changed by #2305, 2 January 2027** (fewer-permission-questions-2305-spec.md): the addition of 30 December 2026 is taken back; with Auto-approve on these tools ask, as the release said.
 - **FR-022**: Every per-agent policy write path MUST refuse `ask` for Omnipus and accept `deny`; the editor MUST not offer Ask for Omnipus.
 - **FR-023**: In God Mode, Omnipus and its helpers MUST raise no approval and no Go question — including for changes another agent asked Omnipus for (founder-accepted risk Q3 B, §19.1); clarification questions for genuinely missing information and secret cards MUST still appear. *[amended 2026-10-13, founder, #1263; supersedes nothing; note added; L1-AMENDMENTS-20261013.md §1.2 R1, R4; §6.1]* Outside God Mode, a session whose chain has an **unattended root** (task, plan, schedule, heartbeat, Judge) does not ask: an Ask call that Auto, an operator rule or a standing grant does not settle is refused at once with the fixed reason.
 - **FR-024**: `set_agent_permissions` MUST be the only agent-tool path for per-agent tool policies and connector assignments of an existing agent; `update_agent` MUST refuse those fields.

@@ -4,6 +4,8 @@
 
 **Correction 2026-12-28:** the exec proxy, one of the four spawn sites named under "Gateway environment", was removed. The rule for every remaining spawn site does not change.
 
+**Changed by #2305, 2 January 2027** (fewer-permission-questions-2305-spec.md): In God Mode the tools of the God Mode list still follow their settings, also for Omnipus and also when another agent asked it. For everything else R-A5 and R-A6 stay.
+
 | Header | Value |
 |---|---|
 | Status | **Accepted** — founder approval 2026-10-13 (with the spec `docs/internal/specs/omnipus-system-agent-spec.md`). Earlier status: Proposed, corrected once after the ADR-mode grill and the founder interview; later dated sections record founder answers and fix rounds. Widened R-A1 (Omnipus shell under Auto-approve + cross-workspace reach) founder-accepted 2026-10-13; follow-up issue #1284 |

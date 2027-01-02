@@ -85,7 +85,7 @@ steps:
   ref: pkg/agent/loop_policy.go::resolveToolPolicyAtExec -> resolveSingleToolPolicy -> tools.FilterToolsByPolicy
   verified: true
 - over: policy
-  note: Global and agent policy combine strictest-wins (deny > ask > allow); in God Mode only the agent's own deny survives the permission check. A tool not offered this round is always denied.
+  note: Global and agent policy combine strictest-wins (deny > ask > allow); in God Mode the agent's own deny, and the settings of the tools on the God Mode list, survive the permission check. **Changed by #2305, 2 January 2027** (fewer-permission-questions-2305-spec.md): the settings of the God Mode list count. A tool not offered this round is always denied.
   ref: pkg/tools/compositor.go::resolveEffectivePolicyWith; pkg/agent/instance.go::GodModeActive
   verified: true
 - from: policy

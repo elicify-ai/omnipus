@@ -6,6 +6,8 @@ ADR: none — no open design decision. The founder settled the design in the wir
 
 # Feature Specification: Settings redesign (page G)
 
+**Changed by #2305, 2 January 2027** (fewer-permission-questions-2305-spec.md): The list in Settings is built from the label the server sends; the file is gone.
+
 **Created**: 2026-11-20
 **Input**: founder-approved wireframe round 4 and design notes (`/workspace/omnipus-coordination/handoffs/ui-redesign/settings-wireframe/design-notes.md`, `questions.md`, `review-response.md`, `index.html`, `app.js`); Settings inventory (`/workspace/logs/ui-1519/settings/inventory.md`); founder answers S-Q1 to S-Q14 and #1096 Q1 to Q4 (`/workspace/omnipus-coordination/handoffs/founder-questions-20261119/team-b-open-questions.md`). No interview-me output file exists for this feature; the wireframe answers take its place (team-lead's brief).
 **Code baseline**: release `c2f8f8e735` (after #1919, PR #1927, removed Backup and Restore). Every `file::symbol` below was read at that commit.

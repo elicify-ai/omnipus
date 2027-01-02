@@ -1,5 +1,7 @@
 # ADR-092 Implementation Specification — Shell permission modes (Ask / Auto / God Mode)
 
+**Changed by #2305, 2 January 2027** (fewer-permission-questions-2305-spec.md): Writing outside is refused without a card, no path is opened for one call, the table per tool is the one of section 1, and God Mode lifts an agent's own Ask except for its list.
+
 - **Spec status:** Draft for lead review (plan-spec output; not committed — lead commits)
 
 Status: Draft

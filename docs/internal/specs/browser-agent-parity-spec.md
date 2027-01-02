@@ -4,6 +4,8 @@ ADR: none — no open design decision. This spec replaces the "explicitly out of
 
 # Feature Specification: Agents use the browser as well as Playwright does
 
+**Changed by #2305, 2 January 2027** (fewer-permission-questions-2305-spec.md): With the task's Auto on, and in God Mode, a saved login is used without an approval, by helpers too. FR-051 and M-76 hold for a task with Auto off, and there the task waits for a yes instead of failing.
+
 > **Amended 2026-12-29 (founder decision, #2334): there is no control lock any more.** A person and the agent use the same browser tab at the same time. The rules stand in the note at the top of [ADR-085, Browser control handover](../architecture/ADR-085-browser-control-handover.md). In this spec that replaces FR-017 and US-4, the table at the top of FR-049, and every other place that speaks of the wheel, of giving the browser back, or of the agent's own extra tabs (scenario groups S-017 and S-049, S-012.4, S-022.6, S-026.5, S-027 and S-052.21 to .25 where they do; messages M-31, M-67 and M-112). What FR-049 says about Stop, letting go and the growing conversation still applies.
 
 **Created**: 2026-12-25
