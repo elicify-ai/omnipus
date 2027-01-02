@@ -95,15 +95,15 @@ Where nobody can answer, for example in a heartbeat, an action that would ask is
 
 ### Set tool policies
 
-The installation-wide tool permissions and the unverified-skill setting are on **Skills & Tools**. **A Deny set there holds for every agent**; only God Mode lifts it.
+The installation-wide tool permissions and the unverified-skill setting are on **Skills & Tools**. **A Deny set there holds for every agent**; only God Mode lifts it, except for the actions that say **Asks** in the God Mode column of the table above.
 
 To tighten one agent, open that agent's **Tools & Permissions** panel. This does not change the installation-wide ceiling: an agent's setting can only be stricter, never looser. See [tools](tools.md) for how the two combine.
 
-For scripts, saving a global permission and applying it to running agents are separate steps. A saved-but-not-applied response from `PATCH /api/v1/security/permissions` means running agents may still use the previous permissions. See [Replacing tool policies through the API](tools.md#replacing-tool-policies-through-the-api) for the response and recovery steps. There is no global-policy auto-save indicator in the current web app.
+For scripts, saving a global permission and applying it to running agents are separate steps. A saved-but-not-applied response from `PATCH /api/v1/security/permissions` means running agents may still use the previous permissions. See [Replacing tool policies through the API](tools.md#replacing-tool-policies-through-the-api) for the response and recovery steps.
 
 On a new installation the shell tool, `bash`, is set to **Ask**.
 
-On a new installation `install_skill` is also set to **Ask**: you approve each skill install, and the card keeps appearing even with Auto-approve on (see the table of what asks above). An installation that already saved `install_skill` as Allow keeps that setting. The temporary absence of the installation-wide editor does not reset it.
+On a new installation `install_skill` is also set to **Ask**: you approve each skill install, and the card keeps appearing even with Auto-approve on (see the table of what asks above). An installation that already saved `install_skill` as Allow keeps that setting.
 
 ### Turn Auto-approve on or off
 
@@ -205,7 +205,7 @@ The first time you turn God Mode on through this screen, on an installation that
 | Programs the shell starts | Commands run by `bash` (foreground or background) and the runs of the `environment_setup` tool receive your full gateway environment — including saved provider API keys and mailbox passwords — instead of the usual child allowlist. The three gateway boot values (master key, key file, web token) are still withheld. Accepted risk; see ["What child programs can see"](#what-child-programs-can-see). |
 | Per-command process limits | The extra process-count and memory limits normally placed on a shell command (and the platform equivalents on macOS and Windows) are not applied. |
 | After-run link check | Skipped. Normally, after each shell command, Omnipus looks for links the command left inside the workspace that point outside it, tells the agent, and writes the finding to the audit log. Under God Mode that check does not run. |
-| Auto-approve | Switched off outright, everywhere — there is nothing left for it to add. |
+| Auto-approve | Has nothing left to add, with one exception: an email in a task goes out while the task's own Auto switch is on. |
 
 #### What does not change
 
@@ -405,7 +405,7 @@ That setting is the switch **Auto** on the task. It says how every run of the ta
 
 | Auto | What the run does, with its helpers on every level |
 |---|---|
-| On (the default) | The run works by itself, also when the switch in Settings is off. It waits only before it changes the setup, destroys something, or — from a chat — sends an email |
+| On (the default) | The run works by itself, also when the switch in Settings is off. It waits only before it changes the setup or destroys something. Emails go out |
 | Off | The run starts with Auto-approve off. It waits before every step that is set to **Ask** — emails and website logins too — unless an approval you gave earlier still covers that step |
 
 In the run's own conversation, the **Auto** button shows what counts for that run. You can change it there for that one run.
@@ -437,7 +437,7 @@ A helper started inside a task run follows that run, however many levels down it
 
 **A task nobody is watching can wait for an approval, not for a question or a secret.** Where nobody is there in a run (the Calendar, the queue or an automatic start began it, or an agent with no chat with a person behind it), a question to you (`AskUserQuestion`) and a request for a secret (`request_secret`) are refused. The agent goes on by its own judgment, or notes the open question in its result.
 
-**Runs that still refuse instead of waiting.** The Judge, per-agent heartbeats, `/loop` and schedules made only through the API have nobody to ask. A step that needs approval is refused there straight away and no card appears. With a task's Auto switch on, that is every action the table above says asks in a chat — email included — and a website login nobody has approved for the task.
+**Runs that still refuse instead of waiting.** The Judge, per-agent heartbeats, `/loop` and schedules made only through the API have nobody to ask. A step that needs approval is refused there straight away and no card appears. With Auto-approve on, that is every action that says **Asks** under “Chat with Auto on” in the table above, emails included, and a website login nobody has approved.
 
 ### Approve a request
 
@@ -582,7 +582,7 @@ The columns below match the composer **Auto** button. **Auto** includes the case
 | Rule action | Ask | Auto | God Mode |
 |---|---|---|---|
 | `deny` | Refuses the command. Nobody is asked to approve something that cannot run. | Refuses the command. | Refuses the command. It is one of several checks God Mode does not turn off. |
-| `ask` | Asks before the command runs. | Asks before the command runs, even when Auto-approve would otherwise have let it through. | No effect. God Mode shows no prompts, and an `ask` rule does not create one. |
+| `ask` | Asks before the command runs. | Asks before the command runs, even when Auto-approve would otherwise have let it through. | No effect. No shell command asks in God Mode, and an `ask` rule does not change that. |
 | `allow` | Skips the approval card, but only when **every** part of the command is a plain command that matches an allow rule (see below). | When it covers the whole command, it also answers the question about a command that deletes or throws away git work: the command runs without a card. | No effect. God Mode already runs everything without asking. |
 
 An `ask` rule prompts in every state except God Mode. That includes an agent whose `bash` policy you set to Allow: the rule still asks before `npm publish`, even though every other command runs freely.
