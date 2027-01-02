@@ -273,8 +273,9 @@ func (r *repo) ran() []string {
 
 // listed is the test names that "-print" shows, one indented name per line.
 func listed(output string) []string {
-	var names []string
-	for _, m := range regexp.MustCompile(`(?m)^\s+(Test\w+)\s*$`).FindAllStringSubmatch(output, -1) {
+	found := regexp.MustCompile(`(?m)^\s+(Test\w+)\s*$`).FindAllStringSubmatch(output, -1)
+	names := make([]string, 0, len(found))
+	for _, m := range found {
 		names = append(names, m[1])
 	}
 	slices.Sort(names)
@@ -487,6 +488,20 @@ func TestOnlySkippedTestsAreNotAPass(t *testing.T) {
 	}
 }
 
+// Chief Architect: the last line also says how many Go tests were skipped.
+func TestTheLastLineCountsTheSkippedTests(t *testing.T) {
+	r := newRepo(t)
+	r.edit("pkg/a/a_test.go", "mark(t)\n\t_ = Limit", "t.Skip(\"not here\")\n\t_ = Limit")
+	r.commit("the test skips")
+	r.git("update-ref", "refs/remotes/origin/release/v0.1.1", "HEAD")
+	r.edit("pkg/a/a.go", "return a + b", "return b + a")
+	r.edit("pkg/a/a.go", "var Limit = 3", "var Limit = 4")
+	code, out := r.tool()
+	wantExit(t, code, 0, out)
+	wantNames(t, r.ran(), out, "TestAdd")
+	wantText(t, finalLine(out), `^affected-tests: PASSED, 1 tests ran, 1 skipped\b`)
+}
+
 // "A way to only print and not run."
 func TestPrintRunsNothing(t *testing.T) {
 	r := newRepo(t)
@@ -539,17 +554,30 @@ func TestWithoutHeavyTheNamedSlotRunnerRunsTheJob(t *testing.T) {
 	}
 }
 
-// Chief Architect, 11:18Z: no result is not "red". When heavy returns 75 (no
-// build machine), the script ends with exit 2 and "no result, run it again".
-func TestNoBuildMachineIsNoResultNotRed(t *testing.T) {
-	r := newRepo(t)
-	r.edit("pkg/a/a.go", "return a + b", "return b + a")
-	r.heavy("exit 75")
-	code, out := r.tool()
-	wantExit(t, code, 2, out)
-	wantText(t, out, `(?i)no result, run it again`)
-	if passedWord.MatchString(out) || regexp.MustCompile(`\bRED\b`).MatchString(out) {
-		t.Fatalf("no build machine is reported as a result\n%s", out)
+// Chief Architect, 11:18Z: no result is not "red". Exit 75 of the runner means
+// that the command ran, but its result could not be brought back or confirmed.
+// So even a job that reported green parts gives exit 2, "no result, run it again".
+func TestExit75IsNoResultNotRed(t *testing.T) {
+	for _, where := range []string{"pod", "mac"} {
+		t.Run(where, func(t *testing.T) {
+			r := newRepo(t)
+			r.edit("pkg/a/a.go", "return a + b", "return b + a")
+			const body = "\"$@\"\nexit 75"
+			var code int
+			var out string
+			if where == "pod" {
+				r.heavy(body)
+				code, out = r.tool()
+			} else {
+				code, out = r.slotRunner(body)
+			}
+			wantNames(t, r.ran(), out, "TestAdd")
+			wantExit(t, code, 2, out)
+			wantText(t, out, `(?i)no result, run it again`)
+			if strings.Contains(out, "affected-tests: PASSED") || redWord.MatchString(out) {
+				t.Fatalf("a result that could not be brought back or confirmed is given a verdict\n%s", out)
+			}
+		})
 	}
 }
 
@@ -736,6 +764,134 @@ func TestScreenTestsThatDidNotRunAreNotAPass(t *testing.T) {
 			code, out := r.tool()
 			if code == 0 || strings.Contains(out, "affected-tests: PASSED") {
 				t.Fatalf("exit %d: picked screen tests did not run, and it is a pass\n%s", code, out)
+			}
+		})
+	}
+}
+
+// Code review F2: a picked screen test file, or one test in it, that was skipped
+// is never PASSED.
+func TestSkippedScreenTestsAreNeverPassed(t *testing.T) {
+	for _, c := range []struct{ name, files, tests string }{
+		{"one file skipped", "1 passed | 1 skipped (2)", "3 passed | 4 skipped (7)"},
+		{"one test skipped", "2 passed (2)", "3 passed | 1 skipped (4)"},
+		{"every test skipped", "2 skipped (2)", "4 skipped (4)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, ran := screenRepo(t)
+			r.edit("src/lib/price.ts", "price = 1", "price = 2")
+			r.vitest(ran, fmt.Sprintf(`printf ' Test Files  %s\n      Tests  %s\n'`, c.files, c.tests))
+			code, out := r.tool()
+			if code == 0 || strings.Contains(out, "affected-tests: PASSED") {
+				t.Fatalf("exit %d: a skipped screen test is reported as a pass\n%s", code, out)
+			}
+		})
+	}
+}
+
+var redWord = regexp.MustCompile(`\bRED\b`)
+
+// slotRunner stands in for the Mac's slot runner: body's output is the job log.
+func (r *repo) slotRunner(body string) (int, string) {
+	r.t.Helper()
+	runner := filepath.Join(r.stubs, "slot.sh")
+	script := "#!/bin/bash\nshift\nlog=$1\nshift\n{ " + body + "; } > \"$log\" 2>&1\n"
+	if err := os.WriteFile(runner, []byte(script), 0o755); err != nil {
+		r.t.Fatal(err)
+	}
+	return r.execute(exec.Command(toolBinary), r.env("PATH="+r.path(false), "OMNIPUS_SLOT_RUNNER="+runner))
+}
+
+// Code review F3: a job that ended before any part reported gives "no result"
+// and exit 2, on a pod and on the Mac, whatever the exit code of the runner.
+func TestAJobThatReportedNothingIsNoResult(t *testing.T) {
+	change := map[string]func(*testing.T) *repo{
+		"go": func(t *testing.T) *repo {
+			r := newRepo(t)
+			r.edit("pkg/a/a.go", "return a + b", "return b + a")
+			return r
+		},
+		"screens": func(t *testing.T) *repo {
+			r, _ := screenRepo(t)
+			r.edit("src/lib/price.ts", "price = 1", "price = 2")
+			return r
+		},
+	}
+	for _, what := range []string{"go", "screens"} {
+		for _, exit := range []int{0, 1, 2, 9, 75} {
+			for _, where := range []string{"pod", "mac"} {
+				t.Run(fmt.Sprintf("%s/%s/exit %d", what, where, exit), func(t *testing.T) {
+					r := change[what](t)
+					body := fmt.Sprintf("echo refused; exit %d", exit)
+					var code int
+					var out string
+					if where == "pod" {
+						r.heavy(body)
+						code, out = r.tool()
+					} else {
+						code, out = r.slotRunner(body)
+					}
+					wantExit(t, code, 2, out)
+					wantText(t, out, `(?i)\bno result\b`)
+					if strings.Contains(out, "affected-tests: PASSED") || redWord.MatchString(out) {
+						t.Fatalf("a job that reported nothing is given a verdict\n%s", out)
+					}
+				})
+			}
+		}
+	}
+}
+
+// Code review F5: files nobody looked at are named. The exit code stays.
+func TestFilesNobodyLookedAtAreNamed(t *testing.T) {
+	r := newRepo(t)
+	r.edit("pkg/a/a.go", "return a + b", "return b + a")
+	r.write("notes.txt", "x\n")
+	r.write("pkg/a/data.json", "{}\n")
+	code, out := r.tool()
+	wantExit(t, code, 0, out)
+	wantText(t, out, `\bnotes\.txt\b`)
+	wantText(t, out, `\bpkg/a/data\.json\b`)
+}
+
+var noTestWords = regexp.MustCompile(`(?i)\bno tests?\b|\bwithout (a )?tests?\b|\buntested\b|\bnot tested\b|\bnothing tested\b|\b0 tests\b`)
+
+func finalLine(output string) string {
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	return lines[len(lines)-1]
+}
+
+// Code review F5: the final line says that a changed package or screen had no
+// test. The exit code stays, and the line stays quiet when all had one.
+func TestTheFinalLineSaysWhatHadNoTest(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		change func(*repo)
+		says   bool
+	}{
+		{"a changed package without a test", func(r *repo) {
+			r.edit("pkg/a/a.go", "return a + b", "return b + a")
+			r.write("pkg/c/c.go", "package c\n\nfunc Unnamed() {}\n")
+		}, true},
+		{"a changed screen file without a test", func(r *repo) {
+			r.edit("pkg/a/a.go", "return a + b", "return b + a")
+			r.write("src/lib/lonely.ts", "export const lonely = 1\n")
+		}, true},
+		{"everything changed had a test", func(r *repo) {
+			r.edit("pkg/a/a.go", "return a + b", "return b + a")
+		}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRepo(t)
+			c.change(r)
+			code, out := r.tool()
+			wantExit(t, code, 0, out)
+			last := finalLine(out)
+			if !strings.HasPrefix(last, "affected-tests: PASSED") {
+				t.Fatalf("the last line is not the verdict: %q\n%s", last, out)
+			}
+			if noTestWords.MatchString(last) != c.says {
+				t.Fatalf("final line %q: says something had no test = %v, want %v", last, !c.says, c.says)
 			}
 		})
 	}
