@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -143,7 +144,7 @@ func TestTimeoutAfterFinalHandback_AbortedTurnKeepsItsStatus(t *testing.T) {
 func toolCutOutOfTime(t *testing.T) (turnResult, error) {
 	t.Helper()
 	f := newUAT6cTranscriptFixture(t)
-	ex := f.begin(t)
+	ex := f.begin(t, time.Now().UTC())
 	ex.rx.rr.rq.ri.rf.rt.al.eventBus = NewEventBus()
 	atSave, unblock := make(chan string, 1), make(chan struct{})
 	release := sync.OnceFunc(func() { close(unblock) })
