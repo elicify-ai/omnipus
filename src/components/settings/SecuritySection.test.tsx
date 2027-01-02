@@ -6,7 +6,7 @@
  *     layer that used to hold it is gone, see "Moved off the legacy layout")
  *   US-B4 — score deduction links to fix; score=100 reassurance (#330)
  *
- * Retired in Skills & Tools fix round 4 (CHECK round 4, candidates 9, 11, 22):
+ * Retired Skills & Tools items:
  * eleven cases that drove SecuritySection's legacy layout, which
  * skills-tools-redesign C-22 row 6 deletes together with its global tool grid
  * and skill trust card (the Skills & Tools page holds both, C-22 row 1). No
@@ -25,8 +25,7 @@
  *     S-45, C-2): src/components/skills/SkillsToolsPage.external.test.tsx; the
  *     spec's test plan also maps S-03 to tests/e2e/skills-tools.spec.ts.
  *
- * Moved off the legacy layout in Skills & Tools fix round 4, Part C item 1
- * (item 11): SettingsSectionBody always passes view="protection" or
+ * SettingsSectionBody always passes view="protection" or
  * view="keys" (spec C-22, "The Settings base" table, Global tool grid row),
  * and C-22 "What this landing does" row 6 deletes "SecuritySection's legacy
  * layout" — the layout with no view, with its Advanced disclosure that held
@@ -77,6 +76,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
     fetchSandboxConfig: vi.fn(),
     updateSandboxConfig: vi.fn(),
     fetchSandboxStatus: vi.fn(),
+    fetchRegistryTools: vi.fn(),
     // #1882: the per-agent rate limits are read and saved through their own route.
     fetchRateLimits: vi.fn(),
     updateRateLimits: vi.fn(),
@@ -108,6 +108,7 @@ import {
   fetchSandboxConfig,
   updateSandboxConfig,
   fetchSandboxStatus,
+  fetchRegistryTools,
   fetchRateLimits,
   updateRateLimits,
 } from '@/lib/api'
@@ -256,6 +257,7 @@ beforeEach(() => {
   // muted, not as a caution — individual tests override this to exercise
   // the no-sandbox caution path.
   vi.mocked(fetchSandboxStatus).mockResolvedValue({ kernel_sandbox_active: true } as never)
+  vi.mocked(fetchRegistryTools).mockResolvedValue([])
 })
 
 // ── US-B1: Two-layer IA ───────────────────────────────────────────────────────
@@ -317,8 +319,8 @@ describe('SecuritySection — US-B1 two-layer IA', () => {
 
 // ── ADR-092: global Auto-approve switch ───────────────────────────────────────
 //
-// Settings redesign #1519 reconciliation (item 15 of ta-old-tests-items.md,
-// team-lead's FR-010 ruling): the retired instant-save mode is gone — every
+// Settings redesign #1519 reconciliation (item 15): the retired
+// instant-save mode is gone — every
 // reachable path waits for Save changes, and the old Security view passes the
 // same drafts as Protection. The five cases below that clicked the switch and
 // expected the retired "Turn Auto-approve on?" confirmation + instant save
@@ -439,7 +441,7 @@ describe('SecuritySection — ADR-092 Auto-approve global switch', () => {
     // FR-032 + spec :1016-1021 ("Platform mode asks for a confirmation
     // instead"): the confirmation lists "Auto-approve" and has no password
     // field. The retired instant "Turn Auto-approve on?" dialog is gone with
-    // the instant-save mode (FR-010 ruling, item 15).
+    // the instant-save mode (FR-010).
     expect(await screen.findByText('Save these settings?')).toBeInTheDocument()
     expect(screen.getByText('This saves: Auto-approve.')).toBeInTheDocument()
     expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument()
@@ -486,7 +488,7 @@ describe('SecuritySection — ADR-092 Auto-approve global switch', () => {
     renderSection()
 
     await waitFor(() => {
-      // F12 / FR-066, team-lead's ninth-file ruling: name the failed read,
+      // F12 / FR-066: name the failed read,
       // retain its injected cause and expose Retry in the actual Callout.
       const callout = screen.getByRole('alert')
       expect(callout).toHaveAttribute('data-slot', 'callout')
@@ -517,105 +519,100 @@ describe('SecuritySection — ADR-092 Auto-approve global switch', () => {
     expect(updateSandboxConfig).not.toHaveBeenCalled()
   })
 
-  // Founder feedback (2026-09-24): the old card put the full grouped list of
+  // The old card put the full grouped list of
   // 28 always-ask tools, the workspace path rule, an example and the
   // Windows caveat into ONE long paragraph — "a huge blob of text, not well
   // written". The redesign: one short summary sentence, always visible; the
   // grouped ask-list collapsed by default behind "Always asks when set to
-  // Ask" (renamed from "Still asks every time" — UAT defect D-02, founder
-  // decision 2026-09-24: the old heading promised something false, since
+  // Ask" (renamed from "Still asks every time" — reported defect D-02:
+  // the old heading promised something false, since
   // several of these tools are on Allow by default and never ask at all);
   // a small muted platform caveat. Written against the copy, not the
   // implementation, so it fails if the old paragraph comes back.
   //
-  // Founder decision (2026-09-24, same day): Auto no longer needs the
+  // Auto no longer needs the
   // sandbox — the old "Needs the sandbox — not available on Windows" line
   // (which implied Auto is switched OFF without one) is replaced by a
   // caveat that Auto still works, just checks shell commands by text only.
   //
-  // Founder correction (2026-09-24, later same day): the summary sentence's
+  // The summary sentence's
   // own "and the sandbox" clause is also gone — under the new design Auto
   // runs with no sandbox at all, so claiming tools "stay inside ... the
   // sandbox" is false whenever no sandbox is enforcing. The sentence then
   // said only "they stay inside your workspace." — itself replaced for #920
-  // (founder decision D3, 2026-09-27; see the assertion below).
-  it('shows a short always-visible summary — not the old long paragraph, and the new no-sandbox caveat, not the old "not available on Windows" line', async () => {
+  // (D3; see the assertion below).
+  it('shows the section 7 summary and the three-sentence note, and the retired texts do not come back', async () => {
     vi.mocked(fetchSandboxConfig).mockResolvedValue({ auto_approve: false } as never)
     renderSection()
 
     await screen.findByTestId('auto-approve-global-switch')
 
-    expect(screen.queryByText(/currently applies to shell commands/i)).not.toBeInTheDocument()
-    // The old paragraph's exhaustive inline wording must be gone from the
-    // always-visible summary — it now lives in the collapsed list instead.
-    expect(screen.queryByText(/asking for a mounted folder; installing a skill/i)).not.toBeInTheDocument()
-    expect(screen.getByText(/tools set to .ask. run without a prompt when it.s safe/i)).toBeInTheDocument()
-    // #920 founder decision D3 (2026-09-27): under Auto, reading, listing and
-    // searching run outside the workspace too; only writing keeps the
-    // workspace rule. The old "they stay inside your workspace." claim is
-    // false for reads and must be gone.
     expect(
       screen.getByText(
-        /reading, listing and searching run anywhere except omnipus.s protected files, and writing runs without a prompt only inside your workspace and the folders mounted into it\./i,
+        "Agents work without asking. They still ask before they change the setup, send an email from a chat or destroy something. Each chat can turn this off with its Auto button. Tasks don't follow this switch. Each task has its own setting.",
       ),
     ).toBeInTheDocument()
+    expect(screen.getByTestId('auto-approve-other-actions')).toHaveTextContent(
+      'Shell commands ask before they throw away git work. Deleting files outside the workspace and its connected folders is refused or asks first. Actions of connected services ask if the service marks them as destructive. Without a mark they run.',
+    )
+    expect(screen.queryByText(/currently applies to shell commands/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/asking for a mounted folder; installing a skill/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/run without a prompt when it.s safe/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/reading, listing and searching run anywhere/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/they stay inside your workspace/i)).not.toBeInTheDocument()
-    // The old "and the sandbox" clause is gone — it claimed a guarantee
-    // that no longer holds once Auto works without an enforcing sandbox.
+    expect(screen.queryByText(/without a kernel sandbox/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/workspace and the sandbox/i)).not.toBeInTheDocument()
-    // The old "Needs the sandbox — not available on Windows" line is gone.
+    expect(screen.queryByText(/shell commands ask first/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/needs the sandbox/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/not available on windows/i)).not.toBeInTheDocument()
-    expect(
-      screen.getByText(/without a kernel sandbox \(for example on windows\), shell commands ask first, except read-only ones and commands an operator rule allows/i),
-    ).toBeInTheDocument()
-    // The old "checked by reading the command text only" wording described
-    // stale behaviour (2026-09-24 shell-no-sandbox-gate rewording: shell
-    // commands with no kernel sandbox now ask first) and must never reappear.
     expect(screen.queryByText(/checked by reading the command text only/i)).not.toBeInTheDocument()
   })
 
-  it('shows the no-sandbox caveat as a caution (warning-colored) when the server reports no enforcing kernel sandbox', async () => {
+  it('shows the sentence about missing protection as a caution (warning-colored) when the server reports no enforcing kernel sandbox', async () => {
     vi.mocked(fetchSandboxConfig).mockResolvedValue({ auto_approve: false } as never)
     vi.mocked(fetchSandboxStatus).mockResolvedValue({ kernel_sandbox_active: false } as never)
     renderSection()
 
     await screen.findByTestId('auto-approve-global-switch')
 
-    const caveat = await screen.findByText(
-      /without a kernel sandbox \(for example on windows\), shell commands ask first, except read-only ones and commands an operator rule allows/i,
-    )
+    const note = await screen.findByTestId('auto-approve-other-actions')
+    const caveat = within(note).getByText(/deleting files outside the workspace/i)
     await waitFor(() => {
       expect(caveat.className).toContain('text-[var(--color-warning)]')
     })
     expect(caveat.className).not.toContain('text-[var(--color-muted)]')
   })
 
-  it('shows the no-sandbox caveat muted (not a caution) when the server reports an enforcing kernel sandbox', async () => {
+  it('shows the sentence about missing protection muted (not a caution) when the server reports an enforcing kernel sandbox', async () => {
     vi.mocked(fetchSandboxConfig).mockResolvedValue({ auto_approve: false } as never)
     vi.mocked(fetchSandboxStatus).mockResolvedValue({ kernel_sandbox_active: true } as never)
     renderSection()
 
-    const caveat = await screen.findByText(
-      /without a kernel sandbox \(for example on windows\), shell commands ask first, except read-only ones and commands an operator rule allows/i,
-    )
+    await screen.findByTestId('auto-approve-global-switch')
+
+    const note = await screen.findByTestId('auto-approve-other-actions')
+    const caveat = within(note).getByText(/deleting files outside the workspace/i)
     await waitFor(() => {
       expect(caveat.className).toContain('text-[var(--color-muted)]')
     })
     expect(caveat.className).not.toContain('text-[var(--color-warning)]')
   })
 
-  it('the ask-list is collapsed by default and expands to show every group on click', async () => {
+  it('the ask-list is collapsed by default and expands to name only the tools the server marks as asking', async () => {
     vi.mocked(fetchSandboxConfig).mockResolvedValue({ auto_approve: false } as never)
+    vi.mocked(fetchRegistryTools).mockResolvedValue([
+      { name: 'send_email', source: 'builtin', auto_approve: 'asks_in_chats' },
+      { name: 'delete_task', source: 'builtin', auto_approve: 'asks' },
+      { name: 'mcp_github_delete_repo', source: 'mcp', auto_approve: 'asks' },
+      { name: 'read_file', source: 'builtin', auto_approve: 'runs' },
+      { name: 'set_config', source: 'builtin', auto_approve: 'runs' },
+      { name: 'bash', source: 'builtin' },
+    ] as never)
     renderSection()
 
     await screen.findByTestId('auto-approve-global-switch')
 
-    // Collapsed: the trigger row is visible, but none of the group labels are.
     const trigger = await screen.findByTestId('auto-approve-ask-list-trigger')
-    // UAT defect D-02 (founder decision 2026-09-24): "Still asks every time"
-    // promised something false — several of these tools are on Allow by
-    // default and never ask. Renamed to name the real condition.
     expect(trigger).toHaveTextContent(/always asks when set to ask/i)
     expect(trigger).not.toHaveTextContent(/still asks every time/i)
     expect(screen.queryByTestId('auto-approve-ask-list-content')).not.toBeInTheDocument()
@@ -624,28 +621,22 @@ describe('SecuritySection — ADR-092 Auto-approve global switch', () => {
     fireEvent.click(trigger)
 
     const content = await screen.findByTestId('auto-approve-ask-list-content')
-    // Every one of the eight founder-approved groups must appear once expanded.
-    expect(within(content).getByText('Sending email')).toBeInTheDocument()
-    expect(within(content).getByText('Deleting tasks, agents or workspaces')).toBeInTheDocument()
+    const items = within(content).getAllByRole('listitem')
+    const lines = items.map((item) => item.textContent?.replace(/\s+/g, ' ').trim() ?? '')
+    expect(lines).toHaveLength(3)
+    const sendEmail = lines.find((line) => line.includes('send_email'))
+    expect(sendEmail, 'ask list must have a row for send_email').toBeTruthy()
+    expect(sendEmail, 'ask list send_email row must show the readable name Send email').toContain('Send email')
+    expect(sendEmail, 'ask list send_email row names the chat-only tool').toContain(', in chats')
+    const deleteTask = lines.find((line) => line.includes('delete_task'))
+    expect(deleteTask, 'ask list must have a row for delete_task').toBeTruthy()
+    expect(deleteTask, 'ask list delete_task row must show the readable name Delete task').toContain('Delete task')
     expect(
-      within(content).getByText('Installing skills, setting up an environment or publishing a web preview'),
-    ).toBeInTheDocument()
-    expect(
-      within(content).getByText('Changing or testing settings, providers, channels, agents or skills'),
-    ).toBeInTheDocument()
-    expect(within(content).getByText('Running diagnostics')).toBeInTheDocument()
-    expect(
-      within(content).getByText('Adding or removing connected (MCP) servers, and MCP tools not marked safe'),
-    ).toBeInTheDocument()
-    // Browser parity #2306 FR-043: page scripts and uploads run under
-    // Auto-approve, so their whole group leaves the "always asks" list.
-    expect(within(content).queryByText('Browser scripts and uploads')).not.toBeInTheDocument()
-    expect(
-      within(content).getByText('Mounting a folder, or writing files outside your workspace'),
-    ).toBeInTheDocument()
-    // #920 D3: the old label implied any file outside the workspace asks —
-    // false for reading, listing and searching under Auto.
-    expect(within(content).queryByText('Mounting a folder, or files outside your workspace')).not.toBeInTheDocument()
+      lines.some((line) => line.includes('mcp_github_delete_repo')),
+      'ask list must have a row for mcp_github_delete_repo',
+    ).toBe(true)
+    expect(content).not.toHaveTextContent(/Sending email/)
+    expect(content).not.toHaveTextContent(/Deleting tasks, agents or workspaces/)
   })
 
   it('toggling opens no explainer dialog — the card’s own help text naming the per-chat Auto button replaces the retired turn-on dialog', async () => {
@@ -693,7 +684,7 @@ describe('SecuritySection — ADR-092 Auto-approve global switch', () => {
 
     // FR-015: the bar says the change could not be saved. The old oracle —
     // exactly one error toast from the instant-save mutation — is retired
-    // with the autosave path it belonged to (FR-010 ruling).
+    // with the autosave path it belonged to (FR-010).
     expect(await screen.findByText('1 change could not be saved')).toBeInTheDocument()
     // FR-020 outcome (3): the server's message shows under the row.
     const alert = screen.getAllByRole('alert').find((el) => el.textContent?.includes(SERVER_REFUSAL))
@@ -766,7 +757,7 @@ describe('SecuritySection — US-B4 score control surface', () => {
   })
 })
 
-// ── Credential vault confirmations (ADR-0008 ruling 6, spec FR-OB-040/041) ───
+// ── Credential vault confirmations (ADR-0008, spec FR-OB-040/041) ───
 //
 // Each of the three vault operations gets its OWN confirmation: deleting and
 // re-keying the vault are among the highest-blast-radius operations in the
@@ -829,7 +820,7 @@ describe('SecuritySection — credential vault confirmations', () => {
   it('delete: the confirmation has exactly Cancel and one confirm, and no input', async () => {
     await openDeleteConfirmation()
 
-    // Wireframe round 4 (app.js "delete-key" dialog): title "Delete this
+    // Delete dialog (app.js "delete-key"): title "Delete this
     // key?", ok "Delete key", destructive: true — FR-056 keeps exactly one
     // confirm before the delete. The old "Remove this credential?" /
     // non-destructive styling is replaced by the wireframe.
@@ -909,7 +900,7 @@ describe('SecuritySection — credential vault confirmations', () => {
   })
 })
 
-// D3 (UAT v0.1.1 defects) — hydration must never trigger a spurious PUT.
+// D3 — hydration must never trigger a spurious PUT.
 //
 // Root cause: the security fields start at hardcoded useState defaults ('').
 // Before this fix, useAutoSave's `disabled` option was `!config` — but
@@ -922,7 +913,7 @@ describe('SecuritySection — credential vault confirmations', () => {
 // `GlobalToolPoliciesSection`'s own separate useAutoSave (already gated
 // correctly via `isDraftReady` before this fix — confirmed safe, untouched).
 //
-// #1882 (chief ruling Q1 A, 2026-11-18): the exec-timeout field this probe
+// #1882: the exec-timeout field this probe
 // used no longer exists, and the per-agent rate limits are read from
 // GET /api/v1/security/rate-limits. The hydration probe is now a distinctive
 // pair of values from that route; hydration must send neither a rate-limit

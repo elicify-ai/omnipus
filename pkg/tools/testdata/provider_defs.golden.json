@@ -169,7 +169,7 @@
   },
   {
     "name": "run_doctor",
-    "description": "Run a narrow set of security diagnostic checks (exec egress config, credentials.json/config.json file permissions, audit log directory presence) and return checks_failed_pct — the percentage of THESE FEW checks that failed — plus actionable recommendations. This is NOT a comprehensive security audit: it never looks at sandbox.mode, god-mode, dev_mode_bypass, or Landlock/seccomp availability, so an install with every real protection disabled can still score 0% (\"no risk\"). A low checks_failed_pct means only these specific checks passed, not that the install is secure. No parameters required.",
+    "description": "Run a narrow set of security diagnostic checks (credentials.json/config.json file permissions, audit log directory presence) and return checks_failed_pct — the percentage of THESE FEW checks that failed — plus actionable recommendations. This is NOT a comprehensive security audit: it never looks at sandbox.mode, god-mode, dev_mode_bypass, Landlock/seccomp availability, or outbound network access, so an install with every real protection disabled can still score 0% (\"no risk\"). A low checks_failed_pct means only these specific checks passed, not that the install is secure. No parameters required.",
     "scope": "core",
     "category": "platform",
     "source": "builtin"

@@ -122,7 +122,7 @@ describe('AutoApprovePicker — sends the human-only per-chat toggle', () => {
     })
   })
 
-  // Founder ruling (2026-09-24): a flip in a running chat applies from the
+  // A flip in a running chat applies from the
   // very next tool call, not merely the next message — so the switch must
   // stay enabled AND still send immediately while a turn is streaming; the
   // frame must never be queued or held back until the turn finishes.
@@ -229,7 +229,7 @@ describe('AutoApprovePicker — explains itself via the catalogued Tooltip, not 
     )
   })
 
-  // Founder ruling (2026-09-24): the wording differs by whether this chat
+  // The wording differs by whether this chat
   // has a real session yet — never a "disabled reason" message either way.
   it('names "your first message" with no real session yet', async () => {
     act(() => {
@@ -259,7 +259,7 @@ describe('AutoApprovePicker — explains itself via the catalogued Tooltip, not 
   })
 })
 
-// Founder decision (2026-09-24): Auto works without an enforcing kernel
+// Auto works without an enforcing kernel
 // sandbox — it must never flip back to disabled/off, but the tooltip adds a
 // calm caution in the same tooltip. There is no second badge.
 describe('AutoApprovePicker — no-sandbox caution (2026-09-24)', () => {
@@ -286,11 +286,10 @@ describe('AutoApprovePicker — no-sandbox caution (2026-09-24)', () => {
     const tooltip = screen.getByRole('tooltip')
     expect(tooltip).toHaveTextContent('applies from the next step')
     expect(tooltip).toHaveTextContent(
-      'No kernel sandbox — shell commands ask first unless read-only or operator-allowed.',
+      'No operating system protection here. Most shell commands run without a question.',
     )
-    // The old "checked by reading the command text only" wording described
-    // stale behaviour (2026-09-24 shell-no-sandbox-gate rewording) and must
-    // never reappear.
+    // The retired wording must never reappear.
+    expect(tooltip).not.toHaveTextContent('shell commands ask first')
     expect(tooltip).not.toHaveTextContent('checked by reading the command text only')
   })
 
@@ -305,11 +304,14 @@ describe('AutoApprovePicker — no-sandbox caution (2026-09-24)', () => {
     const trigger = screen.getByTestId('composer-auto-approve-tooltip-trigger')
     fireEvent.focus(trigger)
     const tooltip = screen.getByRole('tooltip')
+    expect(tooltip).not.toHaveTextContent(
+      'No operating system protection here. Most shell commands run without a question.',
+    )
     expect(tooltip).not.toHaveTextContent('kernel sandbox')
   })
 })
 
-// Code-review finding 3: the composer checks `godModeActive` FIRST and
+// The composer checks `godModeActive` FIRST and
 // renders "God Mode" whatever `resolved` says (it's a STRONGER floor than
 // Auto, not the absence of it — useResolvedAutoApprove's own contract). This
 // picker used to ignore `godModeActive` entirely and just render `resolved`
@@ -356,6 +358,7 @@ describe('AutoApprovePicker — God Mode is a stronger floor than this chat’s 
     const tooltip = screen.getByRole('tooltip')
     expect(tooltip).toHaveTextContent(/god mode/i)
     expect(tooltip).toHaveTextContent(/does not apply/i)
+    expect(tooltip).toHaveTextContent(/almost every tool runs without asking/i)
   })
 
   it('flipping does nothing under God Mode — the disabled Switch never fires sendSessionModeUpdate or records a pending choice', async () => {

@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
-	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 )
 
 // EditFileTool edits a file by replacing old_text with new_text.
@@ -68,18 +67,6 @@ func (t *EditFileTool) Parameters() map[string]any {
 		},
 		"required": []string{"path", "old_text", "new_text"},
 	}
-}
-
-// AutoApproveVerdict implements AutoApproveClassifier: edit_file reads and
-// writes one file, and runs under Auto only when that file is inside the
-// workspace or a mount (ADR-092 D9).
-func (t *EditFileTool) AutoApproveVerdict(ctx context.Context, args map[string]any) AutoVerdict {
-	path, ok := args["path"].(string)
-	if !ok {
-		return autoAsks("edit_file: path argument missing")
-	}
-	return autoWorkspaceVerdict(ctx, t.agentHome, t.restrict, t.Name(), FSOpWrite, path, t.patterns,
-		fspolicy.PathGrantAccessRead|fspolicy.PathGrantAccessWrite)
 }
 
 func (t *EditFileTool) Execute(ctx context.Context, args map[string]any) *ToolResult {
@@ -159,18 +146,6 @@ func (t *AppendFileTool) Parameters() map[string]any {
 		},
 		"required": []string{"path", "content"},
 	}
-}
-
-// AutoApproveVerdict implements AutoApproveClassifier: append_file reads the
-// existing content and writes it back extended, and runs under Auto only
-// when the file is inside the workspace or a mount (ADR-092 D9).
-func (t *AppendFileTool) AutoApproveVerdict(ctx context.Context, args map[string]any) AutoVerdict {
-	path, ok := args["path"].(string)
-	if !ok {
-		return autoAsks("append_file: path argument missing")
-	}
-	return autoWorkspaceVerdict(ctx, t.agentHome, t.restrict, t.Name(), FSOpWrite, path, t.patterns,
-		fspolicy.PathGrantAccessRead|fspolicy.PathGrantAccessWrite)
 }
 
 func (t *AppendFileTool) Execute(ctx context.Context, args map[string]any) *ToolResult {

@@ -91,7 +91,7 @@ func TestQ7T35_StoredPolicyTruthTable(t *testing.T) {
 }
 
 func TestQ7T35_OtherToolsKeepTheGodModeFloor_PositiveControl(t *testing.T) {
-	for _, name := range []string{"connect_channel", "set_agent_permissions", "set_config"} {
+	for _, name := range []string{"create_agent", "set_agent_permissions", "set_config"} {
 		for _, global := range []config.ToolPolicy{config.ToolPolicyAsk, config.ToolPolicyDeny} {
 			t.Run(name+"_"+string(global), func(t *testing.T) {
 				cfg := &ToolPolicyCfg{GlobalPolicies: map[string]config.ToolPolicy{name: global}, GodMode: true}

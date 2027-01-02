@@ -58,6 +58,12 @@ properties:
       worker runs isolated once or continues its own chat when recurring. There
       is no other session-mode choice.
     example: false
+  ask_before_approval_steps:
+    type: boolean
+    description: >
+      Optional. True turns Auto off for this task: every step set to Ask
+      waits for a person in its runs; see `Task.ask_before_approval_steps`. Omitted means false.
+    example: false
   priority:
     type: integer
     minimum: 1

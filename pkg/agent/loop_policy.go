@@ -373,8 +373,7 @@ func (al *AgentLoop) loadToolApprover() PolicyApprover {
 // two-key InheritFrom redesign exists to prevent on the write side; this is
 // its read-side half (see pkg/security/approvalgrants_adr057_test.go for the
 // write side, TestCheckGrantOrRequestApproval_UsesActingSessionKey below for
-// this one). ClearSession (session teardown, U17b) uses the same key for the
-// same reason: it is the acting session's own bucket, not a shared one.
+// this one).
 // ADR-092 D4/FR-024 extension: for the "bash" tool specifically, this
 // consultation ALSO checks the prefix-scope grant kind
 // (ApprovalGrantStore.IsPrefixAllowed) alongside the classic exact-
@@ -402,12 +401,11 @@ func (al *AgentLoop) CheckGrantOrRequestApproval(
 		return true, "", false
 	}
 	approver := al.loadToolApprover()
-	approved, denialReason, recordGrant = func() (bool, string, bool) {
-		defer approvalWaits.begin(approvalWaitSession(ctx, sessionID))() // #2181 F-O1D-1: a task run's goal loop holds while this waits
-		return approver.RequestApproval(ctx, al.policyApprovalReq(ctx, sessionID, agentID, toolName, toolCallID, turnID, args))
-	}()
-	al.abortOnSessionStop(ctx, approved, denialReason, sessionID, turnID)
-	return approved, denialReason, recordGrant
+	approved, denialReason = al.askWithPlaceGivenBack(ctx, sessionID, turnID, func(ctx context.Context) (ok bool, reason string) {
+		ok, reason, recordGrant = approver.RequestApproval(ctx, al.policyApprovalReq(ctx, sessionID, agentID, toolName, toolCallID, turnID, args))
+		return ok, reason
+	})
+	return approved, denialReason, approved && recordGrant
 }
 
 // requestApprovalFor is CheckGrantOrRequestApproval for the shell file and
@@ -424,15 +422,17 @@ func (al *AgentLoop) requestApprovalFor(
 	}
 	req := al.policyApprovalReq(ctx, sessionID, agentID, toolName, toolCallID, turnID, args)
 	approver := al.loadToolApprover()
-	func() {
-		defer approvalWaits.begin(approvalWaitSession(ctx, sessionID))() // #2181 F-O1D-1: a task run's goal loop holds while this waits
-		if timed, ok := approver.(AllowanceApprover); ok {
-			approved, denialReason, allowFor = timed.RequestApprovalFor(ctx, req)
+	approved, denialReason = al.askWithPlaceGivenBack(ctx, sessionID, turnID, func(ctx context.Context) (ok bool, reason string) {
+		if timed, isTimed := approver.(AllowanceApprover); isTimed {
+			ok, reason, allowFor = timed.RequestApprovalFor(ctx, req)
 		} else {
-			approved, denialReason, _ = approver.RequestApproval(ctx, req)
+			ok, reason, _ = approver.RequestApproval(ctx, req)
 		}
-	}()
-	al.abortOnSessionStop(ctx, approved, denialReason, sessionID, turnID)
+		return ok, reason
+	})
+	if !approved {
+		allowFor = 0 // a Stop after the answer takes the chosen time back too
+	}
 	return approved, denialReason, allowFor
 }
 
@@ -466,14 +466,14 @@ func (al *AgentLoop) policyApprovalReq(
 }
 
 // abortOnSessionStop ends the exact waiting execution when its approval was
-// withdrawn by a session Stop.
+// withdrawn by a session Stop or gateway shutdown.
 func (al *AgentLoop) abortOnSessionStop(ctx context.Context, approved bool, denialReason, sessionID, turnID string) {
 	// A session Stop is control, not an ordinary refusal for the model to
 	// interpret. The owning chat may have withdrawn this helper's approval
 	// without targeting any of its already-running siblings. End only the
 	// exact execution that was waiting; user Deny/Cancel still just refuse
 	// the call. This also covers shell pre-flight approvals through this gate.
-	if !approved && denialReason == "session canceled" {
+	if !approved && (denialReason == "session canceled" || (denialReason == "restart" && al.isStopping())) {
 		if ts := turnStateFromContext(ctx); ts != nil && ts.transcriptSessionID == sessionID && ts.turnID == turnID {
 			ts.requestHardAbort()
 		}

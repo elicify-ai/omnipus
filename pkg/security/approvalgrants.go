@@ -13,23 +13,17 @@
 //
 // Subjects: an ordinary tool card covers the whole tool, any arguments
 // (founder Q4 B); the bash exact scope keeps the argument fingerprint; the
-// narrow shell cards cover one command family, one path with its access, the
-// named network addresses, or the usual web ports; a skill card covers that
-// skill's permission part.
+// narrow shell cards cover one command family or one path with its access; a
+// skill card covers that skill's permission part.
 //
 // Lengths are measured on a monotonic clock from the moment the allowance is
 // recorded; the reported end is wall-clock. A second answer for the same
 // subject never shortens a running allowance: the later end wins.
-//
-// The per-(session, agent) egress-proxy token stays per session: a shell
-// command's proxy token is seeded from the agent's allowed addresses.
 
 package security
 
 import (
 	"context"
-	cryptorand "crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"sort"
@@ -40,7 +34,6 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
-	"github.com/elicify-ai/omnipus/pkg/testseam"
 )
 
 // bashToolName is the tool name ExecTool.Name() returns (pkg/tools/shell.go),
@@ -48,12 +41,6 @@ import (
 // keeps an argument fingerprint (its exact scope), and only bash grants emit
 // shell.grant_recorded.
 const bashToolName = "bash"
-
-// grantKey scopes an egress-proxy token to one (session, agent) pair.
-type grantKey struct {
-	sessionID string
-	agentID   string
-}
 
 // Allowance lengths offered on cards (C-26).
 const (
@@ -88,10 +75,6 @@ type agentAllowances struct {
 	exact    map[string]time.Duration
 	prefixes []timedPrefix
 	paths    []timedPath
-	// networkAny: the usual web and lookup ports to any address.
-	networkAny time.Duration
-	hasNetwork bool
-	hosts      map[string]time.Duration
 	// skills: skill key -> end (the permission part only).
 	skills map[string]time.Duration
 }
@@ -111,7 +94,7 @@ type timedPath struct {
 // the approval.allowance_ended audit entry.
 type EndedAllowance struct {
 	AgentID string
-	Kind    string // tool, bash_exact, shell_family, path, network, skill
+	Kind    string // tool, bash_exact, shell_family, path, skill
 	Subject string
 }
 
@@ -163,8 +146,6 @@ func (g ShellPrefixGrant) prefixMatches(resolvedBinary string, args []string, ru
 type ApprovalGrantStore struct {
 	mu     sync.Mutex
 	agents map[string]*agentAllowances
-	// networkTokens is the per-(session, agent) egress-proxy run token.
-	networkTokens map[grantKey]string
 
 	wall func() time.Time
 	mono func() time.Duration
@@ -179,10 +160,9 @@ type ApprovalGrantStore struct {
 func NewApprovalGrantStore() *ApprovalGrantStore {
 	start := time.Now()
 	return &ApprovalGrantStore{
-		agents:        make(map[string]*agentAllowances),
-		networkTokens: make(map[grantKey]string),
-		wall:          time.Now,
-		mono:          func() time.Duration { return time.Since(start) },
+		agents: make(map[string]*agentAllowances),
+		wall:   time.Now,
+		mono:   func() time.Duration { return time.Since(start) },
 	}
 }
 
@@ -262,7 +242,7 @@ func (s *ApprovalGrantStore) allowancesFor(agentID string) *agentAllowances {
 	if a == nil {
 		a = &agentAllowances{
 			tools: map[string]time.Duration{}, exact: map[string]time.Duration{},
-			hosts: map[string]time.Duration{}, skills: map[string]time.Duration{},
+			skills: map[string]time.Duration{},
 		}
 		s.agents[agentID] = a
 	}
@@ -539,183 +519,6 @@ func (s *ApprovalGrantStore) AllPathGrants() []fspolicy.PathGrant {
 	return out
 }
 
-func (s *ApprovalGrantStore) recordNetwork(agentID string, hosts []string, d time.Duration) (time.Time, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	a := s.allowancesFor(agentID)
-	added := false
-	var end time.Duration
-	named := false
-	for _, h := range hosts {
-		if h == "" {
-			continue
-		}
-		named = true
-		cur, had := a.hosts[h]
-		a.hosts[h] = s.extend(cur, had, d)
-		added = added || !had
-		end = a.hosts[h]
-	}
-	if !named {
-		a.networkAny = s.extend(a.networkAny, a.hasNetwork, d)
-		added = added || !a.hasNetwork
-		a.hasNetwork = true
-		end = a.networkAny
-	}
-	return s.wallEnd(end), added
-}
-
-// RecordNetworkGrant stores an allowance for the usual web and lookup ports
-// to any address, with no end.
-func (s *ApprovalGrantStore) RecordNetworkGrant(sessionID, agentID string) bool {
-	return s.RecordNetworkGrantWithHosts(sessionID, agentID, nil)
-}
-
-// RecordNetworkGrantWithHosts stores a network allowance with no end: the
-// named addresses, or (none named) the usual ports to any address.
-func (s *ApprovalGrantStore) RecordNetworkGrantWithHosts(sessionID, agentID string, hosts []string) bool {
-	if s == nil || sessionID == "" || agentID == "" {
-		return false
-	}
-	if _, added := s.recordNetwork(agentID, hosts, noEnd); added {
-		var extra map[string]any
-		if len(hosts) > 0 {
-			extra = map[string]any{"hosts": hosts}
-		}
-		s.emitGrantRecorded(audit.ShellGrantScopeNetworkWidening, "", agentID, sessionID, bashToolName, extra)
-	}
-	return true
-}
-
-// RecordNetworkGrantFor stores a timed network allowance.
-func (s *ApprovalGrantStore) RecordNetworkGrantFor(agentID string, hosts []string, d time.Duration) (time.Time, bool) {
-	if s == nil || agentID == "" || d <= 0 {
-		return time.Time{}, false
-	}
-	end, _ := s.recordNetwork(agentID, hosts, d)
-	extra := map[string]any{"duration": d.String(), "expires_at": end.UTC().Format(time.RFC3339)}
-	if len(hosts) > 0 {
-		extra["hosts"] = hosts
-	}
-	s.emitGrantRecorded(audit.ShellGrantScopeNetworkWidening, "", agentID, "", bashToolName, extra)
-	return end, true
-}
-
-// RecordNetworkHosts adds named addresses with no end (the idempotent
-// re-push of an approved host set).
-func (s *ApprovalGrantStore) RecordNetworkHosts(sessionID, agentID string, hosts []string) bool {
-	if s == nil || sessionID == "" || agentID == "" || len(hosts) == 0 {
-		return false
-	}
-	if _, added := s.recordNetwork(agentID, hosts, noEnd); added {
-		s.emitGrantRecorded(audit.ShellGrantScopeNetworkWidening, "", agentID, sessionID, bashToolName, map[string]any{"hosts": hosts})
-	}
-	return true
-}
-
-// HasNetworkGrant reports whether the agent holds a running network
-// allowance: the "usual ports to any address" one or one for named
-// addresses (NetworkHostsFor lists those), as before the agent-keyed store.
-func (s *ApprovalGrantStore) HasNetworkGrant(sessionID, agentID string) bool {
-	if s == nil || sessionID == "" || agentID == "" {
-		return false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	a := s.agents[agentID]
-	if a == nil {
-		return false
-	}
-	if a.hasNetwork && s.live(a.networkAny) {
-		return true
-	}
-	for _, end := range a.hosts {
-		if s.live(end) {
-			return true
-		}
-	}
-	return false
-}
-
-// NetworkAllowanceEnd reports, read-only, when the agent's running network
-// allowance that covers hosts ends — for a person-facing "already allowed
-// until" sentence (P8 §5.1). It records and widens nothing. With hosts, each
-// must hold its own running named allowance (matched case-insensitively, as
-// the shell pre-flight matches them) and the earliest end wins. With none,
-// coverage is HasNetworkGrant's: the any-address allowance, else any running
-// named one, and the end is the latest of those. ok is false when nothing
-// running covers them; a zero time with ok means the allowance has no end.
-func (s *ApprovalGrantStore) NetworkAllowanceEnd(agentID string, hosts []string) (time.Time, bool) {
-	if s == nil || agentID == "" {
-		return time.Time{}, false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	a := s.agents[agentID]
-	if a == nil {
-		return time.Time{}, false
-	}
-	if len(hosts) > 0 {
-		return s.namedNetworkEnd(a, hosts)
-	}
-	if a.hasNetwork && s.live(a.networkAny) {
-		return s.wallEnd(a.networkAny), true
-	}
-	var latest time.Duration
-	found := false
-	for _, end := range a.hosts {
-		if s.live(end) && (!found || end == noEnd || (latest != noEnd && end > latest)) {
-			latest, found = end, true
-		}
-	}
-	if !found {
-		return time.Time{}, false
-	}
-	return s.wallEnd(latest), true
-}
-
-// namedNetworkEnd is NetworkAllowanceEnd for named hosts. Caller holds s.mu.
-func (s *ApprovalGrantStore) namedNetworkEnd(a *agentAllowances, hosts []string) (time.Time, bool) {
-	earliest := noEnd
-	for _, want := range hosts {
-		end, ok := time.Duration(0), false
-		for h, e := range a.hosts {
-			if strings.EqualFold(h, want) && s.live(e) {
-				end, ok = e, true
-				break
-			}
-		}
-		if !ok {
-			return time.Time{}, false
-		}
-		if end != noEnd && (earliest == noEnd || end < earliest) {
-			earliest = end
-		}
-	}
-	return s.wallEnd(earliest), true
-}
-
-// NetworkHostsFor returns the agent's running named-address allowances.
-func (s *ApprovalGrantStore) NetworkHostsFor(sessionID, agentID string) []string {
-	if s == nil || sessionID == "" || agentID == "" {
-		return nil
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	a := s.agents[agentID]
-	if a == nil {
-		return nil
-	}
-	var out []string
-	for h, end := range a.hosts {
-		if s.live(end) {
-			out = append(out, h)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
 // RecordSkillAllowance stores a timed allowance of a skill's permission part
 // (C-24, C-26). It never counts as a trust approval.
 func (s *ApprovalGrantStore) RecordSkillAllowance(agentID, skillKey string, d time.Duration) (time.Time, bool) {
@@ -743,67 +546,6 @@ func (s *ApprovalGrantStore) IsSkillAllowed(agentID, skillKey string) bool {
 	}
 	end, ok := a.skills[skillKey]
 	return ok && s.live(end)
-}
-
-// SessionEgressToken returns (minting once) the (session, agent) egress
-// token.
-func (s *ApprovalGrantStore) SessionEgressToken(sessionID, agentID string) string {
-	if s == nil || sessionID == "" || agentID == "" {
-		return ""
-	}
-	key := grantKey{sessionID: sessionID, agentID: agentID}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if tok, ok := s.networkTokens[key]; ok {
-		return tok
-	}
-	tok := newEgressToken()
-	s.networkTokens[key] = tok
-	return tok
-}
-
-func newEgressToken() string {
-	testseam.EgressTokenMinted(testseam.EgressTokenSession) // no-op outside the s1seams test build
-	buf := make([]byte, 16)
-	if _, err := cryptorand.Read(buf); err != nil {
-		return ""
-	}
-	return hex.EncodeToString(buf)
-}
-
-// NetworkTokensForSession lists the session's egress tokens (for revocation
-// at session end).
-func (s *ApprovalGrantStore) NetworkTokensForSession(sessionID string) []string {
-	if s == nil || sessionID == "" {
-		return nil
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []string
-	for key, tok := range s.networkTokens {
-		if key.sessionID == sessionID && tok != "" {
-			out = append(out, tok)
-		}
-	}
-	return out
-}
-
-// NetworkTokensForAgent lists the agent's live egress tokens in every
-// session, for revocation when a bash allowance ends (C-26).
-func (s *ApprovalGrantStore) NetworkTokensForAgent(agentID string) []string {
-	if s == nil || agentID == "" {
-		return nil
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []string
-	for key, tok := range s.networkTokens {
-		if key.agentID == agentID && tok != "" {
-			out = append(out, tok)
-		}
-	}
-	sort.Strings(out)
-	return out
 }
 
 // InheritFrom copies no allowances any more: a helper the agent starts for
@@ -839,39 +581,14 @@ func (s *ApprovalGrantStore) InheritInvalidKeyCount() int64 {
 	return s.inheritInvalidKey.Load()
 }
 
-// ClearSession forgets the session's egress tokens. Allowances belong to the
-// agent and are not cleared (C-26).
-func (s *ApprovalGrantStore) ClearSession(sessionID string) {
-	if s == nil || sessionID == "" {
+// ClearAgent drops every allowance of a deleted agent.
+func (s *ApprovalGrantStore) ClearAgent(agentID string) {
+	if s == nil || agentID == "" {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for key := range s.networkTokens {
-		if key.sessionID == sessionID {
-			delete(s.networkTokens, key)
-		}
-	}
-}
-
-// ClearAgent drops every allowance and egress token of a deleted agent and
-// returns the tokens so the caller can revoke them at the proxy.
-func (s *ApprovalGrantStore) ClearAgent(agentID string) []string {
-	if s == nil || agentID == "" {
-		return nil
-	}
-	s.mu.Lock()
 	delete(s.agents, agentID)
-	var tokens []string
-	for key, tok := range s.networkTokens {
-		if key.agentID == agentID {
-			tokens = append(tokens, tok)
-			delete(s.networkTokens, key)
-		}
-	}
-	s.mu.Unlock()
-	sort.Strings(tokens)
-	return tokens
 }
 
 // AllowanceSubjectSkillPrefix marks a skill key in EndFor's key argument.
@@ -881,8 +598,7 @@ const AllowanceSubjectSkillPrefix = "skill:"
 // each agent in agentIDs (nil = every agent) and returns them for the audit
 // (C-26 point 7). key is a tool name, an MCP server wildcard mcp_<S>_*
 // (every tool of that server), or "skill:<skill key>". Ending a bash
-// permission ends every bash allowance kind; the caller revokes the agent's
-// egress tokens.
+// permission ends every bash allowance kind.
 func (s *ApprovalGrantStore) EndFor(agentIDs []string, key string) []EndedAllowance {
 	if s == nil || key == "" {
 		return nil
@@ -957,16 +673,6 @@ func (s *ApprovalGrantStore) endForAgent(id string, a *agentAllowances, key stri
 			ended = append(ended, EndedAllowance{AgentID: id, Kind: "path", Subject: p.grant.Path})
 		}
 	}
-	for h, end := range a.hosts {
-		if s.live(end) {
-			ended = append(ended, EndedAllowance{AgentID: id, Kind: "network", Subject: h})
-		}
-	}
-	if a.hasNetwork && s.live(a.networkAny) {
-		ended = append(ended, EndedAllowance{AgentID: id, Kind: "network", Subject: "*"})
-	}
 	a.prefixes, a.paths = nil, nil
-	a.hosts = map[string]time.Duration{}
-	a.hasNetwork, a.networkAny = false, 0
 	return ended
 }

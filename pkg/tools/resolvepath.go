@@ -1452,7 +1452,7 @@ func (rp *resolvePath) resolveValidatedPath() (*PathHandle, error) {
 			if handle, ok, ownErr := rp.ownPlaceHandle(realAbs); ok {
 				return handle, ownErr
 			}
-			return nil, fmt.Errorf("%w: %q resolves to %q, outside the effective working directory %q and no mount covers it",
+			return nil, fmt.Errorf("%w: %q resolves to %q, outside the effective working directory %q and no mount covers it; to write there, first connect the folder it is in to this workspace with request_mount",
 				ErrOutsideScope, rp.rawPath, realAbs, rp.policy.WorkDir)
 
 		case FSOpExec:
@@ -2014,12 +2014,13 @@ func ResolveTurnFSPolicy(ctx context.Context, agentHome string, restrict bool, g
 		}
 		// Skills spec r15 §6.1 item 1: the loadable set and the editor read
 		// extension are filled here and nowhere else.
-		auth := resolveTurnSkillAuthority(policy.HomeGuard.Home, ToolAgentID(ctx))
+		asksSettled := skillAsksSettled(ctx)
+		auth := resolveTurnSkillAuthority(policy.HomeGuard.Home, ToolAgentID(ctx), asksSettled)
 		policy.HomeGuard.SkillFolders = auth.folders
 		policy.HomeGuard.SkillsReadAll = auth.readAll
 		policy.HomeGuard.InstalledSkillGates = auth.gates
 		// C-25: project skill folders under the reachable mounts.
-		policy.HomeGuard.ProjectSkillGates = projectSkillGates(policy.HomeGuard.Home, ToolAgentID(ctx), mountWorkspaceID, policy.AllowedRoots)
+		policy.HomeGuard.ProjectSkillGates = projectSkillGates(policy.HomeGuard.Home, ToolAgentID(ctx), mountWorkspaceID, policy.AllowedRoots, asksSettled)
 		warnAppLevelOnlyGates(ToolTurnID(ctx), policy.HomeGuard.ProjectSkillGates)
 	}
 

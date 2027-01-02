@@ -21,7 +21,6 @@ required:
   - agent_id
   - session_id
   - turn_id
-  - expires_in_ms
   - offered_actions
   - allow_durations
 additionalProperties: false
@@ -76,7 +75,9 @@ properties:
     minimum: 0
     maximum: 86400000
     description: >
-      Relative expiry in milliseconds from receipt. The SPA computes
+      Relative expiry in milliseconds from receipt. Absent means the request
+      has no time limit (the run of a task waits until it is answered or
+      stopped); 0 means it has expired. The SPA computes
       expiresAt = Date.now() + expires_in_ms. Using a relative delta avoids
       clock-skew between server and browser (OBS-004). Minimum 0 (no negative
       expiry); maximum 86400000 (24 hours — prevents absurd expiry windows).
