@@ -353,7 +353,7 @@ var allStaticToolNames = []string{
 	"connect_channel", "connect_mailbox", "set_agent_permissions",
 	"read_conversation", "list_mailboxes",
 	// channels-spec-r8 FR-032: the dedicated outbound-list writer, implemented
-	// in pkg/sysagent/tools; ships Ask.
+	// in pkg/sysagent/tools and always asking (FR-036).
 	"set_channel_outbound",
 }
 
@@ -1025,8 +1025,9 @@ func NewCustomAgentToolsCfg() *config.AgentToolsCfg {
 				// ceiling raise does not remove the agent's Ask posture.
 				"environment_setup": ask,
 				"bash":              config.ToolPolicyDeny,
-				// Every chat-capable agent may change a connection's posting
-				// list; it ships Ask, and workers are denied below.
+				// Founder Q4 (2026-11-03): every chat-capable agent may change
+				// a connection's posting list, always with a fresh approval
+				// (channels-spec-r8 FR-036); workers are denied below.
 				"set_channel_outbound": ask,
 			}),
 		},

@@ -343,7 +343,7 @@ type approvalRegistryV2 struct {
 	mu      sync.Mutex
 	entries map[string]*approvalEntry // approval_id → entry
 
-	// approvedCalls correlates an approved exact-action call with its approval
+	// approvedCalls correlates an approved always-ask call with its approval
 	// for the writer-outcome audit record (channels security S3). It has its
 	// own lock; see approvals_consent.go.
 	approvedCalls approvedCallIndex

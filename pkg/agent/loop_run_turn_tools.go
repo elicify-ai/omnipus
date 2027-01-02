@@ -721,7 +721,6 @@ func (ex *agentLoopRunTurnToolsExecute) resolveAskPolicy(tc providers.ToolCall) 
 	}
 	ex.stageInstallOnAllow(tc)
 	if ex.toctouPolicy != "ask" {
-		ex.prepareOutboundWithoutCard(tc) // a stored Allow, or God Mode in force
 		return agentLoopRunTurnToolsExecuteNext
 	}
 	// An early Allow candidate can resolve to Ask after live policy or the
@@ -795,7 +794,6 @@ func (ex *agentLoopRunTurnToolsExecute) resolveAskPolicy(tc providers.ToolCall) 
 			// enforcement does not ask a second time for this call.
 			ex.ruleAskSettled = true
 		}
-		ex.prepareOutboundWithoutCard(tc) // Auto-approve
 		return agentLoopRunTurnToolsExecuteNext
 	}
 	if ex.step != nil {

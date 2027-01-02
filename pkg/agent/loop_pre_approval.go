@@ -4,12 +4,10 @@ package agent
 
 import (
 	"context"
-	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
-	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -69,24 +67,6 @@ func (ex *agentLoopRunTurnToolsExecute) prepareApprovalRequest(tc providers.Tool
 		return requestArgs, true
 	}
 	return tools.WithApprovalContext(rt.turnCtx, tool, requestArgs), false
-}
-
-// prepareOutboundWithoutCard runs the same preparation for a
-// set_channel_outbound call that runs without an approval card and names no
-// expected_revision: the tool reads the current setting itself, and the
-// revision it read rides the execution context as it does after a card. A
-// revision the call does name is left to the tool. A refusal is the call's
-// result; the tool is not executed, and no Auto-approve row is written for it.
-func (ex *agentLoopRunTurnToolsExecute) prepareOutboundWithoutCard(tc providers.ToolCall) {
-	if ex.toolName != systools.ChannelOutboundToolName {
-		return
-	}
-	if revision, _ := ex.toolArgs["expected_revision"].(string); strings.TrimSpace(revision) != "" {
-		return
-	}
-	if _, refused := ex.prepareApprovalRequest(tc, ex.recordArgs); refused {
-		ex.autoPin = tools.AutoVerdict{}
-	}
 }
 
 // executeOrPreRefused executes the call, or returns the tool's pre-approval

@@ -77,7 +77,7 @@ var administrativeToolNames = map[string]struct{}{
 	"connect_channel": {},
 	// set_channel_outbound (channels FR-032): changes which people and groups
 	// a connection may start messages to; every chat-capable agent may use it
-	// and it ships Ask.
+	// (founder Q4, 2026-11-03), and it always asks.
 	"set_channel_outbound": {},
 	"configure_provider":   {},
 	"set_config":           {},
