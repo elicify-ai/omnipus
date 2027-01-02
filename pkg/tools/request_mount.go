@@ -163,11 +163,7 @@ func (t *RequestMountTool) Execute(ctx context.Context, args map[string]any) *To
 	// second chance for the three to disagree.
 	resolved, warning, err := workspace.CheckMountTarget(hostPath, t.homePath)
 	if err != nil {
-		var program *workspace.ProgramFolderError
-		if errors.As(err, &program) {
-			return ErrorResult(program.Reason())
-		}
-		return ErrorResult(fmt.Sprintf("request_mount: %v", err))
+		return mountTargetRefusal(err)
 	}
 
 	name := mountNameFromHostPath(resolved)
@@ -209,22 +205,30 @@ func mountNoteForAgent(resolved, homePath string) string {
 	}
 }
 
-// CheckBeforeApproval refuses a request for an Omnipus program folder before
-// any approval card is shown (office-preview spec §3.2, FR-049): such a mount
-// can never be created, so asking the person to approve it — or offering
-// Always Allow for it — would only mislead them. Every other request goes to
-// approval as usual; Execute re-checks the full rule after approval.
+// CheckBeforeApproval refuses a folder that can never be connected (Omnipus's
+// data and program folders, folders of the operating system) before any
+// approval card is shown: asking the person to approve it would only mislead
+// them. Every other request goes to approval as usual; Execute re-checks the
+// full rule after approval.
 func (t *RequestMountTool) CheckBeforeApproval(_ context.Context, args map[string]any) *ToolResult {
 	hostPath := requestMountHostPath(args)
 	if hostPath == "" || !filepath.IsAbs(hostPath) {
 		return nil
 	}
 	_, _, err := workspace.CheckMountTarget(hostPath, t.homePath)
+	if errors.Is(err, workspace.ErrMountRefused) {
+		return mountTargetRefusal(err)
+	}
+	return nil
+}
+
+// mountTargetRefusal is the answer for a folder CheckMountTarget does not take.
+func mountTargetRefusal(err error) *ToolResult {
 	var program *workspace.ProgramFolderError
 	if errors.As(err, &program) {
 		return ErrorResult(program.Reason())
 	}
-	return nil
+	return ErrorResult(fmt.Sprintf("request_mount: %v", err))
 }
 
 // requestMountHostPath is the requested folder: host_path, or its path alias
