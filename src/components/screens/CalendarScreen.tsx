@@ -47,6 +47,7 @@ import type {
 import { CalendarEventSlideOver } from '@/components/calendar/CalendarEventSlideOver'
 import { TaskDetailSlideOver } from '@/components/workspaces/TaskDetailSlideOver'
 import { QueryErrorState } from '@/components/shared/QueryErrorState'
+import { Callout } from '@/components/ui/callout'
 import { cn } from '@/lib/utils'
 
 interface CalendarScreenProps {
@@ -119,6 +120,8 @@ export function CalendarScreen({ workspaceId, focus }: CalendarScreenProps) {
   const {
     data: occurrenceSets = [],
     isError: occurrencesError,
+    isSuccess: occurrencesSuccess,
+    fetchStatus: occurrencesFetchStatus,
   } = useOccurrences({
     workspaceId,
     activeStart: activeRange?.start ?? new Date(0),
@@ -135,10 +138,16 @@ export function CalendarScreen({ workspaceId, focus }: CalendarScreenProps) {
     }
   }, [occurrencesError, addToast])
 
-  const events = useMemo(
-    () => mapToCalendarEvents(tasks, occurrenceSets),
-    [tasks, occurrenceSets],
-  )
+  // #2418: the mapping also reports every occurrence set whose task is not in
+  // the loaded task list. The collector fills a LOCAL array only — this memo
+  // runs while rendering, so it must never touch state.
+  const { events, missingTaskIds } = useMemo(() => {
+    const missing: string[] = []
+    const mapped = mapToCalendarEvents(tasks, occurrenceSets, undefined, undefined, (taskId) => {
+      missing.push(taskId)
+    })
+    return { events: mapped, missingTaskIds: missing }
+  }, [tasks, occurrenceSets])
 
   // ── Agent filter (FR-015 / US-4) ─────────────────────────────────────────
   // Client-side only — SC-004 requires ZERO additional network requests for
@@ -193,6 +202,51 @@ export function CalendarScreen({ workspaceId, focus }: CalendarScreenProps) {
   useEffect(() => {
     if (tasksError) addToast({ message: "Couldn't load tasks", variant: 'error' })
   }, [tasksError, addToast])
+
+  // ── Dates that arrived without their task (#2418) ────────────────────────────
+  // mapToCalendarEvents drops an occurrence set whose task is missing (never a
+  // phantom event) and reports it through `onMissingTask`; this notice is where
+  // that report becomes visible. It is only considered when BOTH requests have
+  // settled AND succeeded — a refetch still in flight (for example one a task
+  // creation just triggered) would read a just-created task as missing. Before
+  // showing anything, the task list is loaded once more through a direct one-shot
+  // fetch (it writes no query cache, so it cannot re-trigger this effect — no
+  // refetch loop; at most one check is in flight): the notice appears only for a
+  // task that is STILL missing, and it stays visible while that is true and goes
+  // away by itself when the data says otherwise.
+  const [missingTasksNotice, setMissingTasksNotice] = useState(false)
+  const verifyingMissingTasksRef = useRef(false)
+  useEffect(() => {
+    if (missingTaskIds.length === 0) {
+      setMissingTasksNotice(false)
+      return
+    }
+    const bothSettledAndSucceeded =
+      tasksSuccess &&
+      occurrencesSuccess &&
+      tasksFetchStatus === 'idle' &&
+      occurrencesFetchStatus === 'idle'
+    if (!bothSettledAndSucceeded || verifyingMissingTasksRef.current) return
+    verifyingMissingTasksRef.current = true
+    let cancelled = false
+    void (async () => {
+      try {
+        const fresh = await fetchTasks({ workspace_id: workspaceId })
+        if (cancelled) return
+        const knownIds = new Set(fresh.map((t) => t.id))
+        setMissingTasksNotice(missingTaskIds.some((id) => !knownIds.has(id)))
+      } catch {
+        // The re-check itself failed: without a confirmed still-missing task the
+        // notice stays hidden rather than claim a problem it cannot prove.
+        if (!cancelled) setMissingTasksNotice(false)
+      } finally {
+        verifyingMissingTasksRef.current = false
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [missingTaskIds, workspaceId, tasksSuccess, occurrencesSuccess, tasksFetchStatus, occurrencesFetchStatus])
 
   // ── Toolbar state (driven by FullCalendar's datesSet) ─────────────────────────
   // SP-39: Calendar docks on Week by default — the initial view is Week, both
@@ -571,6 +625,18 @@ export function CalendarScreen({ workspaceId, focus }: CalendarScreenProps) {
           agentRosterError={teamError}
         />
       </div>
+
+      {/* #2418 — an occurrence date arrived whose task never made it into the
+          loaded task list (confirmed by a one-shot re-check above). The notice
+          sits in the screen's existing stack between toolbar and grid and is
+          rendered only while the condition is true. */}
+      {missingTasksNotice && (
+        <div className="flex-shrink-0 w-full min-w-0 px-[var(--space-2-5)] pt-[var(--space-2-5)]">
+          <Callout variant="warning" data-testid="calendar-missing-tasks-notice">
+            Some scheduled tasks couldn't be shown. Reload the page to try again.
+          </Callout>
+        </div>
+      )}
 
       <div
         ref={calendarAreaRef}
