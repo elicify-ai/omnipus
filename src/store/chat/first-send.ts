@@ -10,7 +10,7 @@ import type { DraftFile } from '@/store/chat/draft-state'
 import type { MessageFrame } from '@/lib/api/generated/asyncapi-types'
 import type { WsConnection } from '@/lib/ws'
 import { applyMessageArray } from './session'
-import { readChatChoice } from './drafts'
+import { addUnsentItem, canonical, readChatChoice } from './drafts'
 import { markAbandonedQueueItems, withoutQueuedMessage } from './queue-target'
 import type { ChatMessage, ChatStore, FirstSendStatus, MediaAttachment, PendingFirstSend, SessionChatState } from './types'
 
@@ -239,6 +239,38 @@ export function startOrdinaryFirstSend(
   armFirstSendDeadline(context, pending.clientMessageId, attemptGeneration)
 }
 
+/** The uploaded files of a sent message: its refs, with the names and previews its bubble shows. */
+function uploadedFilesOf(refs: readonly string[] | undefined, shown: readonly MediaAttachment[] | undefined): DraftFile[] {
+  return (refs ?? []).map((ref, index) => {
+    const media = shown?.[index]
+    return { kind: 'uploaded', id: ref, ref, workspaceId: null, name: media?.filename ?? ref, mime: media?.contentType ?? '', previewUrl: media?.url ?? mediaRefURL(ref) }
+  })
+}
+
+/**
+ * #1832: chat `sessionId` was deleted while this tab still checked its first
+ * message (`checking_chat` / `check_failed`). That record offers Open to the
+ * chat, so it is cleared and its text becomes a "Deleted chat" row. Reads the
+ * raw record, as the Unsent list does: the chat's messages may be released by
+ * now. Its id counts as abandoned, so a late answer is ignored.
+ */
+export function keepFirstSendOfDeletedChat({ get, set }: Pick<FirstSendContext, 'get' | 'set'>, sessionId: string): void {
+  const pending = get().pendingFirstSend
+  if (!pending) return
+  const { payload, clientMessageId } = pending
+  if (pending.sessionId !== sessionId && canonical(payload.origin?.new_chat_key) !== sessionId) return
+  const shown = findFirstSendMessage(get().sessionsById[sessionId], clientMessageId)?.media
+  set((state) => ({
+    pendingFirstSend: null,
+    abandonedFirstSendIds: [...state.abandonedFirstSendIds, clientMessageId],
+    firstSendGeneration: state.firstSendGeneration + 1,
+  }))
+  addUnsentItem({
+    kind: 'deleted', key: sessionId, text: payload.content, files: uploadedFilesOf(payload.media, shown), libraryPicks: [],
+    reason: null, agentId: payload.agent_id ?? null, workspaceId: pending.workspaceId,
+  })
+}
+
 export function createFirstSendActions(context: FirstSendContext): Pick<ChatStore,
   'retryFirstSend' | 'reattachFirstSend' | 'markFirstSendDisconnected' | 'abandonPendingFirstSend' | 'discardQueuedMessage' | 'generateFirstSendAgain'
 > {
@@ -321,10 +353,7 @@ export function createFirstSendActions(context: FirstSendContext): Pick<ChatStor
       // This is a new turn in a known session, never a same-ID delivery retry.
       // #1428 step 2 (spec 4.6.1, Generate again row): captured at the click,
       // through the send pipeline, origin {chat, that chat}, not navigation-sensitive.
-      const files: DraftFile[] = (message.mediaRefs ?? []).map((ref, index) => {
-        const media = message.media?.[index]
-        return { kind: 'uploaded', id: ref, ref, workspaceId: null, name: media?.filename ?? ref, mime: media?.contentType ?? '', previewUrl: media?.url ?? mediaRefURL(ref) }
-      })
+      const files = uploadedFilesOf(message.mediaRefs, message.media)
       void sendToChat('Generate again', {
         text: message.content,
         sessionId: sid,
