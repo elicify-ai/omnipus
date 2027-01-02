@@ -84,7 +84,7 @@ var (
 	// dial tcp: lookup … no such host — the connection-drop vocabulary an
 	// internet outage produces; ClassifyError maps it to FailoverTimeout
 	// (retriable, marked) and RetryCauseOf reports RetryCauseNetwork.
-	reproOutageErr = errors.New("dial tcp: lookup openrouter.ai: no such host")
+	errReproOutage = errors.New("dial tcp: lookup openrouter.ai: no such host")
 )
 
 // reproStart is the fixed fake-clock start (the live log's time zone).
@@ -123,7 +123,7 @@ func reproRun(calls map[string]int, fail func() bool) func(context.Context, stri
 	return func(_ context.Context, provider, model string) (*LLMResponse, error) {
 		calls[ModelKey(provider, model)]++
 		if fail() {
-			return nil, reproOutageErr
+			return nil, errReproOutage
 		}
 		return &LLMResponse{Content: "ok"}, nil
 	}
@@ -167,6 +167,82 @@ func reproRequireCause(t *testing.T, err error, want string) {
 	t.Helper()
 	if got := RetryCauseOf(err); got != want {
 		t.Fatalf("test instrument: RetryCauseOf(%v) = %q, want %q", err, got, want)
+	}
+}
+
+func reproBalanceErr() error {
+	return &common.ProviderError{
+		Status:      402,
+		ContentType: "application/json",
+		Body:        `{"error":{"message":"insufficient credits"}}`,
+	}
+}
+
+// reproFail runs one real call that fails with err and requires that the
+// failure reached the tracker (one attempt, really called, not skipped).
+func reproFail(t *testing.T, ct *CooldownTracker, clock *reproClock, cands []FallbackCandidate, err error) {
+	t.Helper()
+	_, got := reproChain(ct, clock).Execute(context.Background(), cands, reproFailWith(err))
+	reproRequireMarked(t, got)
+}
+
+// reproRequireMarked pins the instrument: the call ended with exactly one
+// attempt that really ran. A skipped attempt never reaches the tracker, and
+// then "nothing changed" would prove nothing.
+func reproRequireMarked(t *testing.T, err error) {
+	t.Helper()
+	var ex *FallbackExhaustedError
+	if !errors.As(err, &ex) {
+		t.Fatalf("test instrument: want FallbackExhaustedError, got %T: %v", err, err)
+	}
+	if len(ex.Attempts) != 1 || ex.Attempts[0].Skipped {
+		t.Fatalf("test instrument: want one attempt that really ran, got %+v", ex.Attempts)
+	}
+}
+
+// reproInFlight starts a call that passes the availability check, enters the
+// provider and waits there. The returned func lets it fail with err, at the
+// fake-clock time of that moment, and returns once the failure is marked.
+func reproInFlight(t *testing.T, ct *CooldownTracker, clock *reproClock, cands []FallbackCandidate, err error) func() {
+	t.Helper()
+	arrived := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseOnce) // a test that stops early leaves no blocked call behind
+	var once sync.Once
+	run := func(context.Context, string, string) (*LLMResponse, error) {
+		once.Do(func() {
+			close(arrived)
+			<-release
+		})
+		return nil, err
+	}
+	go func() {
+		_, execErr := reproChain(ct, clock).Execute(context.Background(), cands, run)
+		done <- execErr
+	}()
+	select {
+	case <-arrived:
+	case execErr := <-done:
+		t.Fatalf("test instrument: the call ended before it reached the provider: %v", execErr)
+	}
+	return func() {
+		t.Helper()
+		releaseOnce()
+		reproRequireMarked(t, <-done)
+	}
+}
+
+// reproRequireState requires the error count and the exact end of the pause.
+func reproRequireState(t *testing.T, when string, ct *CooldownTracker, key string, wantCount int, wantEnd time.Time) {
+	t.Helper()
+	if got := ct.ErrorCount(key); got != wantCount {
+		t.Errorf("%s: ErrorCount = %d, want %d", when, got, wantCount)
+	}
+	if got := reproCooldownEnd(ct, key); !got.Equal(wantEnd) {
+		t.Errorf("%s: pause ends at %s, want %s (off by %s)",
+			when, got.Format(time.TimeOnly), wantEnd.Format(time.TimeOnly), got.Sub(wantEnd))
 	}
 }
 
@@ -242,7 +318,7 @@ func TestCooldown2515_OutageRecoversWithinOneMinute(t *testing.T) {
 	clock := newReproClock(start)
 	chain := reproNewChain(clock)
 	ct := ct_of(chain)
-	reproRequireCause(t, reproOutageErr, RetryCauseNetwork)
+	reproRequireCause(t, errReproOutage, RetryCauseNetwork)
 
 	const outage = 35 * time.Minute
 	calls := map[string]int{}
@@ -315,7 +391,7 @@ func TestCooldown2515_OutageRecoversWithinOneMinute(t *testing.T) {
 func TestCooldown2515_ThreeAgentsInFlightNetworkPause(t *testing.T) {
 	clock := newReproClock(reproStart())
 	ct := reproTracker(clock)
-	reproRequireCause(t, reproOutageErr, RetryCauseNetwork)
+	reproRequireCause(t, errReproOutage, RetryCauseNetwork)
 
 	arrived := make(chan struct{}, 3)
 	release := make(chan struct{})
@@ -326,7 +402,7 @@ func TestCooldown2515_ThreeAgentsInFlightNetworkPause(t *testing.T) {
 				arrived <- struct{}{}
 				<-release
 			})
-			return nil, reproOutageErr
+			return nil, errReproOutage
 		}
 	}
 
@@ -371,7 +447,7 @@ func TestCooldown2515_ThreeAgentsInFlightNetworkPause(t *testing.T) {
 
 	// Later one more failure (07:29 -> 08:01 is ~32 minutes later).
 	clock.Advance(32 * time.Minute)
-	if _, err := reproChain(ct, clock).Execute(context.Background(), reproCands, reproFailWith(reproOutageErr)); err == nil {
+	if _, err := reproChain(ct, clock).Execute(context.Background(), reproCands, reproFailWith(errReproOutage)); err == nil {
 		t.Fatal("later failure: Execute succeeded, want failure")
 	}
 	later := clock.Now()
@@ -405,7 +481,7 @@ func TestCooldown2515_RateLimitNetworkRateLimitPauses(t *testing.T) {
 	key := ModelKey(cands[0].Provider, cands[0].Model)
 
 	rateLimit := reproRateLimitErr()
-	network := reproOutageErr
+	network := errReproOutage
 	reproRequireCause(t, rateLimit, RetryCauseRateLimited)
 	reproRequireCause(t, network, RetryCauseNetwork)
 
@@ -561,6 +637,145 @@ func TestCooldown2515_RateLimitReachesOneHour(t *testing.T) {
 	}
 }
 
+// TestCooldown2515_LaterErrorDuringRateLimitPauseChangesNothing — decided
+// behaviour 1, staggered arrival.
+//
+// A rate limit at T starts the 1-minute pause. A call that was already in
+// flight fails 30 seconds later, inside that pause. Whatever its error, the
+// count stays 1 and the pause still ends at T+1 min.
+func TestCooldown2515_LaterErrorDuringRateLimitPauseChangesNothing(t *testing.T) {
+	cases := []struct {
+		name      string
+		err       error
+		wantCause string
+	}{
+		{"rate limit", reproRateLimitErr(), RetryCauseRateLimited},
+		{"server error 503", repro503Err(), RetryCauseOverloaded},
+		{"balance error 402", reproBalanceErr(), ""},
+		{"lost connection", errReproOutage, RetryCauseNetwork},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reproRequireCause(t, tc.err, tc.wantCause)
+			clock := newReproClock(reproStart())
+			ct := reproTracker(clock)
+			cands := reproSingleCand()
+			key := ModelKey(cands[0].Provider, cands[0].Model)
+
+			failInFlight := reproInFlight(t, ct, clock, cands, tc.err)
+			wantEnd := clock.Now().Add(time.Minute)
+			reproFail(t, ct, clock, cands, reproRateLimitErr())
+			reproRequireState(t, "after the rate limit at T", ct, key, 1, wantEnd)
+
+			clock.Advance(30 * time.Second)
+			failInFlight()
+			reproRequireState(t, "after the "+tc.name+" at T+30s", ct, key, 1, wantEnd)
+		})
+	}
+}
+
+// TestCooldown2515_ErrorDuringConnectionPauseCountsOnlyAfterIt — decided
+// behaviour 1 on the pause of a lost connection, which carries no count.
+//
+// A rate limit or balance error that arrives inside that minute changes
+// nothing; the same error after the pause counts normally (count 1, 1 minute).
+func TestCooldown2515_ErrorDuringConnectionPauseCountsOnlyAfterIt(t *testing.T) {
+	cases := []struct {
+		name      string
+		err       error
+		wantCause string
+	}{
+		{"rate limit", reproRateLimitErr(), RetryCauseRateLimited},
+		{"balance error 402", reproBalanceErr(), ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reproRequireCause(t, tc.err, tc.wantCause)
+			reproRequireCause(t, errReproOutage, RetryCauseNetwork)
+			clock := newReproClock(reproStart())
+			ct := reproTracker(clock)
+			cands := reproSingleCand()
+			key := ModelKey(cands[0].Provider, cands[0].Model)
+
+			failInFlight := reproInFlight(t, ct, clock, cands, tc.err)
+			wantEnd := clock.Now().Add(time.Minute)
+			reproFail(t, ct, clock, cands, errReproOutage)
+			reproRequireState(t, "after the lost connection at T", ct, key, 0, wantEnd)
+
+			clock.Advance(30 * time.Second)
+			failInFlight()
+			reproRequireState(t, "after the "+tc.name+" at T+30s", ct, key, 0, wantEnd)
+
+			clock.Advance(31 * time.Second) // T+61s: the pause is over
+			reproFail(t, ct, clock, cands, tc.err)
+			reproRequireState(t, "after the "+tc.name+" at T+61s", ct, key, 1, clock.Now().Add(time.Minute))
+		})
+	}
+}
+
+// TestCooldown2515_LostConnectionKeepsLongerCountedPause — decided behaviour
+// 1 before 2: a lost connection inside a counted pause of 5, 25 or 60 minutes
+// does not replace that pause by its own minute.
+func TestCooldown2515_LostConnectionKeepsLongerCountedPause(t *testing.T) {
+	cases := []struct {
+		name       string
+		rateLimits int // failures needed to reach the step
+		pause      time.Duration
+	}{
+		{"5 minutes", 2, 5 * time.Minute},
+		{"25 minutes", 3, 25 * time.Minute},
+		{"60 minutes", 4, time.Hour},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reproRequireCause(t, errReproOutage, RetryCauseNetwork)
+			clock := newReproClock(reproStart())
+			ct := reproTracker(clock)
+			cands := reproSingleCand()
+			key := ModelKey(cands[0].Provider, cands[0].Model)
+
+			for i := 1; i < tc.rateLimits; i++ {
+				reproFail(t, ct, clock, cands, reproRateLimitErr())
+				clock.Advance(ct.CooldownRemaining(key) + time.Second)
+			}
+			failInFlight := reproInFlight(t, ct, clock, cands, errReproOutage)
+			wantEnd := clock.Now().Add(tc.pause)
+			reproFail(t, ct, clock, cands, reproRateLimitErr())
+			reproRequireState(t, "after the last rate limit", ct, key, tc.rateLimits, wantEnd)
+
+			clock.Advance(30 * time.Second)
+			failInFlight()
+			reproRequireState(t, "after the lost connection 30s later", ct, key, tc.rateLimits, wantEnd)
+		})
+	}
+}
+
+// TestCooldown2515_LostConnectionDoesNotHoldThe24hWindowOpen — decided
+// behaviour 2 and 3: "24 hours without an error" is measured from the last
+// counted error, and a lost connection is not one.
+//
+// Rate limit at T, lost connection at T+23 h, rate limit one second after
+// T+24 h: the count starts again at 1 with a 1-minute pause (not 2 with 5).
+func TestCooldown2515_LostConnectionDoesNotHoldThe24hWindowOpen(t *testing.T) {
+	reproRequireCause(t, errReproOutage, RetryCauseNetwork)
+	start := reproStart()
+	clock := newReproClock(start)
+	ct := reproTracker(clock)
+	cands := reproSingleCand()
+	key := ModelKey(cands[0].Provider, cands[0].Model)
+
+	reproFail(t, ct, clock, cands, reproRateLimitErr())
+	reproRequireState(t, "after the rate limit at T", ct, key, 1, start.Add(time.Minute))
+
+	clock.Advance(23 * time.Hour)
+	reproFail(t, ct, clock, cands, errReproOutage)
+	reproRequireState(t, "after the lost connection at T+23h", ct, key, 1, start.Add(23*time.Hour+time.Minute))
+
+	clock.Advance(time.Hour + time.Second)
+	reproFail(t, ct, clock, cands, reproRateLimitErr())
+	reproRequireState(t, "after the rate limit at T+24h1s", ct, key, 1, start.Add(24*time.Hour+time.Second+time.Minute))
+}
+
 // TestCooldown2515_SkipDoesNotReArm keeps the original refutation of the
 // issue's stated mechanism: pure cooldown skips never touch the tracker.
 func TestCooldown2515_SkipDoesNotReArm(t *testing.T) {
@@ -572,7 +787,7 @@ func TestCooldown2515_SkipDoesNotReArm(t *testing.T) {
 
 	// Two real failing Executes (2 min apart) arm the pause on both
 	// candidates. The skip phase follows immediately after the second mark,
-	// inside that pause (1 min after the #2515 repair; 5 min today).
+	// inside that pause: a lost connection always pauses for 1 minute.
 	for i := 0; i < 2; i++ {
 		if i > 0 {
 			clock.Advance(2 * time.Minute)
@@ -612,10 +827,17 @@ func TestCooldown2515_SkipDoesNotReArm(t *testing.T) {
 	t.Logf("PASS: 5 skip-only Executes left EC=%d and both CooldownEnds untouched", ecBefore)
 }
 
-// TestCooldown2515_SingleCandidateNeverLatches — the comparison: the
-// single-candidate path builds a THROWAWAY tracker per call
-// (pkg/agent/loop_run_turn.go::callProviderOnce), so it never latches and
-// recovers on the first post-outage call.
+// TestCooldown2515_SingleCandidateNeverLatches — what it proves: failures on
+// a chain made by FallbackChain.WithCooldown(ct) are marked on ct, never on
+// the tracker of the chain it was copied from, so a caller that passes a
+// fresh tracker per call reaches the provider on every call and succeeds on
+// the first one after the outage.
+//
+// What it does not prove: that the agent really calls it that way. The loop
+// below only imitates pkg/agent/loop_run_turn.go::callProviderOnce, so it
+// stays green if that code stops using a fresh tracker. The real path is held
+// in pkg/agent by
+// TestCallProviderOnce_SingleCandidateExhaustion_NeverCooldownSkipsNextTurn_F1.
 func TestCooldown2515_SingleCandidateNeverLatches(t *testing.T) {
 	start := reproStart()
 	clock := newReproClock(start)
@@ -629,8 +851,8 @@ func TestCooldown2515_SingleCandidateNeverLatches(t *testing.T) {
 
 	var recoveredAt time.Time
 	for ticks := 0; ticks < 20 && recoveredAt.IsZero(); ticks++ {
-		// Exactly what pkg/agent/loop_run_turn.go::callProviderOnce does for a
-		// one-candidate agent: a THROWAWAY tracker per call, marks discarded.
+		// Imitates callProviderOnce for a one-candidate agent: a fresh
+		// tracker per call, its marks discarded.
 		chain := root.WithCooldown(NewCooldownTracker())
 		chain.nowFunc = clock.Now
 		chain.waitFunc = root.waitFunc
@@ -648,12 +870,12 @@ func TestCooldown2515_SingleCandidateNeverLatches(t *testing.T) {
 		clock.Advance(2 * time.Minute)
 	}
 	if got := recoveredAt.Sub(start); got != 6*time.Minute {
-		t.Fatalf("single-candidate agent recovered at T+%s, want T+6m (first post-outage tick)", got)
+		t.Fatalf("chain with a fresh tracker per call recovered at T+%s, want T+6m (first post-outage tick)", got)
 	}
 	if n := len(ct_of(root).entries); n != 0 {
 		t.Fatalf("root tracker latched %d entries through the throwaway path; want 0", n)
 	}
-	t.Logf("PASS: the single-candidate path never latches; recovery == outage end + one tick")
+	t.Logf("PASS: WithCooldown kept every mark off the root tracker; recovery == outage end + one tick")
 }
 
 // ct_of returns the tracker behind a chain (same-package test accessor).
