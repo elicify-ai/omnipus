@@ -415,8 +415,9 @@ PDF previews.
 
 The PDF renderer runs as a separate program, never inside Omnipus. At most two
 renderer runs happen at a time; other previews wait. Each renderer or
-text-extraction run is limited to 60 seconds (wall clock), 60 seconds of CPU
-time and 512 MiB of memory.
+text-extraction run is limited to 60 seconds (wall clock), 512 MiB of memory
+and a CPU time of 70 seconds on Linux and macOS, 60 seconds on Windows. A run
+usually reaches the wall clock limit first.
 On Linux the memory limit counts
 the memory a program actually uses (the kernel's data limit), not address
 space it only reserves; on kernels older than 4.7, or with the boot option
