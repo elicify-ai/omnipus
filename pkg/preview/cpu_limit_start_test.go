@@ -39,7 +39,7 @@ func cpuLimitReportMain() int {
 	if err != nil {
 		return 82
 	}
-	if _, err = io.CopyN(io.Discard, os.Stdin, int64(n)); err != nil {
+	if _, err = io.CopyN(io.Discard, os.Stdin, n); err != nil {
 		return 83
 	}
 	meta := protocol.Meta{ProtocolVersion: protocol.Version, BuildID: "cpu-limit-report", PageCount: 1}
