@@ -67,18 +67,17 @@ import { SectionLoading } from './SectionLoading'
 //
 // Auto-approve is a SEPARATE setting from tool policy (allow/deny/ask) — it
 // only has meaning for a tool currently resolved to "ask". It covers every
-// such tool, not just shell commands (ADR-092 addendum §2/§3) — "runs" is
-// what the classifier proves never leaves the workspace/sandbox for that
-// specific call; a short, fixed list always asks regardless (§7).
+// such tool, not just shell commands: all of them run, except an action that
+// changes the setup, destroys something or sends an email from a chat. The
+// server labels those tools `asks` or `asks_in_chats`
+// (ToolRegistryEntry.auto_approve), and AutoApproveAskList lists them.
+// The switch counts for chats; each task has its own setting.
 //
-// Founder decision (2026-09-24): Auto-approve no longer requires an
-// enforcing kernel sandbox — it works for every tool, shell included, on
-// every platform (Windows too), whether or not the sandbox is enforcing.
-// `kernel_sandbox_active` (read from the same ['sandbox-status'] query the
-// chat-header badge uses) is WARNING-ONLY here: with no enforcing sandbox,
-// shell commands now ask first unless they are read-only or covered by an
-// operator allow rule (see pkg/tools/shell_no_sandbox_gate.go), and the
-// card's platform caveat line is shown as a caution instead of muted.
+// Auto-approve works on every platform, whether or not the operating system
+// protection is active. `kernel_sandbox_active` (read from the same
+// ['sandbox-status'] query the chat-header badge uses) only colours the one
+// sentence that is about a missing protection: warning when it is missing,
+// muted otherwise.
 //
 // Lives on the same SandboxConfig the Process Sandbox (Advanced) section
 // already manages, and goes through the same re-auth-gated
@@ -141,15 +140,8 @@ export function AutoApproveControl({ draft }: { draft: AutoApproveDraft }) {
     )
   }
 
-  // #920 founder decision D3 (2026-09-27): the summary no longer says tools
-  // "stay inside your workspace" — under Auto, read_file, list_directory and
-  // grep run outside it too; only writing keeps the workspace rule.
-  //
-  // Founder feedback (2026-09-24): "a huge blob of text, not well written".
-  // Redesign — one short summary sentence, a collapsed group list
-  // (AutoApproveAskList), and a small muted platform caveat, instead of one
-  // long paragraph carrying the summary, the full 28-tool list, the
-  // workspace path rule, an example, and the Windows caveat all at once.
+  // A short summary, the collapsed list of the tools that still ask, and a
+  // small note about the actions no list of tools can name.
   return (
     <Card className="p-[var(--space-3)] space-y-[var(--space-2-5)]" {...settingsRow('Auto-approve')}>
       <div className="flex items-center justify-between gap-[var(--space-3)]">
@@ -159,10 +151,9 @@ export function AutoApproveControl({ draft }: { draft: AutoApproveDraft }) {
             <PasswordBadge />
           </p>
           <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] mt-[var(--space-0-5)]">
-            Tools set to &ldquo;Ask&rdquo; run without a prompt when it&rsquo;s safe: reading, listing and
-            searching run anywhere except Omnipus&rsquo;s protected files, and writing runs without a prompt
-            only inside your workspace and the folders mounted into it. Each chat can still turn it off
-            with its Auto button.
+            Agents work without asking. They still ask before they change the setup, send an email from a
+            chat or destroy something. Each chat can turn this off with its Auto button. Tasks don&apos;t
+            follow this switch. Each task has its own setting.
           </p>
         </div>
         <Switch
@@ -188,13 +179,16 @@ export function AutoApproveControl({ draft }: { draft: AutoApproveDraft }) {
       <AutoApproveAskList />
 
       <p
-        className={cn(
-          'text-[length:var(--type-caption-size)]',
-          noSandboxCaution ? 'text-[var(--color-warning)]' : 'text-[var(--color-muted)]',
-        )}
+        className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]"
+        data-testid="auto-approve-other-actions"
       >
-        Without a kernel sandbox (for example on Windows), shell commands ask first, except read-only ones and
-        commands an operator rule allows.
+        <span>Shell commands ask before they throw away git work.</span>{' '}
+        <span className={noSandboxCaution ? 'text-[var(--color-warning)]' : 'text-[var(--color-muted)]'}>
+          Deleting files outside the workspace and its connected folders is refused or asks first.
+        </span>{' '}
+        <span>
+          Actions of connected services ask if the service marks them as destructive. Without a mark they run.
+        </span>
       </p>
     </Card>
   )

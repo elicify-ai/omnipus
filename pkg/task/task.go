@@ -292,6 +292,12 @@ type Task struct { //nolint:revive // exported name matches package purpose
 	// for either role (session-core FR-017). Default false: the run mode is
 	// derived from the assignee (an eligible main runs as a child of that main).
 	RunIsolated bool `json:"run_isolated,omitempty"`
+	// AskBeforeApprovalSteps makes every run of this task, and the helpers it
+	// starts, wait for a person before each step set to Ask, like a chat with
+	// Auto-approve off. People see it the other way round, as the task's switch
+	// "Auto": true is Auto off. False (the default, and what an older stored task
+	// reads as) runs the task by itself. A change counts from the next run.
+	AskBeforeApprovalSteps bool `json:"ask_before_approval_steps,omitempty"`
 	// BlockedBy is the ordered DAG dependency set. A write-time cycle validator
 	// rejects self-edges and cycles; orphan edges are dropped on load; max
 	// depth 50.

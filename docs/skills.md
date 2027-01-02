@@ -90,13 +90,13 @@ Skill changes are governed by the `edit_skill` permission together with the file
 
 | Setting | What happens |
 |---|---|
-| Ask (default) | You see the standard approval card each time an agent wants to change a skill. The card shows the tool call, as for any other tool. There is no special skill card. |
+| Ask (default) | You see the standard approval card each time an agent wants to change a skill — with Auto-approve on and off alike. The card shows the tool call, as for any other tool. There is no special skill card. |
 | Allow | Changes go through with no card. |
 | Deny | The agent cannot change skills. |
 
 When an agent writes into a skill folder with a file tool, Omnipus uses the stricter of two permissions: the file tool's own and `edit_skill`. So `write_file` set to Allow does not let an agent change skills if `edit_skill` is Ask. To let one agent change skills without asking, the global setting must be Allow and the agent's own setting Allow too: an agent's own setting can only make things stricter than the global one.
 
-**Auto-approve still asks for skill changes.** Even with Auto-approve on, any write inside the skills folder shows the card when the permission is Ask. Skills are instructions other agents will follow, so you see every change.
+**Skill changes ask, with Auto-approve on and off alike.** Any write inside the skills folder shows the card when the permission is Ask. Skills are instructions other agents will follow: if you want to see every change, keep the permission at Ask; to stop changes altogether, set it to Deny.
 
 Every change is checked before it is saved, stored as a whole-folder version, and written to the audit log. A change can be refused, for example because the skill folder is too big or because it contains a stored secret; see [security](security.md#why-a-skill-save-can-be-refused).
 
@@ -149,7 +149,7 @@ Every change to a skill you own is saved as a version of the whole folder. The h
 5. Grant the skill. Open the agent, new or existing, and tick the skill in its skills list. An agent with nothing ticked has no skills.
 6. Send the agent a task that matches the skill's description. You can also type `/` in chat and pick the skill to activate it for that one message. Picking it yourself counts as your yes when the skill is set to Ask. A skill set to Deny still stays out. An unverified skill whose current version you have not approved first shows the card asking you to approve this version; its instructions reach the agent only if you approve.
 
-You can also skip the screen: ask an agent in chat to find and install a skill, or to write one for you. Installing asks for your approval, even under Auto-approve. Writing or changing skill files follows the permission above.
+You can also skip the screen: ask an agent in chat to find and install a skill, or to write one for you. Installing asks for your approval, also with Auto-approve on. Writing or changing skill files follows the permission above.
 
 Installing over a skill you already have replaces it. If you changed that skill since you installed it, Omnipus warns you that the install would replace your changes and asks you to confirm. Your changes stay in the version history. You cannot install a skill whose name is a built-in name.
 
@@ -171,11 +171,11 @@ Each skill has its own permission on the **Skills** tab of **Skills & Tools**: *
 - **New skills start at Ask.** At every start, and whenever Omnipus reads its settings again, it gives Ask to each installed or project skill that has no permission yet. A built-in skill that arrives with a newer release gets the Allow it ships with. A value you already set is never changed.
 - **Ask** means the agent needs your yes, unless Auto-approve is on. The card offers **Approve Once**, **Allow for 1 hour**, **3 hours** or **1 day**, and **Deny**. A time choice lets that agent use the skill in all its chats, tasks and its own helpers until the time ends, Omnipus restarts or the skill's permission changes; other agents still ask. To make a skill work for every agent for good, set it to Allow here.
 - **Deny** means no agent can load it.
-- **Unverified skills ask about trust too.** While **Unverified skills** is Ask, an agent that loads an unverified skill whose current version you have not approved gets a card asking you to approve this version. When the permission is also Ask, it is one card with both questions. Auto-approve and a time choice never approve a version; you approve it on the card or with **Approve this version** in **More actions**. See [security](security.md#skill-cards) for every card.
+- **Unverified skills ask about trust too.** While **Unverified skills** is Ask, an agent that loads an unverified skill whose current version you have not approved gets a card asking you to approve this version. When the permission is also Ask, it is one card with both questions. With Auto-approve on, the card still appears: the skill loads after your yes, and the agent can then also read and run the files in its folder. Auto-approve cannot open a skill that is set to Deny or was not given to the agent. In God Mode an unapproved version loads without this card and is not recorded as approved. Auto-approve and a time choice never approve a version; you approve it on the card or with **Approve this version** in **More actions**. See [security](security.md#skill-cards) for every card.
 - **Each row says when the skill was last used**, or "Never used". A verified skill is marked **Verified**. A skill set to Full shows roughly what it costs each turn, for example "about 3,200 tokens".
 - **Too much at Full.** When the skills set to Full take more than half of an agent's model context, the Skills tab warns: "The skills set to Full take more than half of the model's context for Mia. Set some of them to Name and short description, or choose a model with a larger context." The figures are read again after each saved change and when you come back to the window.
 - **If the permissions cannot be read**, the rows still show but cannot be changed, and the page says "Permissions could not be loaded." with **Retry**.
-- **Runs nobody can be asked in never wait.** In a task or plan run that nobody can be asked in, a skill that still needs an answer is refused with "Not run: needs approval, and nobody can be asked in this run." and the agent carries on with what it can do. A run you started, or one an agent started from a chat with you, asks like a chat does.
+- **In a task.** A task whose **Auto** switch is on loads a skill as a chat with Auto-approve on does: an unapproved version asks once, and the task waits for the yes. With the switch off, a skill that still needs an answer makes the task wait for you. Heartbeats, `/loop` and schedules made only through the API have nobody to ask: a skill that still needs an answer is refused there and the agent carries on with what it can do.
 
 ## What a skill folder contains
 

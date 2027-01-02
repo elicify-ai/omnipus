@@ -200,8 +200,12 @@ func TestAgentAttachment_SamePolicyResolution(t *testing.T) {
 	// with the ordinary classes and "no special mechanism", so the
 	// name-contains-"attach" sweep is superseded for them. Their policy
 	// parity is pinned by auto_approve_mail_test.go.
-	if AutoApproveClassOf("send_email") != AutoAsks {
-		t.Fatalf("MC-35: send_email auto-approve class = %s, want asks", AutoApproveClassOf("send_email").String())
+	class, explicit := AutoApproveClassTable()["send_email"]
+	if !explicit || class != AutoAsksInChats {
+		t.Fatalf("MC-35: send_email auto-approve class = %s, want explicit asks_in_chats", class.String())
+	}
+	if verdict := ClassifyAutoApprove(context.Background(), "send_email", nil, nil); verdict.Run {
+		t.Fatalf("MC-35 / #2305 part one section 2: in a chat send_email asks, got %+v", verdict)
 	}
 	cfg := &ToolPolicyCfg{
 		GlobalPolicies: map[string]config.ToolPolicy{"send_email": config.ToolPolicyAllow},

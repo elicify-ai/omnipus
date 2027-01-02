@@ -35,7 +35,7 @@ export function TaskWebsiteLogins({
         <Label id={headingId}>Website logins</Label>
       )}
       <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
-        Logins this task may use when it runs by itself.
+        With Auto off, the task may use these logins without asking.
       </p>
       {logins.ticksLost && (
         <p role="status" className="text-[length:var(--type-utility-xs-size)] text-[var(--color-warning)]">

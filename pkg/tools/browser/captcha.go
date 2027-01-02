@@ -384,7 +384,7 @@ func handOverCheck(ctx context.Context, mgr *BrowserManager, key BrowsingKey, ow
 	reason := "The page asks to prove that a person is there (" + met.check.kind + ")."
 	why := ""
 	switch {
-	case tools.ToolAutoDenyAsk(ctx):
+	case tools.ToolScheduledRun(ctx):
 		why = "Nobody is there in this run"
 	case !mgr.cfg.LiveViewEnabled:
 		why = "The live view is off"

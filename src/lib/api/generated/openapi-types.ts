@@ -880,26 +880,6 @@ export interface paths {
         patch: operations["patchPermissionSettings"];
         trace?: never;
     };
-    "/security/exec-proxy-status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get exec SSRF proxy runtime state (SEC-28)
-         * @description Returns whether the exec proxy is configured and currently bound. Operators use this to distinguish "disabled by config" from "failed to bind" from "running normally".
-         */
-        get: operations["getExecProxyStatus"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/security/prompt-guard": {
         parameters: {
             query?: never;
@@ -962,7 +942,7 @@ export interface paths {
         get: operations["getSandboxConfig"];
         /**
          * Update sandbox configuration
-         * @description Partial update — any subset of mode, allow_network_outbound, allowed_paths, ssrf_enabled, ssrf_allow_internal, ssrf.allow_internal, auto_approve. At least one field required. mode and allowed_paths are restart-gated (requires_restart=true). SSRF and auto_approve are hot-reloaded. A 500 with code saved_not_refreshed means the change was saved but is not in use yet (details.keys names the changed keys). Protected by RequireNotBypass middleware (returns 503 when dev_mode_bypass is active).
+         * @description Partial update — any subset of mode, allowed_paths, ssrf_enabled, ssrf_allow_internal, ssrf.allow_internal, auto_approve. At least one field required. mode and allowed_paths are restart-gated (requires_restart=true). SSRF and auto_approve are hot-reloaded. A 500 with code saved_not_refreshed means the change was saved but is not in use yet (details.keys names the changed keys). Protected by RequireNotBypass middleware (returns 503 when dev_mode_bypass is active).
          */
         put: operations["updateSandboxConfig"];
         post?: never;
@@ -1642,7 +1622,7 @@ export interface paths {
         };
         /**
          * Get pending restart-gated and apply-failed config changes
-         * @description Returns an array of entries: (a) config keys whose persisted (disk) value differs from the boot-time applied value, with reason "restart_required", and (b) hot-reloaded keys whose last save did not apply since boot, with reason "apply_failed". The restart_required key list (RestartGatedKeys): sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, tools.exec.enable_proxy, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. Hot-reload keys (prompt-injection defense level, rate limits, sandbox.auto_approve) and God Mode never appear as restart_required. An empty array means no restart is needed. For an apply_failed entry, persisted_value is read from config.json at request time; a later successful apply of that key, or a restart, removes the entry.
+         * @description Returns an array of entries: (a) config keys whose persisted (disk) value differs from the boot-time applied value, with reason "restart_required", and (b) hot-reloaded keys whose last save did not apply since boot, with reason "apply_failed". The restart_required key list (RestartGatedKeys): sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. Hot-reload keys (prompt-injection defense level, rate limits, sandbox.auto_approve) and God Mode never appear as restart_required. An empty array means no restart is needed. For an apply_failed entry, persisted_value is read from config.json at request time; a later successful apply of that key, or a restart, removes the entry.
          */
         get: operations["getPendingRestart"];
         put?: never;
@@ -10706,11 +10686,16 @@ export interface components {
              */
             server_id?: string;
             /**
-             * @description ADR-092 D9: this tool's verdict when Auto-approve is active and the tool's effective policy is "ask". "runs" = always runs with no prompt. "runs_if_args" = runs only when this call's arguments meet the tool's own condition (e.g. a file path resolves inside the workspace or a mount); otherwise it asks. "asks" = always asks under Auto, and is auto-denied in an unattended run. For source="builtin" this is read from the static classifier table (tools.AutoApproveClassOf); "bash" is excluded (its own per-command mechanism, D3/D7/D8) and never appears with this field set. For source="mcp" this reflects the server's tool annotations: "runs" when the server marks the tool read-only or explicitly not destructive, "asks" otherwise (including tools with no annotations at all).
+             * @description ADR-092 D9: this tool's verdict when Auto-approve is active and the tool's effective policy is "ask". "runs" = runs with no prompt, whatever its arguments; the tool still refuses a path it may not use. "asks" = asks under Auto too, in a chat and in the run of a task, because the tool changes the setup or destroys something; a task then waits for an answer, and a turn nobody can be asked in is refused. "asks_in_chats" = asks in a chat, runs in the run of a task whose own Auto is on (the two email tools). For source="builtin" this is read from the static classifier table (tools.AutoApproveClassOf); "bash" is excluded (it decides per command) and never appears with this field set. For source="mcp" this reflects the server's tool annotations: "asks" when the server marks the tool destructive and not also read-only, "runs" otherwise (including tools with no annotations at all).
              * @example runs
              * @enum {string}
              */
-            auto_approve?: "runs" | "runs_if_args" | "asks";
+            auto_approve?: "runs" | "asks" | "asks_in_chats";
+            /**
+             * @description True for a tool God Mode does not lift: its stored settings count as without God Mode, so Ask asks, Deny refuses and a person's own Allow runs. Absent or false: God Mode lifts this tool's Ask as usual. The screen and the agent page read this flag; it changes no stored policy.
+             * @example true
+             */
+            asks_in_god_mode?: boolean;
             /** @description Skills & Tools spec C-1, C-6: the tool's global level (what the model sees about it). For an MCP tool, its exact key when stored, else its server key mcp_<server>_*. */
             visibility: components["schemas"]["ModelVisibility"];
             /**
@@ -11276,11 +11261,6 @@ export interface components {
              */
             applied_mode?: string;
             /**
-             * @description Whether outbound network access is permitted from the sandbox.
-             * @example false
-             */
-            allow_network_outbound?: boolean;
-            /**
              * @description File system paths the sandboxed process may access. Empty array means use only default allowed paths.
              * @example [
              *       "/tmp/workspace"
@@ -11315,7 +11295,7 @@ export interface components {
              */
             god_mode_available?: boolean;
             /**
-             * @description ADR-068 §6. Whether the bash tool confines filesystem paths to the agent's working directory. This is NOT the kernel sandbox (`mode`) — it is a separate, app-layer guard that runs in-process before any child is spawned, and the two were previously confusable because only the kernel one had a control (UAT defect 002). When true, a WRITE outside the working directory needs an approved workspace mount; reads outside it are allowed either way. Resolves into AgentDefaults.RestrictToWorkspace. Defaults to true (fail-closed) when unset.
+             * @description ADR-068 §6. Whether the bash tool confines filesystem paths to the agent's working directory. This is NOT the kernel sandbox (`mode`) — it is a separate, app-layer guard that runs in-process before any child is spawned, and the two were previously confusable because only the kernel one had a control (UAT defect 002). When true, a WRITE outside the working directory needs a folder connected to the workspace; reads outside it are allowed either way. Resolves into AgentDefaults.RestrictToWorkspace. Defaults to true (fail-closed) when unset.
              * @example true
              */
             workspace_path_guard?: boolean;
@@ -11325,7 +11305,7 @@ export interface components {
              */
             workspace_path_guard_env_override?: boolean;
             /**
-             * @description ADR-092's global default for Auto-approve (fresh-install default: true). Auto is NOT a tool-policy value — every tool, including bash, keeps the ordinary three-value policy ("allow" runs unprompted with none of this machinery, "deny" makes the tool invisible to the agent, "ask" is where Auto applies). For every tool currently resolved to "ask", Auto-approve ON auto-approves the cases the pre-flight/rule matcher can positively clear (ADR-092 D3/D7/D8) and still prompts for everything else; Auto-approve OFF means an "ask" tool always prompts. Auto never touches an "allow" or "deny" tool. [2026-09-24, founder decision] Auto no longer additionally requires an enforcing kernel sandbox: it applies to bash and every other tool whether or not a kernel sandbox is confining spawned children (see SandboxStatus.kernel_sandbox_active, now purely informational for this purpose). Without a kernel sandbox, the D7/D8 pre-flights and the surviving text-based guards are the only checks on what a bash command touches — a disguised command can slip past a text-based check where a kernel boundary would have caught it; this is the accepted, founder-approved risk, not an oversight.
+             * @description ADR-092's global default for Auto-approve (fresh-install default: true). Auto is NOT a tool-policy value — every tool, including bash, keeps the ordinary three-value policy ("allow" runs unprompted with none of this machinery, "deny" makes the tool invisible to the agent, "ask" is where Auto applies). For every tool currently resolved to "ask", Auto-approve ON runs the call without a prompt, except a call that changes the setup or destroys something, an email from a chat, and a shell command that an operator's ask rule names; Auto-approve OFF means an "ask" tool always prompts in a chat. Auto never touches an "allow" or "deny" tool. The runs of a task, and the helpers they start, do not follow this switch: Auto-approve is on for them, unless the task has ask_before_approval_steps on or Auto-approve was turned off in the chat of the run. [2026-09-24, founder decision] Auto no longer additionally requires an enforcing kernel sandbox: it applies to bash and every other tool whether or not a kernel sandbox is confining spawned children (see SandboxStatus.kernel_sandbox_active, now purely informational for this purpose). Without a kernel sandbox, the D7/D8 pre-flights and the surviving text-based guards are the only checks on what a bash command touches — a disguised command can slip past a text-based check where a kernel boundary would have caught it; this is the accepted, founder-approved risk, not an oversight.
              *     This is the GLOBAL default only. One narrower scope layers on top, not stored here: a per-chat session modifier (SessionModeUpdateFrame, asyncapi.yaml) that may turn Auto ON OR OFF for that one chat — deliberately allowed to loosen, since a human is present in that session; every other scope in this contract is tighten-only.
              *     Deliberately named `auto_approve`, not `mode` — this schema's existing `mode` field is the unrelated kernel sandbox enforcement mode (off/permissive/enforce); reusing that key for a different value domain would collide. Hot-reloaded, like the rest of this handler's fields — no restart required.
              * @example true
@@ -11434,12 +11414,12 @@ export interface components {
              */
             bind_ports_count: number;
             /**
-             * @description Whether a kernel sandbox is confining the processes agents spawn right now (sandbox.TurnPolicyBaseInstalled: the gateway registers a per-turn kernel policy base only once a kernel backend is enforcing for spawned children). Linux: true when Landlock was applied in enforce mode and not degraded (false in permissive mode). macOS: true when the Seatbelt boot profile was installed, so every spawned child is wrapped (policy_applied above reports the gateway's OWN confinement and is documented false on macOS by design). Windows, sandbox mode off, and the app-level fallback backend: always false. God Mode does not change this value, but under God Mode agents' children run without the per-turn kernel policy; see god_mode_active. [2026-09-24, founder decision] This no longer gates Auto-approve: Auto applies to every tool, bash included, whether or not this value is true. It is now purely informational — the input the UI uses to show the "Auto — no sandbox" warning badge/tooltip: without a kernel sandbox, shell commands under Auto now ask first (the D7/D8 pre-flights plus the founder-decision-A no-sandbox gate, pkg/tools/shell_no_sandbox_gate.go) unless the command is read-only or fully covered by an operator allow rule. Always present from this gateway.
+             * @description Whether a kernel sandbox is confining the processes agents spawn right now (sandbox.TurnPolicyBaseInstalled: the gateway registers a per-turn kernel policy base only once a kernel backend is enforcing for spawned children). Linux: true when Landlock was applied in enforce mode and not degraded (false in permissive mode). macOS: true when the Seatbelt boot profile was installed, so every spawned child is wrapped (policy_applied above reports the gateway's OWN confinement and is documented false on macOS by design). Windows, sandbox mode off, and the app-level fallback backend: always false. God Mode does not change this value, but under God Mode agents' children run without the per-turn kernel policy; see god_mode_active. [2026-09-24, founder decision] This no longer gates Auto-approve: Auto applies to every tool, bash included, whether or not this value is true. It is now purely informational — the input the UI uses to show the "Auto — no sandbox" warning badge/tooltip: without a kernel sandbox, a shell command under Auto runs too; it asks only if one of its parts visibly destroys something or an operator's ask rule names it. Always present from this gateway.
              * @example true
              */
             kernel_sandbox_active?: boolean;
             /**
-             * @description The gateway-wide Auto-approve DEFAULT: exactly the live SandboxConfig.auto_approve value, reported here so the chat-header badge needs no second request. It is NOT combined with kernel_sandbox_active and NOT resolved for any agent or chat (this endpoint has no agent or session context). Auto actually takes effect for a call when the tool resolves to "ask", the resolved Auto-approve for that chat is on (this default, overridden either way by the chat's own modifier — SessionModeUpdatedFrame / SessionStateFrame.auto_approve_modifier), and god_mode_active is false. [2026-09-24, founder decision] Auto no longer also requires kernel_sandbox_active — it now means exactly what the agent loop's autoApproveActive predicate computes (God Mode off, Auto resolved on), independent of kernel enforcement. Badge reading, before the per-agent and per-chat layers are folded in: god_mode_active=true shows "God Mode" whatever the other two fields say; else auto_approve_effective=false shows "Ask"; else kernel_sandbox_active= true shows "Auto"; else kernel_sandbox_active=false shows "Auto — no sandbox" with a warning tooltip (Auto is on and DOES clear "ask" calls for every tool except the shell; a shell command now asks first unless it is read-only or fully covered by an operator allow rule — there is no kernel confining what a disguised command can reach either way). There is no more "Auto → Ask" degraded state: Auto never silently becomes Ask for lack of a kernel sandbox. Always present from this gateway.
+             * @description The gateway-wide Auto-approve DEFAULT: exactly the live SandboxConfig.auto_approve value, reported here so the chat-header badge needs no second request. It is NOT combined with kernel_sandbox_active and NOT resolved for any agent or chat (this endpoint has no agent or session context). Auto actually takes effect for a call when the tool resolves to "ask", the resolved Auto-approve for that chat is on (this default, overridden either way by the chat's own modifier — SessionModeUpdatedFrame / SessionStateFrame.auto_approve_modifier), and god_mode_active is false. A chat that belongs to a task run, itself or through the helpers above it, does not follow this default: without a choice of its own, Auto is on there. [2026-09-24, founder decision] Auto no longer also requires kernel_sandbox_active — it now means exactly what the agent loop's autoApproveActive predicate computes (God Mode off, Auto resolved on), independent of kernel enforcement. Badge reading, before the per-agent and per-chat layers are folded in: god_mode_active=true shows "God Mode" whatever the other two fields say; else auto_approve_effective=false shows "Ask"; else kernel_sandbox_active= true shows "Auto"; else kernel_sandbox_active=false shows "Auto — no sandbox" with a warning tooltip (Auto is on and clears "ask" calls for the shell too; a shell command asks only if one of its parts visibly destroys something or an operator's ask rule names it — there is no kernel confining what a disguised command can reach either way). There is no more "Auto → Ask" degraded state: Auto never silently becomes Ask for lack of a kernel sandbox. Always present from this gateway.
              * @example true
              */
             auto_approve_effective?: boolean;
@@ -11589,27 +11569,6 @@ export interface components {
             max_agent_tool_calls_per_minute?: number;
         };
         /**
-         * ExecProxyStatus
-         * @description Runtime state of the exec SSRF proxy returned by GET /api/v1/security/exec-proxy-status (SEC-28).
-         */
-        ExecProxyStatus: {
-            /**
-             * @description Whether the exec proxy is configured to run (cfg.Tools.Exec.EnableProxy).
-             * @example true
-             */
-            enabled: boolean;
-            /**
-             * @description Whether the proxy listener is currently bound and running.
-             * @example true
-             */
-            running: boolean;
-            /**
-             * @description Bound address in "host:port" format. Present only when running is true. Backend handler enforces this invariant; OpenAPI 3.0.3 cannot express conditional required fields.
-             * @example 127.0.0.1:19000
-             */
-            address?: string;
-        };
-        /**
          * PromptGuardResponse
          * @description Prompt injection guard level returned by GET /api/v1/security/prompt-guard.
          */
@@ -11632,7 +11591,7 @@ export interface components {
          */
         PendingRestartEntry: {
             /**
-             * @description Dotted config key path (e.g. "sandbox.mode", "gateway.port"). Restart-gated keys: sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, tools.exec.enable_proxy, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. For reason "apply_failed", the key is a hot-reloaded key whose last save did not apply since boot (for example sandbox.prompt_injection_level, a rate limit, or a key named in a saved_not_refreshed answer). God Mode keys never appear.
+             * @description Dotted config key path (e.g. "sandbox.mode", "gateway.port"). Restart-gated keys: sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. For reason "apply_failed", the key is a hot-reloaded key whose last save did not apply since boot (for example sandbox.prompt_injection_level, a rate limit, or a key named in a saved_not_refreshed answer). God Mode keys never appear.
              * @example sandbox.mode
              */
             key: string;
@@ -13218,11 +13177,6 @@ export interface components {
              */
             filesystem_model?: "confined" | "open";
             /**
-             * @description Allow agent tool calls to make outbound network connections.
-             * @example true
-             */
-            allow_network_outbound?: boolean;
-            /**
              * @description List of host filesystem paths the agent is allowed to read/write. Restart-gated. Must be absolute paths; empty list clears all exceptions.
              * @example [
              *       "/home/user/workspace"
@@ -13258,7 +13212,7 @@ export interface components {
              */
             auto_approve?: boolean;
             /**
-             * @description ADR-068 §6. Turns the IN-PROCESS bash workspace path guard on or off. Distinct from `mode`, which is the kernel sandbox — the two are separate boundaries and setting one has no effect on the other (UAT defect 002 was operators expecting otherwise). When true, a WRITE outside the agent's working directory needs an approved workspace mount; reads outside it are allowed either way. Restart-gated: it resolves into AgentDefaults.RestrictToWorkspace at boot. Ignored at runtime while OMNIPUS_AGENTS_DEFAULTS_RESTRICT_TO_WORKSPACE is set, which outranks it — see workspace_path_guard_env_override on the GET response.
+             * @description ADR-068 §6. Turns the IN-PROCESS bash workspace path guard on or off. Distinct from `mode`, which is the kernel sandbox — the two are separate boundaries and setting one has no effect on the other (UAT defect 002 was operators expecting otherwise). When true, a WRITE outside the agent's working directory needs a folder connected to the workspace; reads outside it are allowed either way. Restart-gated: it resolves into AgentDefaults.RestrictToWorkspace at boot. Ignored at runtime while OMNIPUS_AGENTS_DEFAULTS_RESTRICT_TO_WORKSPACE is set, which outranks it — see workspace_path_guard_env_override on the GET response.
              * @example false
              */
             workspace_path_guard?: boolean;
@@ -13322,6 +13276,11 @@ export interface components {
              * @example false
              */
             run_isolated?: boolean;
+            /**
+             * @description The task's own Auto setting, the other way round: true means Auto is off for this task. True: in every run of this task, and in the helpers it starts, each step set to Ask waits for a person, as in a chat with Auto-approve off. False or absent: the task runs by itself, also where Auto-approve is off, and waits only before steps that change the setup or destroy something. A tool or shell command set to Deny is refused either way. A change counts from the next run. An agent can turn this on, never off.
+             * @example false
+             */
+            ask_before_approval_steps?: boolean;
             /**
              * @description Task priority from 1 (highest) to 5 (lowest). Defaults to 3.
              * @default 3
@@ -13406,7 +13365,7 @@ export interface components {
              * @example 3
              */
             readonly effective_max_attempts?: number;
-            /** @description Website logins a person approved for this task's unattended runs (spec browser-agent-parity FR-051). Changed only through `approved_login_references` in the create and update requests, by a signed-in person. All approvals end when the task gets another agent. Absent when there are none. */
+            /** @description Website logins a person approved for the runs of this task that start without a person (spec browser-agent-parity FR-051). Changed only by a signed-in person: through `approved_login_references` in the create and update requests, or by approving the card with which such a run asks for a login. All approvals end when the task gets another agent. Absent when there are none. */
             approved_logins?: components["schemas"]["TaskApprovedLogin"][];
             trigger?: components["schemas"]["TaskTrigger"];
             /**
@@ -16922,6 +16881,11 @@ export interface components {
              */
             run_isolated: boolean;
             /**
+             * @description Optional. True turns Auto off for this task: every step set to Ask waits for a person in its runs; see `Task.ask_before_approval_steps`. Omitted means false.
+             * @example false
+             */
+            ask_before_approval_steps?: boolean;
+            /**
              * @description Task priority from 1 (highest) to 5 (lowest). Defaults to 3.
              * @default 3
              * @example 3
@@ -17032,6 +16996,11 @@ export interface components {
              * @example false
              */
             run_isolated?: boolean;
+            /**
+             * @description Optional. True turns Auto off for this task: every step set to Ask waits for a person in its runs; false clears it; see `Task.ask_before_approval_steps`. Counts from the next run. Omitted leaves it unchanged.
+             * @example true
+             */
+            ask_before_approval_steps?: boolean;
             /**
              * @description New free-form description.
              * @example Revised notes.
@@ -17155,7 +17124,7 @@ export interface components {
         };
         /**
          * TaskApprovedLogin
-         * @description One website login a person approved for a task, so that an unattended run of that task may type it (spec browser-agent-parity FR-051). It names exactly one stored version of the login: replacing or deleting that login ends the approval, and it never passes to the new version. Never carries a password.
+         * @description One website login a person approved for a task, so that a run of that task that starts without a person may type it (spec browser-agent-parity FR-051). It names exactly one stored version of the login: replacing or deleting that login ends the approval, and it never passes to the new version. Never carries a password.
          */
         TaskApprovedLogin: {
             /**
@@ -19249,7 +19218,7 @@ export interface components {
              */
             timed_out: boolean;
             /**
-             * @description True when the assignee's effective `bash` policy for this command was `deny`, or `ask` (which resolves to deny unattended) — criterion is scored `unmet` (fail-closed, ADR D2 rule 2).
+             * @description True when the assignee's effective `bash` policy for this command was `deny`, or `ask` without Auto-approve or God Mode, because nobody can answer a check. The check of a task with ask_before_approval_steps off runs as under Auto-approve, also where the global switch is off. The criterion is scored `unmet` (fail-closed, ADR D2 rule 2).
              * @example false
              */
             policy_denied: boolean;
@@ -24084,6 +24053,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description The card asks whether a task may use a website login, and the caller approved it without being a signed-in person (CLI token, or development-bypass mode). The ErrorResponse `code` is "person_session_required". Nothing is stored or typed, and the card stays open. Only approving is refused: deny and cancel stay open to every caller who may answer cards. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Approval ID not found; also an approval already answered or timed out ("approval … not found"). Nothing happens twice. */
             404: {
                 headers: {
@@ -24111,7 +24089,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The trust approval could not be stored (C-24 step 1): "Could not save the approval. Nothing was changed." The card stays open for another answer until the approval times out. */
+            /** @description The trust approval (C-24 step 1), or the approval of a website login for a task, could not be stored: "Could not save the approval. Nothing was changed." The card stays open for another answer until the approval times out, if it has a time limit. */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -24197,36 +24175,6 @@ export interface operations {
                      *       "error": "The settings were saved, but could not be applied to running agents. Retry applying the change, or restart Omnipus."
                      *     }
                      */
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getExecProxyStatus: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Exec proxy runtime state. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ExecProxyStatus"];
-                };
-            };
-            401: components["responses"]["401Unauthorized"];
-            /** @description Method not allowed. */
-            405: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
@@ -33930,7 +33878,6 @@ export type AuditEntry = components["schemas"]["AuditEntry"];
 export type AuditLogResponse = components["schemas"]["AuditLogResponse"];
 export type AuditLogToggle = components["schemas"]["AuditLogToggle"];
 export type RateLimitConfig = components["schemas"]["RateLimitConfig"];
-export type ExecProxyStatus = components["schemas"]["ExecProxyStatus"];
 export type PromptGuardResponse = components["schemas"]["PromptGuardResponse"];
 export type PendingRestartEntry = components["schemas"]["PendingRestartEntry"];
 export type GatewayRestartResponse = components["schemas"]["GatewayRestartResponse"];

@@ -231,7 +231,7 @@ describe('CalendarEventSlideOver — Website logins field (FR-051)', () => {
     const agent = await screen.findByRole('combobox', { name: 'Agent' })
     const heading = await screen.findByText(FIELD_LABEL)
     expect(agent.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(screen.getByText('Logins this task may use when it runs by itself.')).toBeInTheDocument()
+    expect(screen.getByText('With Auto off, the task may use these logins without asking.')).toBeInTheDocument()
   })
 
   it('lists one tick box per login — site, name, user name — none ticked at first', async () => {

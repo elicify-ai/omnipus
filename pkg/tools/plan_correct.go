@@ -113,6 +113,7 @@ type PlanCorrectTool struct {
 	// discipline TaskRunTool.startTaskNow and PlanCreateTool.validateOwner
 	// both document verbatim.
 	appendCorrection AppendCorrectionFunc
+	callingTaskRunFn CallingTaskRunFn
 }
 
 // NewPlanCorrectTool constructs a PlanCorrectTool. Either store may be nil
@@ -125,6 +126,11 @@ func NewPlanCorrectTool(planStore *plan.Store, taskStore *task.Store) *PlanCorre
 // SetAppendCorrection installs the engine hook (see the field doc).
 func (t *PlanCorrectTool) SetAppendCorrection(fn AppendCorrectionFunc) {
 	t.appendCorrection = fn
+}
+
+// SetCallingTaskRunFn installs the same calling-run lookup used by create_task.
+func (t *PlanCorrectTool) SetCallingTaskRunFn(fn CallingTaskRunFn) {
+	t.callingTaskRunFn = fn
 }
 
 func (t *PlanCorrectTool) Name() string           { return "plan_correct" }
@@ -345,6 +351,11 @@ func (t *PlanCorrectTool) Execute(ctx context.Context, args map[string]any) *Too
 		return ErrorResult(fmt.Sprintf("plan_correct rejected: %v", vErr))
 	}
 
+	approvalNote, err := t.inheritTailApproval(ctx, callerID, req.TailMembers)
+	if err != nil {
+		return ErrorResult("plan_correct failed: " + err.Error())
+	}
+
 	caller := CorrectionCaller{AgentID: callerID, SessionID: ToolTranscriptSessionID(ctx)}
 	revisionID, honestExit, cErr := t.appendCorrection(ctx, planID, caller, req)
 	if cErr != nil {
@@ -372,14 +383,19 @@ func (t *PlanCorrectTool) Execute(ctx context.Context, args map[string]any) *Too
 	if req.RetriedMemberID != "" {
 		payload["retried_member_id"] = req.RetriedMemberID
 	}
+	var note string
 	switch {
 	case req.Verb == plan.RevisionAbandon:
-		payload["note"] = "plan abandoned: the Definition of Done was judged unreachable and the plan is terminating"
+		note = "plan abandoned: the Definition of Done was judged unreachable and the plan is terminating"
 	case honestExit:
-		payload["note"] = "correction applied, but the plan still has no way to make progress and has been failed honestly"
+		note = "correction applied, but the plan still has no way to make progress and has been failed honestly"
 	default:
-		payload["note"] = "correction applied; the plan returns to dispatching and will be re-judged"
+		note = "correction applied; the plan returns to dispatching and will be re-judged"
 	}
+	if approvalNote != "" {
+		note += ". " + approvalNote
+	}
+	payload["note"] = note
 	encoded, mErr := json.Marshal(payload)
 	if mErr != nil {
 		// The correction is durably committed at this point — report success
@@ -390,6 +406,30 @@ func (t *PlanCorrectTool) Execute(ctx context.Context, args map[string]any) *Too
 		return NewToolResult(fmt.Sprintf("correction applied: revision %s on plan %s", revisionID, planID))
 	}
 	return NewToolResult(string(encoded))
+}
+
+// inheritTailApproval sets, but never clears, approval on the new members
+// before the engine records them. All members of a supersede replace the
+// same task and start with the same setting from parseTailMembers.
+func (t *PlanCorrectTool) inheritTailApproval(ctx context.Context, callerID string, members []task.Task) (string, error) {
+	if len(members) == 0 {
+		return "", nil
+	}
+	inherited, err := callingRunAsksBeforeApproval(ctx, t.taskStore, t.callingTaskRunFn, t.Name(), callerID)
+	if err != nil {
+		return "", err
+	}
+	if inherited {
+		for i := range members {
+			members[i].AskBeforeApprovalSteps = true
+		}
+		return inheritedApprovalNote, nil
+	}
+	if members[0].AskBeforeApprovalSteps {
+		return `Auto is off for each replacement task, because the task it replaces has Auto off. ` +
+			`Only a person can turn it on.`, nil
+	}
+	return "", nil
 }
 
 // --- payload validation (FR-046) ------------------------------------------
@@ -622,6 +662,7 @@ func (t *PlanCorrectTool) parseTailMembers(
 	if supersededMember != nil && supersededMember.AgentID != "" {
 		assignee = supersededMember.AgentID
 	}
+	asksBeforeApproval := supersededMember != nil && supersededMember.AskBeforeApprovalSteps
 	if assignee == "" {
 		return nil, nil, fmt.Errorf(
 			"cannot assign tail members: this plan has no owner agent to inherit an assignee from")
@@ -684,16 +725,17 @@ func (t *PlanCorrectTool) parseTailMembers(
 		}
 
 		out = append(out, task.Task{
-			ID:          id,
-			Title:       title,
-			Description: description,
-			Action:      task.ActionLLM,
-			Status:      task.StatusNext,
-			AgentID:     assignee,
-			PlanID:      p.ID,
-			WorkspaceID: p.WorkspaceID,
-			Criteria:    criteria,
-			CreatedBy:   callerID,
+			ID:                     id,
+			Title:                  title,
+			Description:            description,
+			Action:                 task.ActionLLM,
+			Status:                 task.StatusNext,
+			AgentID:                assignee,
+			PlanID:                 p.ID,
+			WorkspaceID:            p.WorkspaceID,
+			Criteria:               criteria,
+			CreatedBy:              callerID,
+			AskBeforeApprovalSteps: asksBeforeApproval,
 		})
 	}
 	return out, refToID, nil

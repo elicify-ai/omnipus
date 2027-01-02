@@ -82,13 +82,13 @@ func AuditLoginApprovals(lg *audit.Logger, user, actorAgentID, taskID string, pr
 type LoginUse int
 
 const (
-	// LoginNotApproved: nobody can answer in this run, and no person approved
+	// LoginNotApproved: nobody is there in this run, and no person approved
 	// this login for its task. It is the zero value, so an answer nobody set
-	// refuses.
+	// refuses. The run of a task may ask for the approval then.
 	LoginNotApproved LoginUse = iota
-	// LoginUsable: a person can answer, or approved this login for the task.
+	// LoginUsable: a person is there, or approved this login for the task.
 	LoginUsable
-	// LoginNotForHelper: a helper in a run nobody can answer. An approval is
+	// LoginNotForHelper: a helper in a run nobody watches. An approval is
 	// given to the task's own agent, whether or not there is one.
 	LoginNotForHelper
 	// LoginNotChecked: the session or the task could not be read, so nobody
@@ -96,21 +96,33 @@ const (
 	LoginNotChecked
 )
 
+// LoginApprovalAsk is a login that a run may not type yet because no person
+// approved it for its task.
+type LoginApprovalAsk struct {
+	Tool      string         // the tool that wants to type it
+	Args      map[string]any // the arguments of that call
+	Reference string         // the stored version
+	Site      string
+	Label     string
+}
+
 // LoginUseForRun decides whether the call in ctx may use the stored login
-// named reference. While a person can answer, no approval is needed. A run
-// nobody can answer needs the approval given for exactly this version to its
+// named reference. While a person is there, no approval is needed. A run
+// nobody watches needs the approval given for exactly this version to its
 // task. The task is read anew on every call, so taking the tick away also
 // counts while the task runs. taskOf names the task a session runs, "" for
 // none: it is read from the session, because a turn that goes on after a
 // helper reported carries no running-task id. What can't be read refuses too.
 //
-// This is the one place that decides it, apart from the tool's own permission.
-// It relies on ToolAutoDenyAsk meaning "nobody can answer in this run"; a
-// change to when that is set has to be reflected here.
+// The caller answers first for a task whose Auto is on and for God Mode
+// (agentLoopBrowserResolver.LoginUse); this function decides for all others.
+// It relies on ToolScheduledRun meaning "nobody is there in this run"; a
+// change to when that is set has to be reflected here. It does not ask:
+// whether the run waits for an approval is up to the caller.
 func LoginUseForRun(
 	ctx context.Context, tasks *task.Store, taskOf func(sessionID string) (string, error), reference string,
 ) LoginUse {
-	if !ToolAutoDenyAsk(ctx) {
+	if !ToolScheduledRun(ctx) {
 		return LoginUsable
 	}
 	sessionID := ToolTranscriptSessionID(ctx)

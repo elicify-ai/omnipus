@@ -3,6 +3,8 @@
  *
  * God-mode is the single global "bypass-permissions" switch. When ON it:
  *   - flips every agent's tool permissions from "ask" → "allow" (no prompts),
+ *     except for the tools the server marks `asks_in_god_mode`: their stored
+ *     settings count; an agent's own Deny always counts,
  *   - disables the kernel sandbox's filesystem confinement (full host
  *     filesystem) and network port controls for the shell's child process —
  *     seccomp's syscall filter stays installed process-wide and cannot be
@@ -178,7 +180,7 @@ export function GodModeControl({ focusOnMount = false }: { focusOnMount?: boolea
       .gate((token) => applyChangeAsync({ next, token }), {
         title: next ? 'Enable god mode?' : 'Disable god mode?',
         body: next
-          ? 'Agents stop asking permission before anything, and the sandbox around their code is switched off. You can turn this back off at any time.'
+          ? 'Agents stop asking permission for almost everything, and the sandbox around their code is switched off. You can turn this back off at any time.'
           : 'Agents go back to asking permission, and the sandbox around their code is switched back on.',
         confirmLabel: next ? 'Enable god mode' : 'Disable god mode',
       })
@@ -300,9 +302,9 @@ export function GodModeControl({ focusOnMount = false }: { focusOnMount?: boolea
             </div>
             <div id="god-mode-consequence-copy">
               <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-relaxed">
-                Removes <strong className="text-[var(--color-secondary)]">all permission prompts</strong> and
-                disables the kernel sandbox and outbound-network restrictions for every agent. Configured
-                deny rules still refuse a matching command. Audit logging, the prompt-guard, and rate
+                Removes <strong className="text-[var(--color-secondary)]">almost all permission prompts</strong> and
+                disables the kernel sandbox and outbound-network restrictions for every agent. A Deny on an
+                agent still counts, and configured deny rules still refuse a matching command. Audit logging, the prompt-guard, and rate
                 limiting stay on.
               </p>
               <p className="flex items-center gap-[var(--space-1)] text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
