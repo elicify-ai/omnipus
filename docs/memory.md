@@ -98,7 +98,7 @@ The live window is the part of the conversation sent to the model. Omnipus can s
 
 This is literal removal and text projection, not a summary, and it makes no extra model call. The same saved projection is applied when the live window is loaded again. `recall_conversation` can retrieve addressed earlier results; shortened text is not presented as a complete result.
 
-Even when older steps leave during one turn, without another user message, the agent receives a breadcrumb naming the full evicted prefix as a **zero-based, inclusive archive-line range**. Its bounded list shows recent literal snippets first. Tool-result entries pair `tool_call_id` with `archive_line`, so repeated call IDs still identify the exact result. The full range address stays available even when some entries cannot fit in the breadcrumb. If a loaded skill has left the view, the same block can bring back the beginning of its instructions and name the missing parts. That text leaves again before tool results are shortened.
+Even when older steps leave during one turn, without another user message, the agent receives a breadcrumb naming the full evicted prefix as a **zero-based, inclusive archive-line range**. Its bounded list shows recent literal snippets first. Tool-result entries pair `tool_call_id` with `archive_line`, so repeated call IDs still identify the exact result. The full range address stays available even when some entries cannot fit in the breadcrumb. If a loaded skill has left the view, the same block can bring back the beginning of its instructions and name the missing parts. When the request is too big, that text leaves before retained tool results are shortened.
 
 | Address the agent can use with `recall_conversation` | What it retrieves |
 |---|---|

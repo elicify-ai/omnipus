@@ -49,7 +49,7 @@ Mia, Jim and the other built-in agents keep their existing skill assignments. As
 
 ## What an agent sees when it loads a skill
 
-When an agent loads a skill, it gets a short header, then the instructions. Most skills arrive in one answer. A very long skill arrives in parts, and each part says where to read on. The header lists:
+When an agent loads a skill, it gets a short header, then the instructions. Most skills arrive in one answer. A very long skill arrives in parts: each part says where to read on, and the last one says that the skill ends there. The header lists:
 
 - the skill's folder on disk and its file list (at most 200 names; more are summarised);
 - its version and a revision code that changes whenever any file changes;
@@ -60,7 +60,7 @@ When an agent loads a skill, it gets a short header, then the instructions. Most
 
 Because the agent sees the folder and the file list, it can open the other files itself: a script, a template, a reference page. It reads them with the file tools and runs scripts with `bash`. Loading a skill does not give extra permissions. The agent's normal tool permissions still apply.
 
-In a long chat, a loaded skill can leave the part of the conversation the model sees. Omnipus can then bring back the beginning of its instructions and name the parts that are missing. See [long skill instructions](tools.md).
+In a long chat, a loaded skill can leave the part of the conversation the model sees. Omnipus can then bring back the beginning of its instructions and name the parts that are missing. See **Long skill instructions** in [Tools](tools.md).
 
 To list what a skill needs, add a line to the skill's `metadata` in `SKILL.md`:
 
