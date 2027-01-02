@@ -300,12 +300,16 @@ func (s *noteScanner) endParagraph() {
 }
 
 func (s *noteScanner) handleLineStart(seg []byte, base int64) {
+	if !s.seenFirstLine && bytes.HasPrefix(seg, utf8BOM) {
+		// The byte order mark is not part of the first line's text. It stays
+		// in the file, so offsets still count it.
+		seg, base = seg[len(utf8BOM):], base+int64(len(utf8BOM))
+	}
 	trimmed := strings.TrimRight(string(seg), " \t\r")
 
 	if !s.seenFirstLine {
 		s.seenFirstLine = true
-		// A byte order mark may stand before the opening line; it stays there.
-		if strings.TrimSpace(strings.TrimPrefix(trimmed, string(utf8BOM))) == "---" {
+		if strings.TrimSpace(trimmed) == "---" {
 			// YAML frontmatter. Its contents are metadata, not body: a "#tag"
 			// line in it is not a heading (US-7 AS-4). Links in it ARE links —
 			// a note can name another note in a frontmatter field, and a
@@ -330,8 +334,10 @@ func (s *noteScanner) handleLineStart(seg []byte, base int64) {
 	if s.inFence {
 		if indent >= s.fenceIndent && quoteDepth == s.fenceQuoteDepth {
 			line := fenceLine[s.fenceIndent:]
+			// Spaces and tabs at the end are already gone, so anything left
+			// behind the marks, even a no-break space, is text.
 			if char, n, ok := fenceMarker(line); ok && char == s.fenceChar && n >= s.fenceLen &&
-				strings.TrimSpace(strings.TrimLeft(line, " ")[n:]) == "" {
+				strings.TrimLeft(line, " ")[n:] == "" {
 				s.inFence = false
 			}
 		}
