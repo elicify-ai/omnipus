@@ -9,7 +9,7 @@ import (
 	"github.com/chromedp/cdproto/runtime"
 )
 
-// A paint opportunity is necessary before requesting a new capture. Input
+// A paint opportunity is necessary before requesting a new capture. The picture
 // still waits for the capture's media boundary; this action never marks it ready.
 type documentPaintAction struct {
 	frameID  cdp.FrameID

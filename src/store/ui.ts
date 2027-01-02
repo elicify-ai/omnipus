@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { generateId } from '@/lib/constants'
 import type { ActivePanel, OpenPanel, PanelOpenArgs } from '@/components/panel-shell/types'
 import { capturePanelTriggerOrigin } from '@/components/panel-shell/panelFocus'
+import type { LibraryRef } from '@/lib/api/generated/asyncapi-types'
 
 /** Which task or plan a notification target opens (§7.6); built from the
  * generated `NotificationTarget` ids. */
@@ -20,6 +21,8 @@ export interface Toast {
   /** Omitted for global toasts; history information belongs to its own chat. */
   sessionId?: string
   testId?: string
+  /** What the message is about, so that a later event can close it. */
+  topic?: string
   /** Optional primary action rendered inside the toast. */
   action?: {
     label: string
@@ -167,7 +170,11 @@ interface UiStore {
  * or an already-sanitized SVG string (diagrams). The renderer derives the
  * copy/share/download toolbar from `kind`. */
 export type MediaLightboxContent =
-  | { kind: 'image'; src: string; alt?: string; filename?: string }
+  | {
+      kind: 'image'; src: string; alt?: string; filename?: string
+      /** Passed only by a chat picture whose creating call was verified. */
+      createdPicture?: { opener?: HTMLElement; libraryRef?: LibraryRef; stageChange?: () => boolean }
+    }
   | { kind: 'svg'; svg: string; title?: string; filename?: string }
   | PreviewPagesLightboxContent
 

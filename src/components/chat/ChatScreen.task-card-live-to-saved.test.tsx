@@ -380,7 +380,8 @@ function expectSavedRow(el: HTMLElement): void {
 
 beforeEach(() => {
   useToolApprovalStore.setState({ queue: [], resolvedIds: [] })
-  useChatPreferencesStore.getState().setVerboseChatEnabled(false)
+  // Verbose: the generic badge exists there, so its absence means something.
+  useChatPreferencesStore.getState().setDetailLevel('verbose')
   act(() => {
     useChatStore.getState().resetSession()
   })
@@ -510,6 +511,7 @@ describe('R2-4 / D1 — a live task call becomes a saved row without turning int
       expect(liveHeading).toBe('I scheduled the task')
       expect(liveSchedule).toMatch(/berlin/i)
       expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+      expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
 
       // The turn ends: the live row becomes a saved history row.
       const watcher = watchForGenericBadge()
@@ -525,6 +527,7 @@ describe('R2-4 / D1 — a live task call becomes a saved row without turning int
         expect((within(savedCard).getByTestId('task-tool-schedule').textContent ?? '').trim()).toBe(liveSchedule)
         expect(savedCard.textContent ?? '').toContain('Weekly report')
         expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+        expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
         expect(watcher.seen(), 'a generic badge was never added at any point of the hand-off').toBe(false)
       } finally {
         watcher.stop()
@@ -552,6 +555,7 @@ describe('R2-4 / D8 — a refused task call: the live row, and the saved row it 
       expect(screen.queryByTestId('task-tool-link-calendar')).toBeNull()
       expect(screen.queryByText(NO_REASON_RE)).toBeNull()
       expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+      expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
     })
   })
 
@@ -576,6 +580,7 @@ describe('R2-4 / D8 — a refused task call: the live row, and the saved row it 
         expect(screen.queryByText(NO_REASON_RE)).toBeNull()
         expect(screen.queryByText(SUCCESS_HEADING_RE)).toBeNull()
         expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+        expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
         expect(watcher.seen(), 'a generic badge was never added at any point of the hand-off').toBe(false)
       } finally {
         watcher.stop()
@@ -596,6 +601,7 @@ describe('R2-4 / D8 — a refused task call: the live row, and the saved row it 
       expect(screen.queryByTestId('task-tool-link-open'), NO_LINK_WHY).toBeNull()
       expect(screen.queryByText(NO_REASON_RE)).toBeNull()
       expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+      expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
     })
   })
 
@@ -618,6 +624,7 @@ describe('R2-4 / D8 — a refused task call: the live row, and the saved row it 
         expect(screen.queryByTestId('task-tool-link-open'), NO_LINK_WHY).toBeNull()
         expect(screen.queryByText(NO_REASON_RE)).toBeNull()
         expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+        expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
         expect(watcher.seen(), 'a generic badge was never added at any point of the hand-off').toBe(false)
       } finally {
         watcher.stop()
@@ -703,6 +710,7 @@ describe('R2-4 / D1 — saved task rows in the virtualized list a modern browser
         expectSavedRow(card)
         expect((within(card).getByTestId('task-tool-verb').textContent ?? '').trim()).toBe(heading)
         expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+        expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
         // RE-AIMED: a saved result without workspace_id draws no "Open tasks"
         // link; with one, the link targets the result's workspace.
         if (tasksHref === null) {
@@ -758,6 +766,7 @@ describe('Round 6 / R3-1 — a refused task call whose only reason is the call\'
       expect(screen.queryByTestId('task-tool-link-open'), NO_LINK_WHY).toBeNull()
       expect(screen.queryByText(NO_REASON_RE)).toBeNull()
       expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+      expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
     })
   })
 
@@ -780,6 +789,7 @@ describe('Round 6 / R3-1 — a refused task call whose only reason is the call\'
         expect(screen.queryByTestId('task-tool-link-open'), NO_LINK_WHY).toBeNull()
         expect(screen.queryByText(NO_REASON_RE)).toBeNull()
         expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+        expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
         expect(watcher.seen(), 'a generic badge was never added at any point of the hand-off').toBe(false)
       } finally {
         watcher.stop()
@@ -854,6 +864,7 @@ describe('RE-AIMED — a refused call whose result carries no workspace offers n
       expect(liveText.closest('[role="alert"]'), 'the sentence is in the catalogued error region, live').not.toBeNull()
       expectFailureOffersNoActions()
       expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+      expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
     })
   })
 
@@ -871,6 +882,7 @@ describe('RE-AIMED — a refused call whose result carries no workspace offers n
       expect(savedText.closest('[role="alert"]'), 'the sentence is in the catalogued error region, saved').not.toBeNull()
       expectFailureOffersNoActions()
       expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+      expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
     })
   })
 })

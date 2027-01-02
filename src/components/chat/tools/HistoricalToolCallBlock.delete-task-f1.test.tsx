@@ -44,6 +44,7 @@ it('T1: an inactive saved running delete_task renders the task card, never Delet
     'T1: the saved delete keeps its task-card heading (report Proposed fix 1; task guide)',
   ).toStrictEqual(['I deleted the task'])
   expect.soft(screen.queryAllByTestId('tool-call-badge'), 'T1: never downgrade the task card to a generic Delete task row').toHaveLength(0)
+  expect.soft(screen.queryAllByTestId('tool-call-compact-line'), 'no name-only generic line either').toHaveLength(0)
   expect.soft(screen.queryByText('Done', { exact: true }), 'T1: stale running history must never claim generic Done').toBeNull()
   expect.soft(screen.queryByText('Running', { exact: true }), 'T1: an inactive call must not claim it is running').toBeNull()
   expect.soft(screen.queryByTestId('task-tool-link-open'), 'T1: no result workspace means no invented task link').toBeNull()

@@ -128,14 +128,14 @@ function RoomSession({ workspaceId, roomId }: RoomScreenProps) {
     ...conversation.opening,
     tail: (
       <RoomWorkingLines
+        roomId={roomId}
         memberStates={view.memberStates}
-        agents={view.agents}
         agentName={view.agentName}
         workspace={view.workspace}
         groupCards={groupCards}
       />
     ),
-  }), [conversation.opening, view.memberStates, view.agents, view.agentName, view.workspace, groupCards])
+  }), [conversation.opening, roomId, view.memberStates, view.agentName, view.workspace, groupCards])
 
   if (view.roomQuery.isError) {
     return (

@@ -48,11 +48,10 @@ const (
 	SignInStopped SignInEnd = "stopped"
 
 	// The ends a tool gives to Close: the page went on by itself or changed,
-	// its tab was closed, or a person took the wheel.
-	SignInMovedOn      SignInEnd = "moved_on"
-	SignInPageChanged  SignInEnd = "page_changed"
-	SignInTabClosed    SignInEnd = "tab_closed"
-	SignInPersonDrives SignInEnd = "person_drives"
+	// or its tab was closed.
+	SignInMovedOn     SignInEnd = "moved_on"
+	SignInPageChanged SignInEnd = "page_changed"
+	SignInTabClosed   SignInEnd = "tab_closed"
 	// Typing the code failed for another reason.
 	SignInNotTyped SignInEnd = "not_typed"
 
@@ -68,7 +67,7 @@ func signInState(end SignInEnd) string {
 	switch end {
 	case SignInAnswered, SignInMovedOn:
 		return "submitted"
-	case SignInCancelled, SignInPersonWrote, SignInPersonDrives:
+	case SignInCancelled, SignInPersonWrote:
 		return "cancelled"
 	case SignInExpired:
 		return "expired"
@@ -86,7 +85,13 @@ type SignInAnswer struct {
 	TimeToAnswer time.Duration
 
 	code string
+
+	stoppedByTurn bool
 }
+
+// StoppedByTurn reports whether an accepted Stop ended the waiting card.
+// A context ending or a shutdown can also produce SignInStopped, without this mark.
+func (a SignInAnswer) StoppedByTurn() bool { return a.stoppedByTurn }
 
 // NewSignInAnswer makes an answer. code is "" unless a person entered one.
 func NewSignInAnswer(end SignInEnd, timeToAnswer time.Duration, code string) SignInAnswer {
@@ -112,6 +117,8 @@ type SignInCard struct {
 	final   Record        // the record after the end
 	ended   chan struct{} // closed at the end
 	release func()        // gives timer and context back
+
+	stoppedByTurn bool // only set by StopSignIn, before releasing the waiting call
 }
 
 // EndedSignInCard is the answer for a call that may not raise a card.
@@ -228,6 +235,7 @@ func (r *Registry) StopSignIn(sessionID string) {
 	defer r.mu.Unlock()
 	for id, card := range r.signIns {
 		if r.entries[id].Card.SessionId == sessionID {
+			card.stoppedByTurn = true
 			r.endSignInLocked(card, SignInStopped, signInState(SignInStopped), "")
 		}
 	}
@@ -320,7 +328,7 @@ func (r *Registry) releaseSignInLocked(card *SignInCard, rec Record, end SignInE
 		r.signInPause[card.chat] = end
 	}
 	if !card.taken {
-		card.answer <- NewSignInAnswer(end, card.limit, "")
+		card.answer <- SignInAnswer{End: end, TimeToAnswer: card.limit, stoppedByTurn: card.stoppedByTurn}
 	}
 	delete(r.signIns, card.id)
 	close(card.ended)

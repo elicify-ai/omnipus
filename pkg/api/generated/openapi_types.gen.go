@@ -2783,6 +2783,24 @@ func (e ConfigurationPersistenceStatus) Valid() bool {
 	}
 }
 
+// Defines values for ConnectionOutageReportKind.
+const (
+	ConnectionOutageReportKindOffline           ConnectionOutageReportKind = "offline"
+	ConnectionOutageReportKindServerUnreachable ConnectionOutageReportKind = "server_unreachable"
+)
+
+// Valid indicates whether the value is a known member of the ConnectionOutageReportKind enum.
+func (e ConnectionOutageReportKind) Valid() bool {
+	switch e {
+	case ConnectionOutageReportKindOffline:
+		return true
+	case ConnectionOutageReportKindServerUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ContextWindowNoticeKind.
 const (
 	ContextWindowNoticeKindMidTurn       ContextWindowNoticeKind = "mid_turn"
@@ -5291,6 +5309,45 @@ func (e HelperEventKind) Valid() bool {
 	}
 }
 
+// Defines values for ImageModelReason.
+const (
+	ImageModelReasonAddressChanged  ImageModelReason = "address_changed"
+	ImageModelReasonNotConnected    ImageModelReason = "not_connected"
+	ImageModelReasonProviderMissing ImageModelReason = "provider_missing"
+)
+
+// Valid indicates whether the value is a known member of the ImageModelReason enum.
+func (e ImageModelReason) Valid() bool {
+	switch e {
+	case ImageModelReasonAddressChanged:
+		return true
+	case ImageModelReasonNotConnected:
+		return true
+	case ImageModelReasonProviderMissing:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImageModelState.
+const (
+	ImageModelStateReady       ImageModelState = "ready"
+	ImageModelStateUnavailable ImageModelState = "unavailable"
+)
+
+// Valid indicates whether the value is a known member of the ImageModelState enum.
+func (e ImageModelState) Valid() bool {
+	switch e {
+	case ImageModelStateReady:
+		return true
+	case ImageModelStateUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for IntegrationProviderId.
 const (
 	IntegrationProviderIdAudioModel IntegrationProviderId = "audio-model"
@@ -6878,6 +6935,24 @@ func (e MessageEffortReason) Valid() bool {
 	}
 }
 
+// Defines values for MessageFailureClass.
+const (
+	MessageFailureClassApi     MessageFailureClass = "api"
+	MessageFailureClassNetwork MessageFailureClass = "network"
+)
+
+// Valid indicates whether the value is a known member of the MessageFailureClass enum.
+func (e MessageFailureClass) Valid() bool {
+	switch e {
+	case MessageFailureClassApi:
+		return true
+	case MessageFailureClassNetwork:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MessageGoalOutcomeEnding.
 const (
 	MessageGoalOutcomeEndingMet             MessageGoalOutcomeEnding = "met"
@@ -7326,6 +7401,7 @@ const (
 	MessageSystemSubtypeSubagentMessage       MessageSystemSubtype = "subagent_message"
 	MessageSystemSubtypeSubagentStart         MessageSystemSubtype = "subagent_start"
 	MessageSystemSubtypeSubagentState         MessageSystemSubtype = "subagent_state"
+	MessageSystemSubtypeSystemLine            MessageSystemSubtype = "system_line"
 )
 
 // Valid indicates whether the value is a known member of the MessageSystemSubtype enum.
@@ -7347,6 +7423,8 @@ func (e MessageSystemSubtype) Valid() bool {
 		return true
 	case MessageSystemSubtypeSubagentState:
 		return true
+	case MessageSystemSubtypeSystemLine:
+		return true
 	default:
 		return false
 	}
@@ -7367,6 +7445,30 @@ func (e MessageToolCallsContentState) Valid() bool {
 	case MessageToolCallsContentStateEmptied:
 		return true
 	case MessageToolCallsContentStateFull:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MessageToolCallsMediaType.
+const (
+	MessageToolCallsMediaTypeAudio MessageToolCallsMediaType = "audio"
+	MessageToolCallsMediaTypeFile  MessageToolCallsMediaType = "file"
+	MessageToolCallsMediaTypeImage MessageToolCallsMediaType = "image"
+	MessageToolCallsMediaTypeVideo MessageToolCallsMediaType = "video"
+)
+
+// Valid indicates whether the value is a known member of the MessageToolCallsMediaType enum.
+func (e MessageToolCallsMediaType) Valid() bool {
+	switch e {
+	case MessageToolCallsMediaTypeAudio:
+		return true
+	case MessageToolCallsMediaTypeFile:
+		return true
+	case MessageToolCallsMediaTypeImage:
+		return true
+	case MessageToolCallsMediaTypeVideo:
 		return true
 	default:
 		return false
@@ -7751,7 +7853,6 @@ const (
 	NotificationKindResourcesLow               NotificationKind = "resources_low"
 	NotificationKindScheduleFailed             NotificationKind = "schedule_failed"
 	NotificationKindScheduleFinished           NotificationKind = "schedule_finished"
-	NotificationKindStopNotice                 NotificationKind = "stop_notice"
 	NotificationKindTaskFailed                 NotificationKind = "task_failed"
 	NotificationKindTaskFinished               NotificationKind = "task_finished"
 	NotificationKindTaskStarted                NotificationKind = "task_started"
@@ -7791,8 +7892,6 @@ func (e NotificationKind) Valid() bool {
 	case NotificationKindScheduleFailed:
 		return true
 	case NotificationKindScheduleFinished:
-		return true
-	case NotificationKindStopNotice:
 		return true
 	case NotificationKindTaskFailed:
 		return true
@@ -7844,7 +7943,6 @@ const (
 	NotificationPreferencesCatalogueKindResourcesLow               NotificationPreferencesCatalogueKind = "resources_low"
 	NotificationPreferencesCatalogueKindScheduleFailed             NotificationPreferencesCatalogueKind = "schedule_failed"
 	NotificationPreferencesCatalogueKindScheduleFinished           NotificationPreferencesCatalogueKind = "schedule_finished"
-	NotificationPreferencesCatalogueKindStopNotice                 NotificationPreferencesCatalogueKind = "stop_notice"
 	NotificationPreferencesCatalogueKindTaskFailed                 NotificationPreferencesCatalogueKind = "task_failed"
 	NotificationPreferencesCatalogueKindTaskFinished               NotificationPreferencesCatalogueKind = "task_finished"
 	NotificationPreferencesCatalogueKindTaskStarted                NotificationPreferencesCatalogueKind = "task_started"
@@ -7884,8 +7982,6 @@ func (e NotificationPreferencesCatalogueKind) Valid() bool {
 	case NotificationPreferencesCatalogueKindScheduleFailed:
 		return true
 	case NotificationPreferencesCatalogueKindScheduleFinished:
-		return true
-	case NotificationPreferencesCatalogueKindStopNotice:
 		return true
 	case NotificationPreferencesCatalogueKindTaskFailed:
 		return true
@@ -8018,7 +8114,6 @@ const (
 	NotificationPreferencesConflictCurrentCatalogueKindResourcesLow               NotificationPreferencesConflictCurrentCatalogueKind = "resources_low"
 	NotificationPreferencesConflictCurrentCatalogueKindScheduleFailed             NotificationPreferencesConflictCurrentCatalogueKind = "schedule_failed"
 	NotificationPreferencesConflictCurrentCatalogueKindScheduleFinished           NotificationPreferencesConflictCurrentCatalogueKind = "schedule_finished"
-	NotificationPreferencesConflictCurrentCatalogueKindStopNotice                 NotificationPreferencesConflictCurrentCatalogueKind = "stop_notice"
 	NotificationPreferencesConflictCurrentCatalogueKindTaskFailed                 NotificationPreferencesConflictCurrentCatalogueKind = "task_failed"
 	NotificationPreferencesConflictCurrentCatalogueKindTaskFinished               NotificationPreferencesConflictCurrentCatalogueKind = "task_finished"
 	NotificationPreferencesConflictCurrentCatalogueKindTaskStarted                NotificationPreferencesConflictCurrentCatalogueKind = "task_started"
@@ -8058,8 +8153,6 @@ func (e NotificationPreferencesConflictCurrentCatalogueKind) Valid() bool {
 	case NotificationPreferencesConflictCurrentCatalogueKindScheduleFailed:
 		return true
 	case NotificationPreferencesConflictCurrentCatalogueKindScheduleFinished:
-		return true
-	case NotificationPreferencesConflictCurrentCatalogueKindStopNotice:
 		return true
 	case NotificationPreferencesConflictCurrentCatalogueKindTaskFailed:
 		return true
@@ -14447,6 +14540,30 @@ func (e ToolCallContentState) Valid() bool {
 	}
 }
 
+// Defines values for ToolCallMediaType.
+const (
+	ToolCallMediaTypeAudio ToolCallMediaType = "audio"
+	ToolCallMediaTypeFile  ToolCallMediaType = "file"
+	ToolCallMediaTypeImage ToolCallMediaType = "image"
+	ToolCallMediaTypeVideo ToolCallMediaType = "video"
+)
+
+// Valid indicates whether the value is a known member of the ToolCallMediaType enum.
+func (e ToolCallMediaType) Valid() bool {
+	switch e {
+	case ToolCallMediaTypeAudio:
+		return true
+	case ToolCallMediaTypeFile:
+		return true
+	case ToolCallMediaTypeImage:
+		return true
+	case ToolCallMediaTypeVideo:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ToolCallStatus.
 const (
 	ToolCallStatusCancelled   ToolCallStatus = "cancelled"
@@ -15449,6 +15566,21 @@ func (e GetKnowledgeGraphParamsKind) Valid() bool {
 	case GetKnowledgeGraphParamsKindOrphans:
 		return true
 	case GetKnowledgeGraphParamsKindUnresolved:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DeleteMcpServer200JSONResponseBodyStatus.
+const (
+	DeleteMcpServer200JSONResponseBodyStatusRemoved DeleteMcpServer200JSONResponseBodyStatus = "removed"
+)
+
+// Valid indicates whether the value is a known member of the DeleteMcpServer200JSONResponseBodyStatus enum.
+func (e DeleteMcpServer200JSONResponseBodyStatus) Valid() bool {
+	switch e {
+	case DeleteMcpServer200JSONResponseBodyStatusRemoved:
 		return true
 	default:
 		return false
@@ -16992,10 +17124,13 @@ type AgentTokenEntry struct {
 		// Out Output (completion) tokens for this model, as reported by the provider. Populated on the assistant-turn write path. Entries written before the provider split was recorded carry 0 here with the whole turn total in total, so a 0 means "not recorded", not "no output tokens".
 		Out *int `json:"out,omitempty"`
 
+		// Pictures Pictures created or changed with this model. Absent when there are none. Never present in by_provider. pictures above 0 with total 0 means that the provider reported no tokens.
+		Pictures *int `json:"pictures,omitempty"`
+
 		// Reasoning Effort levels spec (FR-024). Reasoning tokens reported by the provider for this cell: the sum of the per-call counts of the entries that reported one. A subset of out, never added to total. Absent when no entry reported a count.
 		Reasoning *int `json:"reasoning,omitempty"`
 
-		// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion), so always read total directly rather than reconstructing it from the other fields.
+		// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion). With pictures, total need not be the sum of the parts: an image provider may report a total without a split, or only one part, which then does not enter total. So always read total directly rather than reconstructing it from the other fields.
 		Total int `json:"total"`
 	} `json:"by_model,omitempty"`
 
@@ -18502,6 +18637,33 @@ type ConfigurationPersistenceStatus string
 // ConfigurationRevision Opaque SHA-256 revision of the relevant resource state. Required as a write precondition for an existing resource; stale state is rejected without writes.
 type ConfigurationRevision = string
 
+// ConnectionOutageReport One browser tab's record of a lost connection to the server, sent after the tab reconnects (notifications spec §7.3, §14.4, R-LOG-3). The server logs it once per report_id (idempotent within its bounds) and stores nothing else. Size limits: the request body is at most 4 KiB (4,096 bytes; spec §5.3, §15.4, DS-OUT row 7), enforced by the server before validation; every field below is bounded so a valid report stays far under it. There is no free-text field, so nothing user-typed reaches the log.
+type ConnectionOutageReport struct {
+	// EndedAt The next successful authentication; not before started_at.
+	EndedAt time.Time `json:"ended_at"`
+
+	// Kind offline when the browser reported no network at the first unexpected close, else server_unreachable.
+	Kind ConnectionOutageReportKind `json:"kind"`
+
+	// LastConfirmedAt The last moment the connection was confirmed alive (a frame or pong); not after started_at.
+	LastConfirmedAt time.Time `json:"last_confirmed_at"`
+
+	// PageReloaded True when the page was reloaded during the outage.
+	PageReloaded bool `json:"page_reloaded"`
+
+	// ReconnectAttempts Reconnect attempts the tab made during the outage.
+	ReconnectAttempts int `json:"reconnect_attempts"`
+
+	// ReportId Tab-generated UUID; a repeated id is accepted and not logged again.
+	ReportId openapi_types.UUID `json:"report_id"`
+
+	// StartedAt The first unexpected close the tab observed.
+	StartedAt time.Time `json:"started_at"`
+}
+
+// ConnectionOutageReportKind offline when the browser reported no network at the first unexpected close, else server_unreachable.
+type ConnectionOutageReportKind string
+
 // ContextModelOverride One per-(provider, model) operator override of the context window (ADR-066 D2 rung 2). Keyed on the exact catalog pair; the override can only lower the effective window (min(override, capability)), never raise it. Rows whose provider no longer exists are ignored by the resolver and pruned on the next settings write; DELETE /providers/{id} removes the provider's rows (ADR-068 FR-010 step 2b).
 type ContextModelOverride struct {
 	// ContextWindow Context window in tokens. 400 when below 1.
@@ -19919,7 +20081,7 @@ type EnumValueDefGroup string
 
 // ErrorResponse Standard error envelope returned by all non-2xx responses.
 type ErrorResponse struct {
-	// Code Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context, PUT /settings/retention and PUT /security/sandbox-config (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 500 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over the bundle size limit, details.limit_bytes), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 500 agents; details.count, details.limit "500"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id, details.removed_items, details.failed_ref, details.reason). Export and import of every kind (epic #1094 landing 1) add: export_selection_invalid details.reason no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill (400); skill_not_found (404, details.skill); connector_not_found (404, details.connector); workspace_not_found (404); skill_not_exportable (422, details.skill, details.file, details.reason one of link, special_file, file_name, too_large); workspace_not_exportable (422, details.reason one of instructions_too_large, instructions_unreadable (a link or not a regular file; never followed), record_unreadable, delegation_unreadable, file_name, file_changed; details.file); too_many_connectors (422, details.count, details.limit); too_many_elements (422, details.type, details.count, details.limit); export_too_large (422, details.limit size or entries, details.count, details.limit_bytes); invalid_element (details.element_type, details.element, details.file; details.reason may be builtin_claim, delegation_cycle, owner_prefix or marker; the workspace kinds name the element in details.ref with details.reason and a details.detail text; details.reason overwrite_path_too_long with details.ref: a Replace item whose colliding path is over 512 characters, refused before any write, at preview and at apply, never naming the path); element_not_creatable (details.type, details.element; details.reason may be name_not_rewritable; a kind's write that answers this code wrote nothing); manifest_mismatch details.reason ref_mismatch, duplicate_ref, dangling_owner, dangling_requires, owner_not_allowed, owner_mismatch; memory_not_exportable (422, details.owner, details.file, details.reason one of changed_while_reading, folder_unreadable); element_type_not_supported (details.type, details.element); name_suffix_exhausted (409, details.type, details.name); target_ambiguous (422, details.ref, details.reason no_pick or picked_twice); target_not_allowed (422, details.ref, details.target_id); target_changed (409, undone details and details.target); plan_digest_required (400); plan_digest_mismatch (409); plan_stale (409, the export no longer matches its review); payload_changed (422, details.file: a staged file no longer matches its manifest size or checksum); import_not_found (404, POST /packages/import/{staging_id}/undo: no committed import with this ID); import_already_undone (409); insufficient_disk (507, details.needed_bytes, details.free_bytes; on review, export, upload and apply); import_rollback_incomplete with details.deferred true (the journal could not be written when the undo had to start, so nothing was undone yet: the import did not finish and Omnipus undoes it the next time it starts); staging_not_found (404) also on GET /packages/import/{staging_id}; not_built (501, an operation of this build that is not built yet). The signed-in browsers routes (/auth/browser-sessions, #1096) use browser_session_not_found (404: unknown, malformed, removed or expired id), browser_session_is_current (409: the caller's own sign-in; use POST /auth/logout) and browser_session_required (409: sign-out-others called without a browser sign-in, e.g. with a bearer token).
+	// Code Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context, PUT /settings/retention, PUT /security/sandbox-config (Settings redesign #1519, C-6 outcome table), PUT and DELETE /providers/image-model. A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 500 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over the bundle size limit, details.limit_bytes), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 500 agents; details.count, details.limit "500"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id, details.removed_items, details.failed_ref, details.reason). Export and import of every kind (epic #1094 landing 1) add: export_selection_invalid details.reason no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill (400); skill_not_found (404, details.skill); connector_not_found (404, details.connector); workspace_not_found (404); skill_not_exportable (422, details.skill, details.file, details.reason one of link, special_file, file_name, too_large); workspace_not_exportable (422, details.reason one of instructions_too_large, instructions_unreadable (a link or not a regular file; never followed), record_unreadable, delegation_unreadable, file_name, file_changed; details.file); too_many_connectors (422, details.count, details.limit); too_many_elements (422, details.type, details.count, details.limit); export_too_large (422, details.limit size or entries, details.count, details.limit_bytes); invalid_element (details.element_type, details.element, details.file; details.reason may be builtin_claim, delegation_cycle, owner_prefix or marker; the workspace kinds name the element in details.ref with details.reason and a details.detail text; details.reason overwrite_path_too_long with details.ref: a Replace item whose colliding path is over 512 characters, refused before any write, at preview and at apply, never naming the path); element_not_creatable (details.type, details.element; details.reason may be name_not_rewritable; a kind's write that answers this code wrote nothing); manifest_mismatch details.reason ref_mismatch, duplicate_ref, dangling_owner, dangling_requires, owner_not_allowed, owner_mismatch; memory_not_exportable (422, details.owner, details.file, details.reason one of changed_while_reading, folder_unreadable); element_type_not_supported (details.type, details.element); name_suffix_exhausted (409, details.type, details.name); target_ambiguous (422, details.ref, details.reason no_pick or picked_twice); target_not_allowed (422, details.ref, details.target_id); target_changed (409, undone details and details.target); plan_digest_required (400); plan_digest_mismatch (409); plan_stale (409, the export no longer matches its review); payload_changed (422, details.file: a staged file no longer matches its manifest size or checksum); import_not_found (404, POST /packages/import/{staging_id}/undo: no committed import with this ID); import_already_undone (409); insufficient_disk (507, details.needed_bytes, details.free_bytes; on review, export, upload and apply); import_rollback_incomplete with details.deferred true (the journal could not be written when the undo had to start, so nothing was undone yet: the import did not finish and Omnipus undoes it the next time it starts); staging_not_found (404) also on GET /packages/import/{staging_id}; not_built (501, an operation of this build that is not built yet). The signed-in browsers routes (/auth/browser-sessions, #1096) use browser_session_not_found (404: unknown, malformed, removed or expired id), browser_session_is_current (409: the caller's own sign-in; use POST /auth/logout) and browser_session_required (409: sign-out-others called without a browser sign-in, e.g. with a bearer token). DELETE /mcp-servers/{id} uses mcp_server_removal_unfinished (500: the server is removed, but part of the clean-up is left) and mcp_server_configured (409: with cleanup_only, a server with this name is configured, so nothing was changed).
 	Code *string `json:"code,omitempty"`
 
 	// Details Optional structured details about the error. For `cli_path_invalid` and `cli_preset_invalid`: `cli` (`claude-code`, `codex` or `opencode`) and `check` (the failed check's name). No path is returned; path-check diagnostics are recorded in the server log. For `saved_not_refreshed`: `keys`, an array of the dotted config keys the body changed (for example ["gateway.log_level", "context.mcp_result_cap"]), which are also recorded as apply_failed entries in GET /config/pending-restart.
@@ -20130,9 +20292,9 @@ type ExecutorSmokeTestResponse struct {
 // ExternalCliTool The three external CLI executors Omnipus can drive for a subagent_3p worker (kind="external-cli"): "claude-code" (pkg/agent/runner/driver_claude.go), "codex" (driver_codex.go), and "opencode" (driver_opencode.go). Shared by ExecutorConfig.cli (the agent's configured executor), ExecutorDefaults.cli (GET /api/v1/agents/executor-defaults' per-CLI reference row), and CliValidateRequest.cli (POST /api/v1/system/cli-validate) so the three stay a single generated type instead of three independently-declared enums that can drift apart (see the earlier oapi-codegen collision this schema resolves: before extraction, the symbol clash across the three inline enums forced generated constant names like "ExecutorConfigCliClaudeCode" instead of a clean shared "ExternalCliToolClaudeCode"). Titled "ExternalCliTool" rather than the shorter "ExternalCli" because ExecutorConfig.kind's "external-cli" enum VALUE (a completely different field, the execution- runtime selector) already generates an unprefixed Go constant literally named `ExternalCli` (of type ExecutorConfigKind) — reusing that identifier here would collide at compile time.
 type ExternalCliTool string
 
-// FailureReason Why a provider request failed, as classified by the network-vs-API split (notifications spec §7.3, §14.1). Used by Notification.causes for `provider_connections_failing`.
+// FailureReason Why a provider request failed, as classified by the network-vs-API split (notifications spec §7.3, §14.1). Used by Notification.causes for `provider_connections_failing`, and by ProviderRetryFrame.reason.
 //
-// Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.causes[].reason — keep both copies in sync by hand.
+// Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.causes[].reason and components.schemas.ProviderRetryFrame.reason — keep all copies in sync by hand.
 type FailureReason string
 
 // FallbackModel One entry in an agent's fallback model chain. Carries its own provider so the fallback can route through a different provider than the primary (FR-007 / Phase 1B).
@@ -21155,6 +21317,60 @@ type HostFolderListing struct {
 
 	// Path The absolute, symlink-resolved path this listing describes.
 	Path string `json:"path"`
+}
+
+// ImageModel The image model all agents use, as a (provider, model) pair, with whether it can be used now. Body of GET and PUT /api/v1/providers/image-model. The pair is stored as agents.defaults.image_creation_model; state and reason are worked out on every read from stored facts, without asking the provider, and are never stored. When none is chosen the GET answers 404 `{"error":"no image model"}`.
+type ImageModel struct {
+	// Model Image model id, as chosen or typed. Never checked against a list.
+	Model string `json:"model"`
+
+	// Provider Provider id.
+	Provider string `json:"provider"`
+
+	// Reason Present exactly when state is "unavailable" (the server guarantees this cross-field rule). "provider_missing": not configured, or it cannot make pictures. "not_connected": no key or sign-in is stored. "address_changed": it uses its own address instead of the original one. If several apply, the first in this order.
+	Reason *ImageModelReason `json:"reason,omitempty"`
+
+	// State "ready" when the provider is configured, connected, uses its original address and can make pictures; otherwise "unavailable". A model missing from the provider's list does not change the state.
+	State ImageModelState `json:"state"`
+}
+
+// ImageModelReason Present exactly when state is "unavailable" (the server guarantees this cross-field rule). "provider_missing": not configured, or it cannot make pictures. "not_connected": no key or sign-in is stored. "address_changed": it uses its own address instead of the original one. If several apply, the first in this order.
+type ImageModelReason string
+
+// ImageModelState "ready" when the provider is configured, connected, uses its original address and can make pictures; otherwise "unavailable". A model missing from the provider's list does not change the state.
+type ImageModelState string
+
+// ImageModelList The image models that can be chosen, grouped by provider. Body of GET /api/v1/providers/image-models. Holds only providers that are connected, use their original address and can make pictures, so groups may be empty.
+type ImageModelList struct {
+	// Groups One group per provider. Never null.
+	Groups []struct {
+		// ListFailed True when the list was not loaded or loading failed. False when models is the complete list, even if it is empty.
+		ListFailed bool `json:"list_failed"`
+
+		// Models Never null.
+		Models []struct {
+			// CanChange True when the model can change a picture, false when it is known to only create. Absent means unknown, never "no".
+			CanChange *bool `json:"can_change,omitempty"`
+
+			// Id Image model id, as sent in ImageModelUpdateRequest.
+			Id string `json:"id"`
+
+			// Name Model name for display.
+			Name string `json:"name"`
+		} `json:"models"`
+
+		// Name Provider name for display.
+		Name string `json:"name"`
+
+		// Provider Provider id, as sent in ImageModelUpdateRequest.
+		Provider string `json:"provider"`
+	} `json:"groups"`
+}
+
+// ImageModelUpdateRequest Body for PUT /api/v1/providers/image-model: exactly the (provider, model) pair. The provider must be configured, connected, able to make pictures and on its original address (400 naming the field otherwise). The model id is not checked against a list, so an id typed while the list could not be loaded is accepted.
+type ImageModelUpdateRequest struct {
+	Model    string `json:"model"`
+	Provider string `json:"provider"`
 }
 
 // IntegrationProvider A single configurable non-LLM integration provider as surfaced in Settings → Integrations (FR-12.1). Covers web-search providers (SearchProvider) and voice-input transcription providers (Transcriber). API keys are stored encrypted in credentials.json (via api_key_ref) — never returned in plaintext; configured is true when a key (or, for keyless providers like DuckDuckGo, the provider itself) is available. ADR-096: search rows additionally carry the provider's resolved web-search roles — default vs fallback — and its usability, and id is an enum derived from the single search-provider catalogue (FR-035). Voice rows keep today's shape: they report active only and leave the search-role fields unset.
@@ -23537,6 +23753,9 @@ type Message struct {
 		Sent *string `json:"sent,omitempty"`
 	} `json:"effort,omitempty"`
 
+	// FailureClass On a provider_fallback note: the network-vs-API class of the first model's failure (notifications spec §7.4); omitted when unknown.
+	FailureClass *MessageFailureClass `json:"failure_class,omitempty"`
+
 	// GoalId session-core FR-039 / C-GOAL. The goal the entry's producing turn was dispatched under (from session.TranscriptEntry.GoalID). REST history, live delivery and replay retain the SAME association so the SPA joins each message to its own exact keyed goal criteria. Absent means UNKNOWN association; a later goal's frame must never rebind an earlier message.
 	GoalId *string `json:"goal_id,omitempty"`
 
@@ -23621,6 +23840,9 @@ type Message struct {
 		// Source Present iff kind=human; absent when kind=agent. "web" for the web UI, otherwise the connector's platform (telegram, slack, google-chat, ...). Never an instance id.
 		Source *string `json:"source,omitempty"`
 	} `json:"participant,omitempty"`
+
+	// ProviderSays On a provider_fallback note: the first model's own error message, extracted and masked (notifications spec §7.4); omitted when unknown.
+	ProviderSays *string `json:"provider_says,omitempty"`
 
 	// ReplyToMessageId Present only on a guest reply (session-core FR-027): the message_id of the admitted request this entry answers. The guest author is the existing agent_id. Same value live and on replay.
 	ReplyToMessageId *string `json:"reply_to_message_id,omitempty"`
@@ -23840,7 +24062,12 @@ type Message struct {
 	// Summary Compaction summary text (present only on type=compaction entries).
 	Summary *string `json:"summary,omitempty"`
 
-	// SystemSubtype BROWSER-FR-043a (C-83) — a second, orthogonal axis on a `type: system` entry, discriminating WHICH kind of system entry this is without prefix-matching `content` (the `"Handoff:"` prefix match this pattern deliberately avoids repeating). Do NOT add a value here to the `type` enum above — the entry's `type` stays `system`; this field only narrows it further. OPTIONAL and ADDITIVE: absent on every system entry that predates this delivery and on every system entry that is not one of the subtypes below. A closed enum so a future subtype is a deliberate contract edit rather than a free-text field silently widening. `pkg/gateway/replay.go` discriminates on this stamped field (never on `content`) to emit the same frame type on replay as was emitted live: `browser_handover_notice` → `BrowserHandoverNoticeFrame` (BROWSER-FR-043a); `goal_outcome` → `GoalOutcomeFrame` (the goal outcome line, founder decision 2026-09-14 — the entry also carries `goal_outcome`); `subagent_start` / `subagent_state` / `subagent_message` / `subagent_end` → the matching `SubagentStartFrame` / `SubagentStateFrame` / `SubagentMessageFrame` / `SubagentEndFrame` (ADR-091 D7/I-4 — steer_frames.go's persisted sub-agent lifecycle frames, carried on this `Message` by the dedicated `subagent_start` / `subagent_state` / `subagent_message` / `subagent_end` fields below, the same stamped-field convention `goal_outcome` already established). Hard Constraint #8: this closes the gap where the gateway served these four subtypes without the generated validator ever having learned them, failing every fetch of a session that delegated (the tester's own run only exercised three of the four — subagent_message persists through the identical path, steer_frames.go's persistSubagentEntry, so this fix covers it too rather than leaving the same defect for the next delegation that happens to emit one).
+	// SystemLine A server-authored, persisted chat line for a message that has no structured carrier (notifications spec §7.5, D79). The persisted content, shared by the live SystemLineFrame and by history (Message.system_line). Exactly the five fields of FR-L2-1: `details`, `in_progress`, `replaces_line_id`, `action` and `provider_says` are added only together with their first producer.
+	//
+	// Hand-kept inline copy: contracts/asyncapi.yaml carries this schema at components.schemas.SystemLine (the generating copy for the Go and WS types) — keep both copies in sync by hand.
+	SystemLine *SystemLine `json:"system_line,omitempty"`
+
+	// SystemSubtype BROWSER-FR-043a (C-83) — a second, orthogonal axis on a `type: system` entry, discriminating WHICH kind of system entry this is without prefix-matching `content` (the `"Handoff:"` prefix match this pattern deliberately avoids repeating). Do NOT add a value here to the `type` enum above — the entry's `type` stays `system`; this field only narrows it further. OPTIONAL and ADDITIVE: absent on every system entry that predates this delivery and on every system entry that is not one of the subtypes below. A closed enum so a future subtype is a deliberate contract edit rather than a free-text field silently widening. `pkg/gateway/replay.go` discriminates on this stamped field (never on `content`) to emit the same frame type on replay as was emitted live: `browser_handover_notice` → `BrowserHandoverNoticeFrame` (BROWSER-FR-043a); `goal_outcome` → `GoalOutcomeFrame` (the goal outcome line, founder decision 2026-09-14 — the entry also carries `goal_outcome`); `subagent_start` / `subagent_state` / `subagent_message` / `subagent_end` → the matching `SubagentStartFrame` / `SubagentStateFrame` / `SubagentMessageFrame` / `SubagentEndFrame` (ADR-091 D7/I-4 — steer_frames.go's persisted sub-agent lifecycle frames, carried on this `Message` by the dedicated `subagent_start` / `subagent_state` / `subagent_message` / `subagent_end` fields below, the same stamped-field convention `goal_outcome` already established). Hard Constraint #8: this closes the gap where the gateway served these four subtypes without the generated validator ever having learned them, failing every fetch of a session that delegated (the tester's own run only exercised three of the four — subagent_message persists through the identical path, steer_frames.go's persistSubagentEntry, so this fix covers it too rather than leaving the same defect for the next delegation that happens to emit one). `system_line` → `SystemLineFrame` (notifications spec §7.5 history item 1; the entry also carries `system_line`).
 	SystemSubtype *MessageSystemSubtype `json:"system_subtype,omitempty"`
 
 	// TerminalOutcome Present and true only on an assistant entry that is a turn's distinct terminal outcome sentence, separate from its preceding narration. Same value as ReplayMessageFrame.terminal_outcome; historical hydration must not merge this entry into the preceding same-turn assistant message. Absent on other entries, including older entries without this recorded field.
@@ -23866,6 +24093,36 @@ type Message struct {
 
 		// Id Unique tool call identifier (ToolCallID type on the Go side).
 		Id string `json:"id"`
+
+		// Media Pictures and other files that this call showed in the chat, for every tool: the parts a replayed MediaFrame of the call carries. Set on the history pages of getSessionMessages and getSession, which send no MediaFrame. Omitted when the call has none, and by getSessionHistoryEntry. Page previews (presentation "page_thumbnails") are never listed here. A file that several calls on one page show is listed once, on the earliest of them.
+		Media *[]struct {
+			// Caption Optional human-readable caption for display below the media. Display text only — clients never parse it (for page thumbnails it reads like "report.docx · page 3 of 12"; the page number travels in page_number).
+			Caption *string `json:"caption,omitempty"`
+
+			// ContentType MIME type of the file (e.g., "image/png").
+			ContentType string `json:"content_type"`
+
+			// Filename Original filename as stored in the media registry.
+			Filename string `json:"filename"`
+
+			// LibraryRef Address of a file in a workspace Library (chat-links spec, Contract section). Navigation data only: it never grants access; opening the file still goes through the viewer's own Library access. Mirrored inline in contracts/asyncapi.yaml (components.schemas.LibraryRef), which is the copy the generated Go and Zod types come from — keep both copies in sync by hand.
+			LibraryRef *struct {
+				// Path Library path of the file, relative to the workspace Library root. For a file in a mounted folder the mount name comes first. Never empty: the Library root is not a valid target.
+				Path string `json:"path"`
+
+				// WorkspaceId Workspace whose Library holds the file.
+				WorkspaceId string `json:"workspace_id"`
+			} `json:"library_ref,omitempty"`
+
+			// PageNumber 1-based page number of the source document this part shows. Present on parts of a MediaFrame whose presentation is "page_thumbnails"; absent otherwise.
+			PageNumber *int `json:"page_number,omitempty"`
+
+			// Type Media category.
+			Type MessageToolCallsMediaType `json:"type"`
+
+			// Url Relative URL of the form /api/v1/media/{ref}. The SPA prefixes this with the gateway origin to construct the full URL for <img>, <video>, etc.
+			Url string `json:"url"`
+		} `json:"media,omitempty"`
 
 		// Parameters Input parameters passed to the tool.
 		Parameters *map[string]interface{} `json:"parameters,omitempty"`
@@ -23990,6 +24247,9 @@ type MessageContextWindowNoticeKind string
 // MessageEffortReason Why `sent` differs from `chosen`. Absent when the chosen value was sent as chosen.
 type MessageEffortReason string
 
+// MessageFailureClass On a provider_fallback note: the network-vs-API class of the first model's failure (notifications spec §7.4); omitted when unknown.
+type MessageFailureClass string
+
 // MessageGoalOutcomeEnding WHY the goal ended. `met` — the Judge confirmed every criterion (Goal.state `met`). `rounds_exhausted` — the round limit was reached with no met verdict, including the bare-claim round-bound path (Goal.state `exhausted`, terminal note "round bound reached …"). `stopped_by_user` — an EXPLICIT user ending only: the owning session's `/goal clear` (aliases `stop|off|reset|cancel|none`) or an authorized parent's `delegate(action="clear_goal")` (Goal.state `cleared`, terminal note "cleared by user"). NEVER written for a session lifecycle transition — a Stop, timeout, plan stop, restart or failure keeps the goal record active; only natural met / round-exhaustion adjudication and these explicit clears end a goal. `other` — every remaining ending (today: the idle-expiry sweep, or the working agent being deleted; any future terminal brake lands here too). Deliberately NOT subdivided: the goal outcome line for these is a neutral "not met" with the tries count only (founder decision 2026-09-14 — exactly three named variants: met, not met after N tries, stopped by you).
 type MessageGoalOutcomeEnding string
 
@@ -24047,11 +24307,14 @@ type MessageSubagentStateState string
 // MessageSubagentStateType defines model for Message.SubagentState.Type.
 type MessageSubagentStateType string
 
-// MessageSystemSubtype BROWSER-FR-043a (C-83) — a second, orthogonal axis on a `type: system` entry, discriminating WHICH kind of system entry this is without prefix-matching `content` (the `"Handoff:"` prefix match this pattern deliberately avoids repeating). Do NOT add a value here to the `type` enum above — the entry's `type` stays `system`; this field only narrows it further. OPTIONAL and ADDITIVE: absent on every system entry that predates this delivery and on every system entry that is not one of the subtypes below. A closed enum so a future subtype is a deliberate contract edit rather than a free-text field silently widening. `pkg/gateway/replay.go` discriminates on this stamped field (never on `content`) to emit the same frame type on replay as was emitted live: `browser_handover_notice` → `BrowserHandoverNoticeFrame` (BROWSER-FR-043a); `goal_outcome` → `GoalOutcomeFrame` (the goal outcome line, founder decision 2026-09-14 — the entry also carries `goal_outcome`); `subagent_start` / `subagent_state` / `subagent_message` / `subagent_end` → the matching `SubagentStartFrame` / `SubagentStateFrame` / `SubagentMessageFrame` / `SubagentEndFrame` (ADR-091 D7/I-4 — steer_frames.go's persisted sub-agent lifecycle frames, carried on this `Message` by the dedicated `subagent_start` / `subagent_state` / `subagent_message` / `subagent_end` fields below, the same stamped-field convention `goal_outcome` already established). Hard Constraint #8: this closes the gap where the gateway served these four subtypes without the generated validator ever having learned them, failing every fetch of a session that delegated (the tester's own run only exercised three of the four — subagent_message persists through the identical path, steer_frames.go's persistSubagentEntry, so this fix covers it too rather than leaving the same defect for the next delegation that happens to emit one).
+// MessageSystemSubtype BROWSER-FR-043a (C-83) — a second, orthogonal axis on a `type: system` entry, discriminating WHICH kind of system entry this is without prefix-matching `content` (the `"Handoff:"` prefix match this pattern deliberately avoids repeating). Do NOT add a value here to the `type` enum above — the entry's `type` stays `system`; this field only narrows it further. OPTIONAL and ADDITIVE: absent on every system entry that predates this delivery and on every system entry that is not one of the subtypes below. A closed enum so a future subtype is a deliberate contract edit rather than a free-text field silently widening. `pkg/gateway/replay.go` discriminates on this stamped field (never on `content`) to emit the same frame type on replay as was emitted live: `browser_handover_notice` → `BrowserHandoverNoticeFrame` (BROWSER-FR-043a); `goal_outcome` → `GoalOutcomeFrame` (the goal outcome line, founder decision 2026-09-14 — the entry also carries `goal_outcome`); `subagent_start` / `subagent_state` / `subagent_message` / `subagent_end` → the matching `SubagentStartFrame` / `SubagentStateFrame` / `SubagentMessageFrame` / `SubagentEndFrame` (ADR-091 D7/I-4 — steer_frames.go's persisted sub-agent lifecycle frames, carried on this `Message` by the dedicated `subagent_start` / `subagent_state` / `subagent_message` / `subagent_end` fields below, the same stamped-field convention `goal_outcome` already established). Hard Constraint #8: this closes the gap where the gateway served these four subtypes without the generated validator ever having learned them, failing every fetch of a session that delegated (the tester's own run only exercised three of the four — subagent_message persists through the identical path, steer_frames.go's persistSubagentEntry, so this fix covers it too rather than leaving the same defect for the next delegation that happens to emit one). `system_line` → `SystemLineFrame` (notifications spec §7.5 history item 1; the entry also carries `system_line`).
 type MessageSystemSubtype string
 
 // MessageToolCallsContentState ADR-066 D4/D5 projection state of this call's result in the model's window, as persisted in window meta and returned on transcript read. "full" = the result entered unmodified; "capped" = it entered head-and-tail truncated with a mark (the archive line holds the full content); "emptied" = it was later emptied in place, leaving a recall mark. The transcript `result` is the PROJECTED content the model saw; the full content stays in the gateway tool_results/ store for Verbose chat. Absent = full.
 type MessageToolCallsContentState string
+
+// MessageToolCallsMediaType Media category.
+type MessageToolCallsMediaType string
 
 // MessageToolCallsStatus Outcome of the tool call. "interrupted" is recorded on a delegate/spawn tool call's own persisted record when the parent turn is canceled or aborted mid-flight while the sub-turn is still in progress. "parked" (ADR-057 UAT defect C2 fix) is recorded the same way when the child sub-turn instead stopped because a message_parent(kind="question", wait=true) call parked it awaiting the parent's answer. Mirrors SubagentEndFrame.yaml's status enum for the equivalent live-WS case. ToolCall carries no structured "reason" enum (that stays WS-frame-only, via SubTurnEndPayload), but it does carry a free-text "error" field describing why a failed call failed — see below.
 type MessageToolCallsStatus string
@@ -24228,17 +24491,20 @@ type ModelTokens struct {
 	// Out Output (completion) tokens for this model, as reported by the provider. Populated on the assistant-turn write path. Entries written before the provider split was recorded carry 0 here with the whole turn total in total, so a 0 means "not recorded", not "no output tokens".
 	Out *int `json:"out,omitempty"`
 
+	// Pictures Pictures created or changed with this model. Absent when there are none. Never present in by_provider. pictures above 0 with total 0 means that the provider reported no tokens.
+	Pictures *int `json:"pictures,omitempty"`
+
 	// Reasoning Effort levels spec (FR-024). Reasoning tokens reported by the provider for this cell: the sum of the per-call counts of the entries that reported one. A subset of out, never added to total. Absent when no entry reported a count.
 	Reasoning *int `json:"reasoning,omitempty"`
 
-	// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion), so always read total directly rather than reconstructing it from the other fields.
+	// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion). With pictures, total need not be the sum of the parts: an image provider may report a total without a split, or only one part, which then does not enter total. So always read total directly rather than reconstructing it from the other fields.
 	Total int `json:"total"`
 }
 
 // ModelVisibility What the model is told about a tool or a skill each turn (Skills & Tools spec C-1). hidden = not listed, still findable by search; name_only = listed by name; name_and_description = listed by name and a one-line description, loaded on demand; full = the complete tool definition every turn, or (for a skill) its whole instructions from the start of each chat, but only when the skill's outcome for that agent is allowed. A level never decides whether a tool or skill may run; an effective deny hides the item whatever its level.
 type ModelVisibility string
 
-// NotificationKind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
+// NotificationKind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; the 19 Part-1 kinds). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is not a member: Stop outcomes are a Warning system line in the chat where Stop was pressed (§6 "Removed", D68, §11.2). `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
 //
 // Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
 type NotificationKind string
@@ -24263,7 +24529,7 @@ type NotificationPreferences struct {
 		DefaultNotify bool                                     `json:"default_notify"`
 		DefaultPopup  bool                                     `json:"default_popup"`
 
-		// Kind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
+		// Kind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; the 19 Part-1 kinds). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is not a member: Stop outcomes are a Warning system line in the chat where Stop was pressed (§6 "Removed", D68, §11.2). `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
 		//
 		// Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
 		Kind NotificationPreferencesCatalogueKind `json:"kind"`
@@ -24298,7 +24564,7 @@ type NotificationPreferences struct {
 // NotificationPreferencesCatalogueCategory defines model for NotificationPreferences.Catalogue.Category.
 type NotificationPreferencesCatalogueCategory string
 
-// NotificationPreferencesCatalogueKind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
+// NotificationPreferencesCatalogueKind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; the 19 Part-1 kinds). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is not a member: Stop outcomes are a Warning system line in the chat where Stop was pressed (§6 "Removed", D68, §11.2). `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
 //
 // Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
 type NotificationPreferencesCatalogueKind string
@@ -24324,7 +24590,7 @@ type NotificationPreferencesConflict struct {
 			DefaultNotify bool                                                    `json:"default_notify"`
 			DefaultPopup  bool                                                    `json:"default_popup"`
 
-			// Kind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
+			// Kind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; the 19 Part-1 kinds). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is not a member: Stop outcomes are a Warning system line in the chat where Stop was pressed (§6 "Removed", D68, §11.2). `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
 			//
 			// Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
 			Kind NotificationPreferencesConflictCurrentCatalogueKind `json:"kind"`
@@ -24366,7 +24632,7 @@ type NotificationPreferencesConflictCode string
 // NotificationPreferencesConflictCurrentCatalogueCategory defines model for NotificationPreferencesConflict.Current.Catalogue.Category.
 type NotificationPreferencesConflictCurrentCatalogueCategory string
 
-// NotificationPreferencesConflictCurrentCatalogueKind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
+// NotificationPreferencesConflictCurrentCatalogueKind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; the 19 Part-1 kinds). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is not a member: Stop outcomes are a Warning system line in the chat where Stop was pressed (§6 "Removed", D68, §11.2). `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
 //
 // Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
 type NotificationPreferencesConflictCurrentCatalogueKind string
@@ -26659,7 +26925,7 @@ type PreviewRetryResponse struct {
 // PreviewRetryResponseStatus Always "started" for an admitted retry.
 type PreviewRetryResponseStatus string
 
-// ProbeProviderRequest Body for POST /onboarding/probe-provider. Validates credentials against a provider and returns the probed model. Non-persistent — nothing is written to disk. CSRF-exempt. Returns 409 once onboarding is complete. ONE shape, owned by ADR-067 (id, api_base, protocol) and ADR-068 (auth, api_key, model) — see ADR-067 FR-023 / ADR-068 FR-036. Runtime rules the schema cannot express: id must be in the served catalog OR be accompanied by both api_base and protocol (a custom row) — otherwise 400 naming the field id with the message 'unknown provider "<id>"' and never a list of accepted ids; the reserved literals "catalog" and "default-model" are never valid ids; api_key is required iff auth is api_key (400 naming api_key) and must be absent with auth sign_in; a tier "unsupported" provider → 400 with its unsupported_reason; any api_base passes the SSRF gate (422 when blocked).
+// ProbeProviderRequest Body for POST /onboarding/probe-provider. Validates credentials against a provider and returns the probed model. Non-persistent — nothing is written to disk. CSRF-exempt. Returns 409 once onboarding is complete. ONE shape, owned by ADR-067 (id, api_base, protocol) and ADR-068 (auth, api_key, model) — see ADR-067 FR-023 / ADR-068 FR-036. Runtime rules the schema cannot express: id must be in the served catalog OR be accompanied by both api_base and protocol (a custom row) — otherwise 400 naming the field id with the message 'unknown provider "<id>"' and never a list of accepted ids; the reserved literals "catalog", "default-model", "image-model" and "image-models" are never valid ids; api_key is required iff auth is api_key (400 naming api_key) and must be absent with auth sign_in; a tier "unsupported" provider → 400 with its unsupported_reason; any api_base passes the SSRF gate (422 when blocked).
 type ProbeProviderRequest struct {
 	// ApiBase Base URL. Required (with protocol) when id is not a catalog id; optional override for a catalog provider. SSRF-checked before any outbound call.
 	ApiBase *string `json:"api_base,omitempty"`
@@ -28711,10 +28977,13 @@ type Session struct {
 			// Out Output (completion) tokens for this model, as reported by the provider. Populated on the assistant-turn write path. Entries written before the provider split was recorded carry 0 here with the whole turn total in total, so a 0 means "not recorded", not "no output tokens".
 			Out *int `json:"out,omitempty"`
 
+			// Pictures Pictures created or changed with this model. Absent when there are none. Never present in by_provider. pictures above 0 with total 0 means that the provider reported no tokens.
+			Pictures *int `json:"pictures,omitempty"`
+
 			// Reasoning Effort levels spec (FR-024). Reasoning tokens reported by the provider for this cell: the sum of the per-call counts of the entries that reported one. A subset of out, never added to total. Absent when no entry reported a count.
 			Reasoning *int `json:"reasoning,omitempty"`
 
-			// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion), so always read total directly rather than reconstructing it from the other fields.
+			// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion). With pictures, total need not be the sum of the parts: an image provider may report a total without a split, or only one part, which then does not enter total. So always read total directly rather than reconstructing it from the other fields.
 			Total int `json:"total"`
 		} `json:"by_model,omitempty"`
 
@@ -28735,10 +29004,13 @@ type Session struct {
 			// Out Output (completion) tokens for this model, as reported by the provider. Populated on the assistant-turn write path. Entries written before the provider split was recorded carry 0 here with the whole turn total in total, so a 0 means "not recorded", not "no output tokens".
 			Out *int `json:"out,omitempty"`
 
+			// Pictures Pictures created or changed with this model. Absent when there are none. Never present in by_provider. pictures above 0 with total 0 means that the provider reported no tokens.
+			Pictures *int `json:"pictures,omitempty"`
+
 			// Reasoning Effort levels spec (FR-024). Reasoning tokens reported by the provider for this cell: the sum of the per-call counts of the entries that reported one. A subset of out, never added to total. Absent when no entry reported a count.
 			Reasoning *int `json:"reasoning,omitempty"`
 
-			// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion), so always read total directly rather than reconstructing it from the other fields.
+			// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion). With pictures, total need not be the sum of the parts: an image provider may report a total without a split, or only one part, which then does not enter total. So always read total directly rather than reconstructing it from the other fields.
 			Total int `json:"total"`
 		} `json:"by_provider,omitempty"`
 
@@ -28943,10 +29215,13 @@ type SessionDetail struct {
 				// Out Output (completion) tokens for this model, as reported by the provider. Populated on the assistant-turn write path. Entries written before the provider split was recorded carry 0 here with the whole turn total in total, so a 0 means "not recorded", not "no output tokens".
 				Out *int `json:"out,omitempty"`
 
+				// Pictures Pictures created or changed with this model. Absent when there are none. Never present in by_provider. pictures above 0 with total 0 means that the provider reported no tokens.
+				Pictures *int `json:"pictures,omitempty"`
+
 				// Reasoning Effort levels spec (FR-024). Reasoning tokens reported by the provider for this cell: the sum of the per-call counts of the entries that reported one. A subset of out, never added to total. Absent when no entry reported a count.
 				Reasoning *int `json:"reasoning,omitempty"`
 
-				// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion), so always read total directly rather than reconstructing it from the other fields.
+				// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion). With pictures, total need not be the sum of the parts: an image provider may report a total without a split, or only one part, which then does not enter total. So always read total directly rather than reconstructing it from the other fields.
 				Total int `json:"total"`
 			} `json:"by_model,omitempty"`
 
@@ -28967,10 +29242,13 @@ type SessionDetail struct {
 				// Out Output (completion) tokens for this model, as reported by the provider. Populated on the assistant-turn write path. Entries written before the provider split was recorded carry 0 here with the whole turn total in total, so a 0 means "not recorded", not "no output tokens".
 				Out *int `json:"out,omitempty"`
 
+				// Pictures Pictures created or changed with this model. Absent when there are none. Never present in by_provider. pictures above 0 with total 0 means that the provider reported no tokens.
+				Pictures *int `json:"pictures,omitempty"`
+
 				// Reasoning Effort levels spec (FR-024). Reasoning tokens reported by the provider for this cell: the sum of the per-call counts of the entries that reported one. A subset of out, never added to total. Absent when no entry reported a count.
 				Reasoning *int `json:"reasoning,omitempty"`
 
-				// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion), so always read total directly rather than reconstructing it from the other fields.
+				// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion). With pictures, total need not be the sum of the parts: an image provider may report a total without a split, or only one part, which then does not enter total. So always read total directly rather than reconstructing it from the other fields.
 				Total int `json:"total"`
 			} `json:"by_provider,omitempty"`
 
@@ -29681,10 +29959,13 @@ type SessionStats struct {
 		// Out Output (completion) tokens for this model, as reported by the provider. Populated on the assistant-turn write path. Entries written before the provider split was recorded carry 0 here with the whole turn total in total, so a 0 means "not recorded", not "no output tokens".
 		Out *int `json:"out,omitempty"`
 
+		// Pictures Pictures created or changed with this model. Absent when there are none. Never present in by_provider. pictures above 0 with total 0 means that the provider reported no tokens.
+		Pictures *int `json:"pictures,omitempty"`
+
 		// Reasoning Effort levels spec (FR-024). Reasoning tokens reported by the provider for this cell: the sum of the per-call counts of the entries that reported one. A subset of out, never added to total. Absent when no entry reported a count.
 		Reasoning *int `json:"reasoning,omitempty"`
 
-		// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion), so always read total directly rather than reconstructing it from the other fields.
+		// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion). With pictures, total need not be the sum of the parts: an image provider may report a total without a split, or only one part, which then does not enter total. So always read total directly rather than reconstructing it from the other fields.
 		Total int `json:"total"`
 	} `json:"by_model,omitempty"`
 
@@ -29705,10 +29986,13 @@ type SessionStats struct {
 		// Out Output (completion) tokens for this model, as reported by the provider. Populated on the assistant-turn write path. Entries written before the provider split was recorded carry 0 here with the whole turn total in total, so a 0 means "not recorded", not "no output tokens".
 		Out *int `json:"out,omitempty"`
 
+		// Pictures Pictures created or changed with this model. Absent when there are none. Never present in by_provider. pictures above 0 with total 0 means that the provider reported no tokens.
+		Pictures *int `json:"pictures,omitempty"`
+
 		// Reasoning Effort levels spec (FR-024). Reasoning tokens reported by the provider for this cell: the sum of the per-call counts of the entries that reported one. A subset of out, never added to total. Absent when no entry reported a count.
 		Reasoning *int `json:"reasoning,omitempty"`
 
-		// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion), so always read total directly rather than reconstructing it from the other fields.
+		// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion). With pictures, total need not be the sum of the parts: an image provider may report a total without a split, or only one part, which then does not enter total. So always read total directly rather than reconstructing it from the other fields.
 		Total int `json:"total"`
 	} `json:"by_provider,omitempty"`
 
@@ -31453,10 +31737,13 @@ type TokenUsageSummary struct {
 			// Out Output (completion) tokens for this model, as reported by the provider. Populated on the assistant-turn write path. Entries written before the provider split was recorded carry 0 here with the whole turn total in total, so a 0 means "not recorded", not "no output tokens".
 			Out *int `json:"out,omitempty"`
 
+			// Pictures Pictures created or changed with this model. Absent when there are none. Never present in by_provider. pictures above 0 with total 0 means that the provider reported no tokens.
+			Pictures *int `json:"pictures,omitempty"`
+
 			// Reasoning Effort levels spec (FR-024). Reasoning tokens reported by the provider for this cell: the sum of the per-call counts of the entries that reported one. A subset of out, never added to total. Absent when no entry reported a count.
 			Reasoning *int `json:"reasoning,omitempty"`
 
-			// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion), so always read total directly rather than reconstructing it from the other fields.
+			// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion). With pictures, total need not be the sum of the parts: an image provider may report a total without a split, or only one part, which then does not enter total. So always read total directly rather than reconstructing it from the other fields.
 			Total int `json:"total"`
 		} `json:"by_model,omitempty"`
 
@@ -31490,10 +31777,13 @@ type TokenUsageSummary struct {
 		// Out Output (completion) tokens for this model, as reported by the provider. Populated on the assistant-turn write path. Entries written before the provider split was recorded carry 0 here with the whole turn total in total, so a 0 means "not recorded", not "no output tokens".
 		Out *int `json:"out,omitempty"`
 
+		// Pictures Pictures created or changed with this model. Absent when there are none. Never present in by_provider. pictures above 0 with total 0 means that the provider reported no tokens.
+		Pictures *int `json:"pictures,omitempty"`
+
 		// Reasoning Effort levels spec (FR-024). Reasoning tokens reported by the provider for this cell: the sum of the per-call counts of the entries that reported one. A subset of out, never added to total. Absent when no entry reported a count.
 		Reasoning *int `json:"reasoning,omitempty"`
 
-		// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion), so always read total directly rather than reconstructing it from the other fields.
+		// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion). With pictures, total need not be the sum of the parts: an image provider may report a total without a split, or only one part, which then does not enter total. So always read total directly rather than reconstructing it from the other fields.
 		Total int `json:"total"`
 	} `json:"by_model,omitempty"`
 
@@ -31514,10 +31804,13 @@ type TokenUsageSummary struct {
 		// Out Output (completion) tokens for this model, as reported by the provider. Populated on the assistant-turn write path. Entries written before the provider split was recorded carry 0 here with the whole turn total in total, so a 0 means "not recorded", not "no output tokens".
 		Out *int `json:"out,omitempty"`
 
+		// Pictures Pictures created or changed with this model. Absent when there are none. Never present in by_provider. pictures above 0 with total 0 means that the provider reported no tokens.
+		Pictures *int `json:"pictures,omitempty"`
+
 		// Reasoning Effort levels spec (FR-024). Reasoning tokens reported by the provider for this cell: the sum of the per-call counts of the entries that reported one. A subset of out, never added to total. Absent when no entry reported a count.
 		Reasoning *int `json:"reasoning,omitempty"`
 
-		// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion), so always read total directly rather than reconstructing it from the other fields.
+		// Total Authoritative total tokens recorded for this model, as reported by the provider. Additive: total = in + out + cache_read + cache_write once the provider's input/output split has been recorded on an entry (a non-zero in and/or out). Entries predating that split carry 0 in both in and out while total still reflects the full turn (out was not yet split from cache/completion). With pictures, total need not be the sum of the parts: an image provider may report a total without a split, or only one part, which then does not enter total. So always read total directly rather than reconstructing it from the other fields.
 		Total int `json:"total"`
 	} `json:"by_provider,omitempty"`
 
@@ -31631,6 +31924,36 @@ type ToolCall struct {
 	// Id Unique tool call identifier (ToolCallID type on the Go side).
 	Id string `json:"id"`
 
+	// Media Pictures and other files that this call showed in the chat, for every tool: the parts a replayed MediaFrame of the call carries. Set on the history pages of getSessionMessages and getSession, which send no MediaFrame. Omitted when the call has none, and by getSessionHistoryEntry. Page previews (presentation "page_thumbnails") are never listed here. A file that several calls on one page show is listed once, on the earliest of them.
+	Media *[]struct {
+		// Caption Optional human-readable caption for display below the media. Display text only — clients never parse it (for page thumbnails it reads like "report.docx · page 3 of 12"; the page number travels in page_number).
+		Caption *string `json:"caption,omitempty"`
+
+		// ContentType MIME type of the file (e.g., "image/png").
+		ContentType string `json:"content_type"`
+
+		// Filename Original filename as stored in the media registry.
+		Filename string `json:"filename"`
+
+		// LibraryRef Address of a file in a workspace Library (chat-links spec, Contract section). Navigation data only: it never grants access; opening the file still goes through the viewer's own Library access. Mirrored inline in contracts/asyncapi.yaml (components.schemas.LibraryRef), which is the copy the generated Go and Zod types come from — keep both copies in sync by hand.
+		LibraryRef *struct {
+			// Path Library path of the file, relative to the workspace Library root. For a file in a mounted folder the mount name comes first. Never empty: the Library root is not a valid target.
+			Path string `json:"path"`
+
+			// WorkspaceId Workspace whose Library holds the file.
+			WorkspaceId string `json:"workspace_id"`
+		} `json:"library_ref,omitempty"`
+
+		// PageNumber 1-based page number of the source document this part shows. Present on parts of a MediaFrame whose presentation is "page_thumbnails"; absent otherwise.
+		PageNumber *int `json:"page_number,omitempty"`
+
+		// Type Media category.
+		Type ToolCallMediaType `json:"type"`
+
+		// Url Relative URL of the form /api/v1/media/{ref}. The SPA prefixes this with the gateway origin to construct the full URL for <img>, <video>, etc.
+		Url string `json:"url"`
+	} `json:"media,omitempty"`
+
 	// Parameters Input parameters passed to the tool.
 	Parameters *map[string]interface{} `json:"parameters,omitempty"`
 
@@ -31650,6 +31973,9 @@ type ToolCall struct {
 
 // ToolCallContentState ADR-066 D4/D5 projection state of this call's result in the model's window, as persisted in window meta and returned on transcript read. "full" = the result entered unmodified; "capped" = it entered head-and-tail truncated with a mark (the archive line holds the full content); "emptied" = it was later emptied in place, leaving a recall mark. The transcript `result` is the PROJECTED content the model saw; the full content stays in the gateway tool_results/ store for Verbose chat. Absent = full.
 type ToolCallContentState string
+
+// ToolCallMediaType Media category.
+type ToolCallMediaType string
 
 // ToolCallStatus Outcome of the tool call. "interrupted" is recorded on a delegate/spawn tool call's own persisted record when the parent turn is canceled or aborted mid-flight while the sub-turn is still in progress. "parked" (ADR-057 UAT defect C2 fix) is recorded the same way when the child sub-turn instead stopped because a message_parent(kind="question", wait=true) call parked it awaiting the parent's answer. Mirrors SubagentEndFrame.yaml's status enum for the equivalent live-WS case. ToolCall carries no structured "reason" enum (that stays WS-frame-only, via SubTurnEndPayload), but it does carry a free-text "error" field describing why a failed call failed — see below.
 type ToolCallStatus string
@@ -33180,7 +33506,7 @@ type WorkspaceMountCreateResponse struct {
 	// Status Server-computed liveness of the mount target at creation time (FR-8.2). Always "ok" immediately after a successful create — included for shape symmetry with WorkspaceMount.yaml.
 	Status WorkspaceMountCreateResponseStatus `json:"status"`
 
-	// Warning Present only when the resolved target is broad but not refused (FR-7.4/ FR-7.6) — e.g. the operator's home directory, the filesystem root, or a folder that CONTAINS $OMNIPUS_HOME. Names exactly what the grant covers. Absent (not an empty string) when the target warranted no warning.
+	// Warning Present only when the resolved target is broad but not refused (FR-7.4/ FR-7.6) — e.g. the operator's home directory, the filesystem root, or a folder that CONTAINS $OMNIPUS_HOME. Names the folder and says that agents in this workspace can change files in all of it. Absent (not an empty string) when the target warranted no warning.
 	Warning *string `json:"warning,omitempty"`
 }
 
@@ -33419,6 +33745,15 @@ type UploadLibraryFilesParams struct {
 	// Path Workspace-relative directory to upload into. Empty or absent uploads into the work-tree root.
 	Path *string `form:"path,omitempty" json:"path,omitempty"`
 }
+
+// DeleteMcpServerParams defines parameters for DeleteMcpServer.
+type DeleteMcpServerParams struct {
+	// CleanupOnly When true, the request only finishes the clean-up of a server that is already removed, and never removes a configured server. Without it, a configured server is removed; if none has this name, the request finishes what an earlier removal left, or answers 404.
+	CleanupOnly *bool `form:"cleanup_only,omitempty" json:"cleanup_only,omitempty"`
+}
+
+// DeleteMcpServer200JSONResponseBodyStatus defines parameters for DeleteMcpServer.
+type DeleteMcpServer200JSONResponseBodyStatus string
 
 // PreviewMaxToolIterationsLoweringParams defines parameters for PreviewMaxToolIterationsLowering.
 type PreviewMaxToolIterationsLoweringParams struct {
@@ -33748,6 +34083,9 @@ type SetChannelProgramsJSONRequestBody = ChannelProgramsSetting
 // SetChannelRoutingJSONRequestBody defines body for SetChannelRouting for application/json ContentType.
 type SetChannelRoutingJSONRequestBody = ChannelRoutingUpdateRequest
 
+// ReportConnectionOutageJSONRequestBody defines body for ReportConnectionOutage for application/json ContentType.
+type ReportConnectionOutageJSONRequestBody = ConnectionOutageReport
+
 // UpdateConfigJSONRequestBody defines body for UpdateConfig for application/json ContentType.
 type UpdateConfigJSONRequestBody UpdateConfigJSONBody
 
@@ -33864,6 +34202,9 @@ type SaveProgramCredentialJSONRequestBody = ProgramCredentialRequest
 
 // UpdateDefaultModelJSONRequestBody defines body for UpdateDefaultModel for application/json ContentType.
 type UpdateDefaultModelJSONRequestBody = DefaultModelUpdateRequest
+
+// UpdateImageModelJSONRequestBody defines body for UpdateImageModel for application/json ContentType.
+type UpdateImageModelJSONRequestBody = ImageModelUpdateRequest
 
 // DeleteProviderJSONRequestBody defines body for DeleteProvider for application/json ContentType.
 type DeleteProviderJSONRequestBody = ProviderDeleteRequest

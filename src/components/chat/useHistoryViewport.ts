@@ -4,6 +4,7 @@ import { useRouter } from '@tanstack/react-router'
 import type { ChatMessage } from '@/store/chat'
 import { emptyHistoryState } from '@/store/chat'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { showsDetailRow } from '@/lib/detail-level'
 import { HISTORY_OPENING_SCREENS, HistoryRowMeasurements, historyPageSizing, historyPixelTrigger } from '@/lib/chat-history-sizing'
 import { shouldRenderJudgeVerdictInThread, shouldRenderToolCall } from '@/lib/toolVisibility'
 import { logDiagnostic } from '@/lib/telemetry'
@@ -32,7 +33,9 @@ export function historyLayoutHeight(element: HTMLElement): number {
 }
 type FillDirection = 'older' | 'newer'
 type FillOwner = { frame: number | null; finishLayout: (() => void) | null } // not-wire-format
-type Anchor = { position: string; offset: number; part?: { position: string; offset: number; element?: HTMLElement }; alternatives: { position: string; screenTop: number }[] } // not-wire-format
+type Anchor = { position: string; offset: number; part?: { position: string; offset: number; element?: HTMLElement }; alternatives: { position: string; screenTop: number }[]
+  /** A live reply's text blocks from the reader's own down, best first; only set for a reply still being written. */
+  lines?: { element: HTMLElement; offset: number }[] } // not-wire-format
 
 /** A row's drawn source parts (#1452 S11 reading position): the `data-history-part` markers that name a position. */
 function partMarkers(root: ParentNode): HTMLElement[] {
@@ -42,6 +45,83 @@ function partMarkers(root: ParentNode): HTMLElement[] {
 function partMarker(root: ParentNode, position: string, held?: HTMLElement): HTMLElement | undefined {
   if (held?.isConnected && held.dataset.historyPart === position) return held
   return root.querySelector<HTMLElement>(`[data-history-part="${position.replace(/["\\]/g, '\\$&')}"]`) ?? undefined
+}
+
+/** Less of a text block than this in view is not a line somebody reads. */
+const READABLE_LINE = 16
+/**
+ * The text blocks of a live reply that can hold the reader's place. A tool's own
+ * box is never a place: it is what changes size, or goes away, while the text
+ * below it is read. The plain list draws a live reply as a saved row, whose
+ * source part marker can start above such a tool, so its text counts as well.
+ * Finished rows have only the part markers.
+ */
+function liveTextBlocks(row: HTMLElement): HTMLElement[] {
+  return [...row.querySelectorAll<HTMLElement>('[data-live-text] > * > *, [data-live-parts] > :not([data-history-tool-row])')]
+}
+/** Move a held place by a scroll that is already applied. */
+function moveHeld(held: Anchor, by: number): void {
+  held.offset += by
+  if (held.part) held.part.offset += by
+  for (const line of held.lines ?? []) line.offset += by
+}
+
+// Empty room above the first row. Near the start of a chat, content above the
+// held line can shrink by more than the list can still scroll back; only room
+// above it keeps the line in place then. A measured height, not a design space.
+function readingRoom(scroller: HTMLElement): number {
+  return Number.parseFloat(scroller.querySelector<HTMLElement>('[data-history-content]')?.style.marginTop ?? '') || 0
+}
+function setReadingRoom(scroller: HTMLElement, height: number): void {
+  const content = scroller.querySelector<HTMLElement>('[data-history-content]')
+  if (content && readingRoom(scroller) !== height) content.style.marginTop = height > 0 ? `${height}px` : ''
+}
+
+// The same below the last row. When the content under the reader gets shorter
+// than the view (a large picture becomes a row of small ones), the browser moves
+// the text down; only room below keeps it in place. The room sits in the last
+// child, the floating slot, whose padding never merges with a neighbour's margin.
+function roomSlot(scroller: HTMLElement): HTMLElement | null {
+  const last = scroller.querySelector('[data-history-content]')?.parentElement?.lastElementChild
+  return last instanceof HTMLElement && !last.hasAttribute('data-history-content') ? last : null
+}
+function roomBelow(scroller: HTMLElement): number {
+  return Number.parseFloat(roomSlot(scroller)?.style.paddingTop ?? '') || 0
+}
+function setRoomBelow(scroller: HTMLElement, height: number): void {
+  const slot = roomSlot(scroller)
+  if (slot && roomBelow(scroller) !== height) slot.style.paddingTop = height > 0 ? `${height}px` : ''
+}
+/**
+ * Take away the room above the first row once the reader has scrolled past it,
+ * by the same distance on the page and in the scroll position, so nothing on the
+ * screen moves. Waiting for the next layout is too late: a reader who is back
+ * at the start by then sees the empty space. A reader who scrolled only part of
+ * it keeps the rest until they come back to the start: taking it away sooner
+ * would move the text they are reading.
+ */
+function dropPassedReadingRoom(scroller: HTMLElement): void {
+  const room = readingRoom(scroller)
+  const top = scroller.scrollTop
+  if (!room || (top > 0 && top < room)) return
+  setReadingRoom(scroller, 0)
+  scroller.scrollTop = Math.max(0, top - room)
+}
+/** Make the list just long enough to scroll to `top`. */
+function reachWithRoomBelow(scroller: HTMLElement, top: number): void {
+  const content = roomSlot(scroller)?.parentElement
+  if (!content || top - (scroller.scrollHeight - scroller.clientHeight) < 1) return
+  const end = content.getBoundingClientRect().bottom - scroller.getBoundingClientRect().top + scroller.scrollTop
+    - roomBelow(scroller) + (Number.parseFloat(getComputedStyle(scroller).paddingBottom) || 0)
+  setRoomBelow(scroller, Math.max(0, Math.ceil(top + scroller.clientHeight - end)))
+}
+/** Take away the room that is out of view, so nothing on the screen moves. */
+function trimRoomBelow(scroller: HTMLElement): void {
+  const room = roomBelow(scroller)
+  if (!room) return
+  const unseen = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop
+  if (scroller.scrollTop <= 0) setRoomBelow(scroller, 0)
+  else if (unseen >= 1) setRoomBelow(scroller, Math.max(0, room - unseen))
 }
 
 /**
@@ -55,55 +135,120 @@ function logViewportReadRejection(action: FillDirection | 'latest', error: unkno
   logDiagnostic('chatHistoryReadRejected', { action, error: error instanceof Error ? error.name : 'unknown' })
 }
 
+/** The reader's hold on the scroll bar, from the press to the release. */
+type BarHold = { // not-wire-format
+  pointerId: number; pressedY: number; scrolled: boolean
+  touchedEnd: boolean; endTop: number | null
+}
+/** How far the pointer can move up without changing intent: 1 px of mouse can be 20 px of text. */
+const RELEASE_SLACK = 2
+
+/** Native scrollbar moves are not delivered to the DOM. Compare the scroll position
+ * with the contacted end, in content pixels, allowing for whole-pixel pointer rounding. */
+function leftHeldEnd(scroller: HTMLElement, endTop: number): boolean {
+  return scroller.clientHeight <= 0 || endTop - scroller.scrollTop > (RELEASE_SLACK + 1) * scroller.scrollHeight / scroller.clientHeight
+}
+
+/**
+ * Whether the input belongs to a box inside the list that scrolls on its own (a
+ * long code block or table). A wide box counts only while it can still move
+ * sideways the way `deltaX` turns.
+ */
+function insideOwnScroller(target: EventTarget | null, scroller: HTMLElement, deltaX = 0): boolean {
+  const scrolls = (overflow: string) => overflow === 'auto' || overflow === 'scroll'
+  for (let element = target instanceof Element ? target : null; element && element !== scroller; element = element.parentElement) {
+    if (element.scrollHeight > element.clientHeight + 1 && scrolls(getComputedStyle(element).overflowY)) return true
+    const room = deltaX > 0 ? element.scrollWidth - element.clientWidth - element.scrollLeft : deltaX < 0 ? element.scrollLeft : 0
+    if (room >= 1 && scrolls(getComputedStyle(element).overflowX)) return true
+  }
+  return false
+}
+
 /**
  * Reader intent from real input. `downward` is armed by the reader's own
  * downward input (wheel, ArrowDown/PageDown/End/Space, a touch swipe up) and
  * disarmed by upward input: only an armed reader may resume follow-latest by
  * reaching the end of the loaded window. A scroll with no reader input behind
  * it (the list's own placement, a measurement re-anchor, a restore) never
- * counts as the reader returning to the bottom.
+ * counts as the reader returning to the bottom. At the end itself nothing can
+ * scroll any more, so there `followAtEnd` asks at once.
+ *
+ * While the scroll bar is held, the browser and our own corrections take turns
+ * in placing the list, and it can touch the end although the reader drags up.
+ * So nothing is decided before the release, and then by the mouse (#1772).
  */
-function bindReaderIntent(scroller: HTMLElement, enterReading: () => void, dragging: { current: boolean }, downward: { current: boolean }): () => void {
+function bindReaderIntent(scroller: HTMLElement, enterReading: () => void, upAtTop: () => void, followAtEnd: (heldContact?: boolean) => void, hold: { current: BarHold | null }, downward: { current: boolean }): () => void {
   // Intent to read earlier content means something only when there is earlier
   // content to scroll to: a conversation that fits never leaves the live end,
   // so it must not show Return to latest (final-gate architect item A).
   const enter = () => { if (scroller.scrollHeight > scroller.clientHeight) enterReading() }
-  const up = () => { downward.current = false; enter() }
+  const up = () => { downward.current = false; if (scroller.scrollTop <= 0) upAtTop(); enter() }
+  const down = (atOnce = true) => { downward.current = true; if (atOnce) followAtEnd() }
   let touchY: number | null = null
   const wheel = (event: WheelEvent) => {
     if (event.ctrlKey) return
+    if (hold.current) hold.current.endTop = null
     if (event.deltaY < 0) up()
-    else if (event.deltaY > 0) downward.current = true
+    else if (event.deltaY > 0) down(event.deltaY > Math.abs(event.deltaX) && !insideOwnScroller(event.target, scroller, event.deltaX))
   }
   const key = (event: KeyboardEvent) => {
+    // Tab moves the focus, also out of a text field: the scroll it causes is no wish to go down.
+    if (event.key === 'Tab') downward.current = false
     if (event.defaultPrevented || (event.target instanceof Element && event.target.closest('input, textarea, [contenteditable="true"], [role="combobox"]'))) return
     if (['ArrowUp', 'PageUp', 'Home'].includes(event.key)) up()
     else if (event.key === ' ' && event.shiftKey) downward.current = false
-    else if (['ArrowDown', 'PageDown', 'End', ' '].includes(event.key)) downward.current = true
+    // Space on a control uses that control: no wish to go down.
+    else if (event.key === ' ' && event.target instanceof Element && event.target.closest('a, button, select, summary, [role="button"]')) downward.current = false
+    else if (['ArrowDown', 'PageDown', 'End', ' '].includes(event.key)) down(!insideOwnScroller(event.target, scroller))
   }
   const touchStart = (event: TouchEvent) => { touchY = event.touches.length === 1 ? event.touches[0].clientY : null }
   const touchMove = (event: TouchEvent) => {
     const y = event.touches.length === 1 ? event.touches[0].clientY : null
     if (y !== null && touchY !== null && y > touchY) up()
-    else if (y !== null && touchY !== null && y < touchY) downward.current = true
+    else if (y !== null && touchY !== null && y < touchY) down(!insideOwnScroller(event.target, scroller))
     touchY = y
   }
-  const pointerDown = (event: PointerEvent) => { dragging.current = event.target === scroller }
-  const pointerEnd = () => { dragging.current = false }
+  const press = (event: PointerEvent) => {
+    if (event.target !== scroller || event.button !== 0) return
+    hold.current = { pointerId: event.pointerId, pressedY: event.clientY, scrolled: false, touchedEnd: false, endTop: null }
+    // Earlier input down does not count for this drag.
+    downward.current = false
+  }
+  const release = (event: MouseEvent) => {
+    const held = hold.current
+    if (!held || ('pointerId' in event && event.pointerId !== held.pointerId)) return
+    hold.current = null
+    if (held.touchedEnd) {
+      // Do not fall back to the original press after a departure from the bottom.
+      downward.current = false
+      if (held.endTop !== null && event.clientY >= held.pressedY - RELEASE_SLACK && !leftHeldEnd(scroller, held.endTop)) followAtEnd(true)
+      return
+    }
+    // A scroll event still to come finds `downward` armed.
+    if (event.clientY > held.pressedY + RELEASE_SLACK || (held.scrolled && event.clientY >= held.pressedY - RELEASE_SLACK)) down()
+    else downward.current = false
+  }
+  const letGo = () => { hold.current = null }
+  // The page may not hear of a release on the scroll bar: a new press, a key
+  // or a wheel turn without a pressed button shows that it is over.
+  const missedRelease = (event: Event) => { if (event.type !== 'wheel' || !(event as WheelEvent).buttons) letGo() }
   scroller.addEventListener('wheel', wheel, { passive: true })
   scroller.addEventListener('keydown', key)
   scroller.addEventListener('touchstart', touchStart, { passive: true })
   scroller.addEventListener('touchmove', touchMove, { passive: true })
-  scroller.addEventListener('pointerdown', pointerDown)
-  document.addEventListener('pointerup', pointerEnd)
-  document.addEventListener('pointercancel', pointerEnd)
-  window.addEventListener('blur', pointerEnd)
+  // On the window and before all others, so that no handler can hide them.
+  for (const type of ['pointerdown', 'keydown', 'wheel']) window.addEventListener(type, missedRelease, { capture: true, passive: true })
+  scroller.addEventListener('pointerdown', press)
+  window.addEventListener('pointerup', release, true)
+  window.addEventListener('pointercancel', letGo, true)
+  window.addEventListener('blur', letGo)
   return () => {
     scroller.removeEventListener('wheel', wheel); scroller.removeEventListener('keydown', key)
     scroller.removeEventListener('touchstart', touchStart); scroller.removeEventListener('touchmove', touchMove)
-    scroller.removeEventListener('pointerdown', pointerDown); document.removeEventListener('pointerup', pointerEnd)
-    document.removeEventListener('pointercancel', pointerEnd); window.removeEventListener('blur', pointerEnd)
-    pointerEnd()
+    for (const type of ['pointerdown', 'keydown', 'wheel']) window.removeEventListener(type, missedRelease, true)
+    scroller.removeEventListener('pointerdown', press); window.removeEventListener('pointerup', release, true)
+    window.removeEventListener('pointercancel', letGo, true); window.removeEventListener('blur', letGo)
+    letGo()
   }
 }
 
@@ -142,7 +287,10 @@ function captureAnchor(scroller: HTMLElement, rows: HTMLElement[], offset: (elem
   // list shows first.
   const heldPart = refs.anchor.current?.part ? partMarker(scroller, refs.anchor.current.part.position, refs.anchor.current.part.element) : undefined
   const kept = heldPart && within(heldPart, scroller.clientHeight) ? heldPart : undefined
-  const keptRow = kept?.closest<HTMLElement>('[data-history-anchor]') ?? undefined
+  // The same for a held line of a live reply: a shorter picture above it
+  // brings earlier text into view that the reader is not reading.
+  const keptLine = refs.anchor.current?.lines?.find(line => line.element.isConnected && within(line.element, scroller.clientHeight))?.element
+  const keptRow = (kept ?? keptLine)?.closest<HTMLElement>('[data-history-anchor]') ?? undefined
   const first = keptRow ?? visible[0]
   if (!first) return
   const alternatives = [...visible, ...mounted.filter(row => rect(row).bottom <= top).reverse()]
@@ -150,7 +298,11 @@ function captureAnchor(scroller: HTMLElement, rows: HTMLElement[], offset: (elem
   // Inside a row that combines several sources, the reader's point is the
   // topmost visible source part, not the row's own (first) position.
   const part = kept ?? partMarkers(first).find(item => within(item, scroller.clientHeight))
+  const blocks = liveTextBlocks(first)
+  const from = keptLine ? blocks.indexOf(keptLine) : blocks.findIndex(block => within(block, scroller.clientHeight) && rect(block).bottom - top >= READABLE_LINE)
+  const lines = from < 0 ? [] : blocks.slice(from).filter(block => within(block, scroller.clientHeight)).map(element => ({ element, offset: offset(element) }))
   refs.anchor.current = { position: first.dataset.historyAnchor!, offset: offset(first), ...(part ? { part: { position: part.dataset.historyPart!, offset: offset(part), element: part } } : {}),
+    ...(lines.length ? { lines } : {}),
     alternatives: alternatives.map(row => ({ position: row.dataset.historyAnchor!, screenTop: rect(row).top - top })) }
   const protectedPositions = new Set(visible.filter(row => rect(row).top < top + 2 * scroller.clientHeight).flatMap(row => {
     const parts = partMarkers(row)
@@ -180,7 +332,7 @@ function rememberPlace(sid: string, refs: AnchorRefs, reading: boolean): void {
   const held = refs.anchor.current
   const top = refs.settledTop.current
   if (!reading || !held || top === null) return
-  leftPlaces.set(sid, { top, anchor: { ...held, part: held.part && { ...held.part, element: undefined } } })
+  leftPlaces.set(sid, { top, anchor: { ...held, lines: undefined, part: held.part && { ...held.part, element: undefined } } })
   if (leftPlaces.size > LEFT_PLACES) leftPlaces.delete(leftPlaces.keys().next().value!)
 }
 
@@ -209,7 +361,7 @@ const newListName = () => `conversation-${namedSince}-${++names}`
 
 /** Signed compensation: put the held anchor back where the reader saw it. */
 function correctAnchor(scroller: HTMLElement, rows: () => HTMLElement[], offset: (element: Element) => number, refs: AnchorRefs,
-  anchorOffset: ((position: string) => number | undefined) | undefined, capture: () => void, partRow?: (position: string) => string | undefined): void {
+  anchorOffset: ((position: string) => number | undefined) | undefined, capture: () => void, live: boolean, partRow?: (position: string) => string | undefined): void {
   const held = refs.anchor.current
   if (correcting.has(scroller)) return
   // A genuine reader move dropped the old anchor; adopt the first row that
@@ -222,8 +374,7 @@ function correctAnchor(scroller: HTMLElement, rows: () => HTMLElement[], offset:
   if (refs.settledTop.current !== null) {
     const moved = scroller.scrollTop - refs.settledTop.current
     if (moved < 0 && scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 1) {
-      held.offset += moved
-      if (held.part) held.part.offset += moved
+      moveHeld(held, moved)
       refs.settledTop.current = scroller.scrollTop
     } else if (Math.abs(moved) > scroller.clientHeight) {
       // The reader jumped and the scroll event is still to come. The old row is
@@ -245,8 +396,22 @@ function correctAnchor(scroller: HTMLElement, rows: () => HTMLElement[], offset:
   // fold re-keyed or re-slotted the row around it.
   const part = held.part ? partMarker(scroller, held.part.position, held.part.element) : undefined
   if (part && held.part) held.part.element = part
-  let row = part?.closest<HTMLElement>('[data-history-anchor]') ?? mounted().find(item => item.dataset.historyAnchor === held.position)
-  if (part) { delta = offset(part) - held.part!.offset; if (row) held.position = row.dataset.historyAnchor!; held.offset = row ? offset(row) - delta : held.offset }
+  // A live reply is held at the line being read, not at its top: a tool above
+  // that line can change its height at any time.
+  const line = held.lines?.find(item => item.element.isConnected)
+  const point = line?.element ?? part
+  const place = line ?? held.part
+  let row = point?.closest<HTMLElement>('[data-history-anchor]') ?? mounted().find(item => item.dataset.historyAnchor === held.position)
+  if (point && place) {
+    delta = offset(point) - place.offset
+    const missing = -(scroller.scrollTop + delta)
+    if (line && missing >= 1) {
+      setReadingRoom(scroller, readingRoom(scroller) + missing)
+      delta = offset(point) - place.offset
+    }
+    if (row) held.position = row.dataset.historyAnchor!
+    held.offset = row ? offset(row) - delta : held.offset
+  }
   else if (row) delta = offset(row) - held.offset
   else {
     // A prepend can move the retained anchor outside the mounted range before
@@ -270,6 +435,9 @@ function correctAnchor(scroller: HTMLElement, rows: () => HTMLElement[], offset:
   if (!estimatedOnly || delta !== 0) refs.settledTop.current = observedTop
   const exact = row !== undefined && row.dataset.historyAnchor === held.position
   let residual = delta
+  // Only a reply being written changes under the reader by itself. Room once
+  // given stays right while that reply is finished.
+  if (!estimatedOnly && Number.isFinite(delta) && (live || roomBelow(scroller) > 0)) reachWithRoomBelow(scroller, scroller.scrollTop + delta)
   if (Number.isFinite(delta) && delta !== 0) {
     refs.compensating.current = true
     const before = scroller.scrollTop
@@ -283,17 +451,17 @@ function correctAnchor(scroller: HTMLElement, rows: () => HTMLElement[], offset:
     // pass neither applies this delta twice nor forgets the part a scroll
     // edge clamp or device-pixel snapping held back.
     const applied = scroller.scrollTop - before
-    held.offset += applied
-    if (held.part) held.part.offset += applied
+    moveHeld(held, applied)
     residual = delta - applied
     refs.settledTop.current = scroller.scrollTop
     queueMicrotask(() => { refs.compensating.current = false })
     // The scroll can re-lay out the list synchronously (a virtual range
     // re-render with new estimates above). A held part that is not where it
     // belongs yet is corrected by the next layout pass, never re-anchored here.
-    if (part?.isConnected && held.part) residual = offset(part) - held.part.offset
+    if (point?.isConnected && place) residual = offset(point) - place.offset
   }
-  if (refs.priorFocus.current && !refs.priorFocus.current.isConnected) scroller.focus({ preventScroll: true })
+  // Only a lost focus is caught here: another owner may already have placed it.
+  if (refs.priorFocus.current && !refs.priorFocus.current.isConnected && (document.activeElement ?? document.body) === document.body) scroller.focus({ preventScroll: true })
   // Re-anchor only once the held row sits where it belongs. Re-capturing the
   // first visible row at an estimated or clamped position would turn that
   // error into permanent drift.
@@ -507,7 +675,7 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
   const sid = source.key
   const history = source.history
   const catchingUp = source.catchingUp
-  const verbose = useChatPreferencesStore(s => s.verboseChatEnabled)
+  const verbose = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
   const samples = useRef(new HistoryRowMeasurements())
   const heights = useRef(new Map<string, number>())
   const drawn = useRef(new DrawnRowHeights())
@@ -515,7 +683,7 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
   const priorFocus = useRef<Element | null>(null)
   const priorWidth = useRef(0)
   const lastTop = useRef(0)
-  const dragging = useRef(false)
+  const hold = useRef<BarHold | null>(null)
   // Armed by the reader's own downward input; see bindReaderIntent.
   const downward = useRef(false)
   const compensating = useRef(false)
@@ -562,8 +730,15 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
   }, [anchorRefs, offset, rows, scrollRef])
   const correct = useCallback(() => {
     const scroller = scrollRef.current
-    if (!scroller || current.current.history.viewMode !== 'historical') return
-    correctAnchor(scroller, rows, offset, anchorRefs, current.current.anchorOffset, capture, position => {
+    if (!scroller) return
+    if (current.current.history.viewMode !== 'historical') { setReadingRoom(scroller, 0); setRoomBelow(scroller, 0); return }
+    // Room the reader has scrolled past goes away unseen: the correction below
+    // takes the same distance off the scroll position.
+    if (!anchor.current) dropPassedReadingRoom(scroller)
+    else if (scroller.scrollTop >= readingRoom(scroller)) setReadingRoom(scroller, 0)
+    trimRoomBelow(scroller)
+    const live = !!current.current.messages.at(-1)?.isStreaming
+    correctAnchor(scroller, rows, offset, anchorRefs, current.current.anchorOffset, capture, live, position => {
       const row = current.current.messages.find(message => message.historyPosition === position || message.historyParts?.some(part => part.position === position))
       return row ? row.historyPosition ?? `live:${row.id}` : undefined
     })
@@ -604,6 +779,27 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
       } else if (state.history.hasLater && historyPixelTrigger(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight, scroller.clientHeight, !document.hidden)) fill('newer')
     }
   }, [fill, scrollRef])
+  // Re-enter follow-latest exactly as the Return-to-latest control does:
+  // a fresh latest READ. It LOADS the true latest page, so it never
+  // silently claims a window whose end is not the live end (a window with
+  // newer pages beyond it is corrected by that same read).
+  const returnToLatest = useCallback((scroller: HTMLElement) => {
+    downward.current = false
+    // Its status line makes the list taller, so the same wheel turn scrolls on.
+    if (current.current.source?.read()?.history.requests.latest.status === 'loading') return
+    const size = historyPageSizing(scroller.clientHeight, samples.current.average, HISTORY_OPENING_SCREENS)
+    void current.current.source?.returnToLatest(size).catch(error => logViewportReadRejection('latest', error))
+  }, [])
+  /** Downward input at the end, including a released thumb whose contacted end has moved. */
+  const followAtEnd = useCallback((heldContact = false) => {
+    const scroller = scrollRef.current
+    // As it is now, not as last drawn: one wheel turn sends many events. A
+    // running or failed read is not asked for again; that is Retry's part.
+    const history = current.current.source?.read()?.history
+    if (!scroller || hold.current || !leftFollowLatest.current || history?.viewMode !== 'historical' || history.requests.latest.status !== 'idle') return
+    const { scrollHeight, scrollTop, clientHeight } = scroller
+    if (scrollHeight > clientHeight && (heldContact || scrollHeight - scrollTop - clientHeight <= 1)) returnToLatest(scroller)
+  }, [returnToLatest, scrollRef])
   const onScroll = useCallback(() => {
     const scroller = scrollRef.current
     const state = current.current
@@ -624,25 +820,29 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
     // measurement may already have moved the content again: keep holding the
     // same anchor then. Any other position is genuine reader movement.
     const own = settledTop.current !== null && Math.abs(scroller.scrollTop - settledTop.current) < 0.5
-    if (state.history.viewMode === 'latest' && !owned && awayFromEnd && (scroller.scrollTop < lastTop.current - 1 || dragging.current)) {
+    const held = hold.current
+    if (held && !own && !owned) {
+      held.scrolled = true
+      if (overflowing && !awayFromEnd && scroller.scrollTop > lastTop.current) {
+        held.touchedEnd = true
+        held.endTop = scroller.scrollTop
+      } else if (awayFromEnd && held.endTop !== null && leftHeldEnd(scroller, held.endTop)) held.endTop = null
+    }
+    if (state.history.viewMode === 'latest' && !owned && awayFromEnd && (scroller.scrollTop < lastTop.current - 1 || hold.current)) {
       state.source?.enterReading()
     } else if (state.history.viewMode === 'historical' && leftFollowLatest.current && overflowing && !awayFromEnd && !own && !owned
-      && (downward.current || dragging.current) && scroller.scrollTop > lastTop.current + 1) {
+      && downward.current && !hold.current && scroller.scrollTop > lastTop.current + 1) {
       // The reader scrolled back to the END of the loaded window by hand --
-      // with their own input (downward wheel/keys/swipe or a scrollbar drag).
-      // An application-owned or input-less scroll that lands at the end is
-      // not the reader returning, and never triggers this read.
-      downward.current = false
-      // Re-enter follow-latest exactly as the Return-to-latest control does:
-      // a fresh latest READ. It LOADS the true latest page, so it never
-      // silently claims a window whose end is not the live end (a window with
-      // newer pages beyond it is corrected by that same read). Passive page,
-      // live and reconnect updates never reach this branch: they do not move
-      // the reader downward, and our own anchor correction is excluded.
-      const size = historyPageSizing(scroller.clientHeight, samples.current.average, HISTORY_OPENING_SCREENS)
-      void state.source?.returnToLatest(size).catch(error => logViewportReadRejection('latest', error))
+      // with their own input (downward wheel/keys/swipe or a scrollbar drag
+      // that is over). An application-owned or input-less scroll that lands at
+      // the end is not the reader returning, and never triggers this read.
+      // Passive page, live and reconnect updates never reach this branch: they
+      // do not move the reader downward, and our own anchor correction is
+      // excluded.
+      returnToLatest(scroller)
     }
     arrived.current = true
+    if (!own) { dropPassedReadingRoom(scroller); trimRoomBelow(scroller) }
     lastTop.current = scroller.scrollTop
     if (own && state.history.viewMode === 'historical') correct()
     else {
@@ -656,7 +856,7 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
     // boundary INCLUDING the prefix controls above the first row, i.e. scrollTop.
     if (historyPixelTrigger(scroller.scrollTop, scroller.clientHeight, !document.hidden)) fill('older', opening.current)
     else if (historyPixelTrigger(distanceToEnd, scroller.clientHeight, !document.hidden) && state.history.hasLater) fill('newer')
-  }, [capture, correct, fill, scrollRef])
+  }, [capture, correct, fill, returnToLatest, scrollRef])
   // The source of THIS opened conversation, for the reset's cleanup below.
   const sourceRef = useRef(source)
   sourceRef.current = source
@@ -668,19 +868,28 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
   useLayoutEffect(() => {
     samples.current.reset(); heights.current.clear(); drawn.current.disconnect(); anchor.current = null; settledTop.current = null; ownedTop.current = null; opening.current = true
     priorFocus.current = null; priorWidth.current = 0; lastTop.current = 0; leftFollowLatest.current = false; downward.current = false; setPrefix(0)
+    if (scrollRef.current) { setReadingRoom(scrollRef.current, 0); setRoomBelow(scrollRef.current, 0) }
     const opened = sourceRef.current
     return () => {
       cancelFill(); samples.current.reset(); heights.current.clear(); drawn.current.disconnect(); anchor.current = null; priorFocus.current = null
       current.current = { sid: null, history: emptyHistoryState(), messages: [], verbose, anchorOffset: undefined, source: null }
       if (sid) { opened.forgetGeometry(); opened.releaseProtection() }
     }
-  }, [sid, verbose, cancelFill])
+  }, [sid, verbose, cancelFill, scrollRef])
   useLayoutEffect(() => {
     const scroller = scrollRef.current
     if (!scroller || !sid) return
     const opened = sourceRef.current
-    return bindReaderIntent(scroller, () => opened.enterReading(), dragging, downward)
-  }, [sid, scrollRef])
+    // A list that cannot scroll further up sends no scroll event, so the reader
+    // who asks for the start is only seen here.
+    const upAtTop = () => {
+      if (!readingRoom(scroller)) return
+      setReadingRoom(scroller, 0)
+      anchor.current = null
+      capture()
+    }
+    return bindReaderIntent(scroller, () => opened.enterReading(), upAtTop, followAtEnd, hold, downward)
+  }, [sid, scrollRef, capture, followAtEnd])
   useLayoutEffect(() => {
     const visibility = () => {
       if (document.hidden) cancelFill()

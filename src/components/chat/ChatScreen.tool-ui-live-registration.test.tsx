@@ -19,6 +19,7 @@ import { useChatStore, makeBucketMessages } from '@/store/chat'
 import type { ChatMessage } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
 import { useConnectionStore } from '@/store/connection'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { GenericToolCall } from './tools/GenericToolCall'
 import { OmnipusRuntimeProvider } from './OmnipusRuntimeProvider'
 
@@ -165,6 +166,12 @@ async function renderLiveThread() {
   return container
 }
 
+// Notifications spec §12.2 row L6 (D75 a): at Normal a
+// tool row is a name-only line, so the checks of the full row run at Verbose.
+beforeEach(() => {
+  useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+})
+
 describe('Live tool-UI registration — ctui-gate fix 3a (sev-8)', () => {
   it('keeps the draft-link module out of provider import and registers it lazily when mounted', async () => {
     expect(draftLinkModuleLoaded).not.toHaveBeenCalled()
@@ -181,6 +188,7 @@ describe('Live tool-UI registration — ctui-gate fix 3a (sev-8)', () => {
     expect(toggle.textContent).toContain('Quarterly update')
     expect(draftLinkModuleLoaded).toHaveBeenCalledTimes(1)
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   })
 
   it('a live search_web part resolves to WebSearchBlock (web-search-toggle), not the generic badge', async () => {
@@ -195,6 +203,7 @@ describe('Live tool-UI registration — ctui-gate fix 3a (sev-8)', () => {
     expect(toggle.textContent).toContain('go embed spa')
     expect(toggle.textContent).toContain('1 results')
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   })
 
   it('a live list_directory part resolves to FileTreeBlock (file-tree-toggle), not the generic badge', async () => {
@@ -207,6 +216,7 @@ describe('Live tool-UI registration — ctui-gate fix 3a (sev-8)', () => {
     expect(toggle.textContent).toContain('/ws/pkg')
     expect(toggle.textContent).toContain('2 entries')
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   })
 
   it('negative control: an unregistered tool falls through to the generic badge (the instrument works)', async () => {

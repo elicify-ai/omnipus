@@ -764,7 +764,7 @@ type wsStreamerFinalize struct {
 	systemNotice        *generated.ReplayMessageFrame
 }
 
-func (s *wsStreamer) Finalize(_ context.Context, finalContent string) error {
+func (s *wsStreamer) Finalize(ctx context.Context, finalContent string) error {
 	wsf := &wsStreamerFinalize{s: s, finalContent: finalContent}
 
 	wsf.prepareFinalize()
@@ -793,17 +793,20 @@ func (s *wsStreamer) Finalize(_ context.Context, finalContent string) error {
 	// §4.1): the failed save emits the existing could-not-save notice once,
 	// the done frame reports TurnFailed, and the error still returns to the
 	// caller.
+	claim := agent.OrdinaryToolSaveFinalizeClaim(ctx, s.sessionID, wsf.turnID)
 	persistErr := wsf.persistTranscript()
 	if persistErr != nil {
 		wsf.persistFailed = true
-		wsf.publishSaveFailureNotice()
+		if claim == nil {
+			wsf.publishSaveFailureNotice()
+		}
 	}
 	// #1524: records the turn must show at done (a stopped turn's
 	// turn_canceled record) are written after the answer and before done.
 	if wsf.beforeDone != nil {
 		wsf.beforeDone()
 	}
-	wsf.publishDone()
+	wsf.publishDone(claim)
 	return persistErr
 }
 
@@ -834,93 +837,129 @@ func (wsf *wsStreamerFinalize) publishSaveFailureNotice() {
 // ever dropped). A shadow stream (a
 // delegated child, or a non-owning concurrent turn) publishes nothing: its
 // text was never shown live, and a done would close the OWNING turn's bubble.
-func (wsf *wsStreamerFinalize) publishDone() {
+func (wsf *wsStreamerFinalize) publishDone(claim func() bool) {
 	if wsf.shadow {
 		return
 	}
 	h := wsf.s.wsHandler()
 	if h != nil && wsf.s.sessionID != "" {
+		var total *int
+		if claim != nil {
+			// Usage may read the store. Take the live claim only after this
+			// and the other blocking prerequisites, before publishing anything.
+			total = h.sessionTokensTotal(wsf.s.sessionID)
+			if !claim() {
+				return
+			}
+			if wsf.persistFailed {
+				wsf.publishSaveFailureNotice()
+			}
+		}
 		// Review finding 12: "treat a done as implying working" + "clear or
 		// expire pending entries at turn end" — flush BEFORE the done itself,
 		// so any client-message tick never consumed by a GetStreamer call
 		// still reaches "working", and cannot survive to be popped by a
 		// LATER, unrelated turn on this session.
 		h.flushPendingMessageStatusesAsWorking(wsf.s.sessionID)
-
-		stats := &generated.DoneStats{
-			Tokens:             &wsf.tokensF,
-			Cost:               &wsf.costF,
-			DurationMs:         &wsf.durF,
-			SessionTokensTotal: h.sessionTokensTotal(wsf.s.sessionID),
-			// Effort levels (FR-058, FR-024): the answering call's effort
-			// record and the display-only turn reasoning sum.
-			Effort:          turnEffortRecord(wsf.callAccounting),
-			ReasoningTokens: wsf.turnReasoning,
+		if claim == nil {
+			total = h.sessionTokensTotal(wsf.s.sessionID)
 		}
-		// #1178 (amendment §4.1): a late streamed-transcript write failure is
-		// a failed turn even though the turn was healthy before it — the done
-		// frame must say so, live and in the retained journal.
-		if failed := wsf.turnFailed || wsf.persistFailed; failed {
-			stats.TurnFailed = &failed
-		}
-		// ADR-087 D2 (finding #10): mirror the truncation annotation onto the
-		// live done frame too, so a turn cut off while the user is watching
-		// renders the "(cut off at the output limit)" notice immediately.
-		if wsf.truncationReason != "" {
-			truncatedCopy := true
-			stats.Truncated = &truncatedCopy
-			reasonCopy := wsf.truncationReason
-			stats.TruncationReason = &reasonCopy
-		}
-		frame := generated.DoneFrame{
-			Type:      string(generated.WsFrameTypeDone),
-			SessionId: wsf.s.sessionID,
-			Stats:     stats,
-		}
-		if wsf.turnID != "" {
-			turnID := wsf.turnID
-			frame.TurnId = &turnID
-		}
-		if wsf.messageID != "" {
-			messageID := wsf.messageID
-			frame.MessageId = &messageID
-		}
-		// session-core FR-039 / C-GOAL: spread the producing turn's goal so a
-		// no-stream turn's bubble (created from this frame's message_id, not
-		// from tokens) still joins to the exact keyed goal criteria.
-		if wsf.s.goalID != "" {
-			goalID := wsf.s.goalID
-			frame.GoalId = &goalID
-		}
-		data, err := json.Marshal(frame)
-		if err != nil {
-			slog.Error("ws: marshal done frame failed", "session_id", wsf.s.sessionID, "error", err)
-		} else {
-			h.hubPublishMetaAlsoTo(wsf.s.sessionID, string(generated.WsFrameTypeDone),
-				hubFrameMeta{kind: hubKindDone, turnID: wsf.turnID}, data, nil)
-		}
+		wsf.publishDoneFrame(h, wsf.doneStats(total))
 		// Close the model's narration before the distinct system row arrives.
 		wsf.publishSystemNotice()
 	}
-	if wsf.s.channel != nil {
-		// Hand the channel this turn's identity BEFORE the markStreamed
-		// decision below, regardless of it: the cases markStreamed skips
-		// (a distinct terminal notice after already-persisted narration; a
-		// turn that streamed no tokens at all) are exactly the ones whose
-		// delivery falls through to Send(), which needs this to stamp its
-		// own frame — see webchatChannel.turnIdentity's doc comment.
-		wsf.s.statsMu.Lock()
-		finalizedID := wsf.s.finalizedMessageID
-		wsf.s.statsMu.Unlock()
-		wsf.s.channel.recordTurnIdentity(wsf.s.chatID, wsf.turnID, finalizedID)
+	wsf.recordOutboundState()
+}
+
+func (wsf *wsStreamerFinalize) doneStats(total *int) *generated.DoneStats {
+	stats := &generated.DoneStats{
+		Tokens:             &wsf.tokensF,
+		Cost:               &wsf.costF,
+		DurationMs:         &wsf.durF,
+		SessionTokensTotal: total,
+		// Effort levels (FR-058, FR-024): the answering call's effort
+		// record and the display-only turn reasoning sum.
+		Effort:          turnEffortRecord(wsf.callAccounting),
+		ReasoningTokens: wsf.turnReasoning,
 	}
-	// Suppress Send only when streaming already covered the final outcome.
-	// Earlier narration must not suppress a separate terminal notice; nor
-	// should an empty stream suppress the outbound fallback.
-	// Text published past a claimed Stop (#1534) still counts as streamed.
+	// #1178 (amendment §4.1): a late streamed-transcript write failure is
+	// a failed turn even though the turn was healthy before it.
+	if failed := wsf.turnFailed || wsf.persistFailed; failed {
+		stats.TurnFailed = &failed
+	}
+	// ADR-087 D2 (finding #10): mirror the truncation annotation onto the
+	// live done frame so the output-limit notice renders immediately.
+	if wsf.truncationReason != "" {
+		truncated := true
+		stats.Truncated = &truncated
+		stats.TruncationReason = &wsf.truncationReason
+	}
+	return stats
+}
+
+func (wsf *wsStreamerFinalize) publishDoneFrame(h *WSHandler, stats *generated.DoneStats) {
+	frame := generated.DoneFrame{
+		Type:      string(generated.WsFrameTypeDone),
+		SessionId: wsf.s.sessionID,
+		Stats:     stats,
+	}
+	if wsf.turnID != "" {
+		frame.TurnId = &wsf.turnID
+	}
+	if wsf.messageID != "" {
+		frame.MessageId = &wsf.messageID
+	}
+	// session-core FR-039 / C-GOAL: correlate even a bubble with no tokens
+	// to the producing turn's goal using the done's message_id.
+	if wsf.s.goalID != "" {
+		goalID := wsf.s.goalID
+		frame.GoalId = &goalID
+	}
+	data, err := json.Marshal(frame)
+	if err != nil {
+		slog.Error("ws: marshal done frame failed", "session_id", wsf.s.sessionID, "error", err)
+	} else {
+		h.hubPublishMetaAlsoTo(wsf.s.sessionID, string(generated.WsFrameTypeDone),
+			hubFrameMeta{kind: hubKindDone, turnID: wsf.turnID}, data, nil)
+	}
+}
+
+// publishOrdinaryToolSaveDeadline uses only exact identities captured when
+// the admitted turn started. Neither audience nor usage is read from disk.
+func (h *WSHandler) publishOrdinaryToolSaveDeadline(sessionID, turnID, savedInputID, messageID, goalID string, showError bool) {
+	h.mu.Lock()
+	h.removePendingWorkingStatusLocked(sessionID, func(p pendingMessageStatus) bool {
+		return p.transcriptEntryID == savedInputID
+	})
+	h.mu.Unlock()
+
+	wsf := wsStreamerFinalize{
+		s:      &wsStreamer{h: h, sessionID: sessionID, goalID: goalID},
+		turnID: turnID, messageID: messageID,
+	}
+	if showError {
+		wsf.publishSaveFailureNotice()
+	}
+	failed := true
+	wsf.publishDoneFrame(h, &generated.DoneStats{TurnFailed: &failed})
+	releaseStreamOwnershipClaim(&h.streamOwners, sessionID, turnID)
+}
+
+func (wsf *wsStreamerFinalize) recordOutboundState() {
+	c := wsf.s.channel
+	if c == nil {
+		return
+	}
+	wsf.s.statsMu.Lock()
+	finalizedID := wsf.s.finalizedMessageID
+	wsf.s.statsMu.Unlock()
+	// Suppress Send only when streaming covered the outcome. Pair the mark
+	// and turn identity in one write so a cleanup cannot mistake their owner.
 	streamedAny := wsf.accumulated != "" || wsf.publishedAfterCut > 0
-	if wsf.s.channel != nil && (wsf.systemNotice != nil || (streamedAny && wsf.pendingFinalContent == "")) {
-		wsf.s.channel.markStreamed(wsf.s.chatID)
+	if wsf.systemNotice != nil || (streamedAny && wsf.pendingFinalContent == "") {
+		c.markStreamed(wsf.s.chatID, turnIdentity{turnID: wsf.turnID, messageID: finalizedID})
+	} else {
+		c.recordTurnIdentity(wsf.s.chatID, wsf.turnID, finalizedID)
 	}
 }
 

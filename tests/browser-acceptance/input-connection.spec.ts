@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { randomInt } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { browserLiveFrame, browserLivePanel, browserLiveVideo, selectAgent } from '../e2e/fixtures/selectors';
-import { disconnect, installPixels, instrumentRoutes, point, routeEvidence, stateIs, type InputState } from './input-connection-probe';
+import { inputSocketWindows, disconnect, installPixels, instrumentRoutes, point, routeEvidence, stateIs, type InputState } from './input-connection-probe';
 
 const fixtureHTML = fs.readFileSync(fileURLToPath(new URL('./input-connection-fixture.html', import.meta.url)), 'utf8');
 const fixtureConfig = JSON.parse(fs.readFileSync(process.env.BROWSER_INPUT_FIXTURE_CONFIG!, 'utf8')) as { url: string };
@@ -21,6 +21,7 @@ for (const mode of ['normal-url', 'legacy-websocket-selector'] as const) {
     let scrollCatchUpMs: number | undefined;
     page.on('pageerror', error => errors.push(error.message));
     await instrumentRoutes(page);
+    const socketInput = inputSocketWindows(page);
     const checkpoint = async (label: string) => {
       await stateIs(page, state);
       expect((await routeEvidence(page)).sameMedia, `original media at ${label}`).toBe(true);
@@ -30,6 +31,22 @@ for (const mode of ['normal-url', 'legacy-websocket-selector'] as const) {
       })).toEqual({ audio: ['live'], video: ['live'] });
       checkpoints.push({ label, state: { ...state } });
       console.log(`[input-smoke] ${mode}: ${label}`);
+    };
+    // Let the picture catch up to the panel before sending any more input.
+    const awaitPictureSize = async (stage: string) => {
+      await expect.poll(() => browserLiveFrame(page).evaluate(frame => {
+        const video = frame.querySelector('video');
+        const box = frame.getBoundingClientRect();
+        const width = Math.round(box.width), height = Math.round(box.height);
+        const dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
+        const scale = Math.min(dpr, Math.sqrt(1280 * 720 / (width * height)));
+        const expectedWidth = Math.floor(width * scale / 12) * 12;
+        const expectedHeight = Math.floor(height * scale / 12) * 12;
+        if (video && width > 0 && height > 0 && video.videoWidth > 0 && video.videoHeight > 0 &&
+            Math.abs(video.videoWidth - expectedWidth) < 8 * scale &&
+            Math.abs(video.videoHeight - expectedHeight) < 8 * scale) return null;
+        return { width, height, dpr, expectedWidth, expectedHeight, videoWidth: video?.videoWidth, videoHeight: video?.videoHeight };
+      }), { message: `${stage}: the live picture never matched the panel size` }).toBeNull();
     };
     const awaitInputReady = async () => {
       const panel = browserLivePanel(page);
@@ -54,6 +71,7 @@ for (const mode of ['normal-url', 'legacy-websocket-selector'] as const) {
       const address = page.getByRole('textbox', { name: 'Address bar' });
       await address.fill(target.href); await address.press('Enter');
       await installPixels(page); await checkpoint('fixture-ready');
+      await awaitPictureSize('Before the first click');
       try {
         await awaitInputReady();
       } finally {
@@ -68,7 +86,8 @@ for (const mode of ['normal-url', 'legacy-websocket-selector'] as const) {
       }
       console.log(`[input-smoke] ${mode}: input-gate-ready`);
       const tabA = await page.locator('[data-testid^="browser-tab-"][aria-pressed="true"]').getAttribute('data-testid');
-      expect(tabA).toMatch(/^browser-tab-\d+$/);
+      expect(tabA).toMatch(/^browser-tab-t[1-9]\d*-[a-z2-7]{10}$/);
+      await socketInput.start('click, Unicode, wheel and drag');
       for (let i = 0; i < 10; i++) {
         const start = performance.now();
         await clickAt(.73, .68); state = { ...state, clicks: i + 1 }; await stateIs(page, state);
@@ -98,40 +117,46 @@ for (const mode of ['normal-url', 'legacy-websocket-selector'] as const) {
       state = { ...state, downs: state.downs + 1, held: 1 }; await stateIs(page, state);
       await page.mouse.move(to.x, to.y, { steps: 8 }); await page.mouse.up();
       state = { ...state, ups: state.ups + 1, held: 0, drags: 1 }; await checkpoint('drag-complete');
+      await socketInput.end();
       const tabs = await page.locator('[data-testid^="browser-tab-"][aria-pressed]').count();
       await page.getByTestId('browser-tab-new').click();
       await expect(page.locator('[data-testid^="browser-tab-"][aria-pressed]')).toHaveCount(tabs + 1);
       await page.getByTestId(tabA!).click();
       await expect(page.getByTestId(tabA!)).toHaveAttribute('aria-pressed', 'true');
       await checkpoint('tab-return');
+      await socketInput.start('tab-return click');
       await clickAt(.73, .68); state = { ...state, clicks: state.clicks + 1 }; await checkpoint('tab-return-click');
+      await socketInput.end();
       const before = await browserLiveVideo(page).evaluate(node => `${(node as HTMLVideoElement).videoWidth}x${(node as HTMLVideoElement).videoHeight}`);
       await page.setViewportSize({ width: 1100, height: 720 });
       await expect.poll(() => browserLiveVideo(page).evaluate(node => `${(node as HTMLVideoElement).videoWidth}x${(node as HTMLVideoElement).videoHeight}`)).not.toBe(before);
+      await awaitPictureSize('After making the window smaller');
       await checkpoint('resized');
+      await socketInput.start('resized click and held key');
       await clickAt(.73, .68); state = { ...state, clicks: state.clicks + 1 }; await checkpoint('resized-click');
       await awaitInputReady();
       await browserLiveFrame(page).focus(); await page.keyboard.down('ArrowLeft');
       state = { ...state, held: 2 }; await checkpoint('key-held');
+      await socketInput.end();
       const openedBefore = (await routeEvidence(page)).openedSockets;
       await disconnect(page, 'dedicated');
       {
-        await expect(page.getByTestId('browser-input-error')).toBeVisible();
         state = { ...state, held: 0 }; await checkpoint('input-lost-released');
+        await socketInput.start('blocked key release');
         await page.keyboard.up('ArrowLeft');
-        const retry = page.getByRole('button', { name: 'Retry input', exact: true });
-        await expect(retry).toHaveAttribute('tabindex', '0');
-        await retry.focus();
-        await retry.press('Enter');
+        await socketInput.end();
+        // The input connection comes back by itself; there is no button for it.
         await expect(page.locator('[data-input-mode="dedicated"]')).toHaveAttribute('data-input-state', 'ready');
       }
       expect((await routeEvidence(page)).openedSockets).toBe(openedBefore);
       await checkpoint('recovered');
+      await socketInput.start('post-recovery click');
       await clickAt(.73, .68); state = { ...state, clicks: state.clicks + 1 }; await checkpoint('post-recovery-click');
+      await socketInput.end();
       const evidence = await routeEvidence(page);
       const actionRoutes = [...new Set(evidence.routes.map(event => event.route))];
       {
-        expect(actionRoutes).toContain('input-reliable'); expect(actionRoutes).not.toContain('websocket');
+        expect(actionRoutes).toContain('input-reliable'); expect([...actionRoutes, ...socketInput.unexpectedSends().map(() => 'websocket')], 'no browser WebSocket sends in input windows').not.toContain('websocket');
         expect(evidence.peers.filter(peer => peer.labels.includes('input-reliable') && peer.state !== 'closed')).toEqual([{ labels: ['input-reliable', 'input-hover'], transceivers: 0, state: 'connected' }]);
         expect(actionRoutes.every(route => route === 'input-reliable' || route === 'input-hover')).toBe(true);
       }

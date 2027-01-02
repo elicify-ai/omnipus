@@ -3,34 +3,33 @@
  * wave B8 (the render half of FR-042 and the SPA idempotency half of
  * FR-044 are unit-tested in chat.browser-handover-notice.test.ts and
  * ChatScreen.browser-handover-notice.test.tsx; this spec is the end-to-end
- * proof that a REAL take-control gesture against a REAL running gateway
- * produces the waiting notice in the REAL chat thread, and that it survives
- * a reload via replay (FR-043a)).
+ * proof that an AGENT calling browser_handover with a reason against a REAL
+ * running gateway produces the waiting notice in the REAL chat thread, and
+ * that it survives a reload via replay (FR-043a)).
  *
  * Drives the real embedded binary against a live model, same idiom as
  * browser-live-video.spec.ts and media.spec.ts (Jim, browser_navigate to
  * https://example.com — media.spec.ts's own established external-navigation
- * target). Once the agent has a live browser tab, the test opens the panel
- * and clicks into the live frame — BrowserLiveView's takeWheelIfNeeded, the
- * SAME gesture uat-browser-panel.spec.ts's UAT-14 uses ("Step 1... clicking
- * the frame IS that gesture") — to take the wheel, then asserts:
+ * target). The prompt asks the agent to navigate to example.com and then call
+ * browser_handover with a reason. The test opens the live panel and checks the
+ * live picture, then asserts:
  *
  *   1. `data-testid="browser-handover-notice"` appears live in the chat
  *      thread (BROWSER-FR-041/042 — this repo's shipped `isGoalAck`/
  *      `goal-ack-line` two-site discriminator pattern, copied for this
  *      notice per C-90).
- *   2. Its text says the browser was taken over and that a message returns
- *      it — content is asserted loosely (key phrases), never the schema's
- *      example string verbatim: FR-041 states a REQUIREMENT on the copy's
- *      meaning, not a fixed wire value.
+ *   2. Its text names the browser and says a message is how the person
+ *      answers — content is asserted loosely (key phrases), never the
+ *      schema's example string verbatim: FR-041 states a REQUIREMENT on the
+ *      copy's meaning, not a fixed wire value.
  *   3. The SAME notice survives a page reload — FR-043a: replay must emit
  *      the identical frame type/discriminator as the live path, not a
  *      generic system banner.
  *
- * Per the ADR-085 D-G operator decision (2026-09-11): taking the wheel does
- * NOT cancel, park, or require the agent's turn to finish first — a human
- * can take control at any point in a live session. This spec therefore does
- * not wait for the agent's turn to fully finish before taking control.
+ * There is no take-over lock any more: the person and the agent use the live
+ * browser together. browser_handover is the agent's request to the person,
+ * with a reason, and the notice it leaves in the chat is the line this spec
+ * checks.
  *
  * This spec issues no `POST /api/v1/auth/login` (scripts/check-e2e-login-
  * crosstalk.sh) — page.goto('/') alone, relying on the shared session
@@ -60,28 +59,16 @@ const stopButton = (page: Page) => page.locator('[data-testid="stop-btn"]');
 
 const handoverNotice = (page: Page) => page.locator('[data-testid="browser-handover-notice"]');
 
-const statusChip = (page: Page) =>
-  page.locator('[data-testid="browser-live-status-chip"]');
-
-/** Wait until the panel's explicit viewport handoff says input has resumed. */
-async function waitForViewportInput(page: Page): Promise<void> {
-  await expect(
-    page.getByText('Resizing browser. Input will resume when the new picture is ready.'),
-    'the viewport handoff never finished, so a take-control gesture would only measure rejected input',
-  ).toBeHidden({ timeout: 45_000 });
-}
-
-/** Click empty space inside the rendered video, never its object-contain letterbox. */
-async function takeControlFromRenderedVideo(page: Page, testInfo: TestInfo): Promise<void> {
-  // Keep the gesture itself scoped to an input-ready frame: decoded dimensions
-  // alone can still describe the old picture during a viewport handoff.
+/** Check that the live picture has decoded and the panel admits input; sends no click. */
+async function waitForLivePicture(page: Page, testInfo: TestInfo): Promise<void> {
+  // Decoded dimensions prove a picture exists; check admission separately.
   const frame = page
     .locator('[data-input-mode="dedicated"][data-input-state="ready"]:not([data-input-blocked-by])')
     .getByTestId('browser-live-frame');
   const video = browserLiveVideo(page);
   // A <video> element is not a picture: videoWidth/videoHeight stay 0 until a
   // frame actually decodes (ICE/DTLS can finish after the frame container is
-  // visible). Same 45 s budget as waitForViewportInput.
+  // visible).
   await expect
     .poll(() => video.evaluate((el) => (el as HTMLVideoElement).videoWidth), {
       message: 'the live video never decoded a first frame (videoWidth stayed 0)',
@@ -94,9 +81,10 @@ async function takeControlFromRenderedVideo(page: Page, testInfo: TestInfo): Pro
       timeout: 45_000,
     })
     .toBeGreaterThan(0);
-  // The resize banner may not have appeared yet when the frame first mounts.
-  // Check it after decoding, then positively require every input gate to open.
-  await waitForViewportInput(page);
+  await expect(
+    page.getByText('Resizing browser. Input will resume when the new picture is ready.'),
+    'the old resize banner must not come back: input no longer waits for a new picture',
+  ).toBeHidden({ timeout: 45_000 });
   await expect(frame, 'the live picture decoded, but the panel never admitted input').toBeVisible({
     timeout: 45_000,
   });
@@ -113,12 +101,6 @@ async function takeControlFromRenderedVideo(page: Page, testInfo: TestInfo): Pro
     await logWebrtcDebug(page, testInfo, 'browser-control-handover:0x0-dimensions');
     throw new Error('the live video has no decoded frame dimensions');
   }
-  // The centre stays inside both object-contain letterboxing and the encoder's
-  // padding even if capture dimensions change between measurement and click.
-  await frame.click({
-    position: { x: box.width / 2, y: box.height / 2 },
-    timeout: 45_000,
-  });
 }
 
 test.beforeEach(async ({ page }) => {
@@ -134,11 +116,12 @@ test.beforeEach(async ({ page }) => {
 });
 
 test(
-  'taking the wheel emits a live waiting notice in the thread, which survives a reload',
+  'browser_handover emits a live waiting notice in the thread, which survives a reload',
   async ({ page }, testInfo) => {
-    // Worst-case budget: connect + new-chat + agent-select + a browser_navigate
-    // turn (real LLM) + opening the live panel/waiting for the first frame +
-    // taking control + the notice arriving + a reload + replay hydration.
+    // Worst-case budget: connect + new-chat + agent-select + a turn that
+    // navigates and calls browser_handover (real LLM) + opening the live
+    // panel/waiting for the first frame + the notice arriving + a reload +
+    // replay hydration.
     test.setTimeout(300_000);
 
     const input = chatInput(page);
@@ -157,16 +140,17 @@ test(
     pinRootSession(page, sessionId);
     await expect(assistantMessages(page)).toHaveCount(0, { timeout: 10_000 });
 
-    await test.step('drive the agent to open a live browser tab', async () => {
+    await test.step('drive the agent to open a live browser tab and ask the person', async () => {
       await input.fill(
-        'Use the browser tools to navigate to https://example.com. Call browser_navigate ' +
-          'yourself — do not delegate this, and do not call any other browser tool.',
+        'Use the browser tools to navigate to https://example.com, then call browser_handover with ' +
+          'the reason "Please check the heading on this page". Call browser_navigate and ' +
+          'browser_handover yourself — do not delegate this, and do not call any other browser tool.',
       );
       await input.press('Enter');
 
-      // The turn starting is enough — per D-G, taking control does not need
-      // the turn to be finished. Confirms the send actually landed before
-      // waiting on the tool-call row below.
+      // The turn starting is enough — the handover is a request, not a lock,
+      // so it does not wait for the turn to be finished. Confirms the send
+      // actually landed before waiting on the panel below.
       await expect(stopButton(page)).toBeVisible({ timeout: 30_000 });
     });
 
@@ -179,17 +163,10 @@ test(
       await expect(panel).toBeVisible({ timeout: 15_000 });
     });
 
-    await test.step('take the wheel by clicking into the live frame', async () => {
+    await test.step('the live view shows the decoded picture', async () => {
       const frame = browserLiveFrame(page);
       await expect(frame).toBeVisible({ timeout: 90_000 });
-      // Click empty space away from any link the agent's own navigation
-      // might have landed on, but inside the rendered video rather than an
-      // object-contain letterbox where production deliberately rejects input.
-      await takeControlFromRenderedVideo(page, testInfo);
-      await expect(
-        statusChip(page),
-        'the take-control gesture must be confirmed by the live panel before BROWSER-FR-041/042 can be tested',
-      ).toHaveText(/You're driving/, { timeout: 20_000 });
+      await waitForLivePicture(page, testInfo);
     });
 
     await test.step(
@@ -207,6 +184,7 @@ test(
         // wire string (the schema's own example is illustrative only).
         expect(text.toLowerCase()).toMatch(/browser|control|driving/);
         expect(text.toLowerCase()).toMatch(/message/);
+        expect(text, 'the notice must carry the reason the agent gave').toMatch(/check the heading/i);
       },
     );
 

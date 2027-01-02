@@ -5,7 +5,9 @@ package agent
 // to one fresh turn per accepted live batch rather than renewing its own budget
 // forever when the model keeps returning tool calls.
 func (ri *agentLoopRunTurnIteration) noteInTurnSteering(items []steeringQueueItem) {
+	ri.initSecretCardWriter()
 	for _, item := range items {
+		ri.secretCardWriter.add(item.origin.secretCardWriter)
 		if !item.resumeOnly {
 			if !ri.inTurnSteering {
 				// The first in-turn input starts the fold (#1449 D23).
@@ -13,6 +15,7 @@ func (ri *agentLoopRunTurnIteration) noteInTurnSteering(items []steeringQueueIte
 			}
 			ri.inTurnSteering = true
 			origin := &ri.inTurnSteeringOrigin
+			origin.secretCardWriter.add(item.origin.secretCardWriter)
 			if origin.channelPerson == "" && item.origin.channelPerson != "" {
 				origin.channelPerson, origin.connection = item.origin.channelPerson, item.origin.connection
 			}

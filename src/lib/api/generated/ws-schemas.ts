@@ -15,7 +15,7 @@
 
 import { z } from "zod";
 
-export const WsFrameType = z.enum(["auth", "message", "cancel", "redirect", "ping", "attach_session", "device_pairing_response", "session_started", "message_status", "token", "done", "error", "tool_call_start", "tool_call_result", "tool_result_projection", "subagent_start", "subagent_message", "subagent_state", "subagent_end", "task_status_changed", "task_run_status", "replay_message", "replay_error", "replay_provider_fallback", "rate_limit", "provider_retry", "provider_status", "context_window_notice", "provider_fallback", "media", "tool_approval_required", "tool_approval_resolved", "session_state", "system_overload", "replay_warning", "cancel_stage", "pong", "session_mode_update", "session_mode_updated", "device_pairing_request", "whatsapp_pairing", "whatsapp_pairing_subscribe", "notification_created", "notification_changed", "notification_deleted", "notification_cleared", "browser_attach", "browser_input", "browser_control", "browser_detach", "browser_status", "browser_tab_action", "browser_tabs", "browser_viewport", "browser_webrtc_offer", "browser_webrtc_answer", "browser_webrtc_state", "browser_capture_hello", "browser_capture_offer", "browser_capture_answer", "browser_capture_control", "browser_video_health", "goal_status", "loop_status", "plan_status", "judge_verdict", "ask_user_question", "ask_user_answer", "browser_input_offer", "browser_input_answer", "browser_input_state", "browser_input_control_ack", "browser_handover_notice", "goal_outcome", "helper_event", "library_changed", "session_snapshot", "catch_up_complete", "user_message", "agent_created", "mail_panel_observer", "mail_panel_observer_ack", "mail_panel_observer_error", "secret_request", "secret_request_resolved", "attach_room", "room_snapshot", "room_entry", "room_member_state", "room_meta", "open_in_library", "chat_presence", "cancel_idle", "send_refused", "server_capabilities", "command_received", "turn_started"]);
+export const WsFrameType = z.enum(["auth", "message", "cancel", "redirect", "ping", "attach_session", "device_pairing_response", "session_started", "message_status", "token", "done", "error", "tool_call_start", "tool_call_result", "tool_result_projection", "subagent_start", "subagent_message", "subagent_state", "subagent_end", "task_status_changed", "task_run_status", "replay_message", "replay_error", "replay_provider_fallback", "rate_limit", "provider_retry", "provider_status", "context_window_notice", "provider_fallback", "media", "tool_approval_required", "tool_approval_resolved", "session_state", "system_overload", "replay_warning", "cancel_stage", "pong", "session_mode_update", "session_mode_updated", "device_pairing_request", "whatsapp_pairing", "whatsapp_pairing_subscribe", "notification_created", "notification_changed", "notification_deleted", "notification_cleared", "system_line", "browser_attach", "browser_input", "browser_control", "browser_detach", "browser_status", "browser_tab_action", "browser_tabs", "browser_viewport", "browser_webrtc_offer", "browser_webrtc_answer", "browser_webrtc_state", "browser_capture_hello", "browser_capture_offer", "browser_capture_answer", "browser_capture_control", "browser_video_health", "goal_status", "loop_status", "plan_status", "judge_verdict", "ask_user_question", "ask_user_answer", "browser_input_offer", "browser_input_answer", "browser_input_state", "browser_input_control_ack", "browser_handover_notice", "goal_outcome", "helper_event", "library_changed", "session_snapshot", "catch_up_complete", "user_message", "agent_created", "mail_panel_observer", "mail_panel_observer_ack", "mail_panel_observer_error", "secret_request", "secret_request_resolved", "attach_room", "room_snapshot", "room_entry", "room_member_state", "room_meta", "open_in_library", "chat_presence", "cancel_idle", "send_refused", "server_capabilities", "command_received", "turn_started"]);
 
 export const HistoryEntryOrigin = z
   .object({
@@ -462,27 +462,38 @@ export const DoneFrame = z
 
 export const LLMError = z
   .object({
-    code: z.enum(["media_unsupported", "media_too_large", "provider_rejected", "request_too_large", "provider_auth_failed", "rate_limited", "quota_billing", "network", "provider_stalled", "provider_empty_reply", "content_policy", "context_too_long", "tool_args", "tool_call_truncated", "schema", "agent_not_configured", "workspace_unavailable", "model_unavailable", "model_retired", "needs_provider", "model_unassigned", "turn_canceled", "turn_timed_out", "judge_time_limit", "judge_conclusion_failed", "delegated_task_limit", "context_window_unknown", "bad_model", "provider_request_rejected", "model_route_unavailable", "external_cli_invalid_args", "external_cli_model_unavailable", "external_cli_needs_signin", "external_cli_failed", "external_cli_turn_limit", "external_cli_upstream_refused", "provider_error", "agent_request_limit", "tool_assembly_duplicate", "transcript_save_failed", "goal_state_unavailable", "external_cli_not_found", "external_cli_invalid_config", "model_list_unavailable", "delegation_not_resumable", "unknown"]),
+    code: z.enum(["media_unsupported", "media_too_large", "provider_rejected", "request_too_large", "provider_auth_failed", "rate_limited", "quota_billing", "network", "provider_stalled", "provider_empty_reply", "content_policy", "context_too_long", "tool_args", "tool_call_truncated", "schema", "agent_not_configured", "workspace_unavailable", "model_unavailable", "model_retired", "needs_provider", "model_unassigned", "turn_canceled", "turn_timed_out", "judge_time_limit", "judge_conclusion_failed", "delegated_task_limit", "context_window_unknown", "bad_model", "provider_request_rejected", "model_route_unavailable", "external_cli_invalid_args", "external_cli_model_unavailable", "external_cli_needs_signin", "external_cli_failed", "external_cli_turn_limit", "external_cli_upstream_refused", "provider_error", "agent_request_limit", "tool_assembly_duplicate", "transcript_save_failed", "reply_not_saved", "goal_state_unavailable", "external_cli_not_found", "external_cli_invalid_config", "model_list_unavailable", "delegation_not_resumable", "unknown"]),
     message: z.string().min(1).max(4096),
     retryable: z.boolean(),
+    provider_says: z.string().min(1).max(2000).optional(),
+    failure_class: z.enum(["network", "api"]).optional(),
     detail: z.string().max(2048).optional(),
     facts: z
     .object({
       provider: z.string().max(256).optional(),
       model: z.string().max(256).optional(),
       request_id: z.string().max(256).optional(),
+      http_status: z.number().int().optional(),
+      host: z.string().min(1).max(253).optional(),
     })
     .strict().optional(),
-    provider_message: z.boolean().optional(),
+    message_assembled: z.boolean().optional(),
   })
   .strict();
 
 export const LLMErrorReplay = z
   .object({
-    code: z.enum(["media_unsupported", "media_too_large", "provider_rejected", "request_too_large", "provider_auth_failed", "rate_limited", "quota_billing", "network", "provider_stalled", "provider_empty_reply", "content_policy", "context_too_long", "tool_args", "tool_call_truncated", "schema", "agent_not_configured", "workspace_unavailable", "model_unavailable", "model_retired", "needs_provider", "model_unassigned", "turn_canceled", "turn_timed_out", "judge_time_limit", "judge_conclusion_failed", "delegated_task_limit", "context_window_unknown", "bad_model", "provider_request_rejected", "model_route_unavailable", "external_cli_invalid_args", "external_cli_model_unavailable", "external_cli_needs_signin", "external_cli_failed", "external_cli_turn_limit", "external_cli_upstream_refused", "provider_error", "agent_request_limit", "tool_assembly_duplicate", "transcript_save_failed", "goal_state_unavailable", "external_cli_not_found", "external_cli_invalid_config", "model_list_unavailable", "delegation_not_resumable", "unknown"]),
+    code: z.enum(["media_unsupported", "media_too_large", "provider_rejected", "request_too_large", "provider_auth_failed", "rate_limited", "quota_billing", "network", "provider_stalled", "provider_empty_reply", "content_policy", "context_too_long", "tool_args", "tool_call_truncated", "schema", "agent_not_configured", "workspace_unavailable", "model_unavailable", "model_retired", "needs_provider", "model_unassigned", "turn_canceled", "turn_timed_out", "judge_time_limit", "judge_conclusion_failed", "delegated_task_limit", "context_window_unknown", "bad_model", "provider_request_rejected", "model_route_unavailable", "external_cli_invalid_args", "external_cli_model_unavailable", "external_cli_needs_signin", "external_cli_failed", "external_cli_turn_limit", "external_cli_upstream_refused", "provider_error", "agent_request_limit", "tool_assembly_duplicate", "transcript_save_failed", "reply_not_saved", "goal_state_unavailable", "external_cli_not_found", "external_cli_invalid_config", "model_list_unavailable", "delegation_not_resumable", "unknown"]),
     message: z.string().min(1).max(4096),
     retryable: z.boolean(),
-    provider_message: z.boolean().optional(),
+    message_assembled: z.boolean().optional(),
+    facts: z
+    .object({
+      host: z.string().min(1).max(253).optional(),
+    })
+    .strict().optional(),
+    provider_says: z.string().min(1).max(2000).optional(),
+    failure_class: z.enum(["network", "api"]).optional(),
   })
   .strict();
 
@@ -557,6 +568,15 @@ export const BashSessionResult = z
   })
   .strict();
 
+export const CreateImageResult = z
+  .object({
+    path: z.string().min(1),
+    shown: z.boolean(),
+    library_ref: LibraryRef.optional(),
+    saved_as: z.enum(["PNG", "JPEG", "WebP"]).optional(),
+  })
+  .strict();
+
 export const DelegationFailure = z
   .object({
     error: z.literal("delegation_denied"),
@@ -601,6 +621,16 @@ export const ToolArgumentRefusal = z
     tool: z.string().min(1).max(128),
     size_chars: z.number().int().min(1),
     cap_chars: z.number().int().min(1),
+  })
+  .strict();
+
+export const ImageFailed = z
+  .object({
+    error: z.literal("image_failed"),
+    kind: z.enum(["not_set_up", "sign_in_again", "no_credit", "plan_used_up", "refused", "connection_dropped", "other"]),
+    reason: z.string().min(1),
+    message: z.string().min(1),
+    tool: z.string().min(1),
   })
   .strict();
 
@@ -745,6 +775,14 @@ export const ReplayMessageFrame = z
     reply_to_message_id: z.string().min(1).optional(),
     participant: ChatParticipant.optional(),
     reply_to_participant: ChatParticipant.optional(),
+    attachments: z.array(z
+    .object({
+      type: z.enum(["image", "audio", "video", "file"]),
+      path: z.string(),
+      size: z.number().int(),
+      mime_type: z.string(),
+    })
+    .strict()).optional(),
     timestamp: z.string().optional(),
     agent_id: z.string().optional(),
     model: z.string().max(256).optional(),
@@ -828,6 +866,10 @@ export const ProviderRetryFrameBase = z
     attempt: z.number().int().min(2),
     max_attempts: z.number().int().min(1),
     error_code: z.string().max(64),
+    reason: z.enum(["dns_failure", "connection_refused", "network_unreachable", "tls_failure", "timed_out", "connection_dropped", "http_status", "invalid_response", "unknown"]).optional(),
+    http_status: z.number().int().optional(),
+    text: z.string().min(1).max(4096),
+    provider_says: z.string().min(1).max(2000).optional(),
     seq: z.number().int().min(1).optional(),
   })
   .strict();
@@ -887,6 +929,9 @@ export const ProviderFallbackFrame = z
     answered_model: z.string().min(1).max(256),
     unavailable_model: z.string().min(1).max(256),
     unavailable_code: z.enum(["rate_limited", "model_retired", "model_not_found"]),
+    text: z.string().min(1).max(4096),
+    provider_says: z.string().min(1).max(2000).optional(),
+    failure_class: z.enum(["network", "api"]).optional(),
     seq: z.number().int().min(1).optional(),
   })
   .strict();
@@ -898,10 +943,13 @@ export const ProviderFallbackNote = z
     session_id: z.string().min(1).max(255),
     entry_id: z.string().min(1).max(128),
     timestamp: z.string(),
+    turn_id: z.string().min(1).max(128).optional(),
     answered_model: z.string().min(1).max(256).optional(),
     unavailable_model: z.string().min(1).max(256).optional(),
     unavailable_code: z.enum(["rate_limited", "model_retired", "model_not_found"]).optional(),
     message: z.string().min(1).max(4096),
+    provider_says: z.string().min(1).max(2000).optional(),
+    failure_class: z.enum(["network", "api"]).optional(),
   })
   .strict();
 
@@ -1265,7 +1313,7 @@ export const NotificationTarget = NotificationTargetBase.refine((v) => ((v["scre
 export const Notification = z
   .object({
     id: z.string().min(1),
-    type: z.enum(["approval_requested", "question_asked", "goal_paused", "task_started", "task_finished", "task_failed", "schedule_finished", "schedule_failed", "goal_reached", "goal_given_up", "provider_unreachable", "provider_error", "provider_quota_exhausted", "provider_rate_limited", "provider_connections_failing", "connection_restored", "resources_low", "concurrency_reduced", "knowledge_drift", "stop_notice"]),
+    type: z.enum(["approval_requested", "question_asked", "goal_paused", "task_started", "task_finished", "task_failed", "schedule_finished", "schedule_failed", "goal_reached", "goal_given_up", "provider_unreachable", "provider_error", "provider_quota_exhausted", "provider_rate_limited", "provider_connections_failing", "connection_restored", "resources_low", "concurrency_reduced", "knowledge_drift"]),
     category: z.enum(["needs_you", "tasks_plans", "system_wide"]),
     severity: z.enum(["info", "success", "warning", "error", "needs_you"]),
     title: z.string().min(1),
@@ -1336,6 +1384,7 @@ export const BrowserInputFrame = z
   .object({
     type: z.literal("browser_input"),
     kind: z.enum(["mouse_move", "mouse_down", "mouse_up", "wheel", "key_down", "key_up", "text", "navigate", "navigate_back", "reload", "stop_loading"]),
+    tab_id: z.string().min(1).max(64),
     x: z.number().optional(),
     y: z.number().optional(),
     capture_width: z.number().min(1).max(16384).optional(),
@@ -1349,8 +1398,6 @@ export const BrowserInputFrame = z
     text: z.string().max(8192).optional(),
     modifiers: z.number().int().min(0).max(15).optional(),
     url: z.string().max(2048).optional(),
-    capture_generation: z.number().int().min(1).max(9007199254740991).optional(),
-    capture_id: z.string().min(1).max(128).optional(),
     input_epoch: z.number().int().min(0).max(9007199254740991).optional(),
     control_epoch: z.number().int().min(0).max(9007199254740991).optional(),
     reliable_seq: z.number().int().min(1).max(9007199254740991).optional(),
@@ -1362,7 +1409,7 @@ export const BrowserInputFrame = z
 export const BrowserControlFrame = z
   .object({
     type: z.literal("browser_control"),
-    action: z.enum(["take", "release"]),
+    action: z.literal("release"),
     input_epoch: z.number().int().min(0).max(9007199254740991).optional(),
     control_epoch: z.number().int().min(0).max(9007199254740991).optional(),
   })
@@ -1378,11 +1425,9 @@ export const BrowserDetachFrame = z
 export const BrowserStatusFrame = z
   .object({
     type: z.literal("browser_status"),
-    state: z.enum(["attached", "idle", "controlling", "released", "detached", "error"]),
+    state: z.enum(["attached", "idle", "detached", "error"]),
     message: z.string().max(512).optional(),
-    controller: z.string().max(128).optional(),
-    controlled_by_other: z.boolean().optional(),
-    control_only: z.boolean().optional(),
+    watch_only: z.boolean().optional(),
     session_id: z.string().optional(),
     operation_only: z.boolean().optional(),
   })
@@ -1407,7 +1452,7 @@ export const BrowserTabActionFrame = z
     session_id: z.string().max(255).optional(),
     agent_id: z.string().max(128).optional(),
     action: z.enum(["switch", "close", "open"]),
-    index: z.number().int().min(0).optional(),
+    tab_id: z.string().min(1).max(64).optional(),
     input_epoch: z.number().int().min(0).max(9007199254740991).optional(),
     control_epoch: z.number().int().min(0).max(9007199254740991).optional(),
   })
@@ -1420,7 +1465,7 @@ export const BrowserTabsFrame = z
     active_index: z.number().int().min(0),
     tabs: z.array(z
     .object({
-      index: z.number().int().min(0),
+      id: z.string().min(1).max(64),
       title: z.string().max(512).optional(),
       url: z.string().max(4096).optional(),
       active: z.boolean().optional(),
@@ -1457,9 +1502,9 @@ export const BrowserWebRTCStateFrame = z
     type: z.literal("browser_webrtc_state"),
     session_id: z.string().max(255).optional(),
     available: z.boolean(),
-    reason: z.enum(["disabled", "not_capable", "lite_build", "error", "multi_agent_capture_denied", "ingest_timeout"]).optional(),
+    reason: z.enum(["disabled", "not_capable", "lite_build", "error", "multi_agent_capture_denied", "ingest_timeout", "offer_superseded"]).optional(),
+    offer_id: z.number().int().min(1).max(9007199254740991).optional(),
     reason_detail: z.string().max(512).optional(),
-    has_audio: z.boolean().optional(),
     active: z.boolean().optional(),
     ice_servers: z.array(z
     .object({
@@ -1481,6 +1526,7 @@ export const BrowserVideoHealthFrame = z
     detail: z.string().max(512).optional(),
     capture_generation: z.number().int().min(1).max(9007199254740991).optional(),
     target_id: z.string().min(1).max(128).optional(),
+    tab_id: z.string().min(1).max(64).optional(),
     rtp_timestamp: z.number().int().min(0).max(4294967295).optional(),
     capture_id: z.string().min(1).max(128).optional(),
     css_width: z.number().int().min(1).max(16384).optional(),
@@ -1727,6 +1773,30 @@ export const GoalOutcomeFrameOutcome = z
   })
   .strict();
 
+export const SystemLine = z
+  .object({
+    line_id: z.string().min(1).max(128),
+    line_type: z.enum(["info", "warning", "error", "resolved", "needs_you"]),
+    text: z.string().min(1).max(4096),
+    min_level: z.enum(["normal", "verbose"]),
+    created_at: z.string(),
+  })
+  .strict();
+
+export const SystemLineFrameBase = z
+  .object({
+    type: z.literal("system_line"),
+    session_id: z.string().min(1).max(255),
+    seq: z.number().int().min(1).optional(),
+    history_origin: HistoryEntryOrigin.optional(),
+    line: SystemLine,
+  })
+  .strict();
+
+export const SystemLineFrame = SystemLineFrameBase.refine((v) => (v["seq"] !== undefined) || (v["history_origin"] !== undefined), {
+  message: "does not satisfy the schema's anyOf constraint",
+});
+
 export const GoalOutcomeFrame = z
   .object({
     history_origin: HistoryEntryOrigin.optional(),
@@ -1797,6 +1867,25 @@ export const BrowserInputStateFrame = z
     offer_id: z.number().int().min(1).max(9007199254740991),
     state: z.enum(["connecting", "ready", "failed", "closed"]),
     reason: z.string().max(512).optional(),
+  })
+  .strict();
+
+export const BrowserInputFinishedFrame = z
+  .object({
+    type: z.literal("browser_input_finished"),
+    input_epoch: z.number().int().min(1).max(9007199254740991),
+    control_epoch: z.number().int().min(0).max(9007199254740991),
+    finished_through_seq: z.number().int().min(1).max(9007199254740991),
+  })
+  .strict();
+
+export const BrowserInputDroppedFrame = z
+  .object({
+    type: z.literal("browser_input_dropped"),
+    input_epoch: z.number().int().min(1).max(9007199254740991),
+    control_epoch: z.number().int().min(0).max(9007199254740991),
+    through_seq: z.number().int().min(1).max(9007199254740991),
+    lost_unstarted: z.boolean(),
   })
   .strict();
 
@@ -2035,11 +2124,14 @@ export const WsFrame = z.discriminatedUnion("type", [
   JudgeVerdictFrame,
   BrowserHandoverNoticeFrame,
   HelperEventFrame,
+  SystemLineFrameBase,
   GoalOutcomeFrame,
   KnowledgeIndexProgressFrame,
   BrowserInputOfferFrame,
   BrowserInputAnswerFrame,
   BrowserInputStateFrame,
+  BrowserInputFinishedFrame,
+  BrowserInputDroppedFrame,
   BrowserInputControlAckFrame,
   SessionSnapshotFrame,
   CatchUpCompleteFrame,
@@ -2053,6 +2145,7 @@ export const WsFrame = z.discriminatedUnion("type", [
     "message": MessageFrame,
     "provider_retry": ProviderRetryFrame,
     "provider_status": ProviderStatusFrame,
+    "system_line": SystemLineFrame,
   } as Record<string, z.ZodTypeAny>)[v.type];
   if (!refined) return;
   const result = refined.safeParse(v);

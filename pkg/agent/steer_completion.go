@@ -68,10 +68,16 @@ func (al *AgentLoop) completeSteeredTurnDurably(ctx context.Context, snapshot *s
 	// sessions have no lifetime limit) a normal completion with that result:
 	// the helper has finished and reported, so it must not be failed (and its
 	// parent sent a second notice). A goal-bearing session is excluded: the claim/
-	// Judge loop owns how it ends.
-	if activeGoal == nil && errors.Is(runErr, context.DeadlineExceeded) {
+	// Judge loop owns how it ends. The same holds when a cut of its last tool
+	// calls ran out of time after the handback.
+	if activeGoal == nil && (errors.Is(runErr, context.DeadlineExceeded) || errors.Is(runErr, errToolCutTimeLimit)) {
 		if handedBack, ok := rec.FinalHandbackThisExecution(); ok {
 			runErr = nil
+			// The turn returned a failed status along with that error. A stopped
+			// or aborted turn keeps its own status.
+			if result.status == TurnEndStatusError {
+				result.status, result.turnFailed = TurnEndStatusCompleted, false
+			}
 			answer = strings.TrimSpace(handedBack)
 			result.finalContent = answer
 		}
@@ -718,6 +724,39 @@ func (al *AgentLoop) finishSteeredGoalTurn(ts *turnState, rec *session.Lifecycle
 	}
 }
 
+// handBackLine is the failure sentence a parent agent reads when its child's
+// turn ended on err (notifications spec §13.8.4, parent completion row). It
+// never carries the provider's own words: a parent agent reads it as input,
+// so it names only what Omnipus knows itself (provider, its host, model,
+// code). Omnipus's own curated text is kept as written. A line with no
+// provider words is the chat line itself; a line with them is built again
+// from the same code and facts with the words left out.
+func handBackLine(err error) string {
+	var curated *curatedTurnError
+	if errors.As(err, &curated) {
+		return curated.Error()
+	}
+	llm := TranslateTurnError(err)
+	if llm.ProviderSays == "" {
+		return llm.Message
+	}
+	own := llm
+	own.ProviderSays = ""
+	own.Message = defaultUserMessage(own.Code)
+	if sentence := providerMessageFor(own.Code, own.Provider, own.Model); sentence != "" {
+		own.Message = sentence
+	}
+	facts := n2Facts{Provider: own.Provider, Host: own.Host, Minutes: stallMinutes(err)}
+	if class, reason, ok := providers.ClassifyFailure(err); ok && class == providers.FailureClassNetwork {
+		facts.Reason = reason
+	}
+	if sentence, ok := n2FinalMessage(own.Code, facts); ok {
+		own.Message = sentence
+	}
+	applyQuotedProviderMessage(&own)
+	return own.Message
+}
+
 func completionDisposition(result turnResult, runErr error, answer string) (steer.Outcome, session.LifecycleState, string) {
 	// No context.DeadlineExceeded arm (issue #1306): a steered session has no
 	// lifetime limit any more, so a deadline error here can only be a
@@ -737,15 +776,16 @@ func completionDisposition(result turnResult, runErr error, answer string) (stee
 		// #1857 (design note D-B B1): a typed pre-run CLI refusal reaches the
 		// parent agent, a surface outside the chat, in the neutral voice. A
 		// refusal carrying Omnipus's own curated text (C8) keeps that text
-		// through userVisibleTurnError below.
+		// through handBackLine below.
 		var refusal *externalCLIRefusalError
 		errors.As(runErr, &refusal)
 		return steer.OutcomeFailed, session.LifecycleFailed, "failed: " + refusal.neutral
 	case runErr != nil:
 		// Every untrusted failure can echo request data, including an unknown
 		// stream code with no HTTP facts. Only curated Omnipus text bypasses
-		// translation, through userVisibleTurnError's existing exception.
-		return steer.OutcomeFailed, session.LifecycleFailed, "failed: " + userVisibleTurnError(runErr)
+		// translation; the provider's own words never reach the parent
+		// (handBackLine).
+		return steer.OutcomeFailed, session.LifecycleFailed, "failed: " + handBackLine(runErr)
 	case result.finalContent == toolLimitResponse:
 		// The turn hit the tool-iteration ceiling with no final response
 		// (loop_run_turn.go::finalizeTurn sets finalContent to the

@@ -1,4 +1,6 @@
-import { installBrowserFrameCallbacks, confirmBrowserFrame } from './browserFrameTestUtils'
+import { tabId, tabFixture, tabButtonId, tabOperand } from '../../../tests/browser-live-tab-operand'
+import { confirmBrowserFrame } from '../../../tests/browser-live-picture-fixture'
+import { installBrowserFrameCallbacks } from './browserFrameTestUtils'
 // BrowserLiveView.handover.test.tsx — ADR-085 (BROWSER-FR-001, FR-053–FR-059)
 // regression coverage for the "take the wheel never ends the agent's turn"
 // rebuild. Wave B5 (joint delivery plan §3). Mocks BrowserLiveWsConnection
@@ -56,9 +58,10 @@ vi.mock('@/lib/browserLiveWs', async (importOriginal) => {
   }
 })
 
-vi.mock('@/lib/browserInputWebRTC', async () => {
+vi.mock('@/lib/browserInputWebRTC', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/browserInputWebRTC')>()
   const { dedicatedInputSessionStub } = await import('./dedicatedInputTestUtils')
-  return { BrowserInputWebRTCSession: dedicatedInputSessionStub(mockSendInput) }
+  return { ...actual, BrowserInputWebRTCSession: dedicatedInputSessionStub(mockSendInput) }
 })
 
 import { BrowserLiveView } from './BrowserLiveView'
@@ -71,6 +74,7 @@ function fakeMediaStream(id = 'stream-1'): MediaStream {
 function connectAndFrame() {
   act(() => {
     callbacksRef.current?.onConnected?.()
+    callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
   })
   const video = screen.getByTestId('browser-live-video') as HTMLVideoElement
   act(() => {
@@ -81,7 +85,7 @@ function connectAndFrame() {
   })
 }
 
-function emitTabs(activeIndex: number, tabs: Array<{ index: number; title?: string; url?: string; active?: boolean }>) {
+function emitTabs(activeIndex: number, tabs: ReturnType<typeof tabFixture>[]) {
   act(() => {
     callbacksRef.current?.onTabs?.({
       type: 'browser_tabs',
@@ -132,12 +136,6 @@ function setAgentWorking(sessionId: string, isStreaming: boolean) {
 
 /** Confirms the take: drives the mock ws's 'controlling' ack, the same way
  * a real server round-trip would. */
-function ackControlling() {
-  act(() => {
-    callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
-  })
-}
-
 const initialChatState = useChatStore.getState()
 
 beforeEach(() => {
@@ -159,17 +157,17 @@ afterEach(() => {
 
 // ── BROWSER-FR-001 ──────────────────────────────────────────────────────────
 describe('BrowserLiveView — taking the wheel never touches the agent turn (BROWSER-FR-001)', () => {
-  it('does not call cancelStream when taking the wheel, and DOES send one browser_control{take} frame in the same gesture', () => {
+  it('sends the first page click once without cancelling the active chat', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     setAgentWorking('s1', true)
     const cancelSpy = vi.spyOn(useChatStore.getState(), 'cancelStream')
 
-    fireEvent.click(screen.getByRole('button', { name: /take over/i }))
+    fireEvent.pointerDown(stubFrameRect(), { clientX: 20, clientY: 20 })
 
     expect(cancelSpy).not.toHaveBeenCalled()
-    expect(mockSendControl).toHaveBeenCalledTimes(1)
-    expect(mockSendControl).toHaveBeenCalledWith('take')
+    expect(mockSendControl).not.toHaveBeenCalled()
+    expect(mockSendInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'mouse_down', x: 20, y: 20 }))
   })
 })
 
@@ -188,17 +186,16 @@ describe('BrowserLiveView — BROWSER-FR-053 structural assertion', () => {
 })
 
 // ── BROWSER-FR-053/FR-054 — the headline regression ─────────────────────────
-describe('BrowserLiveView — the operator keeps driving after the click that took the wheel (BROWSER-FR-053/FR-054)', () => {
-  it('keeps dispatching keyboard, wheel and pointermove AFTER the pointerup that took the wheel, while the agent is still working', async () => {
+describe('BrowserLiveView — the operator keeps sending input after the first click (BROWSER-FR-053/FR-054)', () => {
+  it('keeps dispatching keyboard, wheel and pointermove AFTER the first pointerup, while the agent is still working', async () => {
     vi.useFakeTimers()
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     const container = stubFrameRect()
 
-    // Click-to-drive at idle, confirmed by the server.
+    // The first dedicated click occurs while the agent is idle.
     fireEvent.pointerDown(container, { clientX: 20, clientY: 20 })
     fireEvent.pointerUp(container, { clientX: 20, clientY: 20 })
-    ackControlling()
 
     // A NEW agent turn starts while the operator still holds the wheel —
     // the exact scenario the deleted auto-release effect used to fight.
@@ -226,50 +223,44 @@ describe('BrowserLiveView — the operator keeps driving after the click that to
 
 // ── BROWSER-FR-054 — priority for the chip and the cursor ──────────────────
 describe('BrowserLiveView — operator-holds-wheel outranks agent-working for the chip and the cursor (BROWSER-FR-054)', () => {
-  it('keeps you-driving priority over agent-working for the chip and the cursor', () => {
+  it('keeps honest agent activity, a usable cursor, and immediate input during a chat turn', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    const container = stubFrameRect()
-
-    fireEvent.pointerDown(container, { clientX: 20, clientY: 20 })
-    ackControlling()
-
+    const frame = stubFrameRect()
     setAgentWorking('s1', true)
-
-    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent("You're driving")
-    expect(screen.getByTestId('browser-live-glow')).toHaveAttribute('data-visual-state', 'you-driving')
-    expect(container).toHaveStyle({ cursor: 'default' })
-    // The watch-only "Take over" affordance must not reappear while the
-    // operator already holds the wheel, no matter what the agent is doing.
+    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent(/is browsing/)
+    expect(screen.getByTestId('browser-live-glow')).toHaveAttribute('data-visual-state', 'agent-working')
+    expect(frame).toHaveStyle({ cursor: 'default' })
     expect(screen.queryByRole('button', { name: /take over/i })).not.toBeInTheDocument()
+    fireEvent.pointerDown(frame, { clientX: 20, clientY: 20 })
+    expect(mockSendInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'mouse_down' }))
   })
 })
 
 // ── BROWSER-FR-055 — no auto-release ────────────────────────────────────────
 describe('BrowserLiveView — the wheel is not handed back the instant the take lands (BROWSER-FR-055)', () => {
-  it('does not auto-release the wheel after the take ack while the agent is still working', () => {
+  it('does not send an unsolicited release or interrupt presses during agent activity', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     setAgentWorking('s1', true)
-
-    fireEvent.click(screen.getByRole('button', { name: /take over/i }))
-    mockSendControl.mockClear()
-    ackControlling()
-
-    expect(mockSendControl).not.toHaveBeenCalledWith('release')
-    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent("You're driving")
+    const frame = stubFrameRect()
+    fireEvent.pointerDown(frame, { clientX: 20, clientY: 20 })
+    act(() => callbacksRef.current?.onStatus({ type: 'browser_status', state: 'attached' }))
+    expect(mockSendInput.mock.calls.map(([f]) => f.kind)).toEqual(['mouse_down'])
+    expect(mockSendControl).not.toHaveBeenCalled()
+    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent(/is browsing/)
+    fireEvent.pointerUp(frame, { clientX: 20, clientY: 20 })
+    expect(mockSendInput.mock.calls.map(([f]) => f.kind)).toEqual(['mouse_down', 'mouse_up'])
   })
 })
 
 // ── BROWSER-FR-057 — cleared only on a named release, never on agentWorking ─
 describe('BrowserLiveView — a wheel held across the end of one turn survives the start of the next (BROWSER-FR-057)', () => {
-  it('still holds the wheel when a SECOND agent turn starts after the first ended', () => {
+  it('keeps the original pressed gesture when a second agent turn starts', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     const container = stubFrameRect()
     fireEvent.pointerDown(container, { clientX: 20, clientY: 20 })
-    ackControlling()
-    mockSendControl.mockClear()
 
     setAgentWorking('s1', true)
     setAgentWorking('s1', false)
@@ -280,115 +271,62 @@ describe('BrowserLiveView — a wheel held across the end of one turn survives t
     // (see the deleted effect's own former doc comment for the exact
     // mechanism this guards against).
     expect(mockSendControl).not.toHaveBeenCalledWith('release')
-    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent("You're driving")
+    expect(mockSendInput.mock.calls.map(([f]) => f.kind)).toEqual(['mouse_down'])
+    fireEvent.pointerUp(container, { clientX: 20, clientY: 20 })
+    expect(mockSendInput.mock.calls.map(([f]) => f.kind)).toEqual(['mouse_down', 'mouse_up'])
   })
 
-  it('clears operator-holds-wheel on a server released status and on annotate mode', () => {
+  it('releases on annotation and keeps subsequent local annotation presses off the page', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" canAnnotate mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    const container = stubFrameRect()
-    fireEvent.pointerDown(container, { clientX: 20, clientY: 20 })
-    ackControlling()
-    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent("You're driving")
-
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'released' })
-    })
-    expect(screen.getByTestId('browser-live-status-chip')).not.toHaveTextContent("You're driving")
-
-    // Re-take, then release by entering annotate mode instead.
-    fireEvent.pointerDown(container, { clientX: 20, clientY: 20 })
-    ackControlling()
-    mockSendControl.mockClear()
+    const frame = stubFrameRect()
+    fireEvent.pointerDown(frame, { clientX: 20, clientY: 20 })
+    expect(mockSendInput.mock.calls.map(([f]) => f.kind)).toEqual(['mouse_down'])
     fireEvent.click(screen.getByRole('button', { name: /annotate a region/i }))
-
-    expect(mockSendControl).toHaveBeenCalledWith('release')
+    expect(mockSendInput.mock.calls.map(([f]) => f.kind)).toEqual(['mouse_down', 'mouse_up'])
+    fireEvent.pointerUp(frame, { clientX: 20, clientY: 20 })
+    expect(mockSendInput.mock.calls.map(([f]) => f.kind)).toEqual(['mouse_down', 'mouse_up'])
+    expect(mockSendControl).not.toHaveBeenCalled()
   })
 
-  // BROWSER-FR-031b: an UNSOLICITED released frame (the server took the
-  // wheel back — e.g. the idle-release sweeper — without this connection
-  // ever asking) must clear operator-holds-wheel exactly the same as a
-  // solicited one, and a plain `control_only` broadcast frame (telling this
-  // viewer about SOMEONE ELSE's control change) must NOT.
-  it('clears operator-holds-wheel on an UNSOLICITED server released frame, and accepts the next dedicated click', () => {
+  it('keeps the next dedicated click after an unsolicited attachment refresh', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    const container = stubFrameRect()
-    fireEvent.pointerDown(container, { clientX: 20, clientY: 20 })
-    ackControlling()
-    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent("You're driving")
-
-    // A control_only frame (about a DIFFERENT viewer) must be a no-op here.
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'idle', control_only: true, controlled_by_other: false })
-    })
-    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent("You're driving")
-
-    // The server released this connection's own hold with no local
-    // sendControl('release') call preceding it.
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'released' })
-    })
-    expect(screen.getByTestId('browser-live-status-chip')).not.toHaveTextContent("You're driving")
-
-    // The next deliberate input carries its own server-side ownership claim.
-    mockSendControl.mockClear()
-    fireEvent.pointerDown(container, { clientX: 25, clientY: 25 })
-    expect(mockSendInput).toHaveBeenCalledWith(expect.objectContaining({ kind: 'mouse_down', x: 25, y: 25 }))
+    const frame = stubFrameRect()
+    fireEvent.pointerDown(frame, { clientX: 20, clientY: 20 })
+    fireEvent.pointerUp(frame, { clientX: 20, clientY: 20 })
+    expect(mockSendInput.mock.calls.map(([f]) => f.kind)).toEqual(['mouse_down', 'mouse_up'])
+    act(() => callbacksRef.current?.onStatus({ type: 'browser_status', state: 'attached' }))
+    const checkpoint = mockSendInput.mock.calls.length
+    fireEvent.pointerDown(frame, { clientX: 25, clientY: 25 })
+    expect(mockSendInput.mock.calls.slice(checkpoint)).toEqual([[expect.objectContaining({ kind: 'mouse_down', x: 25, y: 25 })]])
     expect(mockSocketSendInput).not.toHaveBeenCalled()
+    expect(mockSendControl).not.toHaveBeenCalled()
   })
 })
 
 // ── BROWSER-FR-056 — coverage, not a regression guard ───────────────────────
 describe('BrowserLiveView — one action dispatches from every entry point without cancelling chat (BROWSER-FR-056, coverage)', () => {
-  it('dispatches through dedicated input and tab control, while explicit Take over requests ownership', () => {
+  it('dispatches one gesture, navigation and tab switch without a prior ownership command', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    emitTabs(0, [
-      { index: 0, title: 'Tab A', url: 'https://a.example.com' },
-      { index: 1, title: 'Tab B', url: 'https://b.example.com' },
-    ])
-    const container = stubFrameRect()
-
-    // 1) The server acquires ownership with the dedicated click itself.
-    fireEvent.pointerDown(container, { clientX: 20, clientY: 20 })
-    expect(mockSendControl).not.toHaveBeenCalledWith('take')
-    expect(mockSendInput).toHaveBeenCalledWith(expect.objectContaining({ kind: 'mouse_down' }))
-    ackControlling()
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'released' })
-    })
-    mockSendControl.mockClear()
-    mockSendInput.mockClear()
-
-    // 2) The omnibox.
-    const addressBar = screen.getByLabelText('Address bar')
-    fireEvent.change(addressBar, { target: { value: 'example.com' } })
-    fireEvent.submit(addressBar.closest('form') as HTMLFormElement)
-    expect(mockSendControl).toHaveBeenCalledWith('take')
-    expect(mockSocketSendInput).toHaveBeenCalledWith(expect.objectContaining({ kind: 'navigate' }))
-    expect(mockSendControl.mock.invocationCallOrder[0]).toBeLessThan(mockSocketSendInput.mock.invocationCallOrder[0])
-    ackControlling()
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'released' })
-    })
-    mockSendControl.mockClear()
-    mockSendTabAction.mockClear()
-
-    // 3) The tab strip.
-    fireEvent.click(screen.getByTestId('browser-tab-1'))
-    expect(mockSendControl).toHaveBeenCalledWith('take')
-    expect(mockSendTabAction).toHaveBeenCalledWith('switch', 1)
-    expect(mockSendControl.mock.invocationCallOrder[0]).toBeLessThan(mockSendTabAction.mock.invocationCallOrder[0])
-    ackControlling()
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'released' })
-    })
-    mockSendControl.mockClear()
-
-    // 4) The explicit "Take over" button, shown once the agent is working.
     setAgentWorking('s1', true)
-    fireEvent.click(screen.getByRole('button', { name: /take over/i }))
-    expect(mockSendControl).toHaveBeenCalledWith('take')
+    const cancelSpy = vi.spyOn(useChatStore.getState(), 'cancelStream')
+    emitTabs(0, [
+      tabFixture(tabId.a, { title: 'Tab A', url: 'https://a.example.com' }),
+      tabFixture(tabId.b, { title: 'Tab B', url: 'https://b.example.com' }),
+    ])
+    const frame = stubFrameRect()
+    fireEvent.pointerDown(frame, { clientX: 20, clientY: 20 })
+    fireEvent.pointerUp(frame, { clientX: 20, clientY: 20 })
+    expect(mockSendInput.mock.calls.map(([f]) => f.kind)).toEqual(['mouse_down', 'mouse_up'])
+    const address = screen.getByRole('textbox', { name: 'Address bar' })
+    fireEvent.change(address, { target: { value: 'example.com' } })
+    fireEvent.submit(address.closest('form')!)
+    expect(mockSocketSendInput).toHaveBeenCalledExactlyOnceWith({ kind: 'navigate', ...tabOperand(tabId.a), url: 'https://example.com' })
+    fireEvent.click(screen.getByTestId(tabButtonId(tabId.b)))
+    expect(mockSendTabAction).toHaveBeenCalledExactlyOnceWith('switch', tabId.b)
+    expect(mockSendControl).not.toHaveBeenCalled()
+    expect(cancelSpy).not.toHaveBeenCalled()
   })
 })

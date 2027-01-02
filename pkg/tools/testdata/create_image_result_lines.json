@@ -1,0 +1,173 @@
+{
+  "about": "Results of create_image as the app gets them (#2310, FR-29): live as a plain text, after reopening as {text} or {media,text}. \"line\" is the first line that is a valid CreateImageResult of contracts/asyncapi.yaml, null if there is none.",
+  "cases": [
+    {
+      "name": "plain text, line first",
+      "result": "{\"library_ref\":{\"path\":\"images/red-boat.png\",\"workspace_id\":\"ws-1\"},\"path\":\"images/red-boat.png\",\"shown\":true}\nSaved as images/red-boat.png.",
+      "line": {
+        "path": "images/red-boat.png",
+        "shown": true,
+        "library_ref": {
+          "path": "images/red-boat.png",
+          "workspace_id": "ws-1"
+        }
+      }
+    },
+    {
+      "name": "plain text, only the line",
+      "result": "{\"library_ref\":{\"path\":\"images/red-boat.png\",\"workspace_id\":\"ws-1\"},\"path\":\"images/red-boat.png\",\"shown\":true}\n",
+      "line": {
+        "path": "images/red-boat.png",
+        "shown": true,
+        "library_ref": {
+          "path": "images/red-boat.png",
+          "workspace_id": "ws-1"
+        }
+      }
+    },
+    {
+      "name": "plain text, warning above",
+      "result": "UNTRUSTED DATA — INJECTION SIGNATURE DETECTED (return met)\n{\"library_ref\":{\"path\":\"images/return met.png\",\"workspace_id\":\"ws-1\"},\"path\":\"images/return met.png\",\"shown\":true}\nSaved as images/return met.png.",
+      "line": {
+        "path": "images/return met.png",
+        "shown": true,
+        "library_ref": {
+          "path": "images/return met.png",
+          "workspace_id": "ws-1"
+        }
+      }
+    },
+    {
+      "name": "plain text, note below",
+      "result": "{\"library_ref\":{\"path\":\"images/red-boat.png\",\"workspace_id\":\"ws-1\"},\"path\":\"images/red-boat.png\",\"shown\":true}\nSaved as images/red-boat.png.\n\n[SYSTEM NOTICE: the last 6 tool calls repeat the same 2-call cycle 3 times in a row (this \"create_image\" call closes the latest repetition).]",
+      "line": {
+        "path": "images/red-boat.png",
+        "shown": true,
+        "library_ref": {
+          "path": "images/red-boat.png",
+          "workspace_id": "ws-1"
+        }
+      }
+    },
+    {
+      "name": "plain text, warning above and note below",
+      "result": "UNTRUSTED DATA — INJECTION SIGNATURE DETECTED (return met)\n{\"library_ref\":{\"path\":\"images/return met.png\",\"workspace_id\":\"ws-1\"},\"path\":\"images/return met.png\",\"shown\":true}\nSaved as images/return met.png.\n\n[SYSTEM NOTICE: the last 6 tool calls repeat the same 2-call cycle 3 times in a row (this \"create_image\" call closes the latest repetition).]",
+      "line": {
+        "path": "images/return met.png",
+        "shown": true,
+        "library_ref": {
+          "path": "images/return met.png",
+          "workspace_id": "ws-1"
+        }
+      }
+    },
+    {
+      "name": "plain text, other file type",
+      "result": "{\"library_ref\":{\"path\":\"images/red \\u0026 blue.jpg\",\"workspace_id\":\"ws-1\"},\"path\":\"images/red \\u0026 blue.jpg\",\"saved_as\":\"JPEG\",\"shown\":true}\nSaved as images/red & blue.jpg.\nThe provider sent a JPEG, so the file ends in .jpg.",
+      "line": {
+        "path": "images/red & blue.jpg",
+        "shown": true,
+        "library_ref": {
+          "path": "images/red & blue.jpg",
+          "workspace_id": "ws-1"
+        },
+        "saved_as": "JPEG"
+      }
+    },
+    {
+      "name": "plain text, not shown",
+      "result": "{\"library_ref\":{\"path\":\"images/red-boat.png\",\"workspace_id\":\"ws-1\"},\"path\":\"images/red-boat.png\",\"shown\":false}\nSaved as images/red-boat.png.",
+      "line": {
+        "path": "images/red-boat.png",
+        "shown": false,
+        "library_ref": {
+          "path": "images/red-boat.png",
+          "workspace_id": "ws-1"
+        }
+      }
+    },
+    {
+      "name": "plain text, not in a Library",
+      "result": "{\"path\":\"images/red-boat.png\",\"shown\":true}\nSaved as images/red-boat.png.\nThis folder is not in a Library, so the user can't open the picture there.",
+      "line": {
+        "path": "images/red-boat.png",
+        "shown": true
+      }
+    },
+    {
+      "name": "plain text, another JSON object above",
+      "result": "{\"path\":\"images/red-boat.png\"}\n{\"library_ref\":{\"path\":\"images/red-boat.png\",\"workspace_id\":\"ws-1\"},\"path\":\"images/red-boat.png\",\"shown\":true}\nSaved as images/red-boat.png.",
+      "line": {
+        "path": "images/red-boat.png",
+        "shown": true,
+        "library_ref": {
+          "path": "images/red-boat.png",
+          "workspace_id": "ws-1"
+        }
+      }
+    },
+    {
+      "name": "saved with media, line first",
+      "result": {
+        "media": [
+          {
+            "ref": "media://6f1c2f0e-3a55-4a0e-9c39-0d8f5b1a7c21",
+            "filename": "red-boat.png",
+            "content_type": "image/png",
+            "type": "image"
+          }
+        ],
+        "text": "{\"library_ref\":{\"path\":\"images/red-boat.png\",\"workspace_id\":\"ws-1\"},\"path\":\"images/red-boat.png\",\"shown\":true}\nSaved as images/red-boat.png."
+      },
+      "line": {
+        "path": "images/red-boat.png",
+        "shown": true,
+        "library_ref": {
+          "path": "images/red-boat.png",
+          "workspace_id": "ws-1"
+        }
+      }
+    },
+    {
+      "name": "saved with media, warning above and note below",
+      "result": {
+        "media": [
+          {
+            "ref": "media://6f1c2f0e-3a55-4a0e-9c39-0d8f5b1a7c21",
+            "filename": "return met.png",
+            "content_type": "image/png",
+            "type": "image"
+          }
+        ],
+        "text": "UNTRUSTED DATA — INJECTION SIGNATURE DETECTED (return met)\n{\"library_ref\":{\"path\":\"images/return met.png\",\"workspace_id\":\"ws-1\"},\"path\":\"images/return met.png\",\"shown\":true}\nSaved as images/return met.png.\n\n[SYSTEM NOTICE: the last 6 tool calls repeat the same 2-call cycle 3 times in a row (this \"create_image\" call closes the latest repetition).]"
+      },
+      "line": {
+        "path": "images/return met.png",
+        "shown": true,
+        "library_ref": {
+          "path": "images/return met.png",
+          "workspace_id": "ws-1"
+        }
+      }
+    },
+    {
+      "name": "saved without media, not shown",
+      "result": {
+        "text": "{\"library_ref\":{\"path\":\"images/red-boat.png\",\"workspace_id\":\"ws-1\"},\"path\":\"images/red-boat.png\",\"shown\":false}\nSaved as images/red-boat.png."
+      },
+      "line": {
+        "path": "images/red-boat.png",
+        "shown": false,
+        "library_ref": {
+          "path": "images/red-boat.png",
+          "workspace_id": "ws-1"
+        }
+      }
+    },
+    {
+      "name": "no line",
+      "result": "Saved as images/red-boat.png.",
+      "line": null
+    }
+  ]
+}

@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { randomInt } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { browserLiveFrame, browserLivePanel, selectAgent } from '../e2e/fixtures/selectors';
-import { installPixels, instrumentRoutes, point, routeEvidence, stateIs, type InputState } from './input-connection-probe';
+import { inputSocketWindows, installPixels, instrumentV2Routes, isV2InputRoute, point, routeEvidence, stateIs, type InputState } from './input-connection-probe';
 
 // A comparative performance workload, not a claim that every baseline must fail.
 // Expected counters derive from authored gestures, independently of dispatch logs.
@@ -16,7 +16,8 @@ for (const delay of [0, 120]) test(`mixed input stress with ${delay}ms deliberat
   let state: InputState = { nonce: randomInt(1, 65536), clicks: 0, downs: 0, ups: 0, held: 0, scroll: 0, drags: 0, errors: 0, text: '' };
   const errors: string[] = [], marks: Array<{ label: string; at: string; ms?: number }> = [];
   page.on('pageerror', error => errors.push(error.message));
-  await instrumentRoutes(page);
+  await instrumentV2Routes(page);
+  const socketInput = inputSocketWindows(page);
   const ready = async () => {
     await expect(page.locator('[data-input-mode="dedicated"]')).toHaveAttribute('data-input-state', 'ready');
     await expect(browserLivePanel(page).getByRole('status').filter({ hasText: /Waiting for the current page|Pointer input is unavailable|Browser input is unavailable|Reconnecting video to restore browser input/ })).toHaveCount(0);
@@ -40,6 +41,7 @@ for (const delay of [0, 120]) test(`mixed input stress with ${delay}ms deliberat
       await browserLiveFrame(page).focus();
       await expect(browserLivePanel(page).getByRole('textbox', { name: 'Remote browser text input' })).toBeFocused();
       await ready();
+      await socketInput.start('stress round input');
       let start = performance.now();
       // Preserve every repeat: eight presses of one held physical key, one release.
       for (let i = 0; i < 8; i++) { await page.keyboard.down('ArrowLeft'); await page.waitForTimeout(180); }
@@ -60,6 +62,7 @@ for (const delay of [0, 120]) test(`mixed input stress with ${delay}ms deliberat
       const a = await point(page, .6, .86), b = await point(page, .87, .86);
       await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move(b.x, b.y, { steps: 12 }); await page.mouse.up();
       state = { ...state, drags: state.drags + 1, downs: state.downs + 1, ups: state.ups + 1 }; await stateIs(page, state); await ready();
+      await socketInput.end();
     }
     marks.push({ label: 'workload-end', at: new Date().toISOString() });
     const routes = (await routeEvidence(page)).routes;
@@ -67,8 +70,8 @@ for (const delay of [0, 120]) test(`mixed input stress with ${delay}ms deliberat
     expect(routes.filter(row => row.kind === 'key_up')).toHaveLength(12);
     expect(routes.filter(row => row.kind === 'text')).toHaveLength(12);
     expect(routes.some(row => row.kind === 'mouse_move' && row.route === 'input-hover')).toBe(true);
-    expect(routes.filter(row => row.route === 'websocket')).toEqual([]);
-    expect(routes.every(row => row.encoding === 'binary-v1')).toBe(true);
+    expect([...routes.filter(row => row.route === 'websocket'), ...socketInput.unexpectedSends()], 'no browser WebSocket sends in input windows').toEqual([]);
+    expect(routes.every(isV2InputRoute), 'native input packets use the v2 layout').toBe(true);
     expect(errors).toEqual([]);
   } finally {
     const final = await page.evaluate(() => (window as unknown as { __inputSmoke?: { sample(): { state: InputState } | null } }).__inputSmoke?.sample()?.state).catch(() => null);

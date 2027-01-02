@@ -3,10 +3,11 @@
 // signed-in-browsers-spec.md :1055-1062). The validator saw the sign-in screen
 // say "1 message you had not sent was not kept" where the spec's counting rule
 // says 2: the first forced sign-out counts 2 correctly, the sign-out listeners
-// then empty the drafts while the queue stays, and a SECOND forced sign-out
+// then empty the drafts and the waiting queues, and a SECOND forced sign-out
 // call for the same sign-out (a late 401 via the query handler, a 1008 from a
-// socket, the route guard) counts again — now 1 — and overwrites the stored
-// notice after its 2-second call guard has stepped aside.
+// socket, the route guard), after the 2-second call guard has stepped aside,
+// must not count again: with everything emptied it would replace the stored
+// notice with the one that carries no count.
 //
 // The binding rows driven here (each it() names its row):
 //   row 1  1 typed + 1 queued; two forced sign-out calls more than 2 s apart;
@@ -35,8 +36,8 @@
 // the app's flag-reset timer; stepping it is order control, not waiting).
 // The sign-out listeners fire asynchronously (forceLogout's dynamic import of
 // the auth store); flushSignOutListeners drains that bounded microtask chain
-// and then ASSERTS the listener ran — the drafts emptied and the queue
-// survived — so "the listeners run in between" is evidenced, not assumed.
+// and then ASSERTS the listener ran — the drafts and waiting queues
+// emptied — so "the listeners run in between" is evidenced, not assumed.
 //
 // FRESH PAGE PER ROW: every row (and the row-3 mid-row reload) starts from
 // vi.resetModules() + dynamic imports of every module it drives — the honest
@@ -296,12 +297,12 @@ function drainQueue(): void {
 /**
  * Drains the bounded microtask chain forceLogout leaves behind (its dynamic
  * import of the auth store, whose clearAuth fires the registered sign-out
- * listeners) and then ASSERTS the listener really ran: the drafts were
- * emptied and the outbound queue survived. This is the "the listeners run in
- * between" step, evidenced. The drain is bounded awaited microtasks —
- * deterministic order control, never a sleep or a retry.
+ * listeners) and then ASSERTS the listener really ran: the drafts and both
+ * waiting queues were emptied. This is the "the listeners run in between"
+ * step, evidenced. The drain is bounded awaited microtasks — deterministic
+ * order control, never a sleep or a retry.
  */
-async function flushSignOutListeners(wantQueueLength: number): Promise<void> {
+async function flushSignOutListeners(): Promise<void> {
   await act(async () => {
     for (let i = 0; i < 10; i++) await Promise.resolve()
   })
@@ -309,10 +310,12 @@ async function flushSignOutListeners(wantQueueLength: number): Promise<void> {
     M.drafts.getDraft('chat-a').text,
     'the real sign-out listener must have emptied the drafts',
   ).toBe('')
+  // A signed-out person has no message left waiting in the page.
+  const { outboundQueue, pendingDrainQueue, pendingFirstSend } = M.chat.useChatStore.getState()
   expect(
-    M.chat.useChatStore.getState().outboundQueue,
-    'the real sign-out listener must have kept the outbound queue',
-  ).toHaveLength(wantQueueLength)
+    { outboundQueue, pendingDrainQueue, pendingFirstSend },
+    'the real sign-out listener must have emptied the waiting messages',
+  ).toEqual({ outboundQueue: [], pendingDrainQueue: [], pendingFirstSend: null })
 }
 
 /** The real sign-in-end path: a 401 on this browser's request runs the
@@ -392,7 +395,7 @@ describe('G-22 — the offline unsent counts at a forced sign-out (spec FR-097, 
     // B offline: one message visibly queued, more text typed. The sign-in
     // ends (the real 401 path): the first call counts queued + typed = 2 not
     // kept before the listeners drop the drafts. The listeners run (drafts
-    // emptied, queue kept). Past the 2 s guard a second forced sign-out call
+    // and waiting messages emptied). Past the 2 s guard a second forced sign-out call
     // for the SAME sign-out arrives (the late-401 shape): it must not count
     // again — the notice is still unread. The validator saw 1 on this build:
     // this row is the RED pin of that overwrite.
@@ -402,10 +405,10 @@ describe('G-22 — the offline unsent counts at a forced sign-out (spec FR-097, 
     goOnline()
     vi.useFakeTimers()
     await signInEnds()
-    await flushSignOutListeners(1)
+    await flushSignOutListeners()
     advancePastLogoutGuard()
     await signInEnds()
-    await flushSignOutListeners(1)
+    await flushSignOutListeners()
     letLogoutGuardExpire()
     vi.useRealTimers()
     renderSignInScreen()
@@ -428,7 +431,7 @@ describe('G-22 — the offline unsent counts at a forced sign-out (spec FR-097, 
     // arms stays steppable, so the second call is admitted on that clock.
     vi.useFakeTimers()
     await signInEnds()
-    await flushSignOutListeners(1)
+    await flushSignOutListeners()
     renderSignInScreen()
     expect(
       noticeText(),
@@ -437,7 +440,7 @@ describe('G-22 — the offline unsent counts at a forced sign-out (spec FR-097, 
     cleanup()
     advancePastLogoutGuard()
     await signInEnds()
-    await flushSignOutListeners(1)
+    await flushSignOutListeners()
     letLogoutGuardExpire()
     vi.useRealTimers()
     expect(
@@ -465,7 +468,7 @@ describe('G-22 — the offline unsent counts at a forced sign-out (spec FR-097, 
     // One fake-clock session for the whole row (see row 2).
     vi.useFakeTimers()
     await signInEnds()
-    await flushSignOutListeners(0)
+    await flushSignOutListeners()
     renderSignInScreen()
     expect(noticeText(), 'the first sign-out counts its 1 typed draft (spec :1057)').toBe(
       ONE_NOT_KEPT,
@@ -500,7 +503,7 @@ describe('G-22 — the offline unsent counts at a forced sign-out (spec FR-097, 
     typeOtherDraft('chat-back-b', 'a second chat holds typed text')
     typeOtherDraft('chat-back-c', 'a third chat holds typed text')
     await signInEnds()
-    await flushSignOutListeners(0)
+    await flushSignOutListeners()
     letLogoutGuardExpire()
     releaseLate()
     expect(await gatePromise, 'the pending gate check answers ok after the sign-out').toBe('ok')
@@ -509,7 +512,7 @@ describe('G-22 — the offline unsent counts at a forced sign-out (spec FR-097, 
     // must not have re-opened the count — the notice on storage stays the
     // afresh 3.
     await signInEnds()
-    await flushSignOutListeners(0)
+    await flushSignOutListeners()
     letLogoutGuardExpire()
     vi.useRealTimers()
     renderSignInScreen()
@@ -518,7 +521,10 @@ describe('G-22 — the offline unsent counts at a forced sign-out (spec FR-097, 
       'row 4: the new sign-out counts afresh (3 typed across three chats, spec :1058 plural rule); the back-in call with the early ticket must not reset that value — a reset would let the second call re-count the emptied drafts and fabricate a nothing-unsent notice',
     ).toBe(THREE_NOT_KEPT)
   })
+})
 
+// The same title as above, so each row keeps its full test name.
+describe('G-22 — the offline unsent counts at a forced sign-out (spec FR-097, :1055-1062)', () => {
   it('row 5a: queued only, the end before any drain — counted exactly once as 1 not kept', async () => {
     // One queued message, no typed text. The queued item is one message:
     // exactly one "not kept" (a double count through any queue/bubble record
@@ -528,7 +534,7 @@ describe('G-22 — the offline unsent counts at a forced sign-out (spec FR-097, 
     goOnline()
     vi.useFakeTimers()
     await signInEnds()
-    await flushSignOutListeners(1)
+    await flushSignOutListeners()
     letLogoutGuardExpire()
     vi.useRealTimers()
     renderSignInScreen()
@@ -538,13 +544,43 @@ describe('G-22 — the offline unsent counts at a forced sign-out (spec FR-097, 
     ).toBe(ONE_NOT_KEPT)
   })
 
+  it('row 5d: one message waiting in each queue and a first send still pending — the notice counts 2 once and nothing is left waiting', async () => {
+    goOffline()
+    queueWhileOffline('queued while offline')
+    goOnline()
+    act(() => {
+      M.chat.useChatStore.setState({
+        pendingDrainQueue: [{ id: 'waiting-drain', content: 'released, not yet sent', timestamp: '2026-12-28T12:00:00Z', targetSessionId: 'chat-a' }],
+        pendingFirstSend: {
+          clientMessageId: 'first-pending',
+          payload: { type: 'message', content: 'first message of a new chat', agent_id: 'mia', client_message_id: 'first-pending' },
+          workspaceId: null, attemptGeneration: 1, sessionId: null,
+          assistantPlaceholderId: 'first-placeholder', status: 'unconfirmed',
+        },
+      })
+    })
+    vi.useFakeTimers()
+    await signInEnds()
+    await flushSignOutListeners()
+    advancePastLogoutGuard()
+    await signInEnds()
+    await flushSignOutListeners()
+    letLogoutGuardExpire()
+    vi.useRealTimers()
+    renderSignInScreen()
+    expect(
+      noticeText(),
+      'the two waiting messages are counted before they are removed, and not counted again',
+    ).toBe(TWO_NOT_KEPT)
+  })
+
   it('row 5b: typed only, nothing queued — "1 message you had not sent was not kept"', async () => {
     // Only typed text in the composer. The spec's "typed text in the
     // composer" row: exactly one not-kept sentence.
     typeText('typed more text')
     vi.useFakeTimers()
     await signInEnds()
-    await flushSignOutListeners(0)
+    await flushSignOutListeners()
     letLogoutGuardExpire()
     vi.useRealTimers()
     renderSignInScreen()
@@ -564,7 +600,7 @@ describe('G-22 — the offline unsent counts at a forced sign-out (spec FR-097, 
     drainQueue()
     vi.useFakeTimers()
     await signInEnds()
-    await flushSignOutListeners(0)
+    await flushSignOutListeners()
     letLogoutGuardExpire()
     vi.useRealTimers()
     renderSignInScreen()
@@ -588,10 +624,10 @@ describe('G-22 — the offline unsent counts at a forced sign-out (spec FR-097, 
     drainQueue()
     vi.useFakeTimers()
     await signInEnds()
-    await flushSignOutListeners(0)
+    await flushSignOutListeners()
     advancePastLogoutGuard()
     await signInEnds()
-    await flushSignOutListeners(0)
+    await flushSignOutListeners()
     letLogoutGuardExpire()
     vi.useRealTimers()
     renderSignInScreen()
@@ -615,13 +651,13 @@ describe('G-22 — the offline unsent counts at a forced sign-out (spec FR-097, 
     // One fake-clock session for the re-drive (see row 2).
     vi.useFakeTimers()
     await signInEnds()
-    await flushSignOutListeners(1)
+    await flushSignOutListeners()
     renderSignInScreen()
     expect(noticeText(), 'row 2 re-driven: the first read says 2').toBe(TWO_NOT_KEPT)
     cleanup()
     advancePastLogoutGuard()
     await signInEnds()
-    await flushSignOutListeners(1)
+    await flushSignOutListeners()
     letLogoutGuardExpire()
     vi.useRealTimers()
     // Row 2's own end state carries over: whatever notice (if any) the second

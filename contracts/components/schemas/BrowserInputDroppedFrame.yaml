@@ -1,0 +1,51 @@
+title: BrowserInputDroppedFrame
+description: >
+  Server -> client, only on the ordered input data channel (input-reliable,
+  protocol omnipus.input.v2, binary kind 9); never on the WebSocket. Waiting
+  inputs were dropped because they waited 3 s (also for a control command that
+  never came), because a running input reached its 3 s, because the queue was
+  full, or because a control command discarded them; an input was refused
+  because too many came at once, or arrived after its control epoch was over;
+  or a running input was cut off and nothing was waiting. Every button
+  and key held by this viewer is released before a later input runs. The
+  connection stays open, input is not paused, and nothing is sent again.
+type: object
+required:
+  - type
+  - input_epoch
+  - control_epoch
+  - through_seq
+  - lost_unstarted
+additionalProperties: false
+properties:
+  type:
+    type: string
+    const: browser_input_dropped
+  input_epoch:
+    type: integer
+    minimum: 1
+    maximum: 9007199254740991
+    description: >-
+      Input connection this report belongs to.
+  control_epoch:
+    type: integer
+    minimum: 0
+    maximum: 9007199254740991
+    description: >-
+      Control epoch whose reliable_seq numbering is meant. When a control
+      command discards older waiting inputs, this is the epoch those inputs
+      were sent in, not the new one.
+  through_seq:
+    type: integer
+    minimum: 1
+    maximum: 9007199254740991
+    description: >-
+      Every input up to this reliable_seq is settled.
+  lost_unstarted:
+    type: boolean
+    description: >-
+      True when an input that had not started was dropped, or when a control
+      command cut off a running one before it reached the browser. A release or a
+      mouse movement dropped by a control command does not count. False also when
+      the server tells the person in a browser_status to check the page, because
+      the browser may have the input that was cut off.

@@ -1,28 +1,27 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { logError } from '@/lib/telemetry'
+import { DEFAULT_DETAIL_LEVEL, isDetailLevel, type DetailLevel } from '@/lib/detail-level'
 
 interface ChatPreferencesStore {
-  // Verbose chat: shows every tool call in the transcript, including
-  // background dispatches, status polls, and internal tool-loading calls
-  // that are hidden by default. Local, per-device display preference only —
-  // does not cross the gateway/API boundary and does not affect what is
-  // stored in the session transcript.
-  verboseChatEnabled: boolean
-  setVerboseChatEnabled: (value: boolean) => void
-  toggleVerboseChatEnabled: () => void
+  // Chat detail level (notifications spec §12.1): Normal · Verbose · Debug.
+  // Local, per-device display preference only — does not cross the
+  // gateway/API boundary and does not affect what is stored in the session
+  // transcript. The only stored chat preference. Readers decide what shows
+  // through src/lib/detail-level.ts::showsDetailRow (§12.1), never from a
+  // second derived flag.
+  detailLevel: DetailLevel
+  setDetailLevel: (level: DetailLevel) => void
 }
 
-export const useChatPreferencesStore = create<ChatPreferencesStore>()(
-  persist(
-    (set, get) => ({
-      verboseChatEnabled: false,
+// What is written to storage: the detail level and nothing else.
+type PersistedChatPreferences = Pick<ChatPreferencesStore, 'detailLevel'>
 
-      setVerboseChatEnabled: (value) => set({ verboseChatEnabled: value }),
-      toggleVerboseChatEnabled: () => {
-        const { verboseChatEnabled } = get()
-        set({ verboseChatEnabled: !verboseChatEnabled })
-      },
+export const useChatPreferencesStore = create<ChatPreferencesStore>()(
+  persist<ChatPreferencesStore, [], [], PersistedChatPreferences>(
+    (set) => ({
+      detailLevel: DEFAULT_DETAIL_LEVEL,
+      setDetailLevel: (level) => set({ detailLevel: level }),
     }),
     {
       name: 'omnipus-chat-preferences',
@@ -64,9 +63,17 @@ export const useChatPreferencesStore = create<ChatPreferencesStore>()(
           }
         },
       },
-      // Only persist verboseChatEnabled — this store may grow more
-      // client-side chat display preferences later.
-      partialize: (state) => ({ verboseChatEnabled: state.verboseChatEnabled }) as ChatPreferencesStore,
+      // Only the detail level is stored.
+      partialize: (state) => ({ detailLevel: state.detailLevel }),
+      // Read only `detailLevel` from storage; any other saved field is never
+      // read into the state. Greenfield (§12.1, FR-L2-6): no migration — a saved
+      // object without a valid level, such as the older
+      // `{ verboseChatEnabled: true }`, keeps the level the store already
+      // has, which at start-up is the default.
+      merge: (persisted, current) => {
+        const saved = (persisted ?? {}) as { detailLevel?: unknown }
+        return { ...current, detailLevel: isDetailLevel(saved.detailLevel) ? saved.detailLevel : current.detailLevel }
+      },
     }
   )
 )

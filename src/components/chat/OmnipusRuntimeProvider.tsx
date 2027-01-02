@@ -6,11 +6,13 @@ import { AssistantRuntimeProvider } from "@assistant-ui/react";
 import { useOmnipusRuntime } from "@/lib/omnipus-runtime";
 import { useChatStore } from "@/store/chat";
 import { getPendingFirstSend } from "@/store/chat/first-send";
+import { readSessionListWithChatAnswer, refreshSessionListForOpenedConnection } from "@/store/chat/routing";
 import { useConnectionStore } from "@/store/connection";
 import { useUiStore } from "@/store/ui";
 import { startMemoryObserver, addMemoryObserver } from "@/lib/memory-observer";
 import { enterBlockedNoChat } from "@/store/session/newChatKey";
 import { useSessionStore, attachSessionCursorFields, attachAlreadyInFlight, noteAttachSent } from "@/store/session";
+import { trackAttachAnswer } from "@/store/attachRefusal";
 import { WsConnection } from "@/lib/ws";
 import { queryClient } from "@/lib/queryClient";
 import type { Session, SessionDetail } from "@/lib/api";
@@ -34,6 +36,8 @@ import { RunInWorkspaceUI } from "./tools/RunInWorkspaceUI";
 import { SetGoalToolUI } from "./tools/SetGoalToolUI";
 import { CreateTaskToolUI, UpdateTaskToolUI, RunTaskToolUI, DeleteTaskToolUI } from "./tools/TaskToolUI";
 import { ConnectChannelToolUI } from "./tools/ConnectChannelToolUI";
+import { CreateImageToolUI } from "./tools/CreateImageToolUI";
+import { startConnectionOutageReporting } from "@/lib/connection-outage-report";
 import {
   BrowserClickUI, BrowserClickUnderscoreUI,
   BrowserTypeUI, BrowserTypeUnderscoreUI,
@@ -217,16 +221,18 @@ function WsLifecycle() {
   const connectionRef = useRef<WsConnection | null>(null);
 
   useEffect(() => {
+    // Notifications spec §14.4: report a lost connection once it is back.
+    const stopOutageReporting = startConnectionOutageReporting();
     const conn = new WsConnection({
       onFrames: (frames) => {
-        for (const frame of frames) handleFrame(frame)
+        for (const frame of frames) {
+          trackAttachAnswer(frame)
+          handleFrame(frame)
+        }
       },
       onConnected: async () => {
         setConnected(true);
         setConnectionError(null);
-        // Lifecycle recovery must not wait for replay publication: REST may
-        // finish before a held catch_up_complete, and neither depends on the other.
-        void queryClient.invalidateQueries({ queryKey: ['sessions'] });
         // Notifications §8.4.3 rule 4: every successful (re-)authentication
         // refetches the centre list, so a delete or clear missed while
         // offline is applied on reconnect (US-2 AC-4).
@@ -244,7 +250,11 @@ function WsLifecycle() {
         // An unconfirmed ordinary first send deliberately remains __pending;
         // its explicit record keeps that slot occupied and pauses queue draining.
         // Reconnect alone never retransmits that first message.
-        reattachActiveSession(conn, setConnectionError);
+        const chatIsRestored = reattachActiveSession(conn, setConnectionError);
+        // Lifecycle recovery must not wait for replay publication: the list is
+        // read when the chat's answer starts, not at a catch_up_complete that
+        // may be held back. Without a chat it is read right away.
+        refreshSessionListForOpenedConnection({ chatIsRestored });
         // Drain any messages that were buffered while the connection was down.
         useChatStore.getState().drainOutboundQueue();
       },
@@ -263,6 +273,7 @@ function WsLifecycle() {
         // correct state (and the gateway re-emits a terminal frame).
         useChatStore.getState().clearStreamingState();
       },
+      onChatAnswer: readSessionListWithChatAnswer,
       onError: setConnectionError,
       onReplayNotice: (sessionId, message) => {
         const ui = useUiStore.getState();
@@ -280,6 +291,7 @@ function WsLifecycle() {
 
     return () => {
       conn.disconnect();
+      stopOutageReporting();
       connectionRef.current = null;
       setConnection(null);
     };
@@ -384,6 +396,7 @@ export function OmnipusRuntimeProvider({ children }: { children: React.ReactNode
       <RunTaskToolUI />
       <DeleteTaskToolUI />
       <ConnectChannelToolUI />
+      <CreateImageToolUI />
       <Suspense fallback={null}>
         <LazyDraftLinkToolUIs />
       </Suspense>

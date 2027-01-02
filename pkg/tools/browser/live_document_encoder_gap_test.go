@@ -6,25 +6,64 @@ package browser
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/chromedp/cdproto/page"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
+const documentRefreshDiagnostic = "live view document refresh failed"
+
+// Match the native message field, not a string appearing in another record.
+// Return the causes so a failed assertion also shows what was logged.
+func documentRefreshFailureCauses(t *testing.T, path string) []string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var causes []string
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if line == "" {
+			continue
+		}
+		var entry struct {
+			Message string `json:"message"`
+			Cause   string `json:"error"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(line), &entry), "native log record must be readable")
+		if entry.Message == documentRefreshDiagnostic {
+			causes = append(causes, entry.Cause)
+		}
+	}
+	return causes
+}
+
+func observeAttachedDocumentText(t *testing.T, f *documentEventFixture) <-chan string {
+	t.Helper()
+	establishDocumentAttachmentFixture(t, f)
+	// The hand-built viewport fixture omits the status registry that a
+	// production LiveView initializes before attaching its first viewer.
+	f.lv.statusSinks = make(map[string]StatusSink)
+	statuses := make(chan string, 16)
+	err := f.reg.AttachContext(context.Background(), testSessionID, "viewer", func(message string) { statuses <- message }, nil)
+	require.NoError(t, err, "the status recorder must belong to a real attached viewer")
+	t.Cleanup(func() { f.reg.Detach(testSessionID, "viewer") })
+	return statuses
+}
+
 // encoderGap ends a page change while no encoder is connected, and gives what
 // the open live view was told.
-func encoderGap(t *testing.T) (*documentEventFixture, CaptureFrameState, chan string) {
+func encoderGap(t *testing.T) (*documentEventFixture, CaptureFrameState, <-chan string) {
 	t.Helper()
 	f := newDocumentEventFixture(t)
-	statuses := make(chan string, 4)
-	f.lv.statusSinks = map[string]StatusSink{"viewer": func(message string) { statuses <- message }}
-	f.watch.ctx, f.watch.cancel = context.WithCancel(f.watch.ctx)
-	t.Cleanup(f.watch.cancel)
+	statuses := observeAttachedDocumentText(t, f)
 	f.watch.onEvent(&page.EventFrameStartedNavigating{FrameID: "main", LoaderID: "first"})
 	f.commit("first")
 	<-f.paintEntered
@@ -50,24 +89,27 @@ func encoderReturns(t *testing.T, f *documentEventFixture) {
 }
 
 func TestLiveDocumentEncoderGapIsNoFailureWhenThePictureComes(t *testing.T) {
+	logs := recordDocumentDiagnostics(t)
 	synctest.Test(t, func(t *testing.T) {
 		f, due, statuses := encoderGap(t)
-		require.Empty(t, statuses, "reported a failure although the encoder can still come back")
-		time.Sleep(time.Second)
+		assert.Empty(t, statuses, "reported a failure although the encoder can still come back")
+		assert.Empty(t, documentRefreshFailureCauses(t, logs), "logged a failure while the capture could still reconnect")
+		<-time.After(time.Second)
 		encoderReturns(t, f)
 		require.True(t, f.cs.CommitFrameBoundary(due.Generation, due.TargetID, 91))
-		time.Sleep(2 * documentPaintTimeout)
+		<-time.After(2 * pagePicturePaintWindow)
 		synctest.Wait()
-		require.Empty(t, statuses, "reported a failure although the picture came")
+		assert.Empty(t, statuses, "reported a failure although the picture came")
+		assert.Empty(t, documentRefreshFailureCauses(t, logs), "logged a document refresh failure although the picture came")
 	})
 }
 
 // The next connection can be there before anybody looks at why the picture was refused.
 func TestLiveDocumentEncoderBackAtTheRefusalIsNoFailure(t *testing.T) {
+	logs := recordDocumentDiagnostics(t)
 	synctest.Test(t, func(t *testing.T) {
 		f := newDocumentEventFixture(t)
-		statuses := make(chan string, 4)
-		f.lv.statusSinks = map[string]StatusSink{"viewer": func(message string) { statuses <- message }}
+		statuses := observeAttachedDocumentText(t, f)
 		f.atSend = func() { encoderReturns(t, f) }
 		f.watch.onEvent(&page.EventFrameStartedNavigating{FrameID: "main", LoaderID: "first"})
 		f.commit("first")
@@ -79,41 +121,53 @@ func TestLiveDocumentEncoderBackAtTheRefusalIsNoFailure(t *testing.T) {
 		require.Len(t, f.commands, 1, "premise: the lost connection was asked")
 		back, _ := f.cs.CurrentIngestBinding()
 		require.Greater(t, back, lost, "premise: the next connection is there")
-		require.Empty(t, statuses, "reported a failure although the next connection asked for the picture")
+		assert.Empty(t, statuses, "reported a failure although the next connection asked for the picture")
+		assert.Empty(t, documentRefreshFailureCauses(t, logs), "logged a failure although the new connection asked for the picture")
 		require.True(t, f.cs.CommitFrameBoundary(due.Generation, due.TargetID, 91))
-		time.Sleep(2 * documentPaintTimeout)
+		<-time.After(2 * pagePicturePaintWindow)
 		synctest.Wait()
-		require.Empty(t, statuses, "reported a failure although the picture came")
+		assert.Empty(t, statuses, "reported a failure although the picture came")
+		assert.Empty(t, documentRefreshFailureCauses(t, logs), "logged a document refresh failure although the picture came")
 	})
 }
 
-func TestLiveDocumentEncoderGapReportsAPictureThatNeverComes(t *testing.T) {
+func TestLiveDocumentEncoderGapLogsAPictureThatNeverComes(t *testing.T) {
 	for name, returns := range map[string]bool{"encoder stays away": false, "encoder returns without a picture": true} {
 		t.Run(name, func(t *testing.T) {
+			logs := recordDocumentDiagnostics(t)
 			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
 				f, _, statuses := encoderGap(t)
 				if returns {
-					time.Sleep(time.Second)
+					<-time.After(time.Second)
 					encoderReturns(t, f)
 				}
-				time.Sleep(documentPaintTimeout + time.Second)
+				<-time.After(time.Until(start.Add(pagePicturePaintWindow - time.Nanosecond)))
 				synctest.Wait()
-				require.Len(t, statuses, 1, "a missing picture must be reported once")
-				require.Equal(t, liveDocumentRefreshFailureMessage, <-statuses)
-				time.Sleep(2 * documentPaintTimeout)
+				assert.Empty(t, statuses, "reconnect sent viewer text before 15 s")
+				assert.Empty(t, documentRefreshFailureCauses(t, logs), "reconnect logged the missing picture before 15 s")
+				<-time.After(time.Nanosecond)
 				synctest.Wait()
-				require.Empty(t, statuses, "reported the same missing picture again")
+				assert.Empty(t, statuses, "a missing picture is not viewer text at 15 s")
+				causes := documentRefreshFailureCauses(t, logs)
+				if assert.Len(t, causes, 1, "the reconnect failure must be logged exactly once at 15 s") {
+					assert.True(t, strings.HasSuffix(causes[0], "while the capture was reconnecting"), "wrong reconnect cause: %q", causes[0])
+				}
+				<-time.After(2 * pagePicturePaintWindow)
+				synctest.Wait()
+				assert.Empty(t, statuses, "a continuing missing picture is not viewer text")
+				assert.Equal(t, causes, documentRefreshFailureCauses(t, logs), "logged the same missing picture again or belatedly")
 			})
 		})
 	}
 }
 
-// Only a capture that reconnects is waited for. Any other refusal is told at once.
-func TestLiveDocumentRefusedPictureIsReportedAtOnceWhileConnected(t *testing.T) {
+// Only a capture that reconnects is waited for. A connected refusal is logged at once.
+func TestLiveDocumentRefusedPictureIsLoggedAtOnceWhileConnected(t *testing.T) {
+	logs := recordDocumentDiagnostics(t)
 	synctest.Test(t, func(t *testing.T) {
 		f := newDocumentEventFixture(t)
-		statuses := make(chan string, 4)
-		f.lv.statusSinks = map[string]StatusSink{"viewer": func(message string) { statuses <- message }}
+		statuses := observeAttachedDocumentText(t, f)
 		_, _, err := f.cs.BindIngestRecaptureContext(context.Background(),
 			func(string, *string, int, int, int) error { return nil },
 			func(context.Context, CaptureFrameState, func() bool) error { return errors.New("refused") }, func() {})
@@ -121,10 +175,19 @@ func TestLiveDocumentRefusedPictureIsReportedAtOnceWhileConnected(t *testing.T) 
 		f.watch.onEvent(&page.EventFrameStartedNavigating{FrameID: "main", LoaderID: "first"})
 		f.commit("first")
 		<-f.paintEntered
+		start := time.Now()
 		close(f.paint)
 		synctest.Wait()
-		require.Len(t, statuses, 1, "the refusal was held back")
-		require.Equal(t, liveDocumentRefreshFailureMessage, <-statuses)
+		require.Equal(t, start, time.Now(), "no virtual time may elapse before the first refusal is logged")
+		assert.Empty(t, statuses, "the connected refusal must not be sent as viewer text")
+		causes := documentRefreshFailureCauses(t, logs)
+		if assert.Len(t, causes, 1, "the connected refusal must be logged immediately and exactly once") {
+			assert.Equal(t, "document recapture was not admitted", strings.TrimPrefix(causes[0], "browser live: "), "wrong connected refusal cause")
+		}
+		<-time.After(4 * pagePicturePaintWindow)
+		synctest.Wait()
+		assert.Empty(t, statuses, "the repeats must not send viewer text for the refusal")
+		assert.Equal(t, causes, documentRefreshFailureCauses(t, logs), "repeats must not duplicate the original document diagnostic")
 	})
 }
 
@@ -139,18 +202,20 @@ func TestLiveDocumentEncoderGapIsSilentWhenThePictureIsNoLongerDue(t *testing.T)
 		then  func(*documentEventFixture)
 	}{
 		{"a newer page loads", time.Second, newerPage},
-		{"a newer page loads just before the end", documentPaintTimeout - 5*time.Millisecond, newerPage},
+		{"a newer page loads just before the end", pagePicturePaintWindow - 5*time.Millisecond, newerPage},
 		{"the watch ends", time.Second, func(f *documentEventFixture) { f.watch.cancel() }},
 		{"the capture stops", time.Second, func(f *documentEventFixture) { f.mgr.ClearCaptureSession(f.cs) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			logs := recordDocumentDiagnostics(t)
 			synctest.Test(t, func(t *testing.T) {
 				f, _, statuses := encoderGap(t)
-				time.Sleep(tc.after)
+				<-time.After(tc.after)
 				tc.then(f)
-				time.Sleep(2 * documentPaintTimeout)
+				<-time.After(2 * pagePicturePaintWindow)
 				synctest.Wait()
-				require.Empty(t, statuses, "reported a picture that nobody waits for any more")
+				assert.Empty(t, statuses, "reported a picture that nobody waits for any more")
+				assert.Empty(t, documentRefreshFailureCauses(t, logs), "logged a document refresh failure for a picture that is no longer due")
 			})
 		})
 	}

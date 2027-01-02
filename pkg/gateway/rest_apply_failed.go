@@ -35,6 +35,7 @@ import (
 	"sync"
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/channels"
 	"github.com/elicify-ai/omnipus/pkg/config"
 )
 
@@ -319,9 +320,30 @@ func writeSavedNotRefreshed(w http.ResponseWriter, text string, keys []configKey
 func (a *restAPI) safeUpdateConfigJSONRecorded(
 	source applyFailedSource, mutate func(m map[string]any) error, changedKeys func() []configKeyPath,
 ) (applyFailedTicket, error) {
+	return a.safeUpdateConfigJSONRecordedAfter(source, nil, mutate, changedKeys)
+}
+
+// safeUpdateConfigJSONRecordedAfter is safeUpdateConfigJSONRecorded with a
+// first step: first runs under configMu, before config.json is locked. A
+// writer reads there what is in use now, so that what it read and what it
+// writes belong to one turn among the writers. nil runs nothing.
+func (a *restAPI) safeUpdateConfigJSONRecordedAfter(
+	source applyFailedSource, first func(), mutate func(m map[string]any) error, changedKeys func() []configKeyPath,
+) (applyFailedTicket, error) {
 	store := a.pairingOrderStore()
 	a.configMu.Lock()
 	defer a.configMu.Unlock()
+	if first != nil {
+		first()
+	}
+	return a.updateConfigJSONRecordedLocked(store, source, mutate, changedKeys)
+}
+
+// updateConfigJSONRecordedLocked is safeUpdateConfigJSONRecorded's body for a
+// caller that already holds configMu.
+func (a *restAPI) updateConfigJSONRecordedLocked(
+	store *channels.PairingAttempts, source applyFailedSource, mutate func(m map[string]any) error, changedKeys func() []configKeyPath,
+) (applyFailedTicket, error) {
 	err := a.orderedConfigJSONLocked(store, nil, nil, mutate)
 	var refreshErr *configRefreshError
 	if err != nil && !errors.As(err, &refreshErr) {

@@ -248,12 +248,12 @@ func (w *sessionWorker) enqueueOrRetry(msg bus.InboundMessage) (handled, retry b
 		return true, false
 	}
 	if w.trySteerIntoLiveTurn(msg) {
-		w.parent.releaseBrowserWheelDuringTurn(msg)
+		w.parent.personWroteDuringTurn(msg)
 		return true, false
 	}
 	if w.pushInbox(msg) {
 		if w.inTurn.Load() {
-			w.parent.releaseBrowserWheelDuringTurn(msg)
+			w.parent.personWroteDuringTurn(msg)
 		}
 		return true, false
 	}
@@ -368,7 +368,7 @@ func (al *AgentLoop) dispatchSessionWorker(scope string, msg bus.InboundMessage)
 	// (Steering commands C1): the helper's own execution consumes it, never
 	// a second ordinary turn on the helper's session.
 	if msg.Channel != "system" && al.deliverHumanHelperInput(msg) {
-		al.releaseBrowserWheelDuringTurn(msg)
+		al.personWroteDuringTurn(msg)
 		return true
 	}
 	// If a worker already exists for this scope AND is not in the
@@ -834,7 +834,7 @@ func (w *sessionWorker) processTurn(ctx context.Context, msg bus.InboundMessage)
 		// Settle this turn's already-delivered stream before another turn can
 		// replace it. A notice-only stream must not suppress a later plain
 		// continuation answer through the channel's next-Send flag.
-		if finalResponse != "" && !published && al.bus.SettleStreamedResponse(target.Channel, target.ChatID) {
+		if finalResponse != "" && !published && al.bus.SettleStreamedResponse(target.Channel, target.ChatID, ordinaryReplyTurnID(ctx), false) {
 			published = true
 		}
 

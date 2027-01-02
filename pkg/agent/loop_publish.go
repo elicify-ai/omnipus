@@ -17,13 +17,31 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
+// runTurnForReply hands the outbound path this exact turn's identity. A
+// successful silent end has no queued reply, even if it streamed narration.
+func (al *AgentLoop) runTurnForReply(ctx context.Context, ts *turnState) (turnResult, error) {
+	if entry := ordinaryExecutionFromContext(ctx); entry != nil &&
+		entry.disposition == ts.opts.executionDisposition && !ts.opts.SendResponse {
+		entry.replyTurn = ts
+	}
+	result, err := al.runTurn(ctx, ts)
+	if err == nil && result.finalContent == "" {
+		al.bus.SettleStreamedResponse(ts.streamerChannel(), ts.chatID, ts.turnID, true)
+	}
+	return result, err
+}
+
 // publishResponseIfNeeded publishes response to the bus unless it is empty or
 // the turn already sent a message via the send_message tool this round. Every
 // inbound caller with a reply the user has not yet seen goes through this one
 // path: loop.go's unroutable-message frame, the session worker's turn end and
 // terminal frames, and the revived ordinary-root turn (revive_support.go).
 func (al *AgentLoop) publishResponseIfNeeded(ctx context.Context, ag *AgentInstance, channel, chatID, response, sessionID string) {
-	if response == "" {
+	turnID := ordinaryReplyTurnID(ctx)
+	// The ordinary returned reply has joined its cut. The settled decision
+	// cannot change while the legacy non-streaming send sits on the bus.
+	if response == "" || ordinaryReplyExpired(ctx, channel, chatID, sessionID, turnID) {
+		al.bus.SettleStreamedResponse(channel, chatID, turnID, true)
 		return
 	}
 
@@ -40,6 +58,7 @@ func (al *AgentLoop) publishResponseIfNeeded(ctx context.Context, ag *AgentInsta
 	}
 
 	if alreadySent {
+		al.bus.SettleStreamedResponse(channel, chatID, turnID, true)
 		logger.DebugCF(
 			"agent",
 			"Skipped outbound (message tool already sent)",

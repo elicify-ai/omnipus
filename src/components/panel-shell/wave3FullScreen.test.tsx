@@ -29,6 +29,7 @@ import { panels, getPanelDefinition } from './registry'
 import { SidePanelShell } from './SidePanelShell'
 import { PanelTabPresenceBridge } from './PanelTabPresenceBridge'
 import { usePanelShellStore } from './panelShellStore'
+import { queryClient } from '@/lib/queryClient'
 import { routeTree } from '@/routeTree.gen'
 import {
   announcePanelTabPresence, getPanelTabHandleRegistry, panelIdentityKey, panelIdentityFromContext,
@@ -79,6 +80,8 @@ beforeAll(async () => {
 })
 beforeEach(() => {
   vi.clearAllMocks()
+  // Each case stands for a new tab, which knows no earlier sign-in answer.
+  queryClient.clear()
   apiEdges.fetchAppState.mockReset().mockResolvedValue(signedInState)
   occurrenceHttpEdge.reset(globalThis.fetch)
   vi.stubGlobal('fetch', occurrenceHttpEdge.fetch)
@@ -419,6 +422,36 @@ describe.each(workspacePanels)('PE1 — $title child, ownership and current scop
     await realContent(id)
     expect(usePanelShellStore.getState().activePanel).toEqual({ id, context: { workspaceId: 'ws-1' } })
     expect(open).not.toHaveBeenCalled()
+  })
+})
+
+// The same tab, not a new one: here the last signed-in answer is still known.
+// The panel's data is not the subject: the server refuses it at once, and that
+// refusal signs the browser out (src/routes/-authenticatedBeforeLoad.reuse.test.ts).
+describe.each(workspacePanels)('a sign-in that ended on the server without a word — $title in the same tab', ({ id }) => {
+  it(`${id} still opens while the last answer is under 30 seconds old; at 30 seconds a page change leads to the sign-in screen`, async () => {
+    const other = id === 'team' ? 'tasks' : 'team'
+    const history = createMemoryHistory({ initialEntries: [`/panel/${other}?workspace=ws-1`] })
+    const router = createRouter({ routeTree, history })
+    const mounted = render(<RouterProvider router={router} />, { wrapper })
+    await realContent(other, mounted.container)
+    const answeredAt = queryClient.getQueryState(['app-state'])!.dataUpdatedAt
+    const clock = vi.spyOn(Date, 'now')
+    apiEdges.fetchAppState.mockClear().mockResolvedValue({
+      ...signedInState, identity: { ...signedInState.identity, signed_in: false, blocked_reason: 'signed_out' },
+    })
+
+    clock.mockReturnValue(answeredAt + 29_999)
+    await act(async () => { history.push(`/panel/${id}?workspace=ws-1`) })
+    await realContent(id, mounted.container)
+    expect(router.state.location.pathname).toBe(`/panel/${id}`)
+    expect(apiEdges.fetchAppState).not.toHaveBeenCalled()
+
+    clock.mockReturnValue(answeredAt + 30_000)
+    await act(async () => { history.push(`/panel/${other}?workspace=ws-1`) })
+    await waitFor(() => expect(router.state.location.pathname).toBe('/login'))
+    expect(mounted.queryByTestId('fullscreen-panel')).not.toBeInTheDocument()
+    expect(consumeLoginReturn()).toBe(`/panel/${other}?workspace=ws-1`)
   })
 })
 

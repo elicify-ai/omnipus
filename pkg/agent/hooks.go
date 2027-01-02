@@ -417,8 +417,12 @@ func (hm *HookManager) BeforeTool(
 		return call, HookDecision{Action: HookActionContinue}
 	}
 
+	return hm.beforeTool(ctx, call, hm.snapshotHooks())
+}
+
+func (hm *HookManager) beforeTool(ctx context.Context, call *ToolCallHookRequest, registrations []HookRegistration) (*ToolCallHookRequest, HookDecision) {
 	current := call.Clone()
-	for _, reg := range hm.snapshotHooks() {
+	for _, reg := range registrations {
 		interceptor, ok := reg.Hook.(ToolInterceptor)
 		if !ok {
 			continue
@@ -482,7 +486,11 @@ func (hm *HookManager) ApproveTool(ctx context.Context, req *ToolApprovalRequest
 		return ApprovalDecision{Verdict: VerdictAllow}
 	}
 
-	for _, reg := range hm.snapshotHooks() {
+	return hm.approveTool(ctx, req, hm.snapshotHooks())
+}
+
+func (hm *HookManager) approveTool(ctx context.Context, req *ToolApprovalRequest, registrations []HookRegistration) ApprovalDecision {
+	for _, reg := range registrations {
 		approver, ok := reg.Hook.(ToolApprover)
 		if !ok {
 			continue
@@ -908,6 +916,7 @@ func cloneToolResult(result *tools.ToolResult) *tools.ToolResult {
 	if len(result.Media) > 0 {
 		cloned.Media = append([]string(nil), result.Media...)
 	}
+	cloned.CreatedPicture = cloneCreatedPicture(result.CreatedPicture)
 	return &cloned
 }
 

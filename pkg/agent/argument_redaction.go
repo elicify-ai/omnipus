@@ -5,8 +5,12 @@
 package agent
 
 import (
+	"encoding/json"
+
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/pkg/utils"
 )
 
 // admittedToolCall is valueFreeRefusedToolCall plus the r17 SR-3 redaction
@@ -58,4 +62,27 @@ func (ex *agentLoopRunTurnToolsExecute) recordArgsAfterHook() *tools.ToolResult 
 	}
 	ex.recordArgs = recorded
 	return nil
+}
+
+// toolCallLogPreview is the start of the arguments for the "Tool call" log
+// line. recordJSON is the record copy as JSON. A tool that names arguments
+// the log may not carry gets them replaced first (tools.LogArguments); when
+// that copy can't be written as JSON the line carries no arguments.
+func (ex *agentLoopRunTurnToolsExecute) toolCallLogPreview(recordJSON []byte) string {
+	const previewLength = 200
+	tool, exists := ex.rx.rr.rq.ri.rf.rt.ts.agent.Tools.Get(ex.toolName)
+	if !exists {
+		return utils.Truncate(string(recordJSON), previewLength)
+	}
+	shown, changed := tools.LogArguments(tool, ex.recordArgs)
+	if !changed {
+		return utils.Truncate(string(recordJSON), previewLength)
+	}
+	shownJSON, err := json.Marshal(shown)
+	if err != nil {
+		logger.WarnCF("agent", "failed to marshal tool args for preview",
+			map[string]any{"tool": ex.toolName, "error": err.Error()})
+		return "{}"
+	}
+	return utils.Truncate(string(shownJSON), previewLength)
 }

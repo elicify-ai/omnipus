@@ -37,15 +37,15 @@ func TestLiveKeyboardLayoutPreservesCharactersAndShortcutIdentity(t *testing.T) 
 				}
 				return nil
 			})
-			picture := installInputTestPicture(t, lv)
+			installInputTestPicture(t, lv)
 			frame := LiveInput{Kind: "key_down", Key: tc.key, Code: tc.code, KeyCode: tc.keyCode, Text: tc.text, Modifiers: tc.modifiers}
-			require.NoError(t, lv.dispatchInput("viewer", inputWithTestPicture(picture, frame)))
+			require.NoError(t, lv.dispatchInput("viewer", frame))
 			frame.Kind = "key_up"
 			frame.Text = "must not insert on release"
-			require.NoError(t, lv.dispatchInput("viewer", inputWithTestPicture(picture, frame)))
+			require.NoError(t, lv.dispatchInput("viewer", frame))
 			require.Equal(t, []*input.DispatchKeyEventParams{
-				{Type: tc.kind, Key: tc.key, Code: tc.code, Text: tc.text, WindowsVirtualKeyCode: int64(tc.keyCode), NativeVirtualKeyCode: int64(tc.keyCode), Modifiers: int64(tc.modifiers)},
-				{Type: kb.KeyUp, Key: tc.key, Code: tc.code, WindowsVirtualKeyCode: int64(tc.keyCode), NativeVirtualKeyCode: int64(tc.keyCode), Modifiers: int64(tc.modifiers)},
+				{Type: tc.kind, Key: tc.key, Code: tc.code, Text: tc.text, WindowsVirtualKeyCode: int64(tc.keyCode), NativeVirtualKeyCode: 0, Modifiers: int64(tc.modifiers)},
+				{Type: kb.KeyUp, Key: tc.key, Code: tc.code, WindowsVirtualKeyCode: int64(tc.keyCode), NativeVirtualKeyCode: 0, Modifiers: int64(tc.modifiers)},
 			}, commands)
 		})
 	}
@@ -62,14 +62,14 @@ func TestLiveKeyboardLayoutCancellationReleasesOnlyFinalPhysicalKeyOwner(t *test
 			}
 			return nil
 		})
-		picture := installInputTestPicture(t, lv)
+		installInputTestPicture(t, lv)
 		first, cancelFirst := context.WithCancel(context.Background())
 		defer cancelFirst()
 		second, cancelSecond := context.WithCancel(context.Background())
 		defer cancelSecond()
 		for _, source := range []context.Context{first, second} {
 			frame := LiveInput{SourceContext: source, Kind: "key_down", Key: "@", Code: "KeyL", KeyCode: 76, Text: "@", Modifiers: 1}
-			require.NoError(t, lv.dispatchInput("viewer", inputWithTestPicture(picture, frame)))
+			require.NoError(t, lv.dispatchInput("viewer", frame))
 		}
 		cancelFirst()
 		synctest.Wait()
@@ -77,9 +77,9 @@ func TestLiveKeyboardLayoutCancellationReleasesOnlyFinalPhysicalKeyOwner(t *test
 		cancelSecond()
 		synctest.Wait()
 		require.Equal(t, []*input.DispatchKeyEventParams{
-			{Type: kb.KeyDown, Key: "@", Code: "KeyL", Text: "@", WindowsVirtualKeyCode: 76, NativeVirtualKeyCode: 76, Modifiers: 1},
-			{Type: kb.KeyDown, Key: "@", Code: "KeyL", Text: "@", WindowsVirtualKeyCode: 76, NativeVirtualKeyCode: 76, Modifiers: 1},
-			{Type: kb.KeyUp, Key: "@", Code: "KeyL", WindowsVirtualKeyCode: 76, NativeVirtualKeyCode: 76},
+			{Type: kb.KeyDown, Key: "@", Code: "KeyL", Text: "@", WindowsVirtualKeyCode: 76, NativeVirtualKeyCode: 0, Modifiers: 1},
+			{Type: kb.KeyDown, Key: "@", Code: "KeyL", Text: "@", WindowsVirtualKeyCode: 76, NativeVirtualKeyCode: 0, Modifiers: 1},
+			{Type: kb.KeyUp, Key: "@", Code: "KeyL", WindowsVirtualKeyCode: 76, NativeVirtualKeyCode: 0},
 		}, commands, "final release must retain physical identity without reinserting text or retaining Option")
 	})
 }

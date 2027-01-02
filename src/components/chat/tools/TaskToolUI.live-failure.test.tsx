@@ -190,6 +190,7 @@ function expectKnownReasonFailure(verb: string, reason: string): void {
   expect(screen.queryByTestId('task-tool-link-open'), NO_LINK_WHY).toBeNull()
   expect(screen.queryByText(NO_REASON_RE)).toBeNull()
   expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+  expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   expect(screen.queryByText(SUCCESS_HEADING_RE)).toBeNull()
 }
 
@@ -262,6 +263,7 @@ describe('R2-2 controls — the harness tells a known reason from none, and a fa
     const card = await screen.findByTestId('task-tool-card')
     expect((within(card).getByTestId('task-tool-verb').textContent ?? '').trim()).toBe('I created the task')
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   })
 })
 

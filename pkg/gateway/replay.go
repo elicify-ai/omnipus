@@ -961,6 +961,20 @@ func (sr *streamReplayState) buildEntryMessage(entry session.TranscriptEntry) {
 		cidCopy := entry.ClientMessageID
 		sr.msgFrame.ClientMessageId = &cidCopy
 	}
+	// #2310: the files a person attached ride the replayed entry as they were
+	// saved, as on the live user_message frame (buildUserMessageFrame), so the
+	// message keeps them after a reload. Nothing is looked up again; an entry
+	// without attachments sends no field.
+	if entry.Role == "user" {
+		for _, a := range entry.Attachments {
+			sr.msgFrame.Attachments = append(sr.msgFrame.Attachments, struct {
+				MimeType string `json:"mime_type"`
+				Path     string `json:"path"`
+				Size     int64  `json:"size"`
+				Type     string `json:"type"`
+			}{MimeType: a.MIMEType, Path: a.Path, Size: a.Size, Type: a.Type})
+		}
+	}
 	// session-core FR-024: a user input Stop discarded before delivery keeps
 	// its archived bytes; the replayed frame carries the read-only label.
 	if d := entry.InputDisposition; d != nil {
@@ -1291,6 +1305,10 @@ func buildMediaFrame(
 	}
 	if len(parts) == 0 {
 		return generated.MediaFrame{}, false
+	}
+	if tc.Tool == "create_image" {
+		id := string(tc.ID)
+		frame.ToolCallId = &id // as live: a created picture names its call (#2310)
 	}
 	return frame, true
 }
@@ -1697,7 +1715,25 @@ func buildReplayErrorFrame(sessionID string, entry session.TranscriptEntry) gene
 			// MAJ-104/C-14: round-trip the persisted assembled-sentence
 			// marker so the SPA renders the reloaded error exactly like
 			// the live frame did.
-			ProviderMessage: llmErrorReplayFlag(entry.ProviderMessage),
+			MessageAssembled: llmErrorReplayFlag(entry.ProviderMessage),
+		}
+		if entry.ErrorProviderSays != "" {
+			// Notifications spec §11.4 item 5: the provider's words are
+			// persisted and replayed, the same bytes as the live frame.
+			says := entry.ErrorProviderSays
+			replay.ProviderSays = &says
+		}
+		if entry.ErrorFailureClass != "" {
+			class := entry.ErrorFailureClass
+			replay.FailureClass = &class
+		}
+		if entry.ErrorHost != "" {
+			// Notifications spec §11.4 item 5: the host is persisted and
+			// replayed; status and request id stay live-only.
+			host := entry.ErrorHost
+			replay.Facts = &struct {
+				Host *string `json:"host,omitempty"`
+			}{Host: &host}
 		}
 		frame.Payload = &generated.ReplayErrorPayload{
 			LlmError: replay,
@@ -1723,6 +1759,9 @@ func buildReplayFallbackNote(sessionID string, entry session.TranscriptEntry) ge
 		AnsweredModel:    strPtr(entry.Model),
 		UnavailableModel: strPtr(entry.UnavailableModel),
 		UnavailableCode:  strPtr(entry.UnavailableCode),
+		// The turn the note belongs to; a note saved without one leaves
+		// the field off the wire.
+		TurnId: strPtr(entry.TurnID),
 	}
 	return note
 }

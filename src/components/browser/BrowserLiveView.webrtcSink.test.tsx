@@ -14,7 +14,8 @@
 // and browserWebRTC.test.ts). Mocks BrowserLiveWsConnection the same way
 // BrowserLiveView.takeTheWheel.test.tsx does.
 
-import { installBrowserFrameCallbacks, confirmBrowserFrame } from './browserFrameTestUtils'
+import { confirmBrowserFrame } from '../../../tests/browser-live-picture-fixture'
+import { installBrowserFrameCallbacks } from './browserFrameTestUtils'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { act } from 'react'
@@ -30,9 +31,10 @@ const { mockSendControl, mockSendInput, callbacksRef } = vi.hoisted(() => ({
 // D5: importOriginal so the real translateBrowserErrorMessage (now imported
 // by BrowserLiveView for the D5 fix) stays live under this mock — only
 // BrowserLiveWsConnection itself is replaced.
-vi.mock('@/lib/browserInputWebRTC', async () => {
+vi.mock('@/lib/browserInputWebRTC', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/browserInputWebRTC')>()
   const { dedicatedInputSessionStub } = await import('./dedicatedInputTestUtils')
-  return { BrowserInputWebRTCSession: dedicatedInputSessionStub(mockSendInput) }
+  return { ...actual, BrowserInputWebRTCSession: dedicatedInputSessionStub(mockSendInput) }
 })
 
 vi.mock('@/lib/browserLiveWs', async (importOriginal) => {
@@ -75,6 +77,7 @@ function fakeMediaStream(id = 'stream-1'): MediaStream {
 function connectAndFrame() {
   act(() => {
     callbacksRef.current?.onConnected?.()
+    callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
   })
 }
 
@@ -167,12 +170,14 @@ describe('BrowserLiveView — video sink mount gating (attached vs. not)', () =>
     expect(screen.getByTestId('browser-live-video').className).toContain('object-contain')
   })
 
-  it('shows the "waiting for first frame" overlay until the video decodes real dimensions, then clears it', () => {
+  it('shows P1 until a real frame presents with decoded dimensions', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
 
     expect(screen.getByTestId('browser-live-waiting-overlay')).toBeInTheDocument()
-    expect(screen.getByText('Waiting for the first frame…')).toBeInTheDocument()
+    expect(screen.getAllByText('Connecting to the live browser…')).toHaveLength(1)
+    fireEvent.loadedMetadata(screen.getByTestId('browser-live-video'))
+    expect(screen.getAllByText('Connecting to the live browser…')).toHaveLength(1)
 
     act(() => {
       decodeFrame()
@@ -184,36 +189,46 @@ describe('BrowserLiveView — video sink mount gating (attached vs. not)', () =>
 
 describe('BrowserLiveView — video mute/unmute control', () => {
   it('the <video> sink starts muted (autoplay-safe)', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} hasAudio />)
+    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
 
     expect((screen.getByTestId('browser-live-video') as HTMLVideoElement).muted).toBe(true)
   })
 
-  it('does not render the mute toggle when mediaStream is null, even with hasAudio true', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={null} hasAudio />)
+  it('does not render the mute toggle when there is no live stream', () => {
+    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={null} />)
     connectAndFrame()
 
     expect(screen.queryByTestId('browser-live-mute-toggle')).not.toBeInTheDocument()
   })
 
-  it('does not render the mute toggle when hasAudio is false (default)', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
+  it('shows the sound control with the first live picture without an audio hint', () => {
+    const stream = fakeMediaStream('picture without audio hint')
+    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={stream} />)
     connectAndFrame()
+    act(() => { decodeFrame() })
 
-    expect(screen.queryByTestId('browser-live-mute-toggle')).not.toBeInTheDocument()
+    expect(screen.getByTestId<HTMLVideoElement>('browser-live-video').srcObject).toBe(stream)
+    expect(screen.queryByTestId('browser-live-waiting-overlay')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Unmute audio' })).toHaveAttribute('aria-pressed', 'false')
   })
 
-  it('renders the mute toggle only when BOTH mediaStream is set and hasAudio is true', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} hasAudio />)
+  it('shows the muted sound control with the first presented picture even without an audio track', () => {
+    const stream = Object.assign(fakeMediaStream('silent picture'), { getAudioTracks: () => [] })
+    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={stream} />)
     connectAndFrame()
+    act(() => { decodeFrame() })
 
-    expect(screen.getByTestId('browser-live-mute-toggle')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /unmute audio/i })).toBeInTheDocument()
+    expect(screen.queryByTestId('browser-live-waiting-overlay')).not.toBeInTheDocument()
+    expect(screen.getByTestId<HTMLVideoElement>('browser-live-video').muted).toBe(true)
+    const toggle = screen.getByTestId('browser-live-mute-toggle')
+    expect(toggle).toBeVisible()
+    expect(toggle).toHaveAccessibleName('Unmute audio')
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('unmutes the video element on click (the click IS the user gesture) and flips the button label/aria-pressed', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} hasAudio />)
+    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     const video = screen.getByTestId('browser-live-video') as HTMLVideoElement
     expect(video.muted).toBe(true)
@@ -225,7 +240,7 @@ describe('BrowserLiveView — video mute/unmute control', () => {
   })
 
   it('re-mutes on a second click', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} hasAudio />)
+    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     const toggle = screen.getByTestId('browser-live-mute-toggle')
 
@@ -237,14 +252,14 @@ describe('BrowserLiveView — video mute/unmute control', () => {
   })
 
   it('remembers the mute choice locally across re-renders driven by unrelated prop/state changes (component state, not persisted)', () => {
-    const { rerender } = render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} hasAudio />)
+    const { rerender } = render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     fireEvent.click(screen.getByTestId('browser-live-mute-toggle'))
     expect((screen.getByTestId('browser-live-video') as HTMLVideoElement).muted).toBe(false)
 
     // Re-render with the SAME stream instance (e.g. an unrelated parent
     // re-render) — the local unmute choice must survive.
-    rerender(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} hasAudio />)
+    rerender(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     expect((screen.getByTestId('browser-live-video') as HTMLVideoElement).muted).toBe(false)
   })
 })

@@ -117,7 +117,7 @@ for (const fixture of shapes) {
       expect(opened, 'BLOCKED: the real saved message list opened successfully').toBe(true)
       const input = await page.evaluate(() => ({ sources: window.__savedCrashInput.totalSources, cards: window.__savedCrashInput.totalCards,
         oldest: window.__savedCrashInput.oldestPosition, verbose: window.__savedCrashInput.verbose(), requests: window.__savedCrashInput.requests.slice() }))
-      expect({ sources: input.sources, cards: input.cards, verbose: input.verbose }, 'independent saved-record counts and Verbose-off input').toEqual({ sources: fixture.sources, cards: fixture.cards, verbose: false })
+      expect({ sources: input.sources, cards: input.cards, verbose: input.verbose }, 'independent saved-record counts and Verbose-off input').toEqual({ sources: fixture.sources, cards: fixture.cards, verbose: 'normal' })
       expect(input.requests[0], 'the initial request has40 saved sources and at least20 rows').toMatchObject({ mode: 'latest', limit: 40, minRows: 20 })
       await page.waitForTimeout(2500)
       const opening = await snapshot(page)

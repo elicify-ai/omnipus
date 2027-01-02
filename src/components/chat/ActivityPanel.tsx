@@ -43,7 +43,7 @@
 // wire mechanism first. ADR-091 D7 replaces it for real: the status line and
 // open control above are the wired-up version of the same idea.
 
-import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useCallback, useEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode, type Ref } from 'react'
 import { Check, X, ArrowSquareOut } from '@phosphor-icons/react'
 import { useNavigate } from '@tanstack/react-router'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
@@ -61,6 +61,7 @@ import { formatInterruptReason, formatLastUpdateAge, getLifecycleStatusDot } fro
 export interface ActivityPanelProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  onCloseAutoFocus?: ComponentPropsWithoutRef<typeof SheetContent>['onCloseAutoFocus']
   running: ActivityItem[]
   recentlyFinished: ActivityItem[]
   /**
@@ -345,6 +346,7 @@ function ActivityRow({
 export function ActivityPanel({
   open,
   onOpenChange,
+  onCloseAutoFocus,
   running,
   recentlyFinished,
   scrollRequest,
@@ -395,7 +397,12 @@ export function ActivityPanel({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-[90vw] sm:w-[22.5rem] p-0 flex flex-col" overlay={false}>
+      <SheetContent
+        side="right"
+        className="w-[90vw] sm:w-[22.5rem] p-0 flex flex-col"
+        overlay={false}
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <SheetHeader>
           <SheetTitle>Activity</SheetTitle>
           <Badge variant={runningCount > 0 ? 'default' : 'muted'}>{runningCount} running</Badge>

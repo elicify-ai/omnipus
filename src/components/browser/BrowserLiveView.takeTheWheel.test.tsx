@@ -1,5 +1,7 @@
+import { tabId, tabFixture, tabButtonId, tabOperand } from '../../../tests/browser-live-tab-operand'
 
-import { installBrowserFrameCallbacks, confirmBrowserFrame } from './browserFrameTestUtils'
+import { confirmBrowserFrame } from '../../../tests/browser-live-picture-fixture'
+import { installBrowserFrameCallbacks } from './browserFrameTestUtils'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { act } from 'react'
@@ -8,7 +10,7 @@ import { useChatStore, type SessionChatState } from '@/store/chat'
 import { useUiStore } from '@/store/ui'
 import { emptyHistoryFixture } from '../../../tests/chat-history-paging/empty-history'
 
-const { mockSocketSendInput, mockSendControl, mockDedicatedSendInput, mockSendTabAction, mockSendViewport, callbacksRef } = vi.hoisted(() => ({
+const { mockSocketSendInput, mockSendControl, mockDedicatedSendInput, mockSendTabAction, mockSendViewport, callbacksRef, reportInputReady } = vi.hoisted(() => ({
   mockSocketSendInput: vi.fn(() => true),
   mockSendControl: vi.fn(() => true),
   mockDedicatedSendInput: vi.fn<(input: Record<string, unknown>) => boolean>(() => true),
@@ -17,6 +19,7 @@ const { mockSocketSendInput, mockSendControl, mockDedicatedSendInput, mockSendTa
   // change pushes NO viewport (the resize-flap regression).
   mockSendViewport: vi.fn(() => true),
   callbacksRef: { current: null as BrowserLiveWsCallbacks | null },
+  reportInputReady: { current: null as (() => void) | null },
 }))
 
 // D5: importOriginal so the real translateBrowserErrorMessage (now imported
@@ -46,9 +49,15 @@ vi.mock('@/lib/browserLiveWs', async (importOriginal) => {
   }
 })
 
-vi.mock('@/lib/browserInputWebRTC', async () => {
+vi.mock('@/lib/browserInputWebRTC', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/browserInputWebRTC')>()
   const { dedicatedInputSessionStub } = await import('./dedicatedInputTestUtils')
-  return { BrowserInputWebRTCSession: dedicatedInputSessionStub(mockDedicatedSendInput) }
+  return { ...actual, BrowserInputWebRTCSession: class extends dedicatedInputSessionStub(mockDedicatedSendInput) {
+    constructor(options: ConstructorParameters<typeof actual.BrowserInputWebRTCSession>[0]) {
+      super()
+      reportInputReady.current = () => options.onState('ready')
+    }
+  } }
 })
 
 import { BrowserLiveView } from './BrowserLiveView'
@@ -69,6 +78,7 @@ function fakeMediaStream(id = 'stream-1'): MediaStream {
 function connectAndFrame() {
   act(() => {
     callbacksRef.current?.onConnected?.()
+    callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
   })
   const video = screen.getByTestId('browser-live-video') as HTMLVideoElement
   act(() => {
@@ -82,7 +92,7 @@ function connectAndFrame() {
 /** Emits a `browser_tabs` frame so the tab strip renders (ADR-041 D4) —
  * mirrors BrowserLiveView.tabStrip.test.tsx's own helper, needed here for
  * the UAT-fix tab-chip-while-streaming coverage below. */
-function emitTabs(activeIndex: number, tabs: Array<{ index: number; title?: string; url?: string; active?: boolean }>) {
+function emitTabs(activeIndex: number, tabs: ReturnType<typeof tabFixture>[]) {
   act(() => {
     callbacksRef.current?.onTabs?.({
       type: 'browser_tabs',
@@ -146,6 +156,7 @@ beforeEach(() => {
   mockSendControl.mockReset().mockReturnValue(true)
   mockDedicatedSendInput.mockReset().mockReturnValue(true)
   callbacksRef.current = null
+  reportInputReady.current = null
   // Reset the real chat store's per-session buckets between tests so a
   // prior test's isStreaming:true doesn't leak into the next one.
   useChatStore.setState({ sessionsById: {} }, false)
@@ -169,7 +180,7 @@ describe('BrowserLiveView — click-to-drive (ADR-040 D2, agent idle)', () => {
     expect(mockDedicatedSendInput).toHaveBeenCalledWith(expect.objectContaining({ kind: 'mouse_down', x: 20, y: 20 }))
   })
 
-  it('does not send a second control:take for pointermove/pointerup in the same gesture', () => {
+  it('sends the matching pointerup without a control frame', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     const container = stubFrameRect()
@@ -182,7 +193,7 @@ describe('BrowserLiveView — click-to-drive (ADR-040 D2, agent idle)', () => {
     expect(mockDedicatedSendInput).toHaveBeenCalledWith(expect.objectContaining({ kind: 'mouse_up' }))
   })
 
-  it('does not double-fire control:take on a rapid second pointerdown before the ack lands', () => {
+  it('sends a rapid second pointerdown without a control frame', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     const container = stubFrameRect()
@@ -200,27 +211,25 @@ describe('BrowserLiveView — click-to-drive (ADR-040 D2, agent idle)', () => {
     expect(mockDedicatedSendInput).toHaveBeenCalledWith(expect.objectContaining({ kind: 'mouse_down', x: 25, y: 25 }))
   })
 
-  it('sends a new dedicated click after controlling and released status without another take', () => {
+  it('sends the second click once after attachment refresh without a control frame', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     const container = stubFrameRect()
 
     fireEvent.pointerDown(container, { clientX: 20, clientY: 20 })
+    fireEvent.pointerUp(container, { clientX: 20, clientY: 20 })
     act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'released' })
+      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
+      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
     })
     mockSendControl.mockClear()
+    mockDedicatedSendInput.mockClear()
 
     fireEvent.pointerDown(container, { clientX: 30, clientY: 30 })
-    expect(mockSendControl).not.toHaveBeenCalledWith('take')
+    expect(mockDedicatedSendInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'mouse_down', x: 30, y: 30 }))
+    expect(mockSendControl).not.toHaveBeenCalled()
   })
 
-  it('shows a "pointer" cursor over the frame while idle (click-to-drive affordance)', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-    connectAndFrame()
-    expect(screen.getByTestId('browser-live-frame')).toHaveStyle({ cursor: 'pointer' })
-  })
 })
 
 describe('BrowserLiveView — watch-only while the agent is working (ADR-040 D2)', () => {
@@ -273,8 +282,8 @@ describe('BrowserLiveView — watch-only while the agent is working (ADR-040 D2)
     fireEvent.keyUp(container, { key: 'a', code: 'KeyA', keyCode: 65 })
 
     expect(mockDedicatedSendInput.mock.calls.map(([input]) => input)).toEqual([
-      { kind: 'key_down', key: 'a', code: 'KeyA', key_code: 65, text: 'a', modifiers: 0, capture_id: 'capture-test', capture_generation: 1 },
-      { kind: 'key_up', key: 'a', code: 'KeyA', key_code: 65, modifiers: 0, capture_id: 'capture-test', capture_generation: 1 },
+      { kind: 'key_down', ...tabOperand(tabId.a), key: 'a', code: 'KeyA', key_code: 65, text: 'a', modifiers: 0 },
+      { kind: 'key_up', ...tabOperand(tabId.a), key: 'a', code: 'KeyA', key_code: 65, modifiers: 0 },
     ])
   })
 
@@ -290,7 +299,7 @@ describe('BrowserLiveView — watch-only while the agent is working (ADR-040 D2)
       connectAndFrame()
       const container = stubFrameRect()
       act(() => {
-        callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
+        callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
       })
       setAgentWorking('s1', true)
       mockDedicatedSendInput.mockClear()
@@ -304,12 +313,14 @@ describe('BrowserLiveView — watch-only while the agent is working (ADR-040 D2)
     }
   })
 
-  it('shows the "Take over" button and an interactive cursor', () => {
+  it('keeps the active-agent picture interactive without a takeover button', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     setAgentWorking('s1', true)
 
-    expect(screen.getByRole('button', { name: /take over/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /take over/i })).not.toBeInTheDocument()
+    fireEvent.pointerDown(stubFrameRect(), { clientX: 20, clientY: 20 })
+    expect(mockDedicatedSendInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'mouse_down' }))
     expect(screen.getByTestId('browser-live-frame')).toHaveStyle({ cursor: 'default' })
   })
 
@@ -317,7 +328,7 @@ describe('BrowserLiveView — watch-only while the agent is working (ADR-040 D2)
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
+      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
     })
     mockSendControl.mockClear()
 
@@ -400,20 +411,22 @@ describe('BrowserLiveView — waiting-overlay click before the first frame decod
   })
 })
 
-describe('BrowserLiveView — "Take over" (ADR-040 D2)', () => {
-  it('requests control without cancelling this panel or another chat session', () => {
+describe('BrowserLiveView — direct clicks and no Take over button', () => {
+  it('sends a first click without cancelling either active chat', () => {
     render(<BrowserLiveView sessionId="s2" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
+    setAgentWorking('s1', true)
     setAgentWorking('s2', true)
-    const cancelSpy = vi.spyOn(useChatStore.getState(), 'cancelStream').mockImplementation(() => true)
-
-    fireEvent.click(screen.getByRole('button', { name: /take over/i }))
-
-    expect(cancelSpy).not.toHaveBeenCalled()
-    expect(mockSendControl).toHaveBeenCalledExactlyOnceWith('take')
+    const cancel = vi.spyOn(useChatStore.getState(), 'cancelStream')
+    fireEvent.pointerDown(stubFrameRect(), { clientX: 20, clientY: 20 })
+    expect(mockDedicatedSendInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'mouse_down' }))
+    expect(mockSendControl).not.toHaveBeenCalled()
+    expect(cancel).not.toHaveBeenCalled()
+    expect(useChatStore.getState().sessionsById.s1.isStreaming).toBe(true)
+    expect(useChatStore.getState().sessionsById.s2.isStreaming).toBe(true)
   })
 
-  it('is disabled while disconnected', () => {
+  it('does not show a Take over button while disconnected', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     setAgentWorking('s1', true)
     // Never connected in this test — the button still renders (agent-working
@@ -421,126 +434,94 @@ describe('BrowserLiveView — "Take over" (ADR-040 D2)', () => {
     expect(screen.queryByRole('button', { name: /take over/i })).not.toBeInTheDocument()
   })
 
-  it('does not render while the agent is idle', () => {
+  it('does not show a Take over button while the agent is idle', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     expect(screen.queryByRole('button', { name: /take over/i })).not.toBeInTheDocument()
   })
 
-  it('keeps the human driving indicator when a chat response starts', () => {
+  it('shows agent activity without disabling the first local click', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
+      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
     })
     setAgentWorking('s1', true)
-    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent("You're driving")
+    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent(/is browsing/)
+    fireEvent.pointerDown(stubFrameRect(), { clientX: 20, clientY: 20 })
+    expect(mockDedicatedSendInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'mouse_down' }))
   })
 })
 
 describe('BrowserLiveView — control handover while the agent keeps working', () => {
-  it('"Take over" shows pending control without waiting for the agent response', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-    connectAndFrame()
-    setAgentWorking('s1', true)
-    vi.spyOn(useChatStore.getState(), 'cancelStream').mockImplementation(() => true)
 
-    fireEvent.click(screen.getByRole('button', { name: /take over/i }))
 
-    const chip = screen.getByTestId('browser-live-status-chip')
-    expect(chip).toHaveTextContent("You're driving")
-    expect(chip).not.toHaveTextContent('is browsing')
-    expect(chip).not.toHaveTextContent('Click to drive')
-  })
-
-  it('does NOT auto-release the lock once the take ack lands, while the agent continues working (the "instant revert" bug)', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-    connectAndFrame()
-    setAgentWorking('s1', true)
-    vi.spyOn(useChatStore.getState(), 'cancelStream').mockImplementation(() => true)
-
-    fireEvent.click(screen.getByRole('button', { name: /take over/i }))
-    mockSendControl.mockClear()
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
-    })
-
-    expect(mockSendControl).not.toHaveBeenCalledWith('release')
-    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent("You're driving")
-  })
-
-  it('unlocks real input dispatch once the take ack lands, while the agent continues working', () => {
+  it('dispatches a first click during agent work without a grant or second click', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     setAgentWorking('s1', true)
     vi.spyOn(useChatStore.getState(), 'cancelStream').mockImplementation(() => true)
     const container = stubFrameRect()
 
-    fireEvent.click(screen.getByRole('button', { name: /take over/i }))
     act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
+      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
     })
-    mockDedicatedSendInput.mockClear()
 
     fireEvent.pointerDown(container, { clientX: 30, clientY: 30 })
 
-    expect(mockDedicatedSendInput).toHaveBeenCalledWith(expect.objectContaining({ kind: 'mouse_down', x: 30, y: 30 }))
+    expect(mockSendControl).not.toHaveBeenCalled()
+    expect(mockDedicatedSendInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'mouse_down', x: 30, y: 30 }))
   })
 
-  it('a tab-chip click switches tabs requests ownership without cancelling chat', () => {
+  it('sends one tab switch without cancelling chat or asking for ownership', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     emitTabs(0, [
-      { index: 0, title: 'Tab A', url: 'https://a.example.com' },
-      { index: 1, title: 'Tab B', url: 'https://b.example.com' },
+      tabFixture(tabId.a, { title: 'Tab A', url: 'https://a.example.com' }),
+      tabFixture(tabId.b, { title: 'Tab B', url: 'https://b.example.com' }),
     ])
     setAgentWorking('s1', true)
     const cancelSpy = vi.spyOn(useChatStore.getState(), 'cancelStream').mockImplementation(() => true)
 
-    fireEvent.click(screen.getByTestId('browser-tab-1'))
+    fireEvent.click(screen.getByTestId(tabButtonId(tabId.b)))
 
     expect(cancelSpy).not.toHaveBeenCalled()
-    expect(mockSendControl).toHaveBeenCalledWith('take')
-    expect(mockSendTabAction).toHaveBeenCalledWith('switch', 1)
-    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent("You're driving")
+    expect(mockSendControl).not.toHaveBeenCalled()
+    expect(mockSendTabAction).toHaveBeenCalledExactlyOnceWith('switch', tabId.b)
+    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent(/is browsing/)
   })
 
-  it('does NOT auto-release a lock acquired via a tab-chip click while the agent continues working', () => {
+  it('does not send release after a tab-chip click while the agent continues working', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    emitTabs(0, [{ index: 0, title: 'Only tab', url: 'https://example.com' }])
+    emitTabs(0, [tabFixture(tabId.a, { title: 'Only tab', url: 'https://example.com' })])
     setAgentWorking('s1', true)
     vi.spyOn(useChatStore.getState(), 'cancelStream').mockImplementation(() => true)
 
-    fireEvent.click(screen.getByTestId('browser-tab-0'))
+    fireEvent.click(screen.getByTestId(tabButtonId(tabId.a)))
+    expect(mockSendControl).not.toHaveBeenCalled()
     mockSendControl.mockClear()
     act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
+      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
     })
 
     expect(mockSendControl).not.toHaveBeenCalledWith('release')
   })
 
-  it('a later agent turn does not revoke human input', () => {
+  it('keeps sending pointer input across chat turns without cancelling the agent', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
+    const frame = stubFrameRect()
+    const cancel = vi.spyOn(useChatStore.getState(), 'cancelStream')
     setAgentWorking('s1', true)
-    vi.spyOn(useChatStore.getState(), 'cancelStream').mockImplementation(() => true)
-
-    fireEvent.click(screen.getByRole('button', { name: /take over/i }))
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
-    })
-    // The store's `done` frame finally arrives, confirming the earlier
-    // cancellation — isStreaming catches up to false, consuming the override.
+    fireEvent.pointerDown(frame, { clientX: 20, clientY: 20 })
+    fireEvent.pointerUp(frame, { clientX: 20, clientY: 20 })
     setAgentWorking('s1', false)
-    mockSendControl.mockClear()
-
-    // A brand-new, unrelated agent turn starts while the user is still
-    // driving from the take-over above.
     setAgentWorking('s1', true)
-
+    fireEvent.pointerDown(frame, { clientX: 30, clientY: 30 })
+    expect(mockDedicatedSendInput.mock.calls.map(([f]) => f.kind)).toEqual(['mouse_down', 'mouse_up', 'mouse_down'])
     expect(mockSendControl).not.toHaveBeenCalledWith('release')
+    expect(cancel).not.toHaveBeenCalled()
   })
 })
 
@@ -549,19 +530,14 @@ describe('BrowserLiveView — control state resilience during chat and send fail
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
+      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
     })
     mockSendControl.mockReturnValueOnce(false)
 
     setAgentWorking('s1', true)
 
     expect(mockSendControl).not.toHaveBeenCalledWith('release')
-    // Local lock state must not stay stuck at 'controlling' just because the
-    // release frame never actually reached the server — driveMode already
-    // gives agent-working priority for input-gating, but the CHIP itself
-    // must also stop claiming "You're driving".
-    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent("You're driving")
-    expect(screen.getByTestId('browser-live-status-chip')).not.toHaveTextContent('is browsing')
+    expect(screen.getByTestId('browser-live-status-chip')).toHaveTextContent(/is browsing/)
     expect(useUiStore.getState().toasts.some((t) => /could not confirm pausing/i.test(t.message))).toBe(false)
   })
 
@@ -569,7 +545,7 @@ describe('BrowserLiveView — control state resilience during chat and send fail
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
+      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
     })
 
     setAgentWorking('s1', true)
@@ -582,13 +558,14 @@ describe('BrowserLiveView — control state resilience during chat and send fail
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     const container = stubFrameRect()
+    act(() => reportInputReady.current?.())
     mockSendControl.mockReturnValueOnce(false)
 
     fireEvent.pointerDown(container, { clientX: 20, clientY: 20 })
 
-    // The optimistic "you're driving" chip must NOT stay stuck once the
-    // send is known to have failed.
-    expect(screen.getByTestId('browser-live-status-chip')).not.toHaveTextContent("You're driving")
+    expect(screen.getByTestId('browser-live-video')).toBeVisible()
+    expect(container.closest('[data-input-mode]')).toHaveAttribute('data-input-state', 'ready')
+    expect(mockDedicatedSendInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'mouse_down' }))
     expect(useUiStore.getState().toasts.some((t) => /could not confirm taking control/i.test(t.message))).toBe(false)
     expect(mockSendControl).not.toHaveBeenCalledWith('take')
   })
@@ -602,24 +579,24 @@ describe('BrowserLiveView — control state resilience during chat and send fail
     fireEvent.pointerDown(container, { clientX: 20, clientY: 20 })
     fireEvent.pointerUp(container, { clientX: 20, clientY: 20 })
     mockSendControl.mockClear()
+    mockDedicatedSendInput.mockClear()
 
     fireEvent.pointerDown(container, { clientX: 30, clientY: 30 })
-    expect(mockSendControl).not.toHaveBeenCalledWith('take')
+    expect(mockDedicatedSendInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'mouse_down', x: 30, y: 30 }))
+    expect(mockSendControl).not.toHaveBeenCalled()
   })
 
-  it('"Take over" reports a failed control request without cancelling the response', () => {
+  it('does not depend on unavailable ownership transport or cancel the response', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     setAgentWorking('s1', true)
-    vi.spyOn(useChatStore.getState(), 'cancelStream').mockImplementation(() => true)
+    const cancel = vi.spyOn(useChatStore.getState(), 'cancelStream')
     mockSendControl.mockReturnValueOnce(false)
-
-    fireEvent.click(screen.getByRole('button', { name: /take over/i }))
-    setAgentWorking('s1', false)
-
-    expect(screen.getByTestId('browser-live-status-chip')).not.toHaveTextContent("You're driving")
-    expect(useUiStore.getState().toasts.some((t) => /could not confirm taking control/i.test(t.message))).toBe(true)
-    expect(mockSendControl).toHaveBeenCalledWith('take')
+    fireEvent.pointerDown(stubFrameRect(), { clientX: 20, clientY: 20 })
+    expect(mockDedicatedSendInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'mouse_down' }))
+    expect(useUiStore.getState().toasts.some(t => /could not confirm taking control/i.test(t.message))).toBe(false)
+    expect(mockSendControl).not.toHaveBeenCalled()
+    expect(cancel).not.toHaveBeenCalled()
   })
 
   it('does not surface an ownership failure toast for a dedicated click', () => {
@@ -638,7 +615,7 @@ describe('BrowserLiveView — annotate mid-gesture resets take/implicit refs (AD
   // take is still in flight (unacked) must fully abandon it — a take ack
   // that lands LATE, after annotate mode is already active, must not resume
   // driving out from under it.
-  it('a delayed take-ack after switching to annotate mode does not resume driving', () => {
+  it('a late attachment update does not interrupt annotation or forward page input', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} canAnnotate />)
     connectAndFrame()
     const container = stubFrameRect()
@@ -654,7 +631,7 @@ describe('BrowserLiveView — annotate mid-gesture resets take/implicit refs (AD
 
     // The take ack arrives late, AFTER annotate mode is already active.
     act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
+      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
     })
 
     // Cursor and glow must still reflect annotating, not driving.
@@ -685,14 +662,6 @@ describe('BrowserLiveView — D6 driving-state chip + glow border', () => {
     expect(screen.getByTestId('browser-live-glow')).toHaveAttribute('data-visual-state', 'agent-working')
   })
 
-  it('reflects you-driving in the glow border data-visual-state', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-    connectAndFrame()
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
-    })
-    expect(screen.getByTestId('browser-live-glow')).toHaveAttribute('data-visual-state', 'you-driving')
-  })
 
   it('reflects idle in the glow border data-visual-state by default', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
@@ -728,7 +697,7 @@ describe('BrowserLiveView — D6 driving-state chip + glow border', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
+      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
     })
     expect(screen.getByTestId('browser-live-glow').className).not.toContain('motion-safe:animate-pulse')
   })
@@ -752,103 +721,64 @@ describe('BrowserLiveView — D6 driving-state chip + glow border', () => {
     expect(screen.getByTestId('browser-live-glow').className).not.toContain('motion-safe:animate-pulse')
   })
 
-  it('applies motion-safe:animate-pulse to the header chip\'s "live" dot while you-driving', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-    connectAndFrame()
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
-    })
-    const chip = screen.getByTestId('browser-live-status-chip')
-    const dot = chip.querySelector('[aria-hidden="true"]')
-    expect(dot).not.toBeNull()
-    expect(dot?.className).toContain('motion-safe:animate-pulse')
-  })
 
-  it('does NOT apply motion-safe:animate-pulse to the header chip\'s dot while idle', () => {
+  it('shows no ownership chip or animated ownership dot while idle', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    const chip = screen.getByTestId('browser-live-status-chip')
-    const dot = chip.querySelector('[aria-hidden="true"]')
-    expect(dot).not.toBeNull()
-    expect(dot?.className).not.toContain('motion-safe:animate-pulse')
+    expect(screen.queryByTestId('browser-live-status-chip')).not.toBeInTheDocument()
   })
 })
 
-describe('BrowserLiveView — server-confirmed driving status with dedicated input', () => {
-  it('does not invent ownership on a click, then reflects server controlling and released status', () => {
+describe('BrowserLiveView — attachment refresh with dedicated input', () => {
+  it('delivers clicks across an attached refresh without inventing ownership UI', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    fireEvent.pointerDown(stubFrameRect(), { clientX: 20, clientY: 20 })
+    const frame = stubFrameRect()
+    fireEvent.pointerDown(frame, { clientX: 20, clientY: 20 })
     expect(mockDedicatedSendInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'mouse_down', x: 20, y: 20 }))
-    expect(mockSendControl).not.toHaveBeenCalledWith('take')
-    const chip = screen.getByTestId('browser-live-status-chip')
-    expect(chip).not.toHaveTextContent("You're driving")
-    act(() => callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' }))
-    expect(chip).toHaveTextContent("You're driving")
-    act(() => callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'released' }))
-    expect(chip).toHaveTextContent('Click to drive')
+    fireEvent.pointerUp(frame, { clientX: 20, clientY: 20 })
+    expect(screen.queryByTestId('browser-live-status-chip')).not.toBeInTheDocument()
+    act(() => callbacksRef.current?.onStatus({ type: 'browser_status', state: 'attached' }))
+    fireEvent.pointerDown(frame, { clientX: 30, clientY: 30 })
+    expect(mockDedicatedSendInput.mock.calls.map(([f]) => f.kind)).toEqual(['mouse_down', 'mouse_up', 'mouse_down'])
+    expect(mockSendControl).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('browser-live-status-chip')).not.toBeInTheDocument()
   })
 })
 
-// CRITICAL (WCAG 2.1.2 "No Keyboard Trap") — while you-driving, every key
-// except Escape is forwarded to the remote page. Pre-fix, Escape was a local
-// no-op (justified by a stale comment about a Radix Sheet capture listener
-// that no longer exists — the panel is now always a plain docked <aside>),
-// so a keyboard-only user who tabbed into the frame had NO way out at all.
-// These tests fail against the pre-fix code (Escape returning early with no
-// sendControl('release') call and no focus move) and pass now that Escape
-// actively releases the wheel.
-describe('BrowserLiveView — Escape releases the wheel (WCAG 2.1.2 No Keyboard Trap, CRITICAL)', () => {
-  function driveIt(container: HTMLElement) {
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
-    })
-    return container
-  }
-
-  it('pressing Escape while you-driving releases control via the same sendControl("release") path other exits use, instead of forwarding Escape to the remote page', () => {
+describe('BrowserLiveView — Escape reaches the page and F6 exits it', () => {
+  it('forwards Escape down and up once without releasing ownership', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    const container = driveIt(stubFrameRect())
-    mockDedicatedSendInput.mockClear()
-    mockSendControl.mockClear()
-
-    fireEvent.keyDown(container, { key: 'Escape' })
-
-    // Escape must NOT be forwarded as remote keyboard input (no key_down/text)...
-    expect(mockDedicatedSendInput).not.toHaveBeenCalled()
-    // ...and MUST release the wheel — a genuine exit, not a local no-op.
-    expect(mockSendControl).toHaveBeenCalledWith('release')
+    const frame = stubFrameRect()
+    fireEvent.keyDown(frame, { key: 'Escape', code: 'Escape', keyCode: 27 })
+    fireEvent.keyUp(frame, { key: 'Escape', code: 'Escape', keyCode: 27 })
+    expect(mockDedicatedSendInput.mock.calls.map(([f]) => [f.kind, f.key])).toEqual([['key_down', 'Escape'], ['key_up', 'Escape']])
+    fireEvent.blur(frame)
+    expect(mockDedicatedSendInput).toHaveBeenCalledTimes(2)
+    expect(mockSendControl).not.toHaveBeenCalled()
   })
 
-  it('moves focus to the address bar after Escape releases the wheel', () => {
+  it('announces F6, exits to the address, and releases only what was held', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    const container = driveIt(stubFrameRect())
-
-    fireEvent.keyDown(container, { key: 'Escape' })
-
-    expect(screen.getByLabelText('Address bar')).toHaveFocus()
+    const frame = stubFrameRect()
+    expect(frame).toHaveAttribute('aria-keyshortcuts', 'F6')
+    expect(frame).toHaveAccessibleDescription('Press F6 to leave the browser picture')
+    fireEvent.keyDown(frame, { key: 'a', code: 'KeyA', keyCode: 65 })
+    fireEvent.keyDown(frame, { key: 'F6', code: 'F6', keyCode: 117 })
+    fireEvent.keyUp(frame, { key: 'F6', code: 'F6', keyCode: 117 })
+    fireEvent.keyUp(frame, { key: 'a', code: 'KeyA', keyCode: 65 })
+    expect(screen.getByRole('textbox', { name: 'Address bar' })).toHaveFocus()
+    expect(mockDedicatedSendInput.mock.calls.map(([f]) => [f.kind, f.key])).toEqual([['key_down', 'a'], ['key_up', 'a']])
+    expect(mockSendControl).not.toHaveBeenCalled()
   })
 
-  it('surfaces a toast and forces the local status back to released if the Escape release send fails', () => {
+
+  it('still forwards every OTHER key alongside Escape instead of treating Escape as a local ownership command', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    const container = driveIt(stubFrameRect())
-    mockSendControl.mockReturnValueOnce(false)
-
-    fireEvent.keyDown(container, { key: 'Escape' })
-
-    expect(
-      useUiStore.getState().toasts.some((t) => /could not confirm releasing control/i.test(t.message)),
-    ).toBe(true)
-    expect(screen.getByTestId('browser-live-status-chip')).not.toHaveTextContent("You're driving")
-  })
-
-  it('still forwards every OTHER key while you-driving — Escape is the one exception, not a reason to stop forwarding input', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-    connectAndFrame()
-    const container = driveIt(stubFrameRect())
+    const container = stubFrameRect()
     mockDedicatedSendInput.mockClear()
 
     fireEvent.keyDown(container, { key: 'Tab' })
@@ -857,92 +787,15 @@ describe('BrowserLiveView — Escape releases the wheel (WCAG 2.1.2 No Keyboard 
     expect(mockSendControl).not.toHaveBeenCalledWith('release')
   })
 
-  it('Escape keyup does not forward a key_up either', () => {
+  it('does not forward Escape keyup without a matching press', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    const container = driveIt(stubFrameRect())
+    const container = stubFrameRect()
     mockDedicatedSendInput.mockClear()
 
     fireEvent.keyUp(container, { key: 'Escape' })
 
     expect(mockDedicatedSendInput).not.toHaveBeenCalled()
-  })
-})
-
-// The hint is ALWAYS MOUNTED and visibility-toggled (2026-08-03). It used to be
-// conditionally rendered, which resized the live frame by its own height on
-// every drive-state change (measured 564 <-> 587px) — the SPA pushes the frame
-// box as the viewport, so each toggle forced a window resize + full capture
-// rebuild and invalidated the cached CSS viewport. These assertions therefore
-// check VISIBILITY, not presence: asserting presence again would re-introduce
-// the resize loop the moment someone "fixed" the test.
-describe('BrowserLiveView — hand-back discoverability hint (UAT polish)', () => {
-  it('shows a hand-back hint using the resolved agent name only while you-driving', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-    connectAndFrame()
-    // Present (so the layout never shifts) but hidden while idle.
-    const idleHint = screen.getByTestId('browser-live-handback-hint')
-    expect(idleHint).toHaveClass('invisible')
-    expect(idleHint).toHaveAttribute('aria-hidden', 'true')
-
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
-    })
-
-    expect(screen.getByTestId('browser-live-handback-hint')).not.toHaveClass('invisible')
-
-    // Header consolidation (2026-08-04): the hint no longer owns a chrome row —
-    // it overlays the FRAME (absolutely positioned, pointer-events-none), so it
-    // costs zero layout while keeping the whole sentence on screen. No agents
-    // query cache is populated in this suite, so it falls back to "the agent".
-    expect(screen.getByTestId('browser-live-handback-hint')).toHaveTextContent(
-      'Send a message to hand back to the agent',
-    )
-  })
-
-  // WCAG 2.1.2: the Escape exit must be ADVERTISED somewhere on screen, not
-  // just functional — this is the advertisement half of the CRITICAL fix
-  // covered above.
-  it('advertises the Escape exit alongside the hand-back hint', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-    connectAndFrame()
-
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
-    })
-
-    // Still advertised ON SCREEN after the header consolidation, not demoted to
-    // a tooltip: a keyboard escape only discoverable by hovering does not
-    // satisfy "No Keyboard Trap".
-    expect(screen.getByTestId('browser-live-handback-hint')).toHaveTextContent(/press Esc to stop driving/i)
-  })
-
-  it('does not render the hand-back hint while the agent is working', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-    connectAndFrame()
-    setAgentWorking('s1', true)
-
-    const hint = screen.getByTestId('browser-live-handback-hint')
-    expect(hint).toHaveClass('invisible')
-    expect(hint).toHaveAttribute('aria-hidden', 'true')
-  })
-
-  it('hides the hand-back hint again once control is released', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
-    connectAndFrame()
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
-    })
-    expect(screen.getByTestId('browser-live-handback-hint')).not.toHaveClass('invisible')
-
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'released' })
-    })
-
-    // Hidden again, but STILL MOUNTED — the frame box must not change height.
-    const released = screen.getByTestId('browser-live-handback-hint')
-    expect(released).toHaveClass('invisible')
-    expect(released).toHaveAttribute('aria-hidden', 'true')
   })
 })
 
@@ -960,38 +813,31 @@ describe('BrowserLiveView — hand-back discoverability hint (UAT polish)', () =
 // asserts the INVARIANT that prevents it: drive-state changes must never add or
 // remove nodes above the frame.
 describe('BrowserLiveView — layout stability across drive-state changes', () => {
-  it('keeps the hand-back hint mounted so the frame never resizes', () => {
-    render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
+  it('keeps picture layout stable across real permission and agent changes without a hint', () => {
+    const { container } = render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-
-    const hintCount = () => screen.queryAllByTestId('browser-live-handback-hint').length
-    const idle = hintCount()
-
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
-    })
-    const driving = hintCount()
-
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'released' })
-    })
-    const releasedAgain = hintCount()
-
-    expect(idle).toBe(1)
-    expect(driving).toBe(1)
-    expect(releasedAgain).toBe(1)
+    const frame = screen.getByTestId('browser-live-frame')
+    const root = container.firstElementChild!
+    const children = [...root.children]
+    for (const watchOnly of [true, false]) {
+      act(() => callbacksRef.current?.onStatus({ type: 'browser_status', state: 'attached', watch_only: watchOnly }))
+      setAgentWorking('s1', watchOnly)
+      expect(screen.getByTestId('browser-live-frame')).toBe(frame)
+      expect([...root.children]).toEqual(children)
+      expect(screen.queryByTestId('browser-live-handback-hint')).not.toBeInTheDocument()
+    }
   })
 
-  it('does not push a new viewport when only the drive state changes', () => {
+  it('does not push a new viewport when only permission changes', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
 
     mockSendViewport.mockClear()
     act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
+      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached', watch_only: true })
     })
     act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'released' })
+      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached', watch_only: false })
     })
 
     expect(mockSendViewport).not.toHaveBeenCalled()
@@ -1033,12 +879,12 @@ describe('BrowserLiveView — shared human input reliability', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     const frame = stubFrameRect()
-    act(() => callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' }))
+    act(() => callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' }))
     fireEvent.keyDown(frame, { key: 'Shift', code: 'ShiftLeft', keyCode: 16, shiftKey: true })
     fireEvent.blur(frame)
     expect(mockDedicatedSendInput.mock.calls.map(([input]) => input)).toEqual([
-      { kind: 'key_down', key: 'Shift', code: 'ShiftLeft', key_code: 16, modifiers: 8, capture_id: 'capture-test', capture_generation: 1 },
-      { kind: 'key_up', key: 'Shift', code: 'ShiftLeft', key_code: 16, modifiers: 0, capture_id: 'capture-test', capture_generation: 1 },
+      { kind: 'key_down', ...tabOperand(tabId.a), key: 'Shift', code: 'ShiftLeft', key_code: 16, modifiers: 8 },
+      { kind: 'key_up', ...tabOperand(tabId.a), key: 'Shift', code: 'ShiftLeft', key_code: 16, modifiers: 0 },
     ])
   })
 })
@@ -1066,7 +912,11 @@ it('reports failed input without trying another transport or replaying text', ()
   connectAndFrame()
   mockDedicatedSendInput.mockReturnValueOnce(false)
   fireEvent.keyDown(stubFrameRect(), { key: 'x', code: 'KeyX' })
-  expect(mockDedicatedSendInput.mock.calls.map(([input]) => input)).toEqual([{ kind: 'key_down', key: 'x', code: 'KeyX', key_code: 0, text: 'x', modifiers: 0, capture_id: 'capture-test', capture_generation: 1 }])
-  expect(useUiStore.getState().toasts.map(t => t.message)).toEqual(['Browser input was not sent. Check the connection and try again.'])
+  const attempted = [{ kind: 'key_down', ...tabOperand(tabId.a), key: 'x', code: 'KeyX', key_code: 0, text: 'x', modifiers: 0 }]
+  expect(mockDedicatedSendInput.mock.calls.map(([input]) => input)).toEqual(attempted)
+  fireEvent.keyDown(stubFrameRect(), { key: 'y', code: 'KeyY' })
+  expect(mockDedicatedSendInput.mock.calls.map(([input]) => input)).toEqual([...attempted, { kind: 'key_down', ...tabOperand(tabId.a), key: 'y', code: 'KeyY', key_code: 0, text: 'y', modifiers: 0 }])
+  // #2334 P3/P4: a failed send is not the retired input toast, and may not be replayed.
+  expect(useUiStore.getState().toasts.map(t => t.message)).toEqual([])
   expect(mockSocketSendInput).not.toHaveBeenCalled()
 })
