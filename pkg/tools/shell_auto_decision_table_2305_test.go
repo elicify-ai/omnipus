@@ -42,7 +42,12 @@ func TestShellDecisionTable_AutoNeverAsks(t *testing.T) {
 				require.Equal(t, before, w.requester.callCount(), "no card for %q", row.command)
 				if row.refused {
 					require.NotNil(t, refusal, "must refuse %q before a child starts", row.command)
-					shellAutoStopped2305(t, refusal, "Command blocked")
+					if row.outsideWrite {
+						shellAutoStopped2305(t, refusal, outsideWriteRefusal2305)
+						require.Equal(t, outsideWriteRefusal2305, refusal.ForLLM)
+					} else {
+						shellAutoStopped2305(t, refusal, "Command blocked")
+					}
 					return
 				}
 				require.Nil(t, refusal, "should allow %q", row.command)
@@ -55,9 +60,10 @@ func TestShellDecisionTable_AutoNeverAsks(t *testing.T) {
 }
 
 type shellAutoEverydayRow2305 struct {
-	command   string
-	refused   bool
-	connected bool
+	command      string
+	refused      bool
+	outsideWrite bool
+	connected    bool
 }
 
 func shellAutoEverydayCommands2305(existingOutside string) []shellAutoEverydayRow2305 {
@@ -101,7 +107,7 @@ func shellAutoEverydayCommands2305(existingOutside string) []shellAutoEverydayRo
 		{command: `cp report.pdf ~/Desktop/`, refused: true},
 		{command: `curl https://example.com`},
 		// Use a test-owned path for the existing outside file.
-		{command: `echo hi > ` + cdelQuote(existingOutside)},
+		{command: `echo hi > ` + cdelQuote(existingOutside), refused: true, outsideWrite: true},
 		{command: `cat ../notes.txt`, refused: true},
 		{command: `cd project && git commit -m x`},
 	}
@@ -163,8 +169,10 @@ func shellAutoEverydayOutside2305(t *testing.T, locked bool) {
 	named, other := filepath.Join(outside, "existing.txt"), filepath.Join(outside, "unmentioned.txt")
 	shellAutoWrite2305(t, named, "before")
 	for _, text := range []string{"first", "second"} {
-		shellAutoRan2305(t, shellAutoCall2305(t, w, "printf "+text+" > "+cdelQuote(named), 0, nil))
-		shellAutoContent2305(t, named, text)
+		res := shellAutoCall2305(t, w, "printf "+text+" > "+cdelQuote(named), 0, nil)
+		shellAutoStopped2305(t, res, outsideWriteRefusal2305)
+		require.Equal(t, outsideWriteRefusal2305, res.ForLLM)
+		shellAutoContent2305(t, named, "before")
 		require.Empty(t, w.tool.approvalGrants.AllPathGrants(), "writing must not store an allowance")
 	}
 	if !locked {
