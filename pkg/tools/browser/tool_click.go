@@ -463,13 +463,12 @@ func (c *clickRun) clickElement(el *foundElement) error {
 		if err != nil {
 			return err
 		}
-		var view position
 		var visible bool
-		if at, view, visible, err = spotIn(el.page, in); err != nil {
+		if at, _, visible, err = spotIn(el.page, in); err != nil {
 			return err
 		}
 		if !visible {
-			return pointOutsideErr(c.tool, *c.point, view)
+			return elementPointOutsideErr(c.tool, el, *c.point)
 		}
 		if hit, err = c.noteElementAt(el.page, in); err != nil {
 			return err
@@ -478,6 +477,11 @@ func (c *clickRun) clickElement(el *foundElement) error {
 	c.describe(el)
 	if err := c.before(hit); err != nil {
 		return err
+	}
+	if c.point == nil {
+		if err := el.checkInView(c.tool); err != nil {
+			return err
+		}
 	}
 	return c.press(el.ctx, hit, at)
 }
@@ -660,6 +664,11 @@ func (c *clickRun) dragBetween(page *pageFrame, start, target dragEnd, grabbed *
 		return err
 	}
 	if !fits {
+		for _, end := range []dragEnd{start, target} {
+			if endErr := end.checkReachable(c.tool, page); endErr != nil {
+				return endErr
+			}
+		}
 		return fmt.Errorf("%s: start and target don't fit on the screen together. Set a larger view with "+
 			"browser_navigate and view, or drag in two steps.", c.tool)
 	}

@@ -346,9 +346,12 @@ func checkHandOver(
 
 // dropFiles drops files on the element, as if dragged from a folder. act is as for
 // putFiles.
-func dropFiles(el *foundElement, files []uploadFile, taken func() bool, act func()) error {
+func dropFiles(el *foundElement, tool string, files []uploadFile, taken func() bool, act func()) error {
 	x, y, err := el.restingPoint()
 	if err != nil {
+		return err
+	}
+	if err = el.checkInView(tool); err != nil {
 		return err
 	}
 	const copyThem = 1 // the operation that a drag from a folder offers

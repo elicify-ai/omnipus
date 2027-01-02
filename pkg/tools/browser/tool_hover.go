@@ -85,6 +85,9 @@ func (t *HoverTool) Execute(ctx context.Context, args map[string]any) *tools.Too
 			if pointErr != nil {
 				return pointErr
 			}
+			if viewErr := el.checkInView(t.Name()); viewErr != nil {
+				return viewErr
+			}
 			el.addPlace(result)
 			result["x"], result["y"] = x, y
 			if goOnErr := goOn(el.ctx, taken); goOnErr != nil {

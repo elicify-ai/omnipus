@@ -150,7 +150,10 @@ func (k *keyRun) run() error {
 	if k.loc.empty() {
 		return k.pressAtFocus()
 	}
-	return onElement(k.tab, k.tool, k.loc, lookToAct, true, func(el *foundElement) error {
+	return onElement(k.tab, k.tool, k.loc, lookToAct, false, func(el *foundElement) error {
+		if err := waitElementReady(el, k.tool); err != nil {
+			return err
+		}
 		if err := refuseCheck(k.tab.call, el); err != nil {
 			return err
 		}
