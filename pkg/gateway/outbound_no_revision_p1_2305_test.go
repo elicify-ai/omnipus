@@ -69,14 +69,29 @@ func TestP12305OutboundNoExpectedRevisionSavedRows(t *testing.T) {
 			if row.auto {
 				turnKey := p12305TurnSessionKey("mia", sid)
 				var autoApproved []map[string]any
+				requested, granted := 0, 0
 				for _, record := range q7AuditRead(t, f, sid, "set_channel_outbound", false) {
 					if record["event"] == audit.EventToolAutoApproved &&
 						record["session_id"] == turnKey && record["tool"] == "set_channel_outbound" {
 						autoApproved = append(autoApproved, record)
 					}
+					fields, _ := record["fields"].(map[string]any)
+					if fields["tool_call_id"] != callID || fields["session_id"] != sid {
+						continue
+					}
+					switch record["event"] {
+					case audit.EventToolPolicyAskRequested:
+						requested++
+					case audit.EventToolPolicyAskGranted:
+						granted++
+					}
 				}
-				require.Len(t, autoApproved, 1,
-					"positive control: the saved Auto call writes exactly one tool.auto_approved row")
+				require.Empty(t, autoApproved,
+					"the card-answered Auto call writes no tool.auto_approved row")
+				require.Equal(t, 1, requested,
+					"the answered card writes exactly one tool.policy.ask.requested row for this call")
+				require.Equal(t, 1, granted,
+					"the yes writes exactly one tool.policy.ask.granted row for this call")
 			}
 		})
 	}
