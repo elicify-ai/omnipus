@@ -232,7 +232,7 @@ func runReplayWithLifecycle(t *testing.T, entries []session.TranscriptEntry, lif
 	if err != nil {
 		t.Fatalf("streamReplay: %v", err)
 	}
-	return sink.all()
+	return sink.all(t)
 }
 
 func persistChildLifecycle(t *testing.T, childID string, generation, stopGeneration int) *session.LifecycleStore {

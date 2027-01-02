@@ -52,15 +52,17 @@ func (s *sliceSink) emit(f any) error {
 // all decodes all accumulated JSON frames into replayFrameDecoder for test assertions.
 // replayFrameDecoder is kept as a decode-only test helper — it is never constructed
 // as a wire value; only json.Unmarshal populates it.
-func (s *sliceSink) all() []replayFrameDecoder {
+func (s *sliceSink) all(t testing.TB) []replayFrameDecoder {
+	t.Helper()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]replayFrameDecoder, 0, len(s.frames))
 	for _, raw := range s.frames {
 		var f replayFrameDecoder
-		if err := json.Unmarshal(raw, &f); err == nil {
-			out = append(out, f)
+		if err := json.Unmarshal(raw, &f); err != nil {
+			t.Fatalf("unreadable replay frame %q: %v", raw, err)
 		}
+		out = append(out, f)
 	}
 	return out
 }
@@ -72,7 +74,7 @@ func runReplay(t *testing.T, entries []session.TranscriptEntry) ([]replayFrameDe
 	rs := computeReplayStats(entries)
 	n, err := streamReplay(context.Background(), "session_test", entries, rs, sink.emit, nil, nil, nil, nil)
 	require.NoError(t, err, "streamReplay must not return an error for valid input")
-	return sink.all(), n
+	return sink.all(t), n
 }
 
 // assistantEntry builds a simple assistant TranscriptEntry.
@@ -123,7 +125,7 @@ func TestStreamReplay_Extracted_TestableSignature(t *testing.T) {
 	require.NoError(t, err, "streamReplay must accept a nil entry slice")
 	// Done frame is NOT counted in framesEmitted (content frames only).
 	assert.Equal(t, 0, n, "empty transcript must emit 0 content frames (done frame excluded from count)")
-	frames := sink.all()
+	frames := sink.all(t)
 	require.Len(t, frames, 1)
 	assert.Equal(t, "done", frames[0].Type)
 }

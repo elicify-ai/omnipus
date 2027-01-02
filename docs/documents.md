@@ -10,6 +10,8 @@ docs-verifier audits the page against the code before landing. -->
 
 When an agent previews a Word document (`.docx`), spreadsheet (`.xlsx`), slide deck (`.pptx`) or PDF with the `preview_document` tool, you see small images of the pages in the web chat, directly in the agent's reply. Each preview call gets its own group of page images, shown in page order. Every image has a caption such as "report.docx · page 3 of 12".
 
+The result text and the group of page images are shown separately. To read the text, set **Detail level** to **Verbose** or **Debug** in **Profile → Chat display** and expand the preview row; it reads the same after a reload. At **Normal**, the preview is a short line without the text (see [Detail levels](using-omnipus-ui.md#detail-levels)).
+
 Page images appear only in the web chat. Replies sent through other channels (for example a messaging connector) do not include them.
 
 | You do | What happens |
