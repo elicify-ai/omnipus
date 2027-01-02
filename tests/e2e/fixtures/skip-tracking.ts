@@ -157,12 +157,6 @@ export const SKIP_ALLOWLIST: { test: string; issue: string; until: string; note?
   },
 
   {
-    test: 'W7 — a manually opened Library tab is not duplicated; the switch affordance shows',
-    issue: 'https://github.com/elicify-ai/omnipus/issues/1180',
-    until: '2027-01-16',
-    note: 'Temporary quarantine: current CI attempt failed before passing on retry. W4 and W5 remain enabled; this is not restored coverage. Extended 2026-10-10 -> 2026-10-17 by founder decision (2026-10-10): the fix is queued behind session-core; the extension is a forced re-look, not a resolution. Extended on 2026-11-15 by founder decision A. Underlying issues #1142, #1180, #1181 are still open. New target 2026-12-05. Extended once more to 2026-12-12 by founder decision Q12 A (5 Dec 2026, https://discord.com/channels/1562043866010959883/1573596177264541766/1578615972569415691). Extended again to 2026-12-26 by founder decision (10 Dec 2026, relayed by the Project Manager). Extended again to 2027-01-16 by founder decision (25 Dec 2026, relayed by the Project Manager). Do not extend again without a founder decision.',
-  },
-  {
     test: 'S-2.1: Mode 1 (Chromium/Firefox) — the label URL opens the agent-built app with working storage',
     issue: 'https://github.com/elicify-ai/omnipus/issues/1719',
     until: '2027-01-16',
