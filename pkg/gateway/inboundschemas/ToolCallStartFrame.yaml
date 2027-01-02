@@ -4,7 +4,7 @@ description: >
   to render a "running" tool call badge attached to the current assistant message.
   IMPORTANT: params MUST be an object (never null). The Go backend sets it from
   tc.Parameters which is map[string]any — always initialized.
-  The optional started_at and activity_description fields are always sent.
+  The optional started_at and activity_description fields are sent when known.
 type: object
 required:
   - type

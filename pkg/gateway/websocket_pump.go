@@ -111,7 +111,6 @@ func (h *WSHandler) writePump(wc *wsConn, chatID string) {
 	}
 }
 
-
 // wsPingMsg is a nil sentinel enqueued by pingPump to signal writePump to send a WebSocket ping.
 // Using a sentinel through sendCh ensures all writes go through the single writer goroutine,
 // satisfying gorilla/websocket's single-writer requirement (fix for gorilla write race).

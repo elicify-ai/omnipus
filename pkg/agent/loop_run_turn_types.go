@@ -120,9 +120,9 @@ type agentLoopRunTurnFallbacks struct {
 	// to the list so the response can strip the field for exactly those.
 	activityDescriptionTools map[string]bool
 	callMessages             []providers.Message
-	callLLM          func(messagesForCall []providers.Message, toolDefsForCall []providers.ToolDefinition) (*providers.LLMResponse, error)
-	response         *providers.LLMResponse
-	err              error
+	callLLM                  func(messagesForCall []providers.Message, toolDefsForCall []providers.ToolDefinition) (*providers.LLMResponse, error)
+	response                 *providers.LLMResponse
+	err                      error
 }
 
 // agentLoopRunTurnIteration carries the shared state of runTurn across its stages.

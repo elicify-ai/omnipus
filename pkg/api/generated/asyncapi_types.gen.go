@@ -2116,7 +2116,7 @@ type ToolAssemblyDuplicate struct {
 	Message string `json:"message"`
 }
 
-// ToolCallResultFrame — Server → client tool execution completed. Session-scoped (registered in SESSION_SCOPED_FRAME_TYPES); class (a) per the ADR-057 W5 audit (FR-089) — genuinely child-turn-produced. The optional started_at and activity_description fields are always sent. When known, these fields are included in the result itself for reconnects that receive the result without the start frame.
+// ToolCallResultFrame — Server → client tool execution completed. Session-scoped (registered in SESSION_SCOPED_FRAME_TYPES); class (a) per the ADR-057 W5 audit (FR-089) — genuinely child-turn-produced. The optional started_at and activity_description fields are sent when known. When known, these fields are included in the result itself for reconnects that receive the result without the start frame.
 type ToolCallResultFrame struct {
 	// Sanitized, single-line display text for this tool call, not an invocation argument. Omitted when unavailable.
 	ActivityDescription *string             `json:"activity_description,omitempty"`
@@ -2138,7 +2138,7 @@ type ToolCallResultFrame struct {
 	Type      string  `json:"type"`
 }
 
-// ToolCallStartFrame — Server → client tool execution started. params MUST be object (never null) — nil-safety contract to prevent Object.keys(params) crash. Session-scoped (registered in SESSION_SCOPED_FRAME_TYPES); class (a) per the ADR-057 W5 audit (FR-089) — genuinely child-turn-produced. The optional started_at and activity_description fields are always sent.
+// ToolCallStartFrame — Server → client tool execution started. params MUST be object (never null) — nil-safety contract to prevent Object.keys(params) crash. Session-scoped (registered in SESSION_SCOPED_FRAME_TYPES); class (a) per the ADR-057 W5 audit (FR-089) — genuinely child-turn-produced. The optional started_at and activity_description fields are sent when known.
 type ToolCallStartFrame struct {
 	// Sanitized, single-line display text for this tool call, not an invocation argument. Omitted when unavailable.
 	ActivityDescription *string             `json:"activity_description,omitempty"`

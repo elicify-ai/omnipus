@@ -1,4 +1,5 @@
 import { useContext, useState } from 'react'
+import { StepRowDescriptionContext } from './stepRowDescriptionContext'
 import { Broadcast } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -63,7 +64,6 @@ interface GenericToolCallProps {
 }
 
 /** #2313: inside an opened Step, the action's description replaces the tool name on its compact line. */
-import { StepRowDescriptionContext } from './stepRowDescriptionContext'
 
 /**
  * Notifications spec §12.2 row L6 at Normal: one compact line per tool call

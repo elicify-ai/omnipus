@@ -228,6 +228,17 @@ func stripActivityDescriptionInput(call providers.ToolCall, name string) (provid
 	var rawErr error
 	if call.Function != nil && call.Function.Arguments != "" {
 		rawArgs, rawErr = common.DecodeToolCallArguments(json.RawMessage(call.Function.Arguments), name)
+		if rawErr != nil {
+			// The same condition NormalizeToolCall reports: an undecodable
+			// payload is about to be replaced by an empty map here, and that
+			// must not be silent. The arguments themselves are never logged.
+			logger.ErrorCF(
+				"agent",
+				"tool call arguments reached the activity-description strip undecodable; "+
+					"dispatching with no arguments (a provider decode site is bypassing the canonical decoder)",
+				map[string]any{"tool": name, "error": rawErr.Error()},
+			)
+		}
 	}
 	_, rawHasDescription := rawArgs[activityDescriptionArg]
 	_, mapHasDescription := call.Arguments[activityDescriptionArg]

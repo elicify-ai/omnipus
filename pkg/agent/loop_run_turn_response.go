@@ -49,9 +49,8 @@ func (rr *agentLoopRunTurnResponse) callLLMWithRetries() agentLoopRunTurnRespons
 		cr.rr.activityDescriptions = toolActivityDescriptions{}
 		cr.rr.rq.secretCardDelivery.finalCandidate = false
 		cr.rr.rq.ri.rf.callMessages = messagesForCall
-		checkpointErr := cr.rr.rq.checkpointRequest(true)
-		if checkpointErr != nil {
-			return nil, checkpointErr
+		if err := cr.rr.rq.checkpointRequest(true); err != nil {
+			return nil, err
 		}
 		// #1534: a new provider call starts with no pre-Stop text of its
 		// own; a streamed attempt records what it shows (stop_turn_end.go).
