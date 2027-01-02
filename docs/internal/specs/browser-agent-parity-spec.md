@@ -2177,7 +2177,7 @@ Row "A1" is row 1 of table A in the coverage list. Tests are named after the sce
 | FR-051 | Login in a scheduled task | B2 | US-5 | S-051.1 to .27 | 27 | 4 | 28, 29 | 10, 8, 14 |
 | FR-052 | Second step of a sign-in | B9 | US-5 | S-052.1 to .122 | 122 | 4 | 31, 32 | 7, 8, 13, 14 |
 
-**556 scenarios**, 311 of them for the 27 rows and the 7 additions. No requirement is without a scenario and a step. Table-driven scenarios run many cases under one number.
+**557 scenarios**, 312 of them for the 27 rows and the 7 additions. No requirement is without a scenario and a step. Table-driven scenarios run many cases under one number.
 
 **Changed on purpose:** S-021.3 no longer has "within 1 s", and S-038.1 allows twice Playwright's time, because the requirement FR-038 changed (reason there). The tests are not loosened to turn green: S-021.3 keeps its whole content check.
 

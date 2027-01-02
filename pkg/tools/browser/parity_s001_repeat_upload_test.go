@@ -582,6 +582,24 @@ func TestParity_S001_34_NamesEveryRepeatWithTheMostRecentAge(t *testing.T) {
 		}
 		require.Equal(t, want, site.Receipts(), "the next equal call attaches all three files")
 	})
+	// All three files are repeats, handed at three different times, and the
+	// call's list order matches neither their time order nor the alphabet:
+	// the names follow the list, in M-150's three-or-more form, and the age
+	// is the most recent of the three hand-overs.
+	t.Run("all three of three are repeats", func(t *testing.T) {
+		b, c, site, _ := repeatUploadSetup(t, "")
+		repeatUploadFile(t, b.home, "dog.png", "dogs")
+		repeatUploadFile(t, b.home, "bird.png", "birds")
+		requireUploadHandOver(t, c.field(t, "dog.png"))
+		b.elapsed.Store(int64(2 * time.Minute))
+		requireUploadHandOver(t, c.field(t, "bird.png"))
+		b.elapsed.Store(int64(8 * time.Minute))
+		requireUploadHandOver(t, c.field(t, "cat.png"))
+		b.elapsed.Store(int64(13 * time.Minute))
+		res := c.field(t, []string{"bird.png", "dog.png", "cat.png"})
+		assertRepeatUploadRefusedMany(t, res, []string{"bird.png", "dog.png", "cat.png"}, site.URL, "5 minutes ago")
+		require.Len(t, site.Receipts(), 3, "the refused batch attached nothing")
+	})
 }
 
 // Two unlabelled fields share the name "attachment". A file sent to one is
