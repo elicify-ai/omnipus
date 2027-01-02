@@ -100,8 +100,8 @@ to the section instead of copying it, so there is one source per fact.
   ("CI scope and remote pre-flight", "Landing trains"). `scripts/affected-tests.sh`
   finds the targeted tests and runs them in one slot (`-print` only lists them, `-h`
   says what it cannot see); for screens that is changed tests and tests that import a
-  changed file directly. Exit 3 means no test was found or ran, never a pass; exit 2
-  means no result.
+  changed file directly. Exit 3 means no test was found or ran, or a screen
+  test was skipped, never a pass; exit 2 means no result.
 - A failing-first (RED) proof is the saved log of the failing run on the pre-change
   code (command, exit code, failing assertion), committed with the fix or kept by the
   author until the fix exists. CI on a tests-only commit exists only at the cut and is

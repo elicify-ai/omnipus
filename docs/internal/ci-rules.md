@@ -47,7 +47,9 @@ builds, the linter is clean on the touched packages, and the change's targeted
 tests pass, locally or on Fly with founder permission; nobody runs a whole suite.
 `scripts/affected-tests.sh` finds and runs those targeted tests (`-h` explains it):
 Go tests that name what changed in their package, and screen tests that changed or
-import a changed file directly. Tests further away only run in the full run.
+import a changed file directly. Tests further away only run in the full run. It names
+the changes that have no test in this run. Exit 2 means no result (run it again), and
+exit 3 means nothing was tested or a screen test was skipped; neither is a pass.
 A local typecheck and compile must pass before a Fly window; use the required slot
 runner for heavy local commands (on a pod, `/usr/local/bin/heavy`). The cut, when
 the team leads say the train is ready, is the chief's draft PR from the landing
@@ -89,7 +91,8 @@ full run comes before landing.
 
 The job `changes` in `.github/workflows/pr.yml` decides this once (output `full`);
 in doubt everything runs. The job behind `CI` fails if a full run was due but the
-big jobs were left out.
+big jobs were left out, or if one big job was due and did not run. It then writes no
+table of the gates, because that table counts a skipped job as passed.
 
 ## Browser tests run after merging
 
@@ -117,7 +120,7 @@ decides this: `BROWSER_TESTS_BEFORE_LANDING: 'false'` (output `browser`).
   - Screens: `npx playwright test <file>.spec.ts` (setup: `tests/e2e/README.md`).
 - **Only six jobs may be left out this way:** `e2e-plan`, `history-e2e-fixtures`,
   `playwright`, `browser-e2e-parts`, `browser-e2e` and `browser-e2e-outside`. `CI`
-  counts a skipped job as passed, so no other job may be skipped by the output
+  counts most skipped jobs as passed, so no other job may be skipped by the output
   `browser` or by needing one of the six. `Tests` and `CI` need them, but always run.
 - **The ordinary Go jobs are unchanged.** Some of their tests start a Chrome too,
   and those still run on a ready pull request.
