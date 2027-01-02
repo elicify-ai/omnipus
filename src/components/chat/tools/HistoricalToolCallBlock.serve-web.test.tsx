@@ -21,6 +21,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import type { ToolCall } from '@/lib/api'
 import { renderHistoricalToolCall } from './HistoricalToolCallBlock'
+import { WebServeBlock } from './WebServeUI'
 
 const iframePreviewSpy = vi.hoisted(() => vi.fn())
 
@@ -104,8 +105,26 @@ describe('renderHistoricalToolCall — serve_web replay (F3)', () => {
   it('a saved serve_web call that failed renders the preview block in its error state, not the generic badge', () => {
     renderReplay({ ...savedCall('serve_web', 'error'), result: undefined, error: 'port in use' } as ToolCall)
     expect(screen.getByTestId('webserve-tool-header')).toBeInTheDocument()
+    expect(screen.getByText('port in use', { exact: true })).toBeVisible()
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
     expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
+  })
+
+  it('explains a hard-cut start with no result both live and after reload', () => {
+    // Hard Stop settles a dispatched tool call without waiting for any
+    // output. The live result is null; reload has only the terminal status.
+    const args = { path: '.', command: 'npm run dev' }
+    const first = render(<WebServeBlock args={args} result={null} isRunning={false}
+      isError={false} isCancelled={true} toolName="serve_web" />)
+    const expected = 'I stopped the preview start before it was ready.'
+    const liveMessage = screen.queryByTestId('webserve-start-problem')?.textContent
+    expect(liveMessage).toBe(expected)
+    first.unmount()
+
+    const tc: ToolCall = { ...savedCall('serve_web', 'cancelled'), params: args, result: undefined }
+    renderReplay(tc)
+    expect(screen.getByTestId('webserve-start-problem').textContent).toBe(liveMessage)
+    expect(iframePreviewSpy).not.toHaveBeenCalled()
   })
 
   it.each(['web_serve', 'serve_workspace', 'run_in_workspace'])(

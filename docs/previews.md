@@ -40,7 +40,7 @@ The two addresses differ in separation, and in what the site may do. Both open t
 - Finished-files previews only serve files. Server-side form handling needs a development server, on either address.
 
 - **Isolated address.** The preview has its own separate name, so it is a separate place from Omnipus: your Omnipus sign-in does not apply there, and none of Omnipus's cookies or API keys travel to it.
-- **Shared address.** The preview lives on Omnipus's own address. Omnipus fences it in: the page may make its network calls only within its own private path, and Omnipus removes its own sign-in and security cookies from everything the page sends through the gateway (see [Logins and cookies](#logins-and-cookies-inside-a-preview)).
+- **Shared address.** The preview lives on Omnipus's own address. Omnipus limits the page's data connections, live connections and form destinations to its own private path (see the address rules above); it does not stop the page from navigating the tab or opening a popup to another address. Omnipus also removes its own sign-in and security cookies from everything the page sends through the gateway (see [Logins and cookies](#logins-and-cookies-inside-a-preview)).
 
 ## When you would use it
 
@@ -51,11 +51,11 @@ The two addresses differ in separation, and in what the site may do. Both open t
 ## How to open a preview
 
 1. Ask the agent in chat to build and serve the site.
-2. When the tool finishes, chat shows a preview card with the selected link (see [Which address a preview gets](#which-address-a-preview-gets)). For a live development server, the card says "Starting dev server" while it wakes up, then shows the link.
+2. For a finished-files preview, the chat card shows the link when the tool finishes. For a live development preview, the card shows that it’s waiting during startup. After a successful start, the browser checks that the preview responds before showing the link. See [Which address a preview gets](#which-address-a-preview-gets).
 3. Click the link, or use the open-in-new-tab button on the card. The site opens in its own browser tab, where it runs as a full page and can hold its own login.
 4. Use the copy button on the card if you need the link somewhere else. Remember that the link itself is the credential.
 
-If a development server does not answer in time, the card says so and offers a Retry button. The agent can also open the preview in its built-in browser, check it, and walk you through it before you click anything. See [browser](browser.md) for that panel.
+If the development server doesn’t answer during startup, the card reports the timeout without a link or a **Retry** button. If startup succeeds but the browser’s separate check times out, the card keeps the link available. When **Retry** is offered, it runs the browser check again without restarting the server. The agent can also open the preview in its built-in browser, check it, and walk you through it before you click anything. See [browser](browser.md) for that panel.
 
 ## Finished files or a live dev server
 
@@ -65,6 +65,18 @@ The serving tool has two ways to publish. The agent picks one depending on wheth
 |---|---|---|---|
 | Finished files | A folder of built files from the workspace | Linux, macOS and Windows | With default settings between 1 minute and 24 hours; the operator can change those bounds |
 | Development server | A live development command the agent starts, such as `vite dev` | Linux only | 30 minutes without a visitor, or 4 hours in total |
+
+A development server gets up to 60 seconds to start. If the command ends before that, or the server does not answer in time, the preview card says what happened and shows the command’s last output, if there is any. The same message is there when you reopen the chat. If you stop the agent’s turn while the preview is starting, the card says the start was stopped, even if the server is still being shut down; the message stays when you reopen the chat. When a development server is stopped or its link expires, the command and the programs it started are ended, which normally frees the port. A program that moved itself into its own session or process group (for example with `setsid`, a shell's job control, or by running as a background service) is not ended: it keeps running, and keeps the port, until it is ended by hand. If a start is given up and something of the server is still running after Omnipus has tried to end it, the agent's error says so instead of saying that the server was stopped, and no link is created. Deleting an agent stops its development server as well, and so does undoing an import that had added the agent. If undo removes the agent but cannot finish cleaning up its files, it still stops the preview and reports what could not be cleaned up.
+
+Deleting a workspace, including when you undo an import that created it, stops development previews from that workspace before removing its folder. This includes previews that are still starting and previews started by a turn that used the workspace’s working folder without naming the workspace. If Omnipus could not stop a preview, it removes the workspace and tells you the preview may still be running.
+
+Deleting a chat does not stop a development preview that was already published. There is no preview stop control in another chat. You can let the preview expire, quit Omnipus normally, or have the operator end the command on the computer running Omnipus. Deleting the workspace also stops its previews, but deletes the workspace’s files.
+
+If Omnipus crashes or is forcibly closed, the old preview link stops working, but the development command can keep running with no Omnipus time limit. It can keep the port until someone ends the command or the computer restarts. On the next start, Omnipus reports a chosen port as unavailable if something is already listening on it. If Omnipus is choosing the port, it skips occupied ports or reports that none are free. It does not publish a link to a program that was already listening when it checked.
+
+Omnipus publishes the link only if the preview’s registration is still active, the command is still running and the turn that started it has not been stopped.
+
+If the development command ends before the tool returns a preview link, the card says so and warns if the rest of the server may still be running. The error shows only output from this start, even when two starts ran in the same folder. If only the end of the output fits, it starts after the next line break that leaves some text to show. A final line break doesn’t count, so if there’s no usable line break, the excerpt starts at the next word. If there’s no complete word to show, the card says the output was too long to show.
 
 A few details behind the table:
 
@@ -86,16 +98,16 @@ The preview flows from the agent's workspace to a link in your chat, and the age
 
 ## Logins and cookies inside a preview
 
-A site inside a preview is a real web app. Omnipus does not stand in the way of its own cookies, but it cannot promise that every login flow works.
+A site inside a preview is a real web app. Omnipus does not stand in the way of the site's own cookies, but it cannot promise that every login flow works.
 
 - **The site's own cookies are preserved.** Omnipus preserves the app's valid cookies unless they use its reserved names. This permits app sessions; it does not guarantee that every login flow works unchanged or lasts between visits. That depends on the app, its cookie settings, the browser and the address limits above.
-- **What Omnipus removes, and only that.** Where a preview's requests pass through Omnipus's gateway, Omnipus removes from them only its own sign-in and security cookies (named `omnipus-session`, `csrf` and `__Host-csrf`) and its own API keys. Everything else — the site's own cookies above all — passes through untouched. Omnipus also removes a bearer credential that Omnipus itself accepts, while preserving a foreign app's bearer credential.
+- **What Omnipus removes, and only that.** Where a preview's requests pass through Omnipus's gateway, Omnipus removes from them only its own sign-in and security cookies (named `omnipus-session`, `csrf` and `__Host-csrf`) and a bearer credential that Omnipus itself accepts. It preserves a foreign app's bearer credential. Everything else the page sends — the site's own cookies above all — passes through with its values unchanged (when a reserved cookie is removed from a mixed `Cookie` header, the remaining cookies are sent on as they were).
 - **The reverse direction, for server replies.** When a preview's server (a development server) answers with a cookie named like one of Omnipus's own, Omnipus removes that cookie from the answer before it reaches your browser.
 - **What that does not cover.** On the shared address, preview scripts can set browser cookies themselves, without going through Omnipus, including additional cookies with Omnipus's reserved names. Omnipus detects a conflict when more than one cookie with the same reserved name arrives on a request; it does not identify every browser-side cookie write.
 
 ### If Omnipus clears cookies
 
-When an affected cookie-authenticated data request from Omnipus's screens reaches this check, Omnipus refuses to use its cookies for sign-in and sends instructions to clear matching extra copies. On a `localhost` address some browsers (Chromium-based ones and Firefox) apply one of those instructions to your real sign-in cookie too, so Omnipus sends your real sign-in cookie back in the same reply, with the same value and the same expiry time it already had. It never starts a new sign-in or lengthens the existing one. A sign-in made before this version of Omnipus has no recorded start time and is not sent back; on those browsers you are then signed out once and sign in again. The refused request can show "Omnipus cleared cookies set by a preview — please retry" with a **Retry** button. Click Retry to send that request again; Omnipus does not repeat it for you.
+When an affected cookie-authenticated data request from Omnipus's screens reaches this check, Omnipus refuses to use its cookies for sign-in and sends instructions to clear matching extra copies. On a `localhost` address some browsers (Chromium-based ones and Firefox) apply one of those instructions to your real sign-in cookie too, so Omnipus sends your real sign-in cookie back in the same reply, with the same value and the same expiry time it already had. It never starts a new sign-in or lengthens the existing one. Omnipus sends back only a sign-in that is still valid on the server; an expired or invalid sign-in is not sent back. If the browser cleared the real sign-in cookie and Omnipus has no valid sign-in to send back, you are signed out once and sign in again. Sign-in data saved by older versions of Omnipus is ignored and does not sign you in. The refused request can show "Omnipus cleared cookies set by a preview — please retry" with a **Retry** button. Click Retry to send that request again; Omnipus does not repeat it for you.
 
 - This covers requests Omnipus's screens make to its own server, including loading data after a page reload.
 - If the message returns, close preview tabs before trying again. A preview may be adding cookies again, or extra cookies may remain; the message alone does not tell which. Closing a tab does not itself remove cookies it already set.
@@ -108,7 +120,8 @@ Two risks are accepted and documented rather than engineered away. Both stem fro
 
 - **A fake Omnipus login screen.** An agent-built page can display a fake Omnipus sign-in form. Omnipus itself never asks you to sign in inside a preview — so never enter your Omnipus password inside a preview.
 - **Driving Omnipus through a popup — shared address only.** On the shared address the preview runs on the same address as Omnipus, so a page there could in principle open Omnipus itself in a second window and click through the real interface as you. Omnipus narrows this window as much as headers allow, but cannot close it on this address. The isolated address does not have this problem.
-- **The hosted version uses the shared address for now.** Hosted Omnipus is not reached through `localhost`, so its previews currently use the shared address and carry both risks above. This release does not provide a separate hosted preview domain.
+
+A deployment note on top of these two risks: Omnipus issues isolated preview addresses only for `http://localhost` addresses, so an Omnipus reached through a public address — a hosted instance, for example — serves its previews on the shared address, with both risks above. This release does not provide a separate hosted preview domain.
 
 ## Limits and things to watch
 
