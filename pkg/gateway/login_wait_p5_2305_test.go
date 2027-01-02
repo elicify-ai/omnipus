@@ -273,6 +273,8 @@ func seedWaitLogin2305(t *testing.T, store *credentials.Store, agentID, site, ve
 func fireLoginTask2305(t *testing.T, h *l11263Harness) string {
 	t.Helper()
 	id := h.createTask(t, "").Id
+	setting := patchTask(t, h.api, id, `{"ask_before_approval_steps":true}`)
+	require.Equal(t, http.StatusOK, setting.Code, "setup: the task has Auto off: %s", setting.Body.String())
 	armLoginTask2305(t, h, id, newCalendarScheduler2305(t, h))
 	return id
 }

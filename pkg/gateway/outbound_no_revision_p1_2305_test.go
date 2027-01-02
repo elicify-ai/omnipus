@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/stretchr/testify/require"
 )
@@ -16,12 +17,24 @@ func p12305TurnSessionKey(agentID, sid string) string {
 	return "agent:" + agentID + ":session:" + sid
 }
 
+// p12305AnswerOutboundCardYes requires the approval card for the call to be
+// raised, answers it with allow_once and waits for the turn to finish. Since
+// #2305 part one section 2 set_channel_outbound always asks, in every mode.
+func p12305AnswerOutboundCardYes(t *testing.T, f *wu6Fixture, events agent.EventSubscription, sid, callID string) {
+	t.Helper()
+	entry := q7FollowupPendingOrCompleted(t, f, events, sid, callID)
+	require.NotNil(t, entry, "set_channel_outbound always asks: the card for call %s must be raised", callID)
+	require.Equal(t, "set_channel_outbound", entry.ToolName)
+	cq2Action(t, f, entry, "allow_once")
+	q7WaitTurn(t, f, events, sid)
+}
+
 // #2305 package 1, set_channel_outbound. The tool description says:
 // "expected_revision is optional: leave it out, the tool reads the current
 // settings itself and shows the person the current and the new list on the
-// approval card." Without a card (Auto, God Mode in force, or a stored Allow)
-// leaving it out must still save, using the revision read from the current
-// settings.
+// approval card." When the card is answered with yes (Auto, God Mode in force
+// or a stored Allow) leaving it out must still save, using the revision read
+// from the current settings.
 func TestP12305OutboundNoExpectedRevisionSavedRows(t *testing.T) {
 	rows := []p12305OutboundSaveCase{
 		{name: "Auto", global: "ask", own: "ask", auto: true},
@@ -38,7 +51,7 @@ func TestP12305OutboundNoExpectedRevisionSavedRows(t *testing.T) {
 			require.False(t, sent, "instrument: the call omits the optional expected_revision field")
 			f.provider.setDefaultScript(q7Script(callID, args))
 			events := q7FollowupStartAs(t, f, sid, "mia")
-			cq2NoCard(t, f, events, sid, callID)
+			p12305AnswerOutboundCardYes(t, f, events, sid, callID)
 
 			var result map[string]any
 			require.NoError(t, json.Unmarshal([]byte(f.provider.lastToolResult()), &result),
@@ -92,7 +105,8 @@ func TestP12305OutboundNoExpectedRevisionWrongRevisionRefused(t *testing.T) {
 }
 
 // Counter-row: when the current settings cannot be read, leaving out
-// expected_revision fails and nothing is saved, in every no-card mode.
+// expected_revision fails and nothing is saved, in every row; the preparation
+// fails before a card is shown.
 func TestP12305OutboundNoExpectedRevisionUnreadableSettingsFail(t *testing.T) {
 	rows := []p12305OutboundSaveCase{
 		{name: "Auto", global: "ask", own: "ask", auto: true},

@@ -18,6 +18,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/email"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/skills"
+	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -74,6 +75,7 @@ func p12305SkillLoop(t *testing.T, provider *testutil.ScenarioProvider, auto, sa
 	require.NotEmpty(t, rev)
 	approver := &autoRecordingApprover{}
 	al.SetToolApprover(approver)
+	p2305WriteTrustOnApprove(t, approver)
 	return al, approver, root, rev
 }
 
@@ -110,52 +112,91 @@ func p12305AssertApprovalRequestsSame(t *testing.T, want, got []PolicyApprovalRe
 	}
 }
 
-// Row 4 / S-05. The same saved revision must still get a trust card after
-// Auto is turned off, even though its instructions actually reached the model.
+// Row 4 / S-05, #2305 part one §1.2/§5 FR-005: Auto settles the permission of
+// a skill, never an unapproved version. With Auto on an unapproved version
+// shows one card in a chat; a yes loads it and approves that version; no yes
+// records nothing. A policy Deny still refuses without a card.
 func TestP12305SkillVersionAutoRunsWithoutRecordingApproval(t *testing.T) {
-	provider := testutil.NewScenario().WithToolCalls([]providers.ToolCall{p12305SkillCall("on")}).WithText("fixture turn settled").
+	provider := testutil.NewScenario().
+		WithToolCalls([]providers.ToolCall{p12305SkillCall("on")}).WithText("fixture turn settled").
 		WithToolCalls([]providers.ToolCall{p12305SkillCall("off")}).WithText("fixture turn settled").
+		WithToolCalls([]providers.ToolCall{p12305SkillCall("yes")}).WithText("fixture turn settled").
+		WithToolCalls([]providers.ToolCall{p12305SkillCall("after-yes")}).WithText("fixture turn settled").
 		WithToolCalls([]providers.ToolCall{p12305SkillCall("trust-deny")}).WithText("fixture turn settled")
 	al, approver, root, rev := p12305SkillLoop(t, provider, true, false, false, "allow", "", "ask")
 	assertNoRecord := func() {
 		t.Helper()
 		records, err := skills.TrustApprovalsFor(root, p12305Skill)
 		require.NoError(t, err)
-		assert.Empty(t, records, "Auto must not record a version approval")
+		assert.Empty(t, records, "nothing is recorded without a yes")
 	}
 	assertNoRecord()
-	p12305Turn(t, al, "p1-skill-version")
-	assert.Empty(t, approver.requests(), "S-05: Auto on, no card for this unapproved revision")
-	assert.Contains(t, toolResultText(t, provider, "on"), p12305SkillBody, "S-05: actual instructions reached the model")
-	assertNoRecord()
-	require.NoError(t, al.MutateConfig(func(cfg *config.Config) error { cfg.Sandbox.AutoApprove = false; return nil }))
+
+	// Auto on, unapproved version: one card. No yes records nothing and does
+	// not load the instructions.
 	p12305Turn(t, al, "p1-skill-version")
 	cards := approver.requests()
-	// Use the last card so a release-only extra first card cannot prevent
-	// checking the second call's exact revision and open check.
-	assert.Len(t, cards, 1, "only the Auto-off call asks")
-	require.NotEmpty(t, cards)
+	require.Len(t, cards, 1, "S-05: with Auto on the unapproved version still shows one card")
+	assert.Equal(t, "on", cards[0].ToolCallID)
+	require.NotNil(t, cards[0].Skill)
+	assert.Equal(t, p12305Skill, cards[0].Skill.Key)
+	assert.Equal(t, rev, cards[0].Skill.Revision)
+	assert.Equal(t, []string{"trust"}, cards[0].Skill.OpenChecks)
+	declined := toolResultText(t, provider, "on")
+	assert.Contains(t, declined, `"error":"permission_denied"`)
+	assert.NotContains(t, declined, p12305SkillBody)
+	assertNoRecord()
+
+	// Auto off: the same revision gets its own card while nothing was approved.
+	require.NoError(t, al.MutateConfig(func(cfg *config.Config) error { cfg.Sandbox.AutoApprove = false; return nil }))
+	p12305Turn(t, al, "p1-skill-version")
+	cards = approver.requests()
+	require.Len(t, cards, 2, "the Auto-off call asks again while nothing was approved")
 	last := cards[len(cards)-1]
 	require.Equal(t, "off", last.ToolCallID)
 	require.NotNil(t, last.Skill)
 	assert.Equal(t, p12305Skill, last.Skill.Key)
 	assert.Equal(t, rev, last.Skill.Revision)
 	assert.Equal(t, []string{"trust"}, last.Skill.OpenChecks)
-	declined := toolResultText(t, provider, "off")
-	assert.Contains(t, declined, `"error":"permission_denied"`)
-	assert.NotContains(t, declined, p12305SkillBody)
+	offDeclined := toolResultText(t, provider, "off")
+	assert.Contains(t, offDeclined, `"error":"permission_denied"`)
+	assert.NotContains(t, offDeclined, p12305SkillBody)
 	assertNoRecord()
 
+	// A person's yes approves that version: loaded after the yes and recorded.
+	approver.approve = true
+	require.NoError(t, al.MutateConfig(func(cfg *config.Config) error { cfg.Sandbox.AutoApprove = true; return nil }))
+	p12305Turn(t, al, "p1-skill-version")
+	cards = approver.requests()
+	require.Len(t, cards, 3, "the yes answered one card for this revision")
+	yes := cards[len(cards)-1]
+	require.Equal(t, "yes", yes.ToolCallID)
+	require.NotNil(t, yes.Skill)
+	assert.Equal(t, p12305Skill, yes.Skill.Key)
+	assert.Equal(t, rev, yes.Skill.Revision)
+	assert.Equal(t, []string{"trust"}, yes.Skill.OpenChecks)
+	assert.Contains(t, toolResultText(t, provider, "yes"), p12305SkillBody, "the yes loads the instructions")
+	records, err := skills.TrustApprovalsFor(root, p12305Skill)
+	require.NoError(t, err)
+	require.Len(t, records, 1, "the yes approves that version")
+	assert.Equal(t, p12305Skill, records[0].Key)
+	assert.Equal(t, rev, records[0].Revision)
+
+	// Once the version is approved it loads with no new card.
+	approver.approve = false
+	p12305Turn(t, al, "p1-skill-version")
+	assert.Len(t, approver.requests(), 3, "the approved version loads without another card")
+	assert.Contains(t, toolResultText(t, provider, "after-yes"), p12305SkillBody)
+
 	// A person's No to a card and a policy Deny are different outcomes.
-	// Exercise the policy reason on the same revision with Auto still off.
+	// Exercise the policy reason on the same revision with trust Deny.
 	require.NoError(t, al.MutateConfig(func(cfg *config.Config) error { cfg.Sandbox.SkillTrust = "deny"; return nil }))
-	p12305Turn(t, al, "p1-skill-version-denied")
+	p12305Turn(t, al, "p1-skill-version")
 	denied := toolResultText(t, provider, "trust-deny")
 	assert.Contains(t, denied, `"error":"permission_denied"`)
 	assert.Contains(t, denied, `"reason":"skill_load_denied"`, "the trust policy refused the load")
 	assert.NotContains(t, denied, p12305SkillBody)
 	p12305AssertApprovalRequestsSame(t, cards, approver.requests(), "trust Deny must not create another card")
-	assertNoRecord()
 }
 
 // Keep-green: S-06 and #2300's active God Mode trust-Deny control.
@@ -322,11 +363,21 @@ func TestP12305AutoInstalledSkillWritePreservesVersion(t *testing.T) {
 	t.Cleanup(mb.Close)
 	al := mustNewAgentLoop(t, cfg, mb, provider)
 	t.Cleanup(al.Close)
-	approver := &autoRecordingApprover{}
+	var held []string
+	approver := &autoRecordingApprover{approve: true, onRequest: func(PolicyApprovalReq) {
+		data, _ := os.ReadFile(path)
+		held = append(held, string(data))
+	}}
 	al.SetToolApprover(approver)
 	p12305Turn(t, al, "p1-skill-write")
 	require.Contains(t, toolResultText(t, provider, "read_file-0"), "Original instructions.", "instrument: this same turn saw the live revision before editing")
-	assert.Empty(t, approver.requests(), "Auto must not ask for this permitted skill edit")
+	// #2305 part one S-04: writing into a skill folder follows edit_skill,
+	// which asks; Auto cannot settle it. One card, and the earlier version is
+	// still on disk before the yes.
+	cards := approver.requests()
+	require.Len(t, cards, 1, "S-04: one card to write into the skill folder")
+	assert.Equal(t, "write_file", cards[0].ToolName)
+	assert.Equal(t, []string{original}, held, "the earlier version is still on disk before the yes")
 	assert.Contains(t, toolResultText(t, provider, "write_file-0"), "File written:")
 	live, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -358,20 +409,33 @@ func (m *p12305Mailbox) Send(_ context.Context, req email.SendRequest) error {
 }
 
 // S-01 / FR-027 runtime audit; S-07 #2300's active own-Ask case, using the
-// spec's send_email rather than executing a shell command.
+// spec's send_email rather than executing a shell command; #2305 part one §2
+// and section 9 number 2: send_email asks in a chat with Auto on and in God
+// Mode, and runs in a task with Auto on. Only the SMTP edge is substituted;
+// the loop, the permission decisions and the audit log are real.
 func TestP12305AskEmailRunsUnderAutoAndGodMode(t *testing.T) {
-	for _, god := range []bool{false, true} {
-		name := "auto"
-		if god {
-			name = "active_god_mode"
-		}
-		t.Run(name, func(t *testing.T) {
-			withGodModeAvailable(t, god)
+	const mailArgs = `{"to":["recipient@example.invalid"],"subject":"Fixture","body":"Fixture body"}`
+	wantSent := []email.SendRequest{{To: "recipient@example.invalid", Subject: "Fixture", Body: "Fixture body"}}
+	for _, row := range []struct {
+		name     string
+		god      bool
+		task     bool
+		wantCard int
+	}{
+		{"chat_auto_asks", false, false, 1},
+		{"chat_active_god_mode_asks", true, false, 1},
+		{"task_auto_runs", false, true, 0},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			withGodModeAvailable(t, row.god)
 			provider := testutil.NewScenario().WithToolCalls([]providers.ToolCall{
-				autoToolCall("mail", "send_email", `{"to":["recipient@example.invalid"],"subject":"Fixture","body":"Fixture body"}`),
+				autoToolCall("mail", "send_email", mailArgs),
 			}).WithText("fixture turn settled")
-			al := newAutoTestLoop(t, provider, !god, func(cfg *config.Config) {
-				cfg.Sandbox.GodMode = god
+			al := newAutoTestLoop(t, provider, !row.god, func(cfg *config.Config) {
+				if row.task {
+					cfg.Agents.List = append(cfg.Agents.List, judgeAgentConfigForTaskTests(t))
+				}
+				cfg.Sandbox.GodMode = row.god
 				cfg.Sandbox.ToolPolicies = config.DefaultConfig().Sandbox.ToolPolicies
 				cfg.Sandbox.ToolPolicies["send_email"] = "allow"
 				cfg.Agents.List[0].Tools = &config.AgentToolsCfg{Builtin: config.AgentBuiltinToolsCfg{Policies: map[string]config.ToolPolicy{"send_email": config.ToolPolicyAsk}}}
@@ -385,15 +449,30 @@ func TestP12305AskEmailRunsUnderAutoAndGodMode(t *testing.T) {
 			approver := &autoRecordingApprover{}
 			al.SetToolApprover(approver)
 			readAudit := swapAuditLogger(t, al)
-			p12305Turn(t, al, "p1-mail")
-			assert.Empty(t, approver.requests(), "Ask send_email must run without a card")
-			assert.Equal(t, []email.SendRequest{{To: "recipient@example.invalid", Subject: "Fixture", Body: "Fixture body"}}, mailbox.sent,
-				"real send_email must send exactly one request with the given recipient and message")
-			assert.Contains(t, toolResultText(t, provider, "mail"), `"sent":true`)
-			rows := readAudit()
-			if !god {
-				assert.Len(t, auditRowsFor(rows, audit.EventToolAutoApproved, "send_email"), 1, "FR-027: exactly one Auto audit entry for the call")
+			if row.task {
+				final := p2305RunTaskOnce(t, al, "p2305-email-task", false, "Send the fixture email.")
+				require.Equal(t, task.StatusDone, final.Status, "the task finished: %s", final.Result)
+			} else {
+				p12305Turn(t, al, "p1-mail")
 			}
+			cards := approver.requests()
+			require.Len(t, cards, row.wantCard, "cards for send_email (%s)", row.name)
+			rows := readAudit()
+			if row.wantCard == 0 {
+				require.Equal(t, wantSent, mailbox.sent,
+					"real send_email must send exactly one request with the given recipient and message")
+				assert.Contains(t, p2305TaskResult(t, provider, "mail"), `"sent":true`)
+				got := auditRowsFor(rows, audit.EventToolAutoApproved, "send_email")
+				require.Len(t, got, 1, "FR-027: exactly one Auto audit entry for the task-run email")
+				details, _ := got[0]["details"].(map[string]any)
+				assert.Equal(t, "asks_in_chats", details["class"], "the third class is recorded on the audit row")
+				return
+			}
+			assert.Equal(t, "send_email", cards[0].ToolName)
+			assert.Empty(t, mailbox.sent, "a declined card sends nothing")
+			assert.Contains(t, toolResultText(t, provider, "mail"), `"error":"permission_denied"`)
+			assert.Empty(t, auditRowsFor(rows, audit.EventToolAutoApproved, "send_email"),
+				"a prompted call writes no auto-approved row")
 		})
 	}
 }

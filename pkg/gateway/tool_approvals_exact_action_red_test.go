@@ -238,10 +238,12 @@ func assertExactActionCard(t *testing.T, h *exactActionHarness, entry *approvalE
 }
 
 func TestToolApprovals_ExactActionNoTimeChoice(t *testing.T) {
-	t.Run("C-26 exact-action list contains exactly six names", func(t *testing.T) {
+	t.Run("C-26 exact-action list contains exactly five names", func(t *testing.T) {
 		path := nativebinding.Require(t, "pkg/tools", exactActionToolsOf, "C-26 point 9/D17#21–25: pkg/tools/exact_action.go::ExactActionTools")
-		require.Contains(t, path, "pkg/tools/exact_action.go::github.com/elicify-ai/omnipus/pkg/tools.ExactActionTools", "read the spec-named production catalog, not a test-owned six-name list")
-		require.ElementsMatch(t, []string{"browser_evaluate", "environment_setup", "request_mount", "send_email", "set_config", "set_channel_outbound"}, exactActionToolsOf())
+		require.Contains(t, path, "pkg/tools/exact_action.go::github.com/elicify-ai/omnipus/pkg/tools.ExactActionTools", "read the spec-named production catalog, not a test-owned five-name list")
+		// #2305 part one §1: set_channel_outbound stays always-ask as in the
+		// release and is not an exact-action tool.
+		require.ElementsMatch(t, []string{"browser_evaluate", "environment_setup", "request_mount", "send_email", "set_config"}, exactActionToolsOf())
 	})
 	rows := []exactActionRow{
 		{"environment_setup", "1d", "command", "apt-get install -y poppler-utils", map[string]any{"command": "apt-get install -y poppler-utils"}},

@@ -177,7 +177,7 @@ func TestParity_S051_3_ReplacedThenDeleted_FireRefusals(t *testing.T) {
 		WithText("blocked on the login.")
 	talk51Fire(t, w, &task.Task{ID: "talk51-3a-task", AgentID: "mia",
 		WorkspaceID: testHarnessWorkspaceMembershipID, Title: "replaced login fire",
-		Status: task.StatusNext,
+		Status: task.StatusNext, AskBeforeApprovalSteps: true,
 		ApprovedLogins: []task.ApprovedLogin{{Reference: refA, Site: site,
 			Label: "Main account", ApprovedAt: time.Now().UTC()},
 		}}, "open my account page")
@@ -237,6 +237,7 @@ func TestParity_S051_8_PlanTask_NoApproval_M56(t *testing.T) {
 	w.provider.
 		WithToolCalls([]providers.ToolCall{autoToolCall("t51-8-create", "create_task",
 			`{"title":"Weekly invoice download","prompt":"open my account page","agent_id":"mia",`+
+				`"ask_before_approval_steps":true,`+
 				`"criteria":[{"kind":"prose","text":"the invoice page is open"}],`+
 				`"dod":[{"kind":"prose","text":"the download is saved"}]}`)}).
 		WithText("The weekly invoice task is created.")
@@ -303,7 +304,7 @@ func TestParity_S051_2_NotTickedOtherTaskOrNone_FireRefusals(t *testing.T) {
 		WithText("blocked on the login.")
 	talk51Fire(t, w, &task.Task{ID: "talk51-2a-task", AgentID: "mia",
 		WorkspaceID: testHarnessWorkspaceMembershipID, Title: "stored but not ticked",
-		Status: task.StatusNext,
+		Status: task.StatusNext, AskBeforeApprovalSteps: true,
 	}, "open my account page")
 	require.Len(t, approverA.requests(), 1, "(a) exactly one card is raised")
 	require.Equal(t, "browser_type", approverA.requests()[0].ToolName, "(a) the card names browser_type")
@@ -331,7 +332,7 @@ func TestParity_S051_2_NotTickedOtherTaskOrNone_FireRefusals(t *testing.T) {
 	require.NoError(t, GetTaskStore(w.al).Create(tickHolder), "fixture: the other task holds the tick")
 	talk51Fire(t, w, &task.Task{ID: "talk51-2b-task", AgentID: "mia",
 		WorkspaceID: testHarnessWorkspaceMembershipID, Title: "ticked only in another task",
-		Status: task.StatusNext,
+		Status: task.StatusNext, AskBeforeApprovalSteps: true,
 	}, "open my account page")
 	require.Len(t, approverB.requests(), 1, "(b) exactly one card is raised")
 	require.Equal(t, "browser_type", approverB.requests()[0].ToolName, "(b) the card names browser_type")

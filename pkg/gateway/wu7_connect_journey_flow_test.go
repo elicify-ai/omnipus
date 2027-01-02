@@ -13,6 +13,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/secretrequest"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -72,10 +73,10 @@ func wu7ConnectJourney(t *testing.T, f *wu7LiveFixture, agentID, accessValue str
 		Content: "Connect LINE to Mia in Sales", UserInitiated: true,
 		Metadata: map[string]string{"agent_id": "omnipus", "workspace_id": workspace},
 	}))
-	if !f.autoApprove {
-		w.awaitApproval("configure_channel", 15*time.Second)
-		w.approveNext()
-	}
+	// #2305 part one §2: configure_channel asks in chats and tasks, also with
+	// Auto on, so the card is raised and answered either way.
+	w.awaitApproval("configure_channel", 15*time.Second)
+	w.approveNext()
 
 	card1 := w.awaitPendingCard(nil)
 	wu7AwaitPark(t, events, mainID)
@@ -111,15 +112,12 @@ func wu7ConnectJourney(t *testing.T, f *wu7LiveFixture, agentID, accessValue str
 		}),
 		{Content: "Connection attempt complete", FinishReason: "stop"},
 	})
-	var before wu7ConnectSnapshot
-	if f.autoApprove {
-		before = wu7SubmitBeforeAutoConnect(t, f, mainID, card2, accessValue, accessRef)
-	} else {
-		require.Equal(t, accessRef, wu7SubmitCard(t, w, card2, accessValue))
-		w.awaitApproval("connect_channel", 15*time.Second)
-		before = wu7Snapshot(t, f)
-		w.approveNext()
-	}
+	// connect_channel asks with Auto on too; the baseline snapshot is taken
+	// after the secure form saved its value and before connect writes or probes.
+	require.Equal(t, accessRef, wu7SubmitCard(t, w, card2, accessValue))
+	w.awaitApproval("connect_channel", 15*time.Second)
+	before := wu7Snapshot(t, f)
+	w.approveNext()
 
 	// Bind the report to the real tool-call id, then wait for THAT turn's
 	// completed event and active-request drain. A report appearing mid-turn
@@ -127,7 +125,7 @@ func wu7ConnectJourney(t *testing.T, f *wu7LiveFixture, agentID, accessValue str
 	raw := wu7AwaitConnectCompletion(t, w, events, mainID)
 	if f.autoApprove {
 		require.True(t, w.al.SessionAutoApprove(mainID), "the real connect turn uses Auto")
-		wu7RequireNoApprovalOrExposedValues(t, w, mainID, raw, secretValue, accessValue)
+		wu7RequireTwoCardsAndNoExposedValues(t, w, mainID, raw, secretValue, accessValue)
 	}
 	var report map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal([]byte(raw), &report), "connect result is JSON")
@@ -138,52 +136,35 @@ func wu7ConnectJourney(t *testing.T, f *wu7LiveFixture, agentID, accessValue str
 	}
 }
 
-// Observe the same state boundary as the manual route: the secure form has
-// saved its value, but connect has not yet written or probed anything.
-func wu7SubmitBeforeAutoConnect(t *testing.T, f *wu7LiveFixture, mainID string, card gen.SessionStateSecretRequest, value, ref string) wu7ConnectSnapshot {
-	t.Helper()
-	started := make(chan struct{}, 1)
-	ctx, release := context.WithTimeout(t.Context(), 15*time.Second)
-	defer func() {
-		release()
-		f.al.SetEventSyncTap(nil)
-	}()
-	f.al.SetEventSyncTap(func(event agent.Event) {
-		if event.Kind != agent.EventKindToolExecStart {
-			return
-		}
-		start, ok := event.Payload.(agent.ToolExecStartPayload)
-		if !ok || start.SessionID != mainID || start.ToolCallID != "wj-connect" || start.Tool != "connect_channel" {
-			return
-		}
-		select {
-		case started <- struct{}{}:
-			<-ctx.Done()
-		case <-ctx.Done():
-		}
-	})
-	require.Equal(t, ref, wu7SubmitCard(t, f.wu6Fixture, card, value))
-	select {
-	case <-started:
-		before := wu7Snapshot(t, f)
-		require.NoError(t, ctx.Err(), "capture the baseline before the real connect is released")
-		return before
-	case <-ctx.Done():
-		t.Fatal("the Auto turn did not reach the real connect start after the secure form submit")
-		return wu7ConnectSnapshot{}
-	}
-}
-
-func wu7RequireNoApprovalOrExposedValues(t *testing.T, w *wu6Fixture, mainID, result string, values ...string) {
+// With Auto on, configure_channel and connect_channel each show one card, as
+// with Auto off (#2305 part one §2); every credential value stays off the
+// cards, the chat and the model-facing conversation.
+func wu7RequireTwoCardsAndNoExposedValues(t *testing.T, w *wu6Fixture, mainID, result string, values ...string) {
 	t.Helper()
 	w.reg.mu.Lock()
-	requests := len(w.reg.entries)
+	entries := make([]*approvalEntry, 0, len(w.reg.entries))
+	for _, e := range w.reg.entries {
+		entries = append(entries, e)
+	}
 	w.reg.mu.Unlock()
-	require.Zero(t, requests, "neither configure nor connect may register an approval request")
-	entries, err := w.al.GetSessionStore().ReadTranscript(mainID)
+	require.Len(t, entries, 2, "with Auto on configure_channel and connect_channel each register one card")
+	var tools []string
+	var cards strings.Builder
+	for _, e := range entries {
+		tools = append(tools, e.ToolName)
+		raw, err := json.Marshal(e.Args)
+		require.NoError(t, err, "the card's fields serialize")
+		cards.WriteString(e.ToolName)
+		cards.WriteByte('\n')
+		cards.Write(raw)
+		cards.WriteByte('\n')
+	}
+	assert.ElementsMatch(t, []string{"configure_channel", "connect_channel"}, tools,
+		"the two cards are configure_channel and connect_channel")
+	transcript, err := w.al.GetSessionStore().ReadTranscript(mainID)
 	require.NoError(t, err)
-	require.NotEmpty(t, entries, "the real owning chat must have a transcript")
-	chat, err := json.Marshal(entries)
+	require.NotEmpty(t, transcript, "the real owning chat must have a transcript")
+	chat, err := json.Marshal(transcript)
 	require.NoError(t, err)
 	w.provider.mu.Lock()
 	prompts, err := json.Marshal(w.provider.prompts[mainID])
@@ -193,6 +174,7 @@ func wu7RequireNoApprovalOrExposedValues(t *testing.T, w *wu6Fixture, mainID, re
 		require.False(t, strings.Contains(result, value), "a credential value reached the connect result")
 		require.False(t, strings.Contains(string(chat), value), "a credential value reached the chat transcript")
 		require.False(t, strings.Contains(string(prompts), value), "a credential value reached the model-facing tool arguments or conversation")
+		require.False(t, strings.Contains(cards.String(), value), "a credential value reached an approval card")
 	}
 }
 
