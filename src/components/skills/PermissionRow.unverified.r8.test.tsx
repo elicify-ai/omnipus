@@ -26,6 +26,7 @@ function skillRow(verified: boolean): CatalogItem {
     levelSection: 'skill_visibility',
     levelLocked: false,
     defaultLevel: 'name_and_description',
+    refused: [],
     skill: { verified, lastInvoked: null },
   }
 }

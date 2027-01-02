@@ -70,6 +70,7 @@ const SEND_MESSAGE: RegistryTool = {
   ...SEND_EMAIL,
   name: 'send_message',
   description: 'Send a chat message.',
+  asks_in_god_mode: false,
 }
 
 const cfg = (policies: Record<string, 'allow' | 'ask' | 'deny'>): AgentToolsCfg => ({
@@ -255,11 +256,11 @@ describe('#2305 God Mode line on state changes', () => {
   })
 
   it('removes the God Mode line and shows stored choices again after a failed refresh of an earlier on', async () => {
-    permissions().stored.policies = { send_email: 'ask' }
+    permissions().stored.policies = { send_message: 'ask' }
     vi.mocked(api.fetchAgentTools).mockResolvedValue({
       revision,
       override_names: [],
-      config: cfg({ send_email: 'allow' }),
+      config: cfg({ send_message: 'allow' }),
       tools: [],
       skill_entries: [],
     })
@@ -271,7 +272,7 @@ describe('#2305 God Mode line on state changes', () => {
     await screen.findByTestId('agent-god-mode-note')
     await screen.findByTestId('category-pill-communication')
     await openSection(/communication/i)
-    const row = await screen.findByTestId('tool-row-send_email')
+    const row = await screen.findByTestId('tool-row-send_message')
     expect(pressedPolicy(row)).toBe('allow')
 
     await client.invalidateQueries({ queryKey: ['god-mode'] })
