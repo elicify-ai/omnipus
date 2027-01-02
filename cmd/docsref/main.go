@@ -166,6 +166,8 @@ func autoApproveLabel(name string) string {
 	switch tools.AutoApproveClassOf(name) {
 	case tools.AutoRuns:
 		return "Runs"
+	case tools.AutoAsksInChats:
+		return "Asks in chats, runs in tasks"
 	case tools.AutoShellMode:
 		return "Own shell-permission mechanism"
 	default: // tools.AutoAsks, including any tool with no explicit entry

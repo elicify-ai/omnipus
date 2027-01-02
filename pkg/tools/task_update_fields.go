@@ -60,7 +60,7 @@ func (tu *taskUpdateToolExecute) checkDefinitionAuthority() (*ToolResult, bool) 
 
 // approvalTurnOffText refuses an agent that tries to switch off
 // ask_before_approval_steps.
-const approvalTurnOffText = `Only a person can turn off "` + task.AskBeforeApprovalStepsLabel + `". Nothing was changed.`
+const approvalTurnOffText = `Only a person can turn Auto back on for this task. Nothing was changed.`
 
 // checkApprovalSetting refuses the whole call, before anything is written, when
 // it switches ask_before_approval_steps off; switching it on is allowed.

@@ -38,8 +38,7 @@ func (t *TaskCreateTool) SetCallingTaskRunFn(fn CallingTaskRunFn) {
 
 // inheritedApprovalNote tells the calling agent why a task it creates asks
 // before steps that need approval, whatever the call said.
-const inheritedApprovalNote = `"` + task.AskBeforeApprovalStepsLabel + `" is on for this task, because the run ` +
-	`that created it has it on. Only a person can turn it off.`
+const inheritedApprovalNote = `Auto is off for this task, because the run that created it has Auto off. Only a person can turn it on.`
 
 // resolveApprovalSetting sets the new task's ask_before_approval_steps value:
 // what the call says, and always on when the task of the calling run has it on.
@@ -69,7 +68,7 @@ func callingRunAsksBeforeApproval(ctx context.Context, store *task.Store, lookup
 		if err != nil {
 			slog.Warn(toolName+": could not tell whether the calling chat belongs to a task run; no task was created",
 				"agent_id", callerID, "error", err)
-			return false, errors.New("could not tell whether the calling run asks before steps that need approval, so no task was created")
+			return false, errors.New("could not tell whether Auto is off for the calling run, so no task was created")
 		}
 		runTaskID = found
 	}
@@ -81,8 +80,7 @@ func callingRunAsksBeforeApproval(ctx context.Context, store *task.Store, lookup
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("could not read whether the running task asks before "+
-			"steps that need approval, so no task was created: %w", err)
+		return false, fmt.Errorf("could not read whether Auto is off for the running task, so no task was created: %w", err)
 	}
 	return running.AskBeforeApprovalSteps, nil
 }

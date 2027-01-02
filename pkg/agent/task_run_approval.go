@@ -1,9 +1,10 @@
 // task_run_approval.go: which chats belong to a task run, and how a task's own
-// "Ask me before steps that need approval" setting reaches the chat of its run.
+// Auto setting (AskBeforeApprovalSteps, true = Auto off) reaches the chat of
+// its run.
 //
-// A task run follows only its task: with the setting off its chat and its
-// helpers' chats run as under Auto-approve, whatever the global switch says;
-// with the setting on the chat of the run gets a stored per-chat Auto-approve
+// A task run follows only its task: with Auto on its chat and its helpers'
+// chats run as under Auto-approve, whatever the global switch says; with Auto
+// off the chat of the run gets a stored per-chat Auto-approve
 // OFF when the run starts, and each helper gets it with its first write.
 
 package agent
@@ -97,8 +98,8 @@ func (al *AgentLoop) taskRunChatOfSession(sessionID string) (taskID, runChat str
 	return "", "", fmt.Errorf("chat %s: the chain of parents is longer than %d", sessionID, attendanceMaxHops)
 }
 
-// taskAsksBeforeApproval reads the stored "Ask me before steps that need
-// approval" setting of taskID. A task that does not exist has none.
+// taskAsksBeforeApproval reports whether Auto is off for taskID. A task that
+// does not exist has Auto on.
 func (al *AgentLoop) taskAsksBeforeApproval(taskID string) (bool, error) {
 	store := GetTaskStore(al)
 	if store == nil || taskID == "" {
@@ -109,7 +110,7 @@ func (al *AgentLoop) taskAsksBeforeApproval(taskID string) (bool, error) {
 		if errors.Is(err, task.ErrNotFound) {
 			return false, nil
 		}
-		return false, fmt.Errorf("read whether task %q asks before steps that need approval: %w", taskID, err)
+		return false, fmt.Errorf("read whether Auto is off for task %q: %w", taskID, err)
 	}
 	return t.AskBeforeApprovalSteps, nil
 }
@@ -150,8 +151,7 @@ func (te *TaskExecutor) storeRunApprovalChoice(t *task.Task, sessionID string) e
 	if t.AskBeforeApprovalSteps {
 		off := false
 		if err := al.SetSessionAutoApprove(sessionID, &off); err != nil {
-			return fmt.Errorf("the run was not started: %q is on for this task and could not be saved for the run: %w",
-				task.AskBeforeApprovalStepsLabel, err)
+			return fmt.Errorf("the run was not started: Auto is off for this task and that could not be saved for the run: %w", err)
 		}
 		return nil
 	}
