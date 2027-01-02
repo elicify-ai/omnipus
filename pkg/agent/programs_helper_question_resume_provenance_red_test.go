@@ -190,5 +190,5 @@ func TestProgramsHelperQuestionResumeProvenance_MissingStoredOriginStaysUnresolv
 	require.Equal(t, "0", strings.TrimSpace(string(raw)), "fail closed: the helper's first command gets no token")
 	result := f.provider.resultForCall(child, "program-helper-count")
 	require.Contains(t, result, "PROGRAM_HELPER_CHILD_RAN", "instrument: the helper's real command ran")
-	require.NotContains(t, result, programsDamagedOriginNotice, "missing is not damaged storage")
+	require.Contains(t, result, programsDamagedOriginNotice, "a missing saved origin tells the person to start again with a new message")
 }

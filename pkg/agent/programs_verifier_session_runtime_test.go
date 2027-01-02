@@ -1,8 +1,8 @@
 package agent
 
 // Drive the real verifier dispatch without a supplied job origin. The actual
-// child must run without a login. The missing-origin case is not storage damage
-// and must not emit its recovery note (one origin per job, rule 6).
+// child must run without a login and report the unreadable-origin notice
+// (one origin per job, rule 6).
 import (
 	"context"
 	"fmt"
@@ -43,6 +43,6 @@ func TestProgramProvenance_ActualVerifierSession(t *testing.T) {
 		raw, err := os.ReadFile(path)
 		require.NoError(t, err)
 		assert.Equal(t, "0", strings.TrimSpace(string(raw)), "the verifier command has no supplied job origin and receives no login")
-		assert.NotContains(t, result, programsDamagedOriginNotice, "missing runtime origin is not damaged storage")
+		assert.Contains(t, result, programsDamagedOriginNotice, "a missing runtime origin reports the unreadable-origin notice")
 	})
 }

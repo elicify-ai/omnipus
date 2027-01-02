@@ -7,7 +7,7 @@ package gateway
 // connector-authored schedule and an older record with no saved writer.
 // One origin per job, rules 4 and 6: the connector row withholds with the
 // connection note, the app writer stores web, and the missing writer grants
-// no login without reporting a damaged value. Ops is the connected identity.
+// no login and reports the unreadable-origin notice. Ops is the connected identity.
 import (
 	"bytes"
 	"context"
@@ -208,6 +208,6 @@ func TestProgramProvenance_ActualIsolatedScheduledSession(t *testing.T) {
 			assert.Empty(t, actual, "the scheduled turn does not infer a login grant")
 		}
 		assert.Equal(t, "0", run.count, "the actual command runs without the login")
-		assert.NotContains(t, run.result, originSavedDamageNote, "a missing writer is not damaged storage")
+		assert.Contains(t, run.result, originSavedDamageNote, "a missing writer reports the unreadable-origin notice")
 	})
 }

@@ -174,6 +174,6 @@ func TestProgramProvenance_ActualHelperWebSteer(t *testing.T) {
 		require.Empty(t, stored.Provenance, "instrument: the twin stores no origin set")
 		count, result := programsCountInput(t, f, twin, "s138-no-provenance", programsWebInput())
 		assert.Equal(t, "0", count, "S138: a helper record without stored provenance prints 0 when woken")
-		assert.NotContains(t, result, programsDamagedOriginNotice, "the missing field is not damaged storage")
+		assert.Contains(t, result, programsDamagedOriginNotice, "the missing field reports the unreadable-origin notice")
 	})
 }

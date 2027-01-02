@@ -181,6 +181,6 @@ func TestProgramProvenance_OmittedInputRuntime(t *testing.T) {
 		omitted := bus.InboundMessage{Channel: "webchat", Content: "origin: webchat; count the token"}
 		count, result := programsCountInput(t, f, sid, "s111-omitted", omitted)
 		require.Equal(t, "0", count, "S111/FR010: an omitted producer fails closed at the actual child")
-		require.NotContains(t, result, programsDamagedOriginNotice, "missing input is not storage damage")
+		require.Contains(t, result, programsDamagedOriginNotice, "a missing input reports the unreadable-origin notice")
 	})
 }

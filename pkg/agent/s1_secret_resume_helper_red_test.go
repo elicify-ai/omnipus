@@ -140,7 +140,7 @@ func TestS1ResumeProvenance_HelperRaisedCardWithoutStoredOriginStaysUnresolved(t
 	require.Equal(t, "system", wake.Channel)
 	count, result := s1HelperRunWake(t, run, wake)
 	require.Equal(t, "0", count, "fail closed: no stored origin, no program")
-	require.NotContains(t, result, programsDamagedOriginNotice, "missing is not damaged storage")
+	require.Contains(t, result, programsDamagedOriginNotice, "a missing stored origin reports the unreadable-origin notice")
 }
 
 // A helper whose lineage is the telegram connection (programs off there)
