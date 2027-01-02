@@ -1732,13 +1732,13 @@ func (rw *registerSharedToolsWire3) registerSkillTool(agentID string, agent *Age
 					if !resolvedOK {
 						return false
 					}
-					d, decided, err := rw.rs.al.resolvedSkillDecision(callerID, workspaceID, resolved)
+					allowed, err := rw.rs.al.canUseResolvedSkill(callerID, workspaceID, resolved)
 					if err != nil {
 						logger.ErrorCF("agent", "skill search: decision unreadable; the skill is left out of the results",
 							map[string]any{"agent_id": callerID, "skill": resolved.Slug, "error": err.Error()})
 						return false
 					}
-					return !decided || d.Outcome != tools.SkillOutcomeDeny
+					return allowed
 				},
 				// corpus returns every installed skill's slug+description
 				// across every shelf visible to the acting agent's

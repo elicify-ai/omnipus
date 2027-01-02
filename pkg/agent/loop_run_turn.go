@@ -835,7 +835,7 @@ func (rp *agentLoopRunTurnPrepare) selectTurnProvider() agentLoopRunTurnConducto
 		// provider context_too_long on a window this check believed it was
 		// protecting.
 		nonMessageTokens := toolDefsTokens + rp.rc.rx.rr.rq.ri.rf.rt.al.ephemeralSystemNoteTokens(rp.rc.rx.rr.rq.ri.rf.rt.ts)
-		if isOverContextBudgetTokens(agentContextBudget(rp.rc.rx.rr.rq.ri.rf.rt.ts.agent), rp.rc.rx.rr.rq.ri.messages, nonMessageTokens) {
+		if isOverContextBudgetTokens(agentContextBudget(rp.rc.rx.rr.rq.ri.rf.rt.ts.agent), rp.rc.rx.rr.rq.ri.messages, nonMessageTokens+rp.rc.rx.rr.rq.ri.rf.rt.ts.skillRecovery.tokens(rp.rc.rx.rr.rq.ri.messages)) {
 			logger.WarnCF("agent", "Proactive window trim: context budget exceeded before LLM call",
 				map[string]any{"session_key": rp.rc.rx.rr.rq.ri.rf.rt.ts.sessionKey})
 			compression, ok := rp.rc.rx.rr.rq.ri.rf.rt.al.windowTrim(rp.rc.rx.rr.rq.ri.rf.rt.ts.agent, rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.TranscriptSessionID, rp.rc.rx.rr.rq.ri.rf.rt.ts.sessionKey)
@@ -934,8 +934,6 @@ func (rq *agentLoopRunTurnRequest) prepareToolSurface() agentLoopRunTurnRequestF
 	// Reload rebuilds registry entries, not session membership. Restore only
 	// still-authorized loaded names before visibility filtering/pruning.
 	rq.ri.rf.rt.al.restoreLoadedToolRetention(rq.ri.rf.rt.ts)
-	allAgentTools := rq.ri.rf.rt.ts.agent.Tools.GetAll()
-	rq.policyFilteredTools, rq.filterTimePolicyMap = tools.FilterToolsByPolicy(allAgentTools, rq.ri.rf.rt.ts.agent.AgentType, rq.ri.rf.rt.ts.agent.LoadToolPolicy())
 
 	// The unified `ToolSearch` infra tool is registration-gated, NOT policy-gated:
 	// when compressed mode is on it must be callable by EVERY agent — including
@@ -947,8 +945,7 @@ func (rq *agentLoopRunTurnRequest) prepareToolSurface() agentLoopRunTurnRequestF
 	// in buildCompressedToolDefs at the authorization layer. (Found by live
 	// validation: a deny-by-default agent called ToolSearch and the exec gate
 	// denied it — reachability broke.)
-	rq.policyFilteredTools = ensureInfraToolsExecutable(
-		rq.ri.rf.rt.ts.agent.Tools, rq.policyFilteredTools, rq.filterTimePolicyMap)
+	rq.policyFilteredTools, rq.filterTimePolicyMap = offeredTools(rq.ri.rf.rt.ts.agent)
 
 	// ADR-088 D3/D4 (spec FR-007/009/010/011): evaluated ONCE per request,
 	// right after the policy filter settles, so both the tool-surface

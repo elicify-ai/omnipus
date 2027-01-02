@@ -21,7 +21,8 @@ func (rp *agentLoopRunTurnPrepare) saveTurnInput() (flow agentLoopRunTurnConduct
 		Content: ts.userMessage,
 		Media:   append([]string(nil), ts.media...),
 	}
-	if _, err := ts.appendWindowMessage(msg, rt.al.inputProducer(ts)); err != nil {
+	slot, err := ts.appendWindowMessage(msg, rt.al.inputProducer(ts))
+	if err != nil {
 		// §13.8.5 B7 root: this append runs before any model call or
 		// tool of the turn, so the message was not sent and nothing ran.
 		err = markNotSavedStage(err, notSavedRootAdmission)
@@ -30,6 +31,7 @@ func (rp *agentLoopRunTurnPrepare) saveTurnInput() (flow agentLoopRunTurnConduct
 		rp.rc.rx.rr.rq.ri.turnStatus = status
 		return agentLoopRunTurnConductorReturn, true
 	}
+	ts.skillTurnStart = slot.Ordinal + 1
 	return agentLoopRunTurnConductorNext, false
 }
 

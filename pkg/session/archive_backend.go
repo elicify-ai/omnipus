@@ -647,7 +647,7 @@ func (b *archiveBackend) appendModelLocked(key string, in ModelAppend) (ModelSlo
 	if err := b.saveMetaLocked(key, meta); err != nil {
 		return ModelSlot{}, err
 	}
-	return ModelSlot{Ordinal: row.Ordinal, Addr: addr, Message: in.Message, TS: row.TS, UserTurn: row.UserTurn}, nil
+	return ModelSlot{Ordinal: row.Ordinal, Addr: addr, Message: in.Message, TS: row.TS, UserTurn: row.UserTurn, SkillPart: rec.SkillPart}, nil
 }
 
 // viewLocked builds the bounded WindowView. b.mu must be held.
@@ -811,7 +811,7 @@ func loadSlot(store *ArchiveDayStore, row ordinalRow) (ModelSlot, []byte, error)
 		return ModelSlot{}, nil, fmt.Errorf("window: decode model slot %d: %w", row.Ordinal, err)
 	}
 	return ModelSlot{Ordinal: row.Ordinal, Addr: row.Slot, Message: msg, TS: row.TS, UserTurn: row.UserTurn,
-		Origin: rec.ModelOrigin}, literalModelMessage(raw), nil
+		Origin: rec.ModelOrigin, SkillPart: rec.SkillPart}, literalModelMessage(raw), nil
 }
 
 func clampSkip(skip, n int) int {
@@ -894,6 +894,7 @@ func newPayloadRecord(store *ArchiveDayStore, in ModelAppend) (ArchiveRecord, er
 		},
 		ModelMessage: &mp,
 		Source:       &src,
+		SkillPart:    in.SkillPart,
 	}
 	// The payload lives only in model_message. A record the chat view also shows
 	// (membership both) carries the chat-visible fields as well; a model-only

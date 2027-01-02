@@ -140,6 +140,14 @@ func ensureInfraToolsExecutable(
 	return policyFiltered
 }
 
+// offeredTools is the agent's tool list before visibility levels: what the
+// policy permits plus the infra tools, with each tool's verdict. The request
+// and the estimates of its size both start here.
+func offeredTools(agent *AgentInstance) ([]tools.Tool, map[string]string) {
+	permitted, verdicts := tools.FilterToolsByPolicy(agent.Tools.GetAll(), agent.AgentType, agent.LoadToolPolicy())
+	return ensureInfraToolsExecutable(agent.Tools, permitted, verdicts), verdicts
+}
+
 // stripInfraToolDefs returns the subset of tools with manifest infra tools
 // (ToolSearch) removed. Used on the NON-compressed defs path: ToolSearch is the
 // driver of the compressed manifest mechanism and has no function when

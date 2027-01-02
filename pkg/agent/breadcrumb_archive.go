@@ -32,6 +32,10 @@ func buildArchiveBreadcrumb(ctx context.Context, src slotsBefore, skip int) (str
 // from the cleared part is quoted into the next request; it stays in the
 // archive for recall_conversation.
 func buildArchiveBreadcrumbFrom(ctx context.Context, src slotsBefore, floor, skip int) (string, error) {
+	return (archiveProjection{src: src}).breadcrumb(ctx, floor, skip)
+}
+
+func (p archiveProjection) breadcrumb(ctx context.Context, floor, skip int) (string, error) {
 	if skip <= floor {
 		return "", nil
 	}
@@ -41,37 +45,27 @@ func buildArchiveBreadcrumbFrom(ctx context.Context, src slotsBefore, floor, ski
 	budget := capRunes - reserve
 	var entries []string // newest first
 	used, omitted := 0, 0
-fill:
-	for hi := skip - 1; hi >= floor; {
+	for hi, full := skip-1, false; hi >= floor && !full; {
 		lo := max(floor, hi-breadcrumbReadChunk+1)
-		type slotEntry struct {
-			idx, turn int
-			msg       memory.ArchivedMessage
-		}
-		var chunk []slotEntry
-		if err := src.readSlots(ctx, lo, hi, func(idx, turn int, msg memory.ArchivedMessage) error {
-			chunk = append(chunk, slotEntry{idx, turn, msg})
-			return nil
-		}); err != nil {
-			return "", fmt.Errorf("breadcrumb: read evicted slots [%d,%d]: %w", lo, hi, err)
-		}
-		for i := len(chunk) - 1; i >= 0; i-- {
-			e := chunk[i]
-			text := archiveBreadcrumbEntry(e.idx, e.turn, e.msg)
+		if err := p.breadcrumbPage(ctx, lo, hi, func(line int, text string) bool {
 			if text == "" {
-				continue
+				return true
 			}
 			n := utf8.RuneCountInString(text) + 1
 			if n > budget {
 				omitted++
-				continue
+				return true
 			}
 			if used+n > budget {
-				omitted += e.idx + 1 - floor // this slot and everything older (down to the floor)
-				break fill
+				omitted += line + 1 - floor // this slot and everything older (down to the floor)
+				full = true
+				return false
 			}
 			entries = append(entries, text)
 			used += n
+			return true
+		}); err != nil {
+			return "", fmt.Errorf("breadcrumb: read evicted slots [%d,%d]: %w", lo, hi, err)
 		}
 		hi = lo - 1
 	}
@@ -94,7 +88,7 @@ func archiveBreadcrumbHeaderFrom(floor, skip int) string {
 		"Use the recall_conversation tool to read any of these verbatim.\narchive_range={from:%d,to:%d}", floor, skip-1)
 }
 
-func archiveBreadcrumbEntry(idx, turn int, msg memory.ArchivedMessage) string {
+func archiveBreadcrumbEntry(idx, turn int, msg memory.ArchivedMessage, now func() time.Time) string {
 	snippet := truncateSnippet(msg.Content, 80)
 	if msg.Role == "tool" && msg.ToolCallID != "" {
 		return fmt.Sprintf("- tool_call_id=%q, archive_line=%d · %q", msg.ToolCallID, idx, snippet)
@@ -107,7 +101,7 @@ func archiveBreadcrumbEntry(idx, turn int, msg memory.ArchivedMessage) string {
 	}
 	rel := "earlier"
 	if msg.TS != 0 {
-		rel = formatRelTime(time.Unix(msg.TS, 0), breadcrumbNowFn())
+		rel = formatRelTime(time.Unix(msg.TS, 0), now())
 	}
 	entities := extractEntities(msg.Content)
 	if entities != "" {
