@@ -190,7 +190,7 @@ If the agent reaches its tool-call limit before a final answer, chat keeps the n
 
 ## A chat could not be saved
 
-If chat says to repair the storage and restart Omnipus, the drive did not confirm that chat's save. The agent's conversation context keeps the last confirmed window; an unconfirmed change does not replace it. Repeated sends in the same chat will not retry the failed save. Check the drive holding Omnipus's data: make sure it is available, writable and has free space. After fixing the problem, restart Omnipus, reopen the chat, and check what is there before you send again. A tool can have acted even if its result was not saved.
+If chat says to repair the storage and restart Omnipus, the drive did not confirm that chat's save. The agent's conversation context keeps the last confirmed window; an unconfirmed change does not replace it. Repeated sends in the same chat will not retry the failed save. Each refused message shows this notice, and it stays there when you scroll to older messages and back. The chat does not wait for an answer to a refused message. Check the drive holding Omnipus's data: make sure it is available, writable and has free space. After fixing the problem, restart Omnipus, reopen the chat, and check what is there before you send again. A tool can have acted even if its result was not saved.
 
 If opening a chat repairs its saved history, the application log records the chat ID and the number of bytes and lines removed. A failed repair also records where it stopped. These entries do not include messages.
 
