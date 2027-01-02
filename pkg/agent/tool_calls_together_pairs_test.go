@@ -215,10 +215,10 @@ func runTogetherBuiltinPairs(t *testing.T) {
 	t.Run("list_providers bodies meet", togetherPairOverlapListProviders)
 	t.Run("list_channels bodies meet", togetherPairOverlapListChannels)
 	t.Run("list_mcp_servers bodies meet", togetherPairOverlapListMCPServers)
-	t.Run("run_doctor bodies meet", togetherPairOverlapRunDoctor)
 	t.Run("knowledge_list bodies meet", togetherPairOverlapKnowledgeList)
 	t.Run("get_goal session goal bodies meet", togetherPairOverlapGetGoalSession)
 
+	t.Run("run_doctor results released from one gate", togetherPairCommonRunDoctor)
 	t.Run("grep results released from one gate", togetherPairCommonGrep)
 	t.Run("read_file results released from one gate", togetherPairCommonReadFile)
 	t.Run("list_directory results released from one gate", togetherPairCommonListDirectory)

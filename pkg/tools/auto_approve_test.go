@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,13 +16,19 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
 
-// Expected values in this file come from the ADR-092 D9 design
-// (docs/internal/specs/adr-092-auto-for-other-tools-design.md §2, §3, §9)
-// and the founder file /Users/danielpiatkowski/Desktop/auto-approve-choices.json
-// (saved 2026-09-23T14:20:18Z), never from the implementation. The two
-// lists below are that file's catalog entries, split by "choice".
+// Expected values in this file come from #2305 part one, section 2
+// (docs/internal/specs/fewer-permission-questions-2305-spec.md, as changed
+// by the 2 Jan 2027 rows), never from the implementation: the 21 tools that
+// ask in chats and tasks, the two email tools that ask in chats and run in
+// tasks, and everything else runs under Auto (bash keeps its own shell mode).
 
 var founderRunsNames = []string{
+	"environment_setup",
+	"serve_web",
+	"run_doctor",
+	"test_provider",
+	"disable_channel",
+	"test_channel",
 	"read_file",
 	"list_directory",
 	"write_file",
@@ -109,59 +116,42 @@ var founderRunsNames = []string{
 
 var founderAsksNames = []string{
 	"request_mount",
-	"install_skill",
-	"environment_setup",
-	"serve_web",
-	"send_email",
-	"reply",
-	"delete_task",
-	// Browser parity spec #2306 FR-043: browser_evaluate and
-	// browser_upload_file leave the ask-list — with Auto-approve on they run.
-	"set_config",
-	"run_doctor",
-	"configure_provider",
-	"test_provider",
-	"enable_channel",
-	"disable_channel",
-	"configure_channel",
-	"test_channel",
-	"add_mcp_server",
-	"remove_mcp_server",
+	"set_agent_permissions",
 	"create_agent",
 	"update_agent",
 	"delete_agent",
 	"update_workspace",
 	"delete_workspace",
+	"set_config",
+	"configure_provider",
+	"add_mcp_server",
+	"remove_mcp_server",
+	"connect_channel",
+	"configure_channel",
+	"enable_channel",
+	"set_channel_outbound",
+	"connect_mailbox",
+	"remove_secret",
+	"select_secret_version",
+	"install_skill",
 	"edit_skill",
+	"delete_task",
 }
 
-// founderRunsIfArgsNames are the §3 "runs" entries that carry the J2
-// workspace path condition on their file argument (§3.8). browser_screenshot
-// is in the table as runs-if; its classifier is lane L2's.
-//
-// #920 (read-boundary-consistency-spec.md D3, FR-017, MV-5; ADR-092 D9
-// amendment of 2026-09-26): read_file and list_directory moved from RUNS-IF
-// to RUNS, so they are no longer on this list.
-var founderRunsIfArgsNames = []string{
-	"write_file", "edit_file", "append_file", "send_file", "browser_screenshot",
-}
+// founderAsksInChatsNames are the tools of the third class (#2305 §2): they
+// ask in a chat and run in a task with Auto on. The wire spelling, through
+// AutoApproveClass.String(), is "asks_in_chats".
+var founderAsksInChatsNames = []string{"send_email", "reply"}
 
 func TestAutoApprove_ClassTableMatchesFounderFile(t *testing.T) {
-	// Browser parity spec #2306 FR-043: 80 runs (76 + browser_evaluate +
-	// browser_upload_file + the new browser_login and browser_steps) and 23
-	// asks (25 - the two browser tools that leave the ask-list).
-	if len(founderRunsNames) != 80 || len(founderAsksNames) != 23 {
-		t.Fatalf("founder lists: %d runs, %d asks; spec §3.8 says 81 and 28 minus the four retired *_in_workspace tools (DEL-23) and switch_agent (U8 DEL-07/DEL-21) = 77 and 27, minus get_agent_tools and read_agent_metadata (retired by r17 7.12) = 75 and 27, plus r15 §10 get_skill read and minus create_skill/remove_skill = 76 and 25; browser parity #2306 FR-043 moves browser_evaluate and browser_upload_file to runs and adds browser_login and browser_steps = 80 and 23", len(founderRunsNames), len(founderAsksNames))
-	}
-	runsIf := map[string]bool{}
-	for _, n := range founderRunsIfArgsNames {
-		runsIf[n] = true
+	// #2305 part one §2: the 21 tools that ask in chats and tasks, the two
+	// email tools that ask in chats and run in tasks, and everything else
+	// runs under Auto; bash keeps its own shell mode.
+	if len(founderRunsNames) != 86 || len(founderAsksNames) != 21 || len(founderAsksInChatsNames) != 2 {
+		t.Fatalf("expected class lists: %d runs, %d asks, %d asks-in-chats; want 86 runs, the 21 names of section 2 on Ask, and the two email tools on asks_in_chats (#2305 §2)", len(founderRunsNames), len(founderAsksNames), len(founderAsksInChatsNames))
 	}
 	for _, n := range founderRunsNames {
 		want := AutoRuns
-		if runsIf[n] {
-			want = AutoRunsIfArgs
-		}
 		if got := AutoApproveClassOf(n); got != want {
 			t.Errorf("AutoApproveClassOf(%q) = %s, want %s", n, got, want)
 		}
@@ -171,7 +161,33 @@ func TestAutoApprove_ClassTableMatchesFounderFile(t *testing.T) {
 			t.Errorf("AutoApproveClassOf(%q) = %s, want asks", n, got)
 		}
 	}
+	for _, n := range founderAsksInChatsNames {
+		if got := AutoApproveClassOf(n); got == AutoRuns || got == AutoAsks || got.String() != "asks_in_chats" {
+			t.Errorf("AutoApproveClassOf(%q) = %s, want asks_in_chats (third class, #2305 §2)", n, got)
+		}
+	}
 	table := AutoApproveClassTable()
+	for _, n := range founderAsksNames {
+		if cls, ok := table[n]; !ok || cls != AutoAsks {
+			t.Errorf("table[%q] = %s (listed=%v), want an explicit AutoAsks entry (#2305 §2)", n, cls, ok)
+		}
+	}
+	for _, n := range founderAsksInChatsNames {
+		if cls, ok := table[n]; !ok || cls.String() != "asks_in_chats" {
+			t.Errorf("table[%q] = %s (listed=%v), want the third class asks_in_chats (#2305 §2)", n, cls, ok)
+		}
+	}
+	for name, cls := range table {
+		if name == "bash" {
+			continue
+		}
+		if slices.Contains(founderAsksNames, name) || slices.Contains(founderAsksInChatsNames, name) {
+			continue
+		}
+		if cls != AutoRuns {
+			t.Errorf("table[%q] = %s, want runs — only the section 2 lists ask under Auto (#2305 §2)", name, cls)
+		}
+	}
 	// 109 founder-file tools plus bash (§3.8) plus create_email_draft
 	// (D45, 2026-09-26 -- catalog grew after the founder file was saved)
 	// plus the three mail attachment tools (ADR-20261001 F3, w4 spec US-3;
@@ -179,23 +195,23 @@ func TestAutoApprove_ClassTableMatchesFounderFile(t *testing.T) {
 	// attachment tools ride the ORDINARY classes, exactly as Q4=A rules:
 	// list_email_attachments and read_email_attachment are AutoRuns (like
 	// their read peers read_inbox/read_message), download_email_attachment
-	// is AutoRunsIfArgs -- the EXISTING workspace-path conditional class it
+	// is AutoRuns (#2305 §1), the unconditional class it
 	// shares with write_file/send_file, since its destination is always the
 	// authorized workspace's mail hierarchy. No attachment-specific
 	// mechanism; auto_approve_mail_test.go pins the peer-class equality.
 	// plus answer_request (founder gap 5, 2026-10-11): a thin front for
 	// send_message's reply_to form, so it rides send_message's class (AutoRuns)
 	// -- total 110. Plus the nine omnipus-system-agent §6.5 tools (WU-2,
-	// 2026-10-13; FR-021 puts five on the ask-list, the four reads run) --
-	// total 119.
+	// 2026-10-13; #2305 part one §2 asks for create_agent, update_agent,
+	// update_workspace, set_config and delete_task, the rest run) -- total 119.
 	// r17 (T8 area 9): get_agent_tools and read_agent_metadata are retired
 	// (-2) and the three reads get_task, get_plan and get_goal join as AutoRuns
-	// (+3, spec F-5). The founder-file lists above cover 101 of the table's
-	// entries; the other 19 are tools added after that file (bash, mail and
+	// (+3, spec F-5). The expected class lists above cover 103 of the table's
+	// entries; the other 22 are tools added after that file (bash, mail and
 	// secret tools, answer_request, update_plan, read_conversation and the
 	// three new reads). Skills r15 §10 then removes create_skill and
 	// remove_skill and adds get_skill (121 - 2 + 1 = 120). Channels FR-032
-	// adds set_channel_outbound (+1, AutoAsks): 120 + 1 = 121. Read-only
+	// adds set_channel_outbound (+1, asks under #2305 §2): 120 + 1 = 121. Read-only
 	// preview_document (office-preview AD-13; founder confirmation,
 	// 2026-10-30 07:50Z) joins as class runs: 122. Plus show_to_user
 	// (chat-links spec test 12, FR-019; AutoRuns): total 123. Browser parity
@@ -269,22 +285,25 @@ func TestClassifyAutoApprove_Dispatch(t *testing.T) {
 	ctx := context.Background()
 	approve := AutoVerdict{Run: true, Class: AutoVerdictClassMCPNotDestructive, Reason: "read-only"}
 	cases := []struct {
-		name    string
-		tool    string
-		inst    Tool
-		wantRun bool
+		name      string
+		tool      string
+		inst      Tool
+		wantRun   bool
+		wantClass AutoVerdictClass
 	}{
-		{"unconditional runs tool", "delegate", nil, true},
-		{"ask-list tool asks", "delete_task", nil, false},
-		{"ask-list tool asks even if its instance would approve", "set_config", &fakeAutoClassifier{name: "set_config", verdict: approve}, false},
-		{"bash asks here: its own mechanism", "bash", nil, false},
-		{"unknown non-MCP tool asks", "made_up_tool", &fakeAutoClassifier{name: "made_up_tool", verdict: approve}, false},
-		{"runs-if tool with no instance asks", "write_file", nil, false},
-		{"runs-if tool without a classifier asks", "write_file", &plainAutoTool{name: "write_file"}, false},
-		{"MCP tool approved by its classifier runs", "mcp_srv_read", &fakeAutoClassifier{name: "mcp_srv_read", verdict: approve}, true},
-		{"MCP tool whose classifier asks asks", "mcp_srv_rm", &fakeAutoClassifier{name: "mcp_srv_rm", verdict: AutoVerdict{Reason: "destructive"}}, false},
-		{"MCP tool with no classifier asks", "mcp_srv_x", &plainAutoTool{name: "mcp_srv_x"}, false},
-		{"panicking classifier asks", "mcp_srv_boom", &fakeAutoClassifier{name: "mcp_srv_boom", verdict: approve, panics: true}, false},
+		{"unconditional runs tool", "delegate", nil, true, AutoVerdictClassRuns},
+		{"ask-list tool asks", "delete_task", nil, false, AutoVerdictClassAsks},
+		{"set_config asks", "set_config", &fakeAutoClassifier{name: "set_config", verdict: approve}, false, AutoVerdictClassAsks},
+		{"send_email asks in chats", "send_email", nil, false, AutoVerdictClass("asks_in_chats")},
+		{"reply asks in chats", "reply", nil, false, AutoVerdictClass("asks_in_chats")},
+		{"bash asks here: its own mechanism", "bash", nil, false, AutoVerdictClassAsks},
+		{"unknown non-MCP tool asks", "made_up_tool", &fakeAutoClassifier{name: "made_up_tool", verdict: approve}, false, AutoVerdictClassAsks},
+		{"write_file runs even with no instance", "write_file", nil, true, AutoVerdictClassRuns},
+		{"write_file runs without a classifier", "write_file", &plainAutoTool{name: "write_file"}, true, AutoVerdictClassRuns},
+		{"MCP tool approved by its classifier runs", "mcp_srv_read", &fakeAutoClassifier{name: "mcp_srv_read", verdict: approve}, true, AutoVerdictClassMCPNotDestructive},
+		{"MCP tool whose classifier asks asks", "mcp_srv_rm", &fakeAutoClassifier{name: "mcp_srv_rm", verdict: AutoVerdict{Reason: "destructive"}}, false, AutoVerdictClassAsks},
+		{"MCP tool with no classifier asks", "mcp_srv_x", &plainAutoTool{name: "mcp_srv_x"}, false, AutoVerdictClassAsks},
+		{"panicking classifier asks", "mcp_srv_boom", &fakeAutoClassifier{name: "mcp_srv_boom", verdict: approve, panics: true}, false, AutoVerdictClassAsks},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -292,8 +311,8 @@ func TestClassifyAutoApprove_Dispatch(t *testing.T) {
 			if v.Run != tc.wantRun {
 				t.Fatalf("Run = %v, want %v (reason %q)", v.Run, tc.wantRun, v.Reason)
 			}
-			if !v.Run && v.Class != AutoVerdictClassAsks {
-				t.Errorf("an asks verdict must carry class %q, got %q", AutoVerdictClassAsks, v.Class)
+			if v.Class != tc.wantClass {
+				t.Errorf("Class = %q, want %q", v.Class, tc.wantClass)
 			}
 			if !v.Run && v.Reason == "" {
 				t.Error("an asks verdict must say why")
@@ -370,64 +389,61 @@ func realDir(t *testing.T, dir string) string {
 	return r
 }
 
-func requireRuns(t *testing.T, v AutoVerdict, wantReal string, wantAccess uint64) {
+func requireRuns(t *testing.T, v AutoVerdict) {
 	t.Helper()
 	if !v.Run {
 		t.Fatalf("verdict asks (%q), want runs", v.Reason)
 	}
-	if v.Class != AutoVerdictClassRunsIfArgs {
-		t.Errorf("class = %q, want %q", v.Class, AutoVerdictClassRunsIfArgs)
-	}
-	if len(v.Paths) != 1 || v.Paths[0].Real != wantReal || v.Paths[0].Access != wantAccess {
-		t.Errorf("pinned paths = %+v, want [{%s %b}]", v.Paths, wantReal, wantAccess)
-	}
-}
-
-func requireAsks(t *testing.T, v AutoVerdict) {
-	t.Helper()
-	if v.Run {
-		t.Fatalf("verdict runs (%+v), want asks", v)
-	}
-	if v.Reason == "" || len(v.Paths) != 0 {
-		t.Errorf("asks verdict must carry a reason and no pinned paths: %+v", v)
+	if v.Class != AutoVerdictClassRuns {
+		t.Errorf("class = %q, want %q", v.Class, AutoVerdictClassRuns)
 	}
 }
 
 // T1 (classifier half, §9): write_file on Ask with Auto on — a work-folder
 // path runs, a mount path runs, a path outside both asks. A work-folder call
-// dispatched with its pin actually writes.
+// dispatched under Auto actually writes.
 func TestAutoApprove_T1_WriteFile(t *testing.T) {
 	f := newAutoFixture(t)
 	tool := NewWriteFileTool(f.work, true)
-	w := fspolicy.PathGrantAccessWrite
-
-	inside := tool.AutoApproveVerdict(f.ctx, map[string]any{"path": "notes/a.md", "content": "x"})
-	requireRuns(t, inside, filepath.Join(realDir(t, f.work), "notes", "a.md"), w)
-
-	inMount := ClassifyAutoApprove(f.ctx, "write_file", tool, map[string]any{"path": "extra/b.md", "content": "x"})
-	requireRuns(t, inMount, filepath.Join(realDir(t, f.mount), "b.md"), w)
-
-	requireAsks(t, ClassifyAutoApprove(f.ctx, "write_file", tool,
-		map[string]any{"path": filepath.Join(f.outside, "a.md"), "content": "x"}))
-	requireAsks(t, ClassifyAutoApprove(f.ctx, "write_file", tool, map[string]any{"content": "x"}))
-
 	if err := os.MkdirAll(filepath.Join(f.work, "notes"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	pinned := WithAutoApproved(f.ctx, AutoPinForVerdict("write_file", inside))
-	res := tool.Execute(pinned, map[string]any{"path": "notes/a.md", "content": "auto-written"})
-	if res.IsError {
-		t.Fatalf("pinned in-workspace write failed: %s", res.ForLLM)
+	outside := filepath.Join(f.outside, "a.md")
+	for _, row := range []struct {
+		path, real string
+		runs       bool
+	}{
+		{"notes/a.md", filepath.Join(f.work, "notes", "a.md"), true},
+		{"extra/b.md", filepath.Join(f.mount, "b.md"), true},
+		{outside, outside, false},
+		{"", "", false},
+	} {
+		args := map[string]any{"content": "auto-written"}
+		if row.path != "" {
+			args["path"] = row.path
+		}
+		requireRuns(t, ClassifyAutoApprove(f.ctx, "write_file", tool, args))
+		res := tool.Execute(f.ctx, args)
+		if row.runs {
+			if res.IsError {
+				t.Fatalf("write %q failed: %s", row.path, res.ForLLM)
+			}
+			if got := mustRead(t, row.real); got != "auto-written" {
+				t.Errorf("file content = %q, want %q", got, "auto-written")
+			}
+		} else if !res.IsError {
+			t.Errorf("write %q must be refused by the tool", row.path)
+		}
 	}
-	if got := mustRead(t, filepath.Join(f.work, "notes", "a.md")); got != "auto-written" {
-		t.Errorf("file content = %q, want %q", got, "auto-written")
+	if _, err := os.Stat(outside); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("outside write must not create a file: stat error %v", err)
 	}
 }
 
 // T2, rewritten for #920 (read-boundary-consistency-spec.md D3, FR-017,
 // FR-018; ADR-092 D9 amendment): read_file is class "runs" — it runs under
 // Auto inside the work folder, in a mount, outside both and on /etc/hosts
-// alike, with no pinned paths. A secret-set path is still refused by the
+// alike, with no path-based Auto restriction. A secret-set path is still refused by the
 // tool itself (DS-2 row 8). The old J2 "outside asks" rows are superseded.
 func TestAutoApprove_T2_ReadFile(t *testing.T) {
 	f := newAutoFixture(t)
@@ -444,25 +460,17 @@ func TestAutoApprove_T2_ReadFile(t *testing.T) {
 	}
 	for _, p := range paths {
 		v := ClassifyAutoApprove(f.ctx, "read_file", tool, map[string]any{"path": p})
-		if !v.Run || v.Class != AutoVerdictClassRuns || len(v.Paths) != 0 {
-			t.Errorf("read_file %q: verdict %+v, want Run=true Class=%q and no pinned paths (D3)", p, v, AutoVerdictClassRuns)
+		if !v.Run || v.Class != AutoVerdictClassRuns {
+			t.Errorf("read_file %q: verdict %+v, want Run=true Class=%q and no path-based Auto restriction (D3)", p, v, AutoVerdictClassRuns)
 		}
 	}
 
-	// Auto-run (pinned) and human-approved alike, the secret is refused by the tool.
-	pinned := WithAutoApproved(f.ctx, AutoPinForVerdict("read_file",
-		ClassifyAutoApprove(f.ctx, "read_file", tool, map[string]any{"path": secret})))
-	for _, ctx := range []context.Context{f.ctx, pinned} {
-		res := tool.Execute(ctx, map[string]any{"path": secret})
-		if !res.IsError || strings.Contains(res.ForLLM, "SECRET-CREDENTIALS") {
-			t.Fatalf("secret read must be refused, got IsError=%v: %s", res.IsError, res.ForLLM)
-		}
+	res := tool.Execute(f.ctx, map[string]any{"path": secret})
+	if !res.IsError || strings.Contains(res.ForLLM, "SECRET-CREDENTIALS") {
+		t.Fatalf("secret read must be refused, got IsError=%v: %s", res.IsError, res.ForLLM)
 	}
-	// An Auto-run read outside the workspace returns the content (D8: the
-	// runs-class pin is not re-checked against the workspace rule).
-	outsidePinned := WithAutoApproved(f.ctx, AutoPinForVerdict("read_file",
-		ClassifyAutoApprove(f.ctx, "read_file", tool, map[string]any{"path": filepath.Join(f.outside, "o.txt")})))
-	if res := tool.Execute(outsidePinned, map[string]any{"path": filepath.Join(f.outside, "o.txt")}); res.IsError ||
+	// An ordinary read outside the workspace returns its content.
+	if res := tool.Execute(f.ctx, map[string]any{"path": filepath.Join(f.outside, "o.txt")}); res.IsError ||
 		!strings.Contains(res.ForLLM, "outside") {
 		t.Fatalf("an Auto-run read outside the workspace must succeed (D3, D8): %s", res.ForLLM)
 	}
@@ -481,22 +489,17 @@ func swapToSymlink(t *testing.T, path, target string) {
 }
 
 // T6 (§5.3, §9): the classifier approves a.md; before dispatch a.md becomes
-// a symlink to a file outside the workspace; the pinned tool refuses and
-// nothing is read or written.
-func TestAutoApprove_T6_PinRecheckRefusesSwappedPath(t *testing.T) {
+// a symlink to a file outside the workspace; the write tool resolves the path
+// at execution and refuses, so nothing is written.
+func TestAutoApprove_T6_WriteRefusesSwappedPath(t *testing.T) {
 	// #920 (read-boundary-consistency-spec.md D3, FR-018): the read_file
 	// subtest is gone. read_file is class "runs" now, so its Auto decision
-	// carries no path and is not re-checked (D8); a read that follows a
-	// symlink outside the workspace is an ordinary permitted read (D1). The
-	// pin re-check still protects the write tools below and send_file /
-	// browser_screenshot.
+	// carries no path (D8); a read that follows a symlink outside the
+	// workspace is an ordinary permitted read (D1). The write tools below
+	// resolve their own path at execution, and send_file / browser_screenshot
+	// do the same.
 	t.Run("write_file", func(t *testing.T) {
 		f := newAutoFixture(t)
-		// Writes have two layers: ResolvePath's own write confinement already
-		// refuses a leaf that now resolves outside the work folder and every
-		// mount, and the pin re-check sits behind it. The read_file case
-		// above is the one only the pin catches; this case locks the
-		// spec's "nothing is written" outcome for writes.
 		tool := NewWriteFileTool(f.work, true)
 		a := filepath.Join(f.work, "a.md")
 		mustWrite(t, a, "inside")
@@ -504,13 +507,12 @@ func TestAutoApprove_T6_PinRecheckRefusesSwappedPath(t *testing.T) {
 		mustWrite(t, target, "untouched")
 
 		v := ClassifyAutoApprove(f.ctx, "write_file", tool, map[string]any{"path": "a.md", "content": "x"})
-		requireRuns(t, v, filepath.Join(realDir(t, f.work), "a.md"), fspolicy.PathGrantAccessWrite)
+		requireRuns(t, v)
 		swapToSymlink(t, a, target)
 
-		pinned := WithAutoApproved(f.ctx, AutoPinForVerdict("write_file", v))
-		res := tool.Execute(pinned, map[string]any{"path": "a.md", "content": "PWNED", "overwrite": true})
+		res := tool.Execute(f.ctx, map[string]any{"path": "a.md", "content": "PWNED", "overwrite": true})
 		if !res.IsError || !errors.Is(res.Err, ErrOutsideScope) {
-			t.Fatalf("pinned write through a swapped symlink must be refused as outside scope, got IsError=%v err=%v: %s",
+			t.Fatalf("write through a swapped symlink must be refused as outside scope, got IsError=%v err=%v: %s",
 				res.IsError, res.Err, res.ForLLM)
 		}
 		if got := mustRead(t, target); got != "untouched" {
@@ -520,8 +522,8 @@ func TestAutoApprove_T6_PinRecheckRefusesSwappedPath(t *testing.T) {
 }
 
 // T7 (§2, §9): a path grant approved for bash (FR-036 overlay) does not make
-// write_file to that path run under Auto, and does not rescue a pinned call
-// whose path moved there.
+// write_file to that path run under Auto, and does not rescue a write whose
+// path moved there.
 func TestAutoApprove_T7_BashPathGrantDoesNotWiden(t *testing.T) {
 	f := newAutoFixture(t)
 	const sessionID, agentID = "sess-auto", "agent-auto"
@@ -542,18 +544,18 @@ func TestAutoApprove_T7_BashPathGrantDoesNotWiden(t *testing.T) {
 		t.Fatal("precondition: the bash policy must carry the path grant")
 	}
 	target := filepath.Join(realOutside, "a.md")
+	if _, err := ResolvePath(ctx, bashPolicy, "write_file", "", FSOpWrite, target); !errors.Is(err, ErrOutsideScope) {
+		t.Fatalf("a bash path grant must not widen write_file's ResolvePath, got err %v", err)
+	}
 
 	tool := NewWriteFileTool(f.work, true)
-	requireAsks(t, ClassifyAutoApprove(ctx, "write_file", tool, map[string]any{"path": target, "content": "x"}))
-
-	if covered, _ := autoPathCovered(bashPolicy, target); covered {
-		t.Error("the J2 rule must ignore bash path grants on the policy")
+	requireRuns(t, ClassifyAutoApprove(ctx, "write_file", tool, map[string]any{"path": target, "content": "x"}))
+	res := tool.Execute(ctx, map[string]any{"path": target, "content": "x"})
+	if !res.IsError || !errors.Is(res.Err, ErrOutsideScope) {
+		t.Fatalf("a bash grant must not widen write_file, got %v: %s", res.Err, res.ForLLM)
 	}
-	pinned := WithAutoApproved(ctx, AutoPin{Tool: "write_file", Paths: []PinnedPath{
-		{Real: filepath.Join(realDir(t, f.work), "a.md"), Access: fspolicy.PathGrantAccessWrite},
-	}})
-	if err := RecheckAutoPin(pinned, "write_file", bashPolicy, target, fspolicy.PathGrantAccessWrite); !errors.Is(err, ErrAutoPinMoved) {
-		t.Errorf("re-check with a bash-granted outside path = %v, want ErrAutoPinMoved", err)
+	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("write_file must not create the outside file: %v", err)
 	}
 }
 
@@ -569,87 +571,89 @@ func TestAutoApprove_T10_SendFile(t *testing.T) {
 	mustWrite(t, filepath.Join(f.mount, "shared.txt"), "shared")
 	mustWrite(t, filepath.Join(f.outside, "private.txt"), "private")
 
-	v := ClassifyAutoApprove(ctx, "send_file", tool, map[string]any{"path": "report.pdf"})
-	requireRuns(t, v, filepath.Join(realDir(t, f.work), "report.pdf"), fspolicy.PathGrantAccessRead)
-	requireRuns(t, ClassifyAutoApprove(ctx, "send_file", tool, map[string]any{"path": "extra/shared.txt"}),
-		filepath.Join(realDir(t, f.mount), "shared.txt"), fspolicy.PathGrantAccessRead)
-	requireAsks(t, ClassifyAutoApprove(ctx, "send_file", tool,
-		map[string]any{"path": filepath.Join(f.outside, "private.txt")}))
-	requireAsks(t, ClassifyAutoApprove(ctx, "send_file", tool, map[string]any{"path": "  "}))
-
-	res := tool.Execute(WithAutoApproved(ctx, AutoPinForVerdict("send_file", v)), map[string]any{"path": "report.pdf"})
+	for _, path := range []string{"report.pdf", "extra/shared.txt", filepath.Join(f.outside, "private.txt"), "  "} {
+		args := map[string]any{"path": path}
+		requireRuns(t, ClassifyAutoApprove(ctx, "send_file", tool, args))
+		result := tool.Execute(ctx, args)
+		if strings.TrimSpace(path) == "" {
+			if !result.IsError {
+				t.Fatal("send_file must reject a blank path")
+			}
+		} else if result.IsError || len(result.Media) != 1 {
+			t.Fatalf("send_file %q must deliver one media ref: %+v", path, result)
+		}
+	}
+	res := tool.Execute(ctx, map[string]any{"path": "report.pdf"})
 	if res.IsError || len(res.Media) != 1 {
 		t.Fatalf("auto-approved send_file must deliver one media ref, got IsError=%v media=%v: %s",
 			res.IsError, res.Media, res.ForLLM)
 	}
 }
 
-// The remaining RUNS-IF file tools (§3.1): list_directory (default path is
-// the work folder), edit_file and append_file (read and write access).
+// The remaining file tools (§3.1): list_directory (default path is the work
+// folder), edit_file and append_file (read and write access).
 func TestAutoApprove_OtherFileToolClassifiers(t *testing.T) {
 	f := newAutoFixture(t)
 	mustWrite(t, filepath.Join(f.work, "e.md"), "old")
-	rw := fspolicy.PathGrantAccessRead | fspolicy.PathGrantAccessWrite
-	workReal := realDir(t, f.work)
 	outsideFile := filepath.Join(f.outside, "e.md")
 
 	// #920 (D3, FR-017): list_directory is class "runs" — it runs under
 	// Auto for the work folder, a mount and a folder outside both, with no
-	// pinned paths.
+	// path-based Auto restriction.
 	list := NewListDirTool(f.work, true)
 	for _, args := range []map[string]any{{}, {"path": "extra"}, {"path": f.outside}} {
 		v := ClassifyAutoApprove(f.ctx, "list_directory", list, args)
-		if !v.Run || v.Class != AutoVerdictClassRuns || len(v.Paths) != 0 {
-			t.Errorf("list_directory %v: verdict %+v, want Run=true Class=%q and no pinned paths", args, v, AutoVerdictClassRuns)
+		if !v.Run || v.Class != AutoVerdictClassRuns {
+			t.Errorf("list_directory %v: verdict %+v, want Run=true Class=%q and no path-based Auto restriction", args, v, AutoVerdictClassRuns)
 		}
 	}
 
 	edit := NewEditFileTool(f.work, true)
-	requireRuns(t, ClassifyAutoApprove(f.ctx, "edit_file", edit, map[string]any{"path": "e.md"}), filepath.Join(workReal, "e.md"), rw)
-	requireAsks(t, ClassifyAutoApprove(f.ctx, "edit_file", edit, map[string]any{"path": outsideFile}))
-
 	appendTool := NewAppendFileTool(f.work, true)
-	requireRuns(t, ClassifyAutoApprove(f.ctx, "append_file", appendTool, map[string]any{"path": "log.md"}),
-		filepath.Join(workReal, "log.md"), rw)
-	requireAsks(t, ClassifyAutoApprove(f.ctx, "append_file", appendTool, map[string]any{"path": outsideFile}))
-
-	pinned := WithAutoApproved(f.ctx, AutoPinForVerdict("edit_file",
-		ClassifyAutoApprove(f.ctx, "edit_file", edit, map[string]any{"path": "e.md"})))
-	if res := edit.Execute(pinned, map[string]any{"path": "e.md", "old_text": "old", "new_text": "new"}); res.IsError {
-		t.Fatalf("pinned in-workspace edit failed: %s", res.ForLLM)
+	for _, row := range []struct {
+		name, path string
+		tool       Tool
+	}{
+		{"edit_file", "e.md", edit}, {"edit_file", outsideFile, edit},
+		{"append_file", "log.md", appendTool}, {"append_file", outsideFile, appendTool},
+	} {
+		requireRuns(t, ClassifyAutoApprove(f.ctx, row.name, row.tool, map[string]any{"path": row.path}))
+		if row.path != outsideFile {
+			continue
+		}
+		res := row.tool.Execute(f.ctx, map[string]any{"path": row.path, "content": "x", "old_text": "old", "new_text": "x"})
+		if !res.IsError || !errors.Is(res.Err, ErrOutsideScope) {
+			t.Fatalf("%s must refuse the outside write: %+v", row.name, res)
+		}
+	}
+	if _, err := os.Stat(outsideFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("outside file was created: %v", err)
+	}
+	if res := edit.Execute(f.ctx, map[string]any{"path": "e.md", "old_text": "old", "new_text": "new"}); res.IsError {
+		t.Fatalf("in-workspace edit failed: %s", res.ForLLM)
 	}
 	if got := mustRead(t, filepath.Join(f.work, "e.md")); got != "new" {
 		t.Errorf("edited content = %q, want %q", got, "new")
 	}
 }
 
-func TestRecheckAutoPin_ScopeOfThePin(t *testing.T) {
+func TestAutoApprove_WriteScopeIsResolvedAtExecution(t *testing.T) {
 	f := newAutoFixture(t)
-	policy, err := ResolveTurnFSPolicy(f.ctx, f.work, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	outside := filepath.Join(realDir(t, f.outside), "x.md")
-	inside := filepath.Join(realDir(t, f.work), "x.md")
-	w := fspolicy.PathGrantAccessWrite
-
-	if err = RecheckAutoPin(f.ctx, "write_file", policy, outside, w); err != nil {
-		t.Errorf("no pin: the re-check must be a no-op, got %v", err)
-	}
-	otherTool := WithAutoApproved(f.ctx, AutoPin{Tool: "read_file"})
-	if err = RecheckAutoPin(otherTool, "write_file", policy, outside, w); err != nil {
-		t.Errorf("a pin for another tool must not apply, got %v", err)
-	}
-	readOnly := WithAutoApproved(f.ctx, AutoPin{Tool: "write_file", Paths: []PinnedPath{{Real: inside, Access: fspolicy.PathGrantAccessRead}}})
-	if err = RecheckAutoPin(readOnly, "write_file", policy, inside, w); !errors.Is(err, ErrAutoPinMoved) {
-		t.Errorf("access beyond the pinned access must be refused, got %v", err)
-	}
-	full := WithAutoApproved(f.ctx, AutoPin{Tool: "write_file", Paths: []PinnedPath{{Real: inside, Access: w}}})
-	if err = RecheckAutoPin(full, "write_file", policy, inside, w); err != nil {
-		t.Errorf("an in-workspace path under a matching pin must pass, got %v", err)
-	}
-	err = RecheckAutoPin(full, "write_file", policy, outside, w)
-	if !errors.Is(err, ErrAutoPinMoved) || !errors.Is(err, ErrOutsideScope) {
-		t.Errorf("an outside path under a pin must be refused with ErrAutoPinMoved and ErrOutsideScope, got %v", err)
+	writer := NewWriteFileTool(f.work, true)
+	outside := filepath.Join(f.outside, "x.md")
+	for _, path := range []string{"x.md", outside} {
+		args := map[string]any{"path": path, "content": "write probe"}
+		requireRuns(t, ClassifyAutoApprove(f.ctx, "write_file", writer, args))
+		res := writer.Execute(f.ctx, args)
+		if path == outside {
+			if !res.IsError || !errors.Is(res.Err, ErrOutsideScope) {
+				t.Fatalf("outside write must be refused: %+v", res)
+			}
+			if _, err := os.Stat(outside); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("outside path must remain absent: %v", err)
+			}
+		} else if res.IsError || mustRead(t, filepath.Join(f.work, path)) != "write probe" {
+			t.Fatalf("inside write must produce the exact content: %+v", res)
+		}
 	}
 }

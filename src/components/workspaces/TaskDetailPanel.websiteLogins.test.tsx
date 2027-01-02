@@ -184,7 +184,7 @@ describe('TaskDetailPanel — Website logins field (FR-051)', () => {
     const agent = await screen.findByText('Agent')
     const heading = await screen.findByText('Website logins')
     expect(agent.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(screen.getByText('Logins this task may use when it runs by itself.')).toBeInTheDocument()
+    expect(screen.getByText('With Auto off, the task may use these logins without asking.')).toBeInTheDocument()
   })
 
   it('one tick box per login — site, name, user name — none ticked at first', async () => {
@@ -327,7 +327,7 @@ describe('TaskDetailPanel — Website logins field (FR-051)', () => {
     // The field is rendered (explaining line) and shows a loading affordance
     // as in the "Private secrets" list (aria-busy or a status region) — not
     // the "no logins" line, which would mean an empty list was loaded.
-    expect(await screen.findByText('Logins this task may use when it runs by itself.')).toBeInTheDocument()
+    expect(await screen.findByText('With Auto off, the task may use these logins without asking.')).toBeInTheDocument()
     expect(document.querySelector('[aria-busy="true"], [role="status"]')).not.toBeNull()
     expect(screen.queryByText(/This agent has no website logins here\./)).not.toBeInTheDocument()
   })

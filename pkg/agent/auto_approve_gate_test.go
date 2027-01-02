@@ -31,21 +31,17 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
-// goldenAutoAskList is the founder file's catalog "asks" entries (§3),
-// copied literally, as amended: minus DEL-23 and r15 §10's retired
-// create_skill/remove_skill (28 → 25), and minus browser_evaluate and
-// browser_upload_file, which FR-043 (browser parity #2306) moves to
-// AutoRuns — under Auto-approve on neither asks, so neither prompts here
-// (25 → 23). Under Auto each remaining entry still prompts.
+// #2305 part one §2: the 21 tools that ask in chats and tasks under Auto.
 var goldenAutoAskList = []string{
-	"request_mount", "install_skill", "environment_setup", "serve_web",
-	"send_email", "reply", "delete_task",
-	"set_config", "run_doctor", "configure_provider", "test_provider",
-	"enable_channel", "disable_channel", "configure_channel", "test_channel",
-	"add_mcp_server", "remove_mcp_server", "create_agent", "update_agent", "delete_agent",
-	"update_workspace", "delete_workspace",
-	"edit_skill", // r15 §10 retires create_skill/remove_skill; editing still asks.
+	"request_mount", "set_agent_permissions", "create_agent", "update_agent", "delete_agent",
+	"update_workspace", "delete_workspace", "set_config", "configure_provider", "add_mcp_server",
+	"remove_mcp_server", "connect_channel", "configure_channel", "enable_channel", "set_channel_outbound",
+	"connect_mailbox", "remove_secret", "select_secret_version", "install_skill", "edit_skill", "delete_task",
 }
+
+// goldenAutoAskInChatsList: the two email tools ask in a chat and run in a task
+// with Auto on (#2305 part one §2). A chat turn is driven here, so both ask.
+var goldenAutoAskInChatsList = []string{"send_email", "reply"}
 
 // autoRunsSample is T4's sample of unconditional RUNS tools (§9 T4).
 var autoRunsSample = []string{"delegate", "browser_navigate", "send_message", "knowledge_edit", "get_config"}
@@ -64,17 +60,28 @@ func runStubTurn(t *testing.T, autoApprove bool, names []string) (*autoRecording
 	return approver, stubs, al
 }
 
-// T3: every ASKS tool on Ask with Auto on (kernel sandbox enforcing) still
-// prompts, exactly once, and runs only after that approval.
-func TestAutoApprove_T3_AskListToolsStillPrompt(t *testing.T) {
-	require.Len(t, goldenAutoAskList, 23, "28 historical asks minus DEL-23 and r15 §10's two retired verbs, minus browser_evaluate and browser_upload_file (FR-043 moves both to AutoRuns)")
+// Under Auto with a kernel sandbox enforcing, the 21 tools of #2305 §2 and
+// the two email tools prompt once each in a chat, and the other tools run
+// without a prompt.
+func TestAutoApprove_T3_OnlyDeleteToolsPrompt(t *testing.T) {
+	require.Len(t, goldenAutoAskList, 21, "#2305 part one §2: the 21 tools that ask in chats and tasks")
+	require.Len(t, goldenAutoAskInChatsList, 2, "#2305 part one §2: the two email tools")
 	withKernelSandbox(t)
-	approver, stubs, _ := runStubTurn(t, true, goldenAutoAskList)
-	assert.Len(t, approver.requests(), len(goldenAutoAskList))
-	for _, name := range goldenAutoAskList {
-		assert.Equal(t, 1, approver.countFor(name), "%s is on the ask-list and must prompt once under Auto", name)
+	nowRuns := []string{
+		"environment_setup", "serve_web", "browser_evaluate", "browser_upload_file",
+		"run_doctor", "test_provider", "disable_channel", "test_channel",
+	}
+	prompting := append(append([]string(nil), goldenAutoAskList...), goldenAutoAskInChatsList...)
+	names := append(append([]string(nil), prompting...), nowRuns...)
+	approver, stubs, _ := runStubTurn(t, true, names)
+	for _, name := range nowRuns {
+		assert.Zero(t, approver.countFor(name), "#2305 §2: %s runs without a card", name)
+		assert.Equal(t, int32(1), stubs[name].calls.Load(), "%s must still run once", name)
+	}
+	assert.Len(t, approver.requests(), len(prompting))
+	for _, name := range prompting {
+		assert.Equal(t, 1, approver.countFor(name), "%s must prompt once under Auto in a chat", name)
 		assert.Equal(t, int32(1), stubs[name].calls.Load(), "%s runs after the human approved it", name)
-		assert.False(t, stubs[name].pinned.Load(), "%s was prompted, so no Auto decision is pinned", name)
 	}
 }
 
@@ -98,7 +105,6 @@ func TestAutoApprove_T4_T11_T12_RunsToolsRunWithoutPrompt(t *testing.T) {
 	for _, name := range autoRunsSample {
 		assert.Zero(t, approver.countFor(name), "T4: %s is RUNS and must not prompt under Auto", name)
 		assert.Equal(t, int32(1), stubs[name].calls.Load(), "T4: %s must run", name)
-		assert.True(t, stubs[name].pinned.Load(), "T4: the Auto decision must be pinned on %s's context", name)
 		sessionID, agentID := stubs[name].identity()
 		require.NotEmpty(t, sessionID)
 		assert.False(t, al.ApprovalGrants().IsAllowed(sessionID, agentID, name, map[string]any{}),
@@ -141,10 +147,9 @@ func TestAutoApprove_T5_InactiveAutoPrompts(t *testing.T) {
 			} else {
 				sandbox.RegisterTurnPolicyBase(nil)
 			}
-			approver, stubs, _ := runStubTurn(t, false, autoRunsSample)
+			approver, _, _ := runStubTurn(t, false, autoRunsSample)
 			for _, name := range autoRunsSample {
 				assert.Equal(t, 1, approver.countFor(name), "%s must prompt when Auto is off", name)
-				assert.False(t, stubs[name].pinned.Load(), "%s must carry no Auto pin", name)
 			}
 		})
 	}
@@ -174,7 +179,6 @@ func TestAutoApprove_T5b_AutoOnNoKernelSandboxStillRuns(t *testing.T) {
 	for _, name := range autoRunsSample {
 		assert.Zero(t, approver.countFor(name), "%s is RUNS and must not prompt under Auto, even with no kernel sandbox", name)
 		assert.Equal(t, int32(1), stubs[name].calls.Load(), "%s must run", name)
-		assert.True(t, stubs[name].pinned.Load(), "%s must still carry the Auto pin", name)
 	}
 
 	rows := readAudit()
@@ -208,8 +212,8 @@ func writeFileTurn(t *testing.T, autoApprove bool, mutate func(*config.Config), 
 
 // T1 (loop half): write_file on Ask, Auto on, kernel sandbox enforcing. A
 // path in the work folder runs with no approver call; a path outside the
-// workspace prompts exactly once.
-func TestAutoApprove_T1_WriteFileInsideRunsOutsidePrompts(t *testing.T) {
+// workspace is refused with no card (#2305 FR-004).
+func TestAutoApprove_T1_WriteFileInsideRunsOutsideRefused(t *testing.T) {
 	withKernelSandbox(t)
 	outside := filepath.Join(t.TempDir(), "outside.md")
 	approver, provider := writeFileTurn(t, true, nil,
@@ -217,8 +221,7 @@ func TestAutoApprove_T1_WriteFileInsideRunsOutsidePrompts(t *testing.T) {
 		autoToolCall("wf-outside", "write_file", `{"path":"`+outside+`","content":"outside"}`),
 	)
 	reqs := approver.requests()
-	require.Len(t, reqs, 1, "only the outside path prompts")
-	assert.Equal(t, outside, reqs[0].Args["path"])
+	require.Empty(t, reqs, "#2305 FR-004: outside writes are refused without a card")
 	inside := toolResultText(t, provider, "wf-inside")
 	assert.Contains(t, inside, "File written: notes/t1.md", "the inside write must run")
 	assert.Contains(t, toolResultText(t, provider, "wf-outside"), "permission_denied")
@@ -230,10 +233,10 @@ func TestAutoApprove_T1_WriteFileInsideRunsOutsidePrompts(t *testing.T) {
 // sandbox enforcing. write_file is not bash — its Auto boundary is the J2
 // app-level workspace check, which never depended on a kernel sandbox — so
 // this must behave IDENTICALLY to T1: the in-workspace path runs unprompted,
-// the outside path prompts exactly once. This is the direct brief proof that
+// the outside path is refused without a card. This is the direct brief proof that
 // "no sandbox + Auto on: an in-workspace write_file auto-runs with zero
 // approver calls" holds in the real loop, not just in the predicate.
-func TestAutoApprove_T1b_NoKernelSandbox_WriteFileInsideRunsOutsidePrompts(t *testing.T) {
+func TestAutoApprove_T1b_NoKernelSandbox_WriteFileInsideRunsOutsideRefused(t *testing.T) {
 	sandbox.RegisterTurnPolicyBase(nil)
 	t.Cleanup(func() { sandbox.RegisterTurnPolicyBase(nil) })
 	outside := filepath.Join(t.TempDir(), "outside.md")
@@ -242,8 +245,7 @@ func TestAutoApprove_T1b_NoKernelSandbox_WriteFileInsideRunsOutsidePrompts(t *te
 		autoToolCall("wf-outside", "write_file", `{"path":"`+outside+`","content":"outside"}`),
 	)
 	reqs := approver.requests()
-	require.Len(t, reqs, 1, "only the outside path prompts, sandbox or no sandbox")
-	assert.Equal(t, outside, reqs[0].Args["path"])
+	require.Empty(t, reqs, "#2305 FR-004: outside writes are refused without a card")
 	inside := toolResultText(t, provider, "wf-inside")
 	assert.Contains(t, inside, "File written: notes/t1b.md", "the inside write must run with no kernel sandbox enforcing")
 	assert.Contains(t, toolResultText(t, provider, "wf-outside"), "permission_denied")
@@ -263,19 +265,121 @@ func TestAutoApprove_T1c_NoKernelSandbox_DeleteTaskStillPromptsOnce(t *testing.T
 	assert.Equal(t, int32(1), stubs["delete_task"].calls.Load(), "delete_task runs only after the human approved it")
 }
 
-// T14: God Mode is on, so Auto is inactive (autoApproveActive's own
-// GodModeActive check — not "no kernel sandbox": since 2026-09-24 a missing
-// kernel sandbox no longer disables Auto anywhere else, so God Mode's
-// explicit check is the only thing doing this work here): an agent-level Ask
-// on write_file still prompts for a path inside the work folder.
-func TestAutoApprove_T14_GodModeStillPrompts(t *testing.T) {
+// writeFileTurnWithOwnPolicy drives one real write_file turn whose policy is
+// built the way the program builds it: from the configuration through
+// agentToolsCfgToPolicy when the registry is constructed. The global
+// write_file policy is Allow, so the agent's own stored value is the subject.
+// Both callers (T14 and T14b) are active God Mode rows and require the policy
+// God Mode mark to be true. installAutoStubs is left untouched for the other
+// tests: it replaces the
+// snapshot after construction and carries no God Mode mark.
+func writeFileTurnWithOwnPolicy(t *testing.T, autoApprove bool, own config.ToolPolicy, mutate func(*config.Config), calls ...providers.ToolCall) (*autoRecordingApprover, *testutil.ScenarioProvider) {
+	t.Helper()
+	scripted := testutil.NewScenario().WithToolCalls(calls).WithText("done")
+	wrapped := func(c *config.Config) {
+		if mutate != nil {
+			mutate(c)
+		}
+		c.Sandbox.ToolPolicies = map[string]string{"write_file": string(config.ToolPolicyAllow)}
+		if len(c.Agents.List) == 0 {
+			c.Agents.List = []config.AgentConfig{{ID: "mia"}}
+		}
+		c.Agents.List[0].Tools = &config.AgentToolsCfg{
+			Builtin: config.AgentBuiltinToolsCfg{Policies: map[string]config.ToolPolicy{"write_file": own}},
+		}
+		offerToolLevels(c, "write_file")
+	}
+	al := newAutoTestLoop(t, scripted, autoApprove, wrapped)
+	inst, ok := al.GetRegistry().GetAgent("mia")
+	require.True(t, ok)
+	_, registered := inst.Tools.Get("write_file")
+	require.True(t, registered, "the production wiring registers write_file")
+	policy := inst.LoadToolPolicy()
+	require.NotNil(t, policy)
+	require.Equal(t, own, policy.Policies["write_file"], "instrument: write_file policy came from the configuration")
+	require.Equal(t, config.ToolPolicyAllow, policy.GlobalPolicies["write_file"], "instrument: the global write_file policy is Allow")
+	require.Equal(t, GodModeActive(al.GetConfig()), policy.GodMode, "instrument: God Mode mark came from the configuration")
+	require.True(t, policy.GodMode, "instrument: God Mode is in force for this row")
+	approver := &autoRecordingApprover{approve: false}
+	al.SetToolApprover(approver)
+	_, err := al.processDirectPrimaryForTest(context.Background(), "write the files", "auto-write-turn")
+	require.NoError(t, err)
+	return approver, scripted
+}
+
+// T14: active God Mode lifts the agent's own Ask on write_file (#2305 §1);
+// Auto is inactive under God Mode, but the lifted Ask lets an in-workspace
+// write run without a card.
+func TestAutoApprove_T14_GodModeLiftsOwnAsk(t *testing.T) {
 	withKernelSandbox(t)
 	setGodModeAvailable(true)
 	t.Cleanup(func() { setGodModeAvailable(false) })
-	approver, _ := writeFileTurn(t, true, func(c *config.Config) { c.Sandbox.GodMode = true },
-		autoToolCall("wf-god", "write_file", `{"path":"notes/t14.md","content":"x"}`),
+	t.Run("write_file own Ask lifted", func(t *testing.T) {
+		approver, provider := writeFileTurnWithOwnPolicy(t, true, config.ToolPolicyAsk,
+			func(c *config.Config) { c.Sandbox.GodMode = true },
+			autoToolCall("wf-god", "write_file", `{"path":"notes/t14.md","content":"x"}`),
+		)
+		assert.Zero(t, approver.countFor("write_file"), "active God Mode lifts own Ask")
+		assert.Contains(t, toolResultText(t, provider, "wf-god"), "File written: notes/t14.md")
+	})
+	// #2305 part one §2: a tool of the God Mode list asks with its stored Ask
+	// under active God Mode; God Mode does not lift it. send_email is on the
+	// list and asks in a chat.
+	t.Run("listed send_email own Ask asks", func(t *testing.T) {
+		approver, stub, provider := godModeListedToolOwnAskTurn(t, "send_email")
+		assert.Equal(t, 1, approver.countFor("send_email"), "a God Mode list tool set to Ask still asks in a chat")
+		assert.Zero(t, stub.calls.Load(), "the denied call must not run")
+		assert.Contains(t, toolResultText(t, provider, "call-send_email"), "permission_denied")
+	})
+}
+
+// godModeListedToolOwnAskTurn drives one chat turn under active God Mode in
+// which the agent calls toolName, set to Ask in the global ceiling and its own
+// policy, with a denying recording approver.
+func godModeListedToolOwnAskTurn(t *testing.T, toolName string) (*autoRecordingApprover, *autoStubTool, *testutil.ScenarioProvider) {
+	t.Helper()
+	scripted := testutil.NewScenario().WithToolCalls(stubToolCalls([]string{toolName})).WithText("done")
+	wrapped := func(c *config.Config) {
+		c.Sandbox.GodMode = true
+		c.Sandbox.ToolPolicies = map[string]string{toolName: string(config.ToolPolicyAsk)}
+		if len(c.Agents.List) == 0 {
+			c.Agents.List = []config.AgentConfig{{ID: "mia"}}
+		}
+		c.Agents.List[0].Tools = &config.AgentToolsCfg{
+			Builtin: config.AgentBuiltinToolsCfg{Policies: map[string]config.ToolPolicy{toolName: config.ToolPolicyAsk}},
+		}
+		offerToolLevels(c, toolName)
+	}
+	al := newAutoTestLoop(t, scripted, true, wrapped)
+	inst, ok := al.GetRegistry().GetAgent("mia")
+	require.True(t, ok)
+	inst.Tools.Unregister(toolName)
+	stub := &autoStubTool{name: toolName}
+	inst.Tools.Register(stub)
+	offerToolLevels(al.GetConfig(), toolName)
+	policy := inst.LoadToolPolicy()
+	require.NotNil(t, policy)
+	require.True(t, policy.GodMode, "instrument: God Mode is in force for this row")
+	approver := &autoRecordingApprover{approve: false}
+	al.SetToolApprover(approver)
+	_, err := al.processDirectPrimaryForTest(context.Background(), "use the tool", "auto-godmode-listed-turn")
+	require.NoError(t, err)
+	return approver, stub, scripted
+}
+
+// T14b counter row: the agent's own Deny stays Deny under active God Mode.
+func TestAutoApprove_T14b_GodModeKeepsOwnDeny(t *testing.T) {
+	withKernelSandbox(t)
+	setGodModeAvailable(true)
+	t.Cleanup(func() { setGodModeAvailable(false) })
+	approver, provider := writeFileTurnWithOwnPolicy(t, true, config.ToolPolicyDeny,
+		func(c *config.Config) { c.Sandbox.GodMode = true },
+		autoToolCall("wf-god-deny", "write_file", `{"path":"notes/t14-denied.md","content":"x"}`),
 	)
-	assert.Equal(t, 1, approver.countFor("write_file"), "Auto is inactive under God Mode, so Ask prompts")
+	assert.Zero(t, approver.countFor("write_file"), "active God Mode does not lift own Deny")
+	result := toolResultText(t, provider, "wf-god-deny")
+	assert.Contains(t, result, `"error":"permission_denied"`, "the agent's own Deny still refuses under God Mode")
+	assert.NotContains(t, result, "File written: notes/t14-denied.md", "the denied write did not run")
 }
 
 // delegateUnderAutoChat spawns a real delegated child session (SteerLauncher.
@@ -384,7 +488,7 @@ func delegateToolUnderAutoChat(t *testing.T, toolName string, workerPolicy confi
 	// request marks the call as resolved (run, prompted or denied alike).
 	waitFor(t, 10*time.Second, func() bool { return provider.CallCount() >= 2 })
 	// Give the turn a moment to finish writing its final text response after
-	// the tool call resolves, so a caller reading stub.pinned right after
+	// the tool call resolves, so a caller reading stub.calls right after
 	// this return sees the settled value, not a write still in flight.
 	if ts := al.getActiveTurnState(launch.SessionID); ts != nil {
 		select {
@@ -403,7 +507,6 @@ func TestAutoApprove_T15_DelegateInheritsParentAuto(t *testing.T) {
 	approver, stub := delegateUnderAutoChat(t)
 	assert.Zero(t, approver.countFor("knowledge_edit"))
 	assert.Equal(t, int32(1), stub.calls.Load())
-	assert.True(t, stub.pinned.Load())
 }
 
 // Reachability through the production wiring: policies come from config (no
@@ -495,6 +598,4 @@ func TestAutoApprove_RuleC_MidTurnFlipChangesNextToolCall(t *testing.T) {
 		"the second call must be auto-approved with ZERO approver calls once the mid-turn flip landed")
 	assert.Equal(t, int32(1), stubs[names[0]].calls.Load(), "%s runs after the human approved it", names[0])
 	assert.Equal(t, int32(1), stubs[names[1]].calls.Load(), "%s runs unprompted after the flip", names[1])
-	assert.False(t, stubs[names[0]].pinned.Load(), "the prompted call carries no Auto pin")
-	assert.True(t, stubs[names[1]].pinned.Load(), "the auto-approved call must carry the Auto pin")
 }

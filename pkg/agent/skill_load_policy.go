@@ -9,7 +9,8 @@ package agent
 // refuses the load; an open permission check becomes an Ask that the usual
 // order settles (Auto-approve, a timed allowance, the card, or the
 // unattended refusal); an open trust check is an Ask that only a person's
-// trust approval settles, so Auto-approve and allowances never run it.
+// trust approval settles, so Auto-approve and allowances never run it. God
+// Mode in force leaves no check open.
 
 import (
 	"fmt"
