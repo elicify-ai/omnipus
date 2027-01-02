@@ -45,7 +45,9 @@ Trunk-based landing (founder, 2026-10-29): teams push directly to the train's
 author runs only the own-tests rule (root `CLAUDE.md`, "Landing trains"): the code
 builds, the linter is clean on the touched packages, and the change's targeted
 tests pass, locally or on Fly with founder permission; nobody runs a whole suite.
-`scripts/affected-tests.sh` finds and runs those targeted tests (`-h` explains it).
+`scripts/affected-tests.sh` finds and runs those targeted tests (`-h` explains it):
+Go tests that name what changed in their package, and screen tests that changed or
+import a changed file directly. Tests further away only run in the full run.
 A local typecheck and compile must pass before a Fly window; use the required slot
 runner for heavy local commands (on a pod, `/usr/local/bin/heavy`). The cut, when
 the team leads say the train is ready, is the chief's draft PR from the landing

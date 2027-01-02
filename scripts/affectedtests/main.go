@@ -40,10 +40,13 @@ What it picks
            that name a changed function, method, type, constant or variable.
            A test whose helper in the test files changed counts as changed.
            Comments alone are no change. Build tags: ` + buildTags + `.
-  Screens  npx vitest related --run <changed files under src, packages, tests>.
-           How many tests that is, only vitest knows; it says so when it runs.
-           It follows the imports through every file, so one small file that
-           many screens share can mean a large part of the screen tests.
+  Screens  changed vitest files, and vitest files that import or vi.mock a
+           changed file under src, packages or tests directly: by relative
+           path, by "@/", or through an index file that exports it. A test that
+           still names a deleted or renamed file counts. It follows no chain:
+           tests further away only run in the full run.
+           A file that most tests import, like src/lib/api.ts, still means
+           hundreds of test files; -print shows how many.
 
 Where it runs
   1. "heavy", when it is on PATH (the pods).
@@ -54,11 +57,14 @@ Where it runs
 Exit codes
   0  every picked test ran, and none failed
   1  red: a test failed, a package did not compile, or a picked test did not run
-  2  it could not do its work (git, a file that does not parse, no runner)
+  2  it could not do its work (git, a file that does not parse, no runner),
+     or "heavy" found no build machine (its exit 75): no result, run it again
   3  no test was found, or every one was skipped. This is NOT a pass.
 
 What it cannot see
-  - Effects on OTHER packages. They only show up in the full run.
+  - Effects on OTHER Go packages, and on screens that use the change through
+    another file. They only show up in the full run.
+  - Browser tests (*.spec.ts) and *.test.mjs files; run those by name.
   - Tests that reach the change without naming it, for example through another
     function of the package or an unchanged test helper.
   - Changes that no test can name: init functions, TestMain, and files that are
@@ -135,11 +141,12 @@ type plan struct {
 	baseRef, baseSHA string
 	packages         []goPick
 	screens          []string // changed screen files
+	screenTests      []string // the vitest files to run for them, sorted
 	unnamed          []string // changes no test can name
 	others           int      // changed files that are neither Go nor screens
 }
 
-func (p *plan) empty() bool { return p.testCount() == 0 && len(p.screens) == 0 }
+func (p *plan) empty() bool { return p.testCount() == 0 && len(p.screenTests) == 0 }
 
 func (p *plan) testCount() int {
 	n := 0
@@ -169,6 +176,9 @@ func makePlan(baseRef string) (*plan, error) {
 		default:
 			p.others++
 		}
+	}
+	if p.screenTests, err = pickScreenTests(p.screens); err != nil {
+		return nil, err
 	}
 	dirs := make([]string, 0, len(goDirs))
 	for dir := range goDirs {
@@ -275,12 +285,13 @@ func (p *plan) print(names bool) {
 		}
 	}
 	if len(p.screens) > 0 {
-		fmt.Printf("  screens: %d changed files; vitest finds their tests when it runs\n", len(p.screens))
+		fmt.Printf("  screens: %d changed files, %d test files changed or import one directly\n", len(p.screens), len(p.screenTests))
 		if names {
-			for _, f := range p.screens {
+			for _, f := range p.screenTests {
 				fmt.Printf("      %s\n", f)
 			}
 		}
+		fmt.Println("      screen tests further away only run in the full run")
 	}
 	for _, u := range p.unnamed {
 		fmt.Printf("  no test can name this change, only the full run covers it: %s\n", u)
@@ -288,8 +299,8 @@ func (p *plan) print(names bool) {
 	if p.others > 0 {
 		fmt.Printf("  not looked at: %d changed files that are neither Go nor screens\n", p.others)
 	}
-	fmt.Printf("affected-tests: picked %d Go tests and the tests of %d screen files. Effects on other packages only show up in the full run.\n",
-		p.testCount(), len(p.screens))
+	fmt.Printf("affected-tests: picked %d Go tests and %d screen test files. Effects on other packages and screens only show up in the full run.\n",
+		p.testCount(), len(p.screenTests))
 }
 
 func git(args ...string) (string, error) {

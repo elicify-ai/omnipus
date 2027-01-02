@@ -14,7 +14,7 @@ import (
 )
 
 // jobScript runs inside the one job. Its arguments are: the build tags, then a
-// package and a -run pattern for each package, then "--", then the screen files.
+// package and a -run pattern for each package, then "--", then the vitest files.
 // Each part prints its own exit code; the job is red when one of them is.
 // A build runner never gets node_modules, so the job installs them there.
 const jobScript = `
@@ -35,7 +35,7 @@ shift
 if [ "$#" -gt 0 ]; then
   echo "affected-tests: testing screens"
   if [ -x node_modules/.bin/vitest ] || npm ci; then
-    npx vitest related --run "$@"
+    npx vitest run "$@"
     part screens "$?"
   else
     part screens 1
@@ -61,6 +61,10 @@ func runnerCommand(logFile string, job []string) (cmd *exec.Cmd, readLog bool, e
 	return exec.Command("bash", append([]string{script, "affected-tests", logFile}, job...)...), true, nil
 }
 
+// noMachine is the exit code of "heavy" when there is no build machine. The job
+// itself only ends with 0 or 1, so it cannot be a test result.
+const noMachine = 75
+
 // execute runs the plan in one job and judges the result from what really ran.
 func (p *plan) execute() (int, error) {
 	job := []string{"bash", "-c", jobScript, "affected-tests", buildTags}
@@ -69,7 +73,7 @@ func (p *plan) execute() (int, error) {
 			job = append(job, g.dir, "^("+strings.Join(g.tests, "|")+")$")
 		}
 	}
-	job = append(append(job, "--"), p.screens...)
+	job = append(append(job, "--"), p.screenTests...)
 
 	logDir, err := os.MkdirTemp("", "affected-tests-")
 	if err != nil {
@@ -100,6 +104,9 @@ func (p *plan) execute() (int, error) {
 	if runErr != nil && !errors.As(runErr, &exit) {
 		return 0, fmt.Errorf("the job could not be started: %w", runErr)
 	}
+	if exit != nil && !readLog && exit.ExitCode() == noMachine {
+		return 0, fmt.Errorf("no result, run it again: heavy ended with exit %d, there is no build machine", noMachine)
+	}
 	if readLog {
 		text, readErr := os.ReadFile(logFile)
 		if readErr != nil {
@@ -118,7 +125,8 @@ var (
 	colour     = regexp.MustCompile("\x1b\\[[0-9;]*m")
 	vitestSum  = regexp.MustCompile(`(?m)^\s*Tests\s+(.*\S)\s*$`)
 	vitestPass = regexp.MustCompile(`(\d+) passed`)
-	vitestNone = regexp.MustCompile(`(?m)^No test files found, exiting with code \d+\r?$`)
+	// "Test Files  1 failed | 2 passed (3)": the last number is all of them.
+	vitestFiles = regexp.MustCompile(`(?m)^\s*Test Files\s.*\((\d+)\)\s*$`)
 )
 
 // judge prints one line per part and returns the exit code of the whole. Green
@@ -170,21 +178,26 @@ func (p *plan) judge(output string, jobExit int) int {
 		}
 		reallyRan += len(started) - len(skipped)
 	}
-	if len(p.screens) > 0 {
+	if len(p.screenTests) > 0 {
 		code, ended := parts["screens"]
 		text := texts["screens"]
 		sum := vitestSum.FindStringSubmatch(text)
+		files := 0
+		if n := vitestFiles.FindStringSubmatch(text); n != nil {
+			files, _ = strconv.Atoi(n[1]) // only digits match
+		}
 		switch {
 		case !ended:
 			fmt.Println("  screens: RED, the job ended before the screens")
 			red = true
-		case code == 0 && vitestNone.MatchString(text): // "related" then ends with 0, not 1
-			fmt.Println("  screens: 0 tests, no test uses the changed files, nothing tested")
 		case code != 0 || sum == nil:
 			fmt.Printf("  screens: RED, exit %d\n", code)
 			red = true
+		case files < len(p.screenTests):
+			fmt.Printf("  screens: RED, %d test files picked, but only %d ran\n", len(p.screenTests), files)
+			red = true
 		default:
-			fmt.Printf("  screens: ok, exit 0, tests: %s\n", sum[1])
+			fmt.Printf("  screens: ok, exit 0, %d test files, tests: %s\n", files, sum[1])
 			if n := vitestPass.FindStringSubmatch(sum[1]); n != nil {
 				count, _ := strconv.Atoi(n[1]) // only digits match
 				reallyRan += count
@@ -204,7 +217,7 @@ func (p *plan) judge(output string, jobExit int) int {
 		fmt.Println("affected-tests: NO TEST RAN. This is not a pass: nothing was tested.")
 		return exitNoTests
 	}
-	fmt.Printf("affected-tests: PASSED, %d tests ran. Effects on other packages only show up in the full run.\n", reallyRan)
+	fmt.Printf("affected-tests: PASSED, %d tests ran. Effects on other packages and screens only show up in the full run.\n", reallyRan)
 	return exitPassed
 }
 
