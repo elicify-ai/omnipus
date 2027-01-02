@@ -501,7 +501,9 @@ func TestLoginInScheduledRun_HelperIsRefusedWithoutCard(t *testing.T) {
 	)
 	parent := l11263Script(l11263Delegate(l11263Leaf), l11263Claim())
 	parent.steps[1].wait = child.observed
-	h := loginWaitHarness2305(t, parent, child)
+	// Setup: with the task Auto off, browser_type is Allow so that only
+	// the website-login check asks.
+	h := loginModeHarness2305(t, parent, "allow", child)
 	site, err := credentials.WebsiteOf(pages.MainURL("/login"))
 	require.NoError(t, err)
 	require.NotEmpty(t, seedWaitLogin2305(t, h.api.credStore, l11263Leaf, site, "helper"))
