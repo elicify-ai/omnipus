@@ -227,15 +227,15 @@ func TestRepeatUpload_SettingsChangeClearsMemory(t *testing.T) {
 	rewire := func(settings browser.BrowserConfig) *browser.BrowserManager {
 		pool.ApplyRuntimeConfig(settings)
 		al.rewireBrowserManagerForKey(key, func(key browser.BrowsingKey) (*browser.BrowserManager, error) {
-			mgr, err := browser.NewBrowserManager(settings, ssrf)
-			if err != nil {
-				return nil, err
+			mgr, newErr := browser.NewBrowserManager(settings, ssrf)
+			if newErr != nil {
+				return nil, newErr
 			}
 			mgr.AttachPool(pool, key)
 			return mgr, nil
 		})
-		mgr, err := al.BrowserManagerForKey(t.Context(), key)
-		require.NoError(t, err)
+		mgr, lookupErr := al.BrowserManagerForKey(t.Context(), key)
+		require.NoError(t, lookupErr)
 		return mgr
 	}
 	before := rewire(cfg)
