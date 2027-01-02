@@ -2,7 +2,7 @@
 
 # Built-in tools
 
-The "Under Auto" column says what happens to a call to this tool, on Ask, when Auto-approve is on, with or without a kernel sandbox. "Runs" means Auto-approve settles the tool's permission; the tool still refuses a path it may not use. "Asks" still prompts: the tool destroys something for good. A task waits for the answer; a run nobody can answer, such as a heartbeat, refuses the call. `bash` has its own check and is not on this scale — see [Security for users](../security.md).
+The "Under Auto" column says what happens to a call to this tool, on Ask, when Auto-approve is on, with or without a kernel sandbox. "Runs" means Auto-approve settles the tool's permission; the tool still refuses a path it may not use. "Asks" still asks a person, in chats and in tasks: the tool changes the setup or destroys something. "Asks in chats, runs in tasks" asks in a chat and runs without a question in a task whose own Auto setting is on. A task waits for the answer; a run nobody can answer, such as a heartbeat, refuses the call. With a task's Auto off, the task asks before every tool that is set to Ask. `bash` has its own check and is not on this scale — see [Security for users](../security.md).
 
 ## System
 
