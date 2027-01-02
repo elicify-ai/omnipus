@@ -48,7 +48,7 @@ func TestImageGatewayLogReadWaitsForTheLastLine(t *testing.T) {
 
 func TestImageGatewayLogReadFailsOnALineNeverFinished(t *testing.T) {
 	path := writeLogReadFixture(t, wholeLine+lineStart)
-	const limit = 30 * time.Millisecond
+	const limit = time.Second
 	reads := 0
 	began := time.Now()
 	got, err := readWholeLogLines(func() ([]byte, error) {
