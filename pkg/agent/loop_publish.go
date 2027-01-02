@@ -74,6 +74,14 @@ func (al *AgentLoop) publishResponseIfNeeded(ctx context.Context, ag *AgentInsta
 		return
 	}
 
+	if !claimOrdinaryReplyEnd(ctx) {
+		// The turn wrote its answer to the chat before it returned it here, so
+		// only the live copy is left out.
+		al.bus.SettleStreamedResponse(channel, chatID, turnID, true)
+		logger.WarnCF("agent", "Skipped outbound (the save deadline already ended this turn)",
+			map[string]any{"channel": channel, "session_id": sessionID, "turn_id": turnID, "content_len": len(response)})
+		return
+	}
 	if err := al.bus.PublishOutbound(ctx, bus.OutboundMessage{
 		Channel:   channel,
 		ChatID:    chatID,

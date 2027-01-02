@@ -4,7 +4,7 @@
 import { maybeDevToast } from '@/lib/dev-toast'
 import { forceLogout } from '@/lib/authLogout'
 import { logError } from '@/lib/telemetry'
-import { AttachReplayBuffer } from '@/lib/attach-replay'
+import { AttachReplayBuffer, isSupersededAttachFrame } from '@/lib/attach-replay'
 
 // ── Generated type imports ────────────────────────────────────────────────────
 // All wire-format frame types are sourced from the generated AsyncAPI types.
@@ -737,12 +737,13 @@ export class WsConnection {
     this._rafPending = false
     if (this._inboundBatch.length === 0) return
 
-    const batch = this._inboundBatch
+    const batch = this._inboundBatch.filter(frame => frame.type !== 'error' || !isSupersededAttachFrame(frame))
     this._inboundBatch = []
 
     // The batch callback is the only delivery path (DEL-F19): the legacy
-    // single-frame fallback has been removed.
-    this.callbacks.onFrames?.(batch)
+    // single-frame fallback has been removed. Obsolete attach refusals must
+    // not reach its ordinary error observers or the turn reducer.
+    if (batch.length > 0) this.callbacks.onFrames?.(batch)
   }
 
   send(frame: ClientFrame): boolean {

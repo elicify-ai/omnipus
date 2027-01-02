@@ -21,7 +21,7 @@ func r1CleanupAtPinnedCut() bool {
 		frame, more := frames.Next()
 		if strings.HasSuffix(frame.Function, "/pkg/session.historyReadEvent") && more {
 			caller, _ := frames.Next()
-			return strings.Contains(caller.Function, "/pkg/session.(*UnifiedStore).readChatHistoryPage")
+			return strings.Contains(caller.Function, "/pkg/session.(*UnifiedStore).readHistoryAtCut")
 		}
 		if !more {
 			return false

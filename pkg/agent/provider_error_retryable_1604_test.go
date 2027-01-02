@@ -54,6 +54,7 @@ func TestProviderErrorRetryableLiveAndSaved(t *testing.T) {
 
 			reloaded, err := session.NewUnifiedStore(h.store.BaseDir())
 			require.NoError(t, err)
+			closeLoopAndStoreAtCleanup(t, nil, reloaded)
 			entries, err := reloaded.ReadTranscript(h.sid)
 			require.NoError(t, err)
 			var saved []session.TranscriptEntry

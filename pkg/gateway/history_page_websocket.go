@@ -206,6 +206,15 @@ func (wh *wsHandlerHandleAttachSession) sendPreparedHistorySnapshot() {
 	if !wh.sendHistoryProjection(prepared.emitted) {
 		return
 	}
+	if prepared.saveRefusal != nil {
+		// This describes the saved history shown by this snapshot. It is not
+		// a live turn error and must not enter the session journal.
+		if !wh.sendHistoryFrame(generated.ErrorFrame{
+			Type: string(generated.WsFrameTypeError), SessionId: &wh.attachID, Message: session.ChatSaveRefusedReply,
+		}) {
+			return
+		}
+	}
 	wh.sendCatchUpComplete("snapshot")
 	if !wh.failed {
 		wh.wc.rememberHistoryState(wh.attachID, state)

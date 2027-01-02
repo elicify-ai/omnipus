@@ -89,6 +89,7 @@ func (al *AgentLoop) runSteeredTurnBodyInner(ctx context.Context, rec *session.L
 		al.finishRefusedSteeredTurnBody(ts)
 		return turnResult{status: TurnEndStatusError, finalContent: mismatch.Error(), turnFailed: true}, mismatch
 	}
+	ts.captureSteeredDescendants = rec.SteeredBy != nil && rec.GoalRef == ""
 	if kind != runner.DispatchKindExternalCLI {
 		return al.runTurn(ctx, ts)
 	}
@@ -205,6 +206,9 @@ func (al *AgentLoop) runExternalCLISteeredTurn(ctx context.Context, rec *session
 				result.finalContent = liveErr.Error()
 			}
 		}
+		if session.IsChatSaveRefused(runErr) {
+			ts.applySaveFailure(&result, &runErr, runErr)
+		}
 	}()
 	defer al.clearActiveTurn(ts)
 	ts.externalLiveOutput = true
@@ -239,7 +243,11 @@ func (al *AgentLoop) runExternalCLISteeredTurn(ctx context.Context, rec *session
 	if dispatchErr != nil {
 		status = TurnEndStatusError
 	}
-	return turnResult{status: status, finalContent: answer, turnFailed: dispatchErr != nil}, dispatchErr
+	result = turnResult{status: status, finalContent: answer, turnFailed: dispatchErr != nil}
+	if dispatchErr == nil {
+		result.steeredDescendants = al.captureSteeredDescendantWait(ts, result)
+	}
+	return result, dispatchErr
 }
 
 // errExternalDispatchNilResult is the invariant violation named above — a

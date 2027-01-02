@@ -12,6 +12,7 @@ Pre-1.0 versions are tracked by the active release branch rather than by tagged 
 
 ### Changed
 
+- **Agents can keep working while their chat saves progress.** Streamed web replies still wait for the drive before reporting that the reply finished or stopped. If the drive refuses a save, the chat explains how to recover. (#2487)
 - **After this update every browser has to sign in once more.** Signing in with a local account (username and password on this server) also removes the app tokens that earlier versions made for that account at sign-in, and makes no new one. Check scripts that use such a token before you sign in. The token shown when you first set up Omnipus and the command-line token keep working.
 - **Moving around in Omnipus loads less.** Changing screens no longer asks the server each time whether you are signed in, the chat list loads once or twice instead of once per event, and returning to the tab refreshes agents and teams once. If a sign-in ends on the server without the browser being told, an open tab can show the empty frame of another page for up to 30 seconds before the sign-in screen appears.
 - **The warning when you attach a large folder is clearer.**

@@ -87,6 +87,7 @@ func TestRetentionHistoryGateway_ManualSweepPreservesHTTPAndAuditPolicy(t *testi
 			require.Empty(t, retentionGatewayAudit(t, home, "storage.retention.sweep"))
 
 			f := retentionGatewaySeed(t, api.agentLoop.GetSessionStore())
+			settleChatPages(t, f.store, f.sid)
 			f.breakIndex(t, reason)
 			index := retentionGatewayFiles(t, f.indexDir())
 			canonical := retentionGatewayCanonical(t, f)

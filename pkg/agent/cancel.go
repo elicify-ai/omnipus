@@ -660,7 +660,7 @@ func (rc *agentLoopRequestCancel) installFinishReporting() {
 	// atomic access is required for correct cross-goroutine visibility even
 	// though there is no write/write or write-after-read race to resolve.
 	native, nativeTurn := rc.activeTurn.(*turnState)
-	persist := func(cancelMethod string) {
+	persist := func(ctx context.Context, cancelMethod string) {
 		// [Chain-reaction supersession of ADR-057 FR-024 — NOT a fresh
 		// recompute here, deliberately] This callback reports the PHASE-A
 		// snapshot (`descendants`), captured once, above, at the moment this
@@ -686,12 +686,15 @@ func (rc *agentLoopRequestCancel) installFinishReporting() {
 		// turn_canceled audit event, computed at THE MOMENT it was caught —
 		// not by mutating this single event after the fact.
 		if rc.store != nil {
+			if nativeTurn && (rc.store != native.transcriptStore || rc.sessionID != native.transcriptSessionID) {
+				ctx = context.Background()
+			}
 			// Append a turn_canceled entry to the transcript. It is also what
 			// marks the turn's last assistant entry truncated: the transcript
 			// reader derives that from this record (session.deriveCancelTruncation),
 			// so no earlier line is rewritten. It must stay appended AFTER that
 			// assistant entry.
-			appendErr := rc.store.AppendTranscript(rc.sessionID, session.TranscriptEntry{
+			_, appendErr := rc.store.AppendTranscriptAddressedContext(ctx, rc.sessionID, session.TranscriptEntry{
 				ID:                   canceledEntryID(rc.sessionID, rc.turnID),
 				Type:                 session.EntryTypeTurnCancelled,
 				TurnID:               rc.turnID,
@@ -722,7 +725,7 @@ func (rc *agentLoopRequestCancel) installFinishReporting() {
 		if nativeTurn {
 			native.persistCancelOutcome(cancelMethod)
 		} else {
-			persist(cancelMethod)
+			persist(context.Background(), cancelMethod)
 		}
 		// Audit: turn_canceled (fired once when the turn exits).
 		audit.Emit(rc.ctx, rc.auditLogger, audit.EventTurnCancelled, audit.SeverityInfo, map[string]any{

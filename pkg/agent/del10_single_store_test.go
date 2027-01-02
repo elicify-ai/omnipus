@@ -43,6 +43,12 @@ func del10Cfg(t *testing.T) *config.Config {
 func TestSingleSessionStore_AgentsLoopAndReloadedRegistryShareOneStore(t *testing.T) {
 	cfg := del10Cfg(t)
 	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &del10Provider{})
+	// Derived page publication can outlive the assertions; the store must
+	// finish before the fixture removes its home (jobs
+	// saving-all6-agent-20261230T120342Z-1b330d and
+	// saving-build17-agent-repeat-20261230T123757Z-e392d5: "TempDir RemoveAll
+	// cleanup: ...: directory not empty").
+	closeLoopAndStoreAtCleanup(t, al)
 	shared := al.GetSessionStore()
 	require.NotNil(t, shared)
 	for _, id := range []string{"mia", "ava"} {

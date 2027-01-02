@@ -83,6 +83,7 @@ func TestRunRecap_AllCandidatesFail(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	closeLoopAndStoreAtCleanup(t, al)
 	al.sharedSessionStore = store
 
 	agentCfg := &config.AgentConfig{ID: "gap1-agent", Name: "Gap1"}
@@ -224,6 +225,7 @@ func runRecapModelResolutionScenario(t *testing.T, agentID, agentName, defaultMo
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	closeLoopAndStoreAtCleanup(t, al)
 	al.sharedSessionStore = store
 
 	agentCfg := &config.AgentConfig{ID: agentID, Name: agentName}
@@ -420,6 +422,7 @@ func TestRunRecap_FallbackDistinctProvider_RoutesCorrectly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	closeLoopAndStoreAtCleanup(t, al)
 	al.sharedSessionStore = store
 
 	agentCfg := &config.AgentConfig{ID: "imp3-agent", Name: "Imp3"}
@@ -510,6 +513,7 @@ func TestRunRecap_FallbackDistinctProvider_NoPoolEntryFallsBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewUnifiedStore: %v", err)
 	}
+	closeLoopAndStoreAtCleanup(t, al)
 	al.sharedSessionStore = store
 
 	agentCfg := &config.AgentConfig{ID: "imp3b-agent", Name: "Imp3b"}

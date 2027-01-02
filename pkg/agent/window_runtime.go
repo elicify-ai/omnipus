@@ -102,6 +102,9 @@ func (ts *turnState) appendWindowMessage(msg providers.Message, producer windowP
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if msg.Role != "user" {
+		ctx = ts.modelChatWriteContext(ctx, store)
+	}
 	slot, _, err := store.AppendModelMessage(ctx, ts.sessionKey, producer.modelAppend(msg, ts.agent.ID))
 	if err != nil {
 		ts.setContextWindowError(err)

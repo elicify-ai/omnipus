@@ -801,7 +801,7 @@ export function createOutboundLifecycleSlice({ set, get, getActiveSid, withBucke
           content: '',
           timestamp: new Date().toISOString(),
           status: 'streaming',
-          isStreaming: true,
+          isStreaming: true, placeholderFor: userMsg.id,
         }
 
         withBucket(activeSessionId, (b) => {

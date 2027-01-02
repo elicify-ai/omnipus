@@ -141,6 +141,13 @@ func runBrowserCallWithStopBeforeDispatch(t *testing.T, stop bool) {
 		require.EqualValues(t, 1, stubs[beforeStartProbeTool].callCount(), "without Stop the same waiting call enters the browser tool body exactly once")
 	}
 	assertBrowserBeforeStartLive(t, al, live, sid, held.Meta.TurnID, stop)
+	// The saved-chat check below reopens the same directory through a second
+	// writable store. The live store must be finished first: with both open,
+	// the reopen's reconciliation could read the live store's page publication
+	// mid-write (job saving-build17-joined-github-…: "chat history
+	// unavailable" / index_inconsistent "invalid history index framing").
+	require.NoError(t, store.Close(), "close the live store before reopening the chat")
+	require.True(t, store.Closed(), "the live store must finish closing before the chat is reopened")
 	assertBrowserBeforeStartSaved(t, store, sid, stop)
 }
 
@@ -217,7 +224,10 @@ func assertBrowserBeforeStartSaved(t *testing.T, store *session.UnifiedStore, si
 
 	reopened, err := session.NewUnifiedStore(store.BaseDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	t.Cleanup(func() {
+		require.NoError(t, reopened.Close())
+		require.True(t, reopened.Closed(), "the reopened store must finish closing before the fixture removes its home")
+	})
 	page, err := reopened.ReadChatHistoryPage(t.Context(), sid, session.ChatHistoryPageOptions{
 		Limit: session.DefaultChatHistoryLimit,
 		Weigh: func(_ context.Context, page session.ChatHistoryPage) (session.ChatHistoryWeight, error) {

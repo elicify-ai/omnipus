@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"testing"
@@ -25,6 +26,13 @@ func TestIterationLimitSaveFailureSentenceSurvivesReload(t *testing.T) {
 		path:   filepath.Join(h.store.BaseDir(), h.sid, "transcript.jsonl"),
 		backup: filepath.Join(t.TempDir(), "saved-transcript.jsonl"),
 		scope:  "agent:mia:session:" + h.sid,
+		// The earlier admitted cut must be confirmed before the file is
+		// replaced; the obstruction is meant to fail the notice append.
+		confirm: func() error {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			return h.store.WaitSaved(ctx, h.sid)
+		},
 	}
 	h.al.SetEventSyncTap(func(event agent.Event) {
 		h.handler.hubSyncTap(event)

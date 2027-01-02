@@ -221,21 +221,26 @@ func TestCreateSessionWithID_RejectsCollidingDirectory(t *testing.T) {
 // production seam required by FR-101 — not on invocation as a substitute for
 // the thing under test.
 func TestCreateSessionWithID_NeverHoldsTwoSessionShards(t *testing.T) {
-	store := u2NewTestStore(t)
+	// The recorder swaps the package-global FR-101 lock seam, which the
+	// store's background goroutines read: install it BEFORE this test's store
+	// exists, and let t.Cleanup close the store before the recorder is taken
+	// away again (u2NewTestStore's Close cleanup is registered after restore,
+	// so the LIFO cleanup order is Close first, restore second).
 	const parentID = "parent-session-88-api"
 	const childID = "child-session-88-api"
+	events, restore := installOwnLockRecorder(t, u4ShardFor(parentID), u4ShardFor(childID))
+	t.Cleanup(restore)
+	store := u2NewTestStore(t)
 	require.NotEqual(t, parentID, childID, "FR-074 corollary: parent and child ids must be distinct")
 
-	// Real parent, with a real non-empty Owner, created and configured BEFORE
-	// the lock recorder is installed so only CreateSessionWithID's own
-	// acquisitions are captured.
+	// Real parent, with a real non-empty Owner, created and configured before
+	// the trace is cleared: only CreateSessionWithID's own acquisitions stay
+	// recorded.
 	_, err := store.GetOrCreateScheduledSession(parentID, "agent-parent")
 	require.NoError(t, err)
 	ownerVal := "bob"
 	require.NoError(t, store.SetMeta(parentID, MetaPatch{Owner: &ownerVal}))
-
-	events, restore := installOwnLockRecorder(t, u4ShardFor(parentID), u4ShardFor(childID))
-	t.Cleanup(restore)
+	*events = (*events)[:0]
 
 	meta, err := store.CreateSessionWithID(childID, parentID, SessionTypeChat, "", "agent-child")
 	require.NoError(t, err)
