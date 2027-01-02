@@ -19,10 +19,18 @@ A message queued for a chat that is deleted afterwards is never sent: the queue 
    **Text left in the message box (addition, Chief Architect, 2 January 2027 08:41Z).** Text or files still in the message box of the deleted chat are kept the same way, as a "Deleted chat" row. Four conditions:
    1. The row appears only after the delete has succeeded. If the delete fails, the text stays in the message box.
    2. An empty message box makes no row.
-   3. Attached files are treated the same way as in the "Not sent" rows.
+   3. Attached files are kept in the row; what happens to them is the files rule below.
    4. Once the row is discarded or its text moved, the browser no longer warns when leaving the page because of it.
 
    **First message still being checked (addition, review finding D1, 2 January 2027).** A new chat's first message can still be under check (`pendingFirstSend` with status `checking_chat` or `check_failed`) although its chat exists and is listed. When that chat is deleted, the record is cleared and its text becomes one "Deleted chat" row, so no "Open" or "Open and send" leads to the deleted chat. It is not part of the dialog's count, because its text stays. A first message of another chat is untouched.
+
+   **Files in a "Deleted chat" row (addition, Chief Architect, 2 January 2027 11:49Z).**
+   1. The row says how many files it holds ("1 file attached", "2 files attached").
+   2. Files that exist only in this page (`kind: 'local'`) move together with the text into the open chat's draft. A file the draft already has is not added twice.
+   3. Uploaded files and library picks do not move. The ref decides what the row says: `media://workspace/<id>/...` gives "2 files stay in workspace X"; any other ref is a file in the deleted chat's own folder and gives "2 files were deleted with the chat" (this last sentence is a proposal, not yet confirmed).
+   4. The button says what moves: "Move text here", "Move text and files here" or "Move files here".
+   5. Without text there is no Copy. With nothing that can move there is no Move, only Discard.
+   6. After Move the row is gone, also when files stayed in a workspace.
 6. **Chat deleted in another tab or on another device.** Named limit, no proof run and no build (CA ruling): this tab does not hear about it; the messages stay in the queue until a person discards them. The slot is not blocked for good (see Problem). This goes into the landing text as a known limit.
 
 ## Tests (each has one deliberate break)

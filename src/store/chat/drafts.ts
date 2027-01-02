@@ -218,6 +218,20 @@ function sameFile(a: DraftFile, b: DraftFile): boolean {
   return false
 }
 
+/** Restored files first, then the draft's own; a file that is in both stays once. */
+function mergeRestoredFiles(restored: DraftFile[], existing: DraftFile[]): DraftFile[] {
+  return [...restored.filter((file) => !existing.some((have) => sameFile(have, file))), ...existing]
+}
+
+/** #1832: puts the text and files of a "Deleted chat" row into another chat's draft. */
+export function moveIntoDraft(key: string, text: string, files: DraftFile[]): void {
+  updateDraft(key, (draft) => ({
+    ...draft,
+    text: mergeRestoredText(text, draft.text),
+    files: mergeRestoredFiles(files, draft.files),
+  }))
+}
+
 /**
  * Restores input into its origin draft once (spec 4.8, BR-7b). A deleted chat
  * has no box any more: there the Unsent item the callers add keeps the input.
@@ -232,7 +246,7 @@ export function restoreIntoDraft(
     ...draft,
     ...withRecoveredAsk(draft, input.text, input.assertedWorkspaceId),
     text: mergeRestoredText(input.text, draft.text),
-    files: [...input.files.filter((file) => !draft.files.some((have) => sameFile(have, file))), ...draft.files],
+    files: mergeRestoredFiles(input.files, draft.files),
     libraryPicks: [
       ...input.libraryPicks.filter((pick) => !draft.libraryPicks.some((have) => have.ref === pick.ref)),
       ...draft.libraryPicks,

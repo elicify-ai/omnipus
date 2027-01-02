@@ -55,6 +55,16 @@ export function buildWorkspaceMediaRef(workspaceId: string, mediaId: string): st
 }
 
 /**
+ * The workspace whose library holds this ref, or null for a file that is in no
+ * library (an upload into the chat's own folder, `media://<id>`).
+ */
+export function workspaceOfMediaRef(ref: string): string | null {
+  if (!ref.startsWith(WORKSPACE_REF_PREFIX)) return null
+  const [workspaceId, mediaId] = ref.slice(WORKSPACE_REF_PREFIX.length).split('/')
+  return workspaceId && mediaId ? workspaceId : null
+}
+
+/**
  * Convert a `media://` ref into its GET preview URL. Mirrors
  * pkg/gateway/webchat_channel.go::mediaRefURL exactly (see the Go-side
  * TestWebchatChannel_MediaRefURL / TestReplay_MediaRefURL cases) — a

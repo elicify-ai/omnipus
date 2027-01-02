@@ -24,6 +24,7 @@ import { sessionsQueryOptions } from '@/lib/sessionQueries'
 import { activeWorkspacesQueryOptions } from '@/lib/workspaceQueries'
 import { sessionDisplayTitle } from '@/lib/nav/sessionDisplayTitle'
 import { SEND_TEXT, currentSendCapability } from '@/lib/bound-send'
+import { workspaceOfMediaRef } from '@/lib/library-attachment'
 import { subscribeConnectionEvents } from '@/lib/ws'
 import { useChatStore } from '@/store/chat'
 import { useConnectionStore } from '@/store/connection'
@@ -37,11 +38,11 @@ import {
   discardUnsentItem,
   hasDraftInput,
   isNewChatKey,
-  mergeRestoredText,
   mirrorOpenDraft,
+  moveIntoDraft,
   removeUnsentItem,
-  updateDraft,
   useDrafts,
+  type DraftFile,
   type UnsentItem,
 } from '@/store/chat/drafts'
 import { useOpenDraftKey } from './useSessionDraftBinding'
@@ -55,6 +56,8 @@ interface Row {
   text: string
   lines: string[]
   actions: Action[]
+  /** Names what "Move ... here" moves. */
+  moveLabel?: string
   item?: UnsentItem
   queued?: { id: string; key: string; workspaceId: string | null; agentId: string | null }
 }
@@ -109,6 +112,55 @@ function useNames() {
   }
 }
 
+/** The files that exist only in this page: the only ones a "Deleted chat" row can move. */
+function pageFiles(item: UnsentItem): DraftFile[] {
+  return item.files.filter((file) => file.kind === 'local')
+}
+
+/**
+ * #1832: how many files a "Deleted chat" row holds, and what happens to those
+ * that are already on the server. The ref tells where a file is; its
+ * `workspaceId` is null for a rescued first message.
+ */
+function fileLines(item: UnsentItem, workspaceName: (id: string) => string): string[] {
+  const total = item.files.length + item.libraryPicks.length
+  if (total === 0) return []
+  const staying = new Map<string, number>()
+  let gone = 0
+  const count = (ref: string, picked: boolean) => {
+    const workspaceId = workspaceOfMediaRef(ref)
+    if (workspaceId === null && !picked) {
+      gone += 1
+      return
+    }
+    // A created picture that was attached again is in the Library, but its ref can lack the workspace.
+    const place = workspaceId === null ? 'the Library' : `workspace ${workspaceName(workspaceId)}`
+    staying.set(place, (staying.get(place) ?? 0) + 1)
+  }
+  for (const file of item.files) if (file.kind === 'uploaded') count(file.ref, false)
+  for (const pick of item.libraryPicks) count(pick.ref, true)
+  return [
+    total === 1 ? '1 file attached' : `${total} files attached`,
+    ...[...staying].map(([place, n]) => (n === 1 ? `1 file stays in ${place}` : `${n} files stay in ${place}`)),
+    ...(gone === 0 ? [] : [gone === 1 ? '1 file was deleted with the chat' : `${gone} files were deleted with the chat`]),
+  ]
+}
+
+/** #1832 (spec rule 5): Copy only with text, Move only with something that can move. */
+function deletedRow(item: UnsentItem, workspaceName: (id: string) => string): Row {
+  const hasText = item.text.trim().length > 0
+  const hasFiles = pageFiles(item).length > 0
+  return {
+    id: item.id,
+    title: 'Deleted chat',
+    text: item.text,
+    lines: [SEND_TEXT.upload404, ...fileLines(item, workspaceName)],
+    actions: [...(hasText ? ['copy' as const] : []), 'discard', ...(hasText || hasFiles ? ['move' as const] : [])],
+    moveLabel: !hasFiles ? 'Move text here' : hasText ? 'Move text and files here' : 'Move files here',
+    item,
+  }
+}
+
 function useRows(openKey: string, unsupported: boolean): Row[] {
   const unsent = useDrafts((s) => s.unsent)
   const drafts = useDrafts((s) => s.drafts)
@@ -126,7 +178,7 @@ function useRows(openKey: string, unsupported: boolean): Row[] {
       // Chief ruling 2026-11-19: Open leads back to that chat (Defect 3).
       rows.push({ id: item.id, title: 'May not have been delivered', text: item.text, lines: [chatName, SEND_TEXT.uncertainLine], actions: ['open', 'copy', 'discard'], item })
     } else if (item.kind === 'deleted') {
-      rows.push({ id: item.id, title: 'Deleted chat', text: item.text, lines: [SEND_TEXT.upload404], actions: ['copy', 'discard', 'move'], item })
+      rows.push(deletedRow(item, names.workspace))
     } else if (key !== openKey) {
       const title = chatName
       rows.push({ id: item.id, title, text: item.text, lines: item.reason ? [item.reason] : [], actions: ['open', 'copy', 'discard'], item })
@@ -217,16 +269,16 @@ function discardRow(row: Row): void {
 
 function moveHere(row: Row, openKey: string): void {
   if (!row.item) return
-  updateDraft(openKey, (draft) => ({ ...draft, text: mergeRestoredText(row.item?.text ?? '', draft.text) }))
+  const { text } = row.item
+  moveIntoDraft(openKey, text.trim() ? text : '', pageFiles(row.item))
   removeUnsentItem(row.item.id)
   mirrorOpenDraft('restore')
 }
 
-const ACTION_LABEL: Record<Exclude<Action, 'copy'>, string> = {
+const ACTION_LABEL: Record<Exclude<Action, 'copy' | 'move'>, string> = {
   open: 'Open',
   openAndSend: 'Open and send',
   discard: 'Discard',
-  move: 'Move text here',
 }
 
 export function UnsentNotice({ focusComposer }: { focusComposer: () => void }) {
@@ -286,7 +338,7 @@ export function UnsentNotice({ focusComposer }: { focusComposer: () => void }) {
         : () => { openRow(row, sessionOf); focusComposer() }
     return (
       <Button key={action} ref={ref as never} size="sm" variant={action === 'discard' ? 'ghost' : 'outline'} onClick={onClick}>
-        {ACTION_LABEL[action]}
+        {action === 'move' ? row.moveLabel : ACTION_LABEL[action]}
       </Button>
     )
   }
@@ -339,16 +391,17 @@ export function UnsentNotice({ focusComposer }: { focusComposer: () => void }) {
         </Callout>
       )}
       {rows.length > 0 && (
-        <div className="flex flex-col gap-[var(--space-1)]">
+        <div className="@container flex flex-col gap-[var(--space-1)]">
           <DisclosureRow ref={toggleRef} expanded={expanded} onExpandedChange={setExpanded} expandable>
             <span>{`${rows.length} not sent`}</span>
           </DisclosureRow>
           {shown.map((row) => (
-            <Callout key={row.id} variant="info" icon={false}>
+            // On a narrow screen the buttons go below the text, which then keeps the full width.
+            <Callout key={row.id} variant="info" icon={false} className="flex-wrap break-words">
               <CalloutTitle>{row.title}</CalloutTitle>
               {row.text && <CalloutDescription>{preview(row.text)}</CalloutDescription>}
               {row.lines.map((line) => <CalloutDescription key={line}>{line}</CalloutDescription>)}
-              <CalloutActions className="flex-wrap">
+              <CalloutActions className="flex-wrap @max-xl:ml-0 @max-xl:basis-full">
                 {row.actions.map((action, i) => renderAction(row, action, i === 0))}
               </CalloutActions>
             </Callout>
