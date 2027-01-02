@@ -1,0 +1,1 @@
+{"v":1,"job":"20270102T113631Z-b66f6c","team":"a","root":"/workspace/devops-gh-trial","cwd":"","argv":["go","test","-count=1","-v","-run","TestBrowserTools_E2E_DirectChromedp","./pkg/tools/browser"],"timeout_s":7200}
