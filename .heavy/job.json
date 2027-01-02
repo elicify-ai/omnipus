@@ -1,0 +1,1 @@
+{"v":1,"job":"20270102T093631Z-ca7328","team":"ops","root":"/workspace/scratch/devops-gh-trial","cwd":"","argv":["bash","-c","go test -count=1 -run TestNothing ./pkg/routing; echo ran-on-slot=$HEAVY_SLOT; exit 7"],"timeout_s":7200}
