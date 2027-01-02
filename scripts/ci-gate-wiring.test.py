@@ -833,6 +833,12 @@ KEEP_ON_DRAFT_JOBS = (
     'verify-contracts', 'cli-verb-guard', 'browser-tests-gated', 'e2e-shard-check',
     'vuln_check', 'security', 'cgo-gate', 'design-system-locks')
 COLLECTING_JOBS = ('design-system-audit-summary', 'test', 'test-race')
+# Review F1: the big jobs no collecting job watches. The first two are due in
+# every full run, the others when each named path answer of `changes` is 'true'.
+DUE_IN_EVERY_FULL_RUN = ('hermetic-build', 'chat-history-core')
+PATH_FILTERED_BIG_JOBS = {
+    'vitest': ('code', 'spa'), 'history-measurement': ('code',),
+    'office-preview-real': ('code', 'go'), 'perf-smoke': ('code', 'go')}
 # SPEC names neither big nor keep for these four; no small-run constraint is
 # derived for them, but they are listed so a new job cannot hide among them.
 UNLISTED_INFRA_JOBS = ('changes', 'setup', 'fast-tier', 'go-test-plan')
@@ -1393,16 +1399,27 @@ class CiRequiredCheckTest(unittest.TestCase):
                 self.assertEqual(due == 'true', self.rendered_name(event, draft) == FULL_CHECK_NAME,
                                  'SPEC 4: FULL_DUE is the same expression as for the name')
 
-    def drive_refusal(self, kind, constant='true', full=None, browser=None, browser_results=None):
+    def drive_refusal(self, kind, constant='true', full=None, browser=None, browser_results=None,
+                      job_results=None, paths=None):
         step = self.refusal_step()
         _, event, draft = [(k, e, d) for k, e, d in RUN_KINDS if k == kind][0]
         full = spec_full(event, draft) if full is None else full
         browser = spec_browser(event, draft, constant) if browser is None else browser
         uniform = 'success' if browser == 'true' else 'skipped'
-        results = {name: uniform for name in BIG_BROWSER_JOBS}
-        if browser_results is not None:
-            results.update(browser_results)
-        outputs = {'changes': {'full': full, 'browser': browser}}
+        # Every job "CI" needs has a result, as on GitHub: the big jobs follow
+        # `full`, the browser jobs `browser`, the rest ran. Only jobs in `needs`
+        # get one, so a step that reads any other job fails the test.
+        results = {name: 'success' for name in self.ci['needs']}
+        results.update({name: 'success' if full == 'true' else 'skipped'
+                        for name in BIG_FULL_JOBS if name in results})
+        results.update({name: uniform for name in BIG_BROWSER_JOBS if name in results})
+        for override in (browser_results, job_results):
+            if override is not None:
+                self.assertLessEqual(set(override), set(results), 'a job "CI" does not need')
+                results.update(override)
+        changed = {'code': 'true', 'go': 'true', 'spa': 'true'}
+        changed.update(paths or {})
+        outputs = {'changes': dict(changed, full=full, browser=browser)}
         env = {key: interpolate_needs(value, results, outputs, self.event_facts(event, draft))
                for key, value in (step.get('env') or {}).items()}
         result = bounded.run(['bash', '-e', '-o', 'pipefail', '-c', step['run']], 120,
@@ -1444,6 +1461,65 @@ class CiRequiredCheckTest(unittest.TestCase):
             with self.subTest(left_out=job_id):
                 code, log = self.drive_refusal('push', browser_results={job_id: 'skipped'})
                 self.assertNotEqual(code, 0, log)
+
+    def test_a_due_big_job_that_was_skipped_is_refused(self):
+        # Review F1: in a full run a big job that is due and did not run is red.
+        for kind in ('ready', 'push'):
+            for job_id in DUE_IN_EVERY_FULL_RUN + tuple(PATH_FILTERED_BIG_JOBS):
+                with self.subTest(kind=kind, job=job_id):
+                    code, log = self.drive_refusal(kind, job_results={job_id: 'skipped'})
+                    self.assertNotEqual(code, 0, log)
+
+    def test_another_paths_answer_does_not_excuse_a_due_job(self):
+        for job_id, filters in PATH_FILTERED_BIG_JOBS.items():
+            for other in sorted({'code', 'go', 'spa'} - set(filters)):
+                with self.subTest(job=job_id, unrelated=other):
+                    code, log = self.drive_refusal('ready', job_results={job_id: 'skipped'},
+                                                   paths={other: 'false'})
+                    self.assertNotEqual(code, 0, log)
+
+    def test_a_big_job_its_path_filter_left_out_is_not_refused(self):
+        for kind in ('ready', 'push'):
+            for job_id, filters in PATH_FILTERED_BIG_JOBS.items():
+                for name in filters:
+                    with self.subTest(kind=kind, job=job_id, unchanged=name):
+                        code, log = self.drive_refusal(kind, job_results={job_id: 'skipped'},
+                                                       paths={name: 'false'})
+                        self.assertEqual(code, 0, log)
+        code, log = self.drive_refusal('ready', paths={'code': 'false'},
+                                       job_results={job: 'skipped' for job in PATH_FILTERED_BIG_JOBS})
+        self.assertEqual(code, 0, log)
+
+    def test_no_green_summary_after_a_refusal(self):
+        # Review F4: the step that reports "every gate passed" must not run
+        # after the refusal failed, and must still run when it did not.
+        steps = self.ci['steps']
+        refusal = self.refusal_step()
+        aggregates = [i for i, s in enumerate(steps)
+                      if 'ci-quarantine.py aggregate' in (s.get('run') or '')]
+        self.assertEqual(len(aggregates), 1, 'one step reports the result of all gates')
+        [index] = aggregates
+        self.assertLess(steps.index(refusal), index, 'the refusal decides before the report')
+        expression = steps[index].get('if', '')
+        self.assertNotRegex(expression, r'(success|failure|cancelled)\(\)',
+                            'this test only models always()')
+
+        def runs(outcome, event, draft):
+            if 'always()' not in expression:
+                if outcome != 'success':
+                    return False      # implicit success()
+                if not expression:
+                    return True
+            facts = self.facts(event, draft)
+            if 'id' in refusal:
+                facts['steps.%s.outcome' % refusal['id']] = outcome
+            return truthy(evaluate(expression, facts))
+
+        for kind, event, draft in RUN_KINDS:
+            with self.subTest(kind=kind):
+                self.assertFalse(runs('failure', event, draft),
+                                 'a green summary would follow the refusal')
+                self.assertTrue(runs('success', event, draft))
 
     def test_a_small_run_says_why_in_one_summary_line(self):
         lines = [s for s in self.ci['steps']
