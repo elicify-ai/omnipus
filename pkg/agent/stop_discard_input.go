@@ -93,12 +93,14 @@ func (al *AgentLoop) reportDiscardedInputSaveFailure(sessionID string, err error
 
 // #1512 (spec section 11 test 15; Chief Architect ruling option A, 16 Dec
 // 2026): a person's message that reaches a session while a Stop is still
-// winding it down (the Stop was accepted, its fence is in flight, the turn has
-// not ended) does not run. It is dropped and reported the same way as the
-// queued input the Stop itself discarded (discardUndeliveredHumanInput): its
+// winding it down (the Stop was accepted, its fence is in flight, the turn's
+// end was not sent yet) does not run. It is dropped and reported the same way
+// as the queued input the Stop itself discarded (discardUndeliveredHumanInput): its
 // archive entry is labelled discarded, its reply authority revoked, and the
-// Stop's OnInputDiscarded hook is told. Once the stop has landed, a message
-// revives the session exactly as before (ADR-093, #1231). No wall-clock window.
+// Stop's OnInputDiscarded hook is told. A message that arrives after that end
+// was sent waits for the landing instead (stop_waiting_input.go). Once the stop
+// has landed, a message revives the session exactly as before (ADR-093, #1231).
+// No wall-clock window.
 
 type stopDiscardHookKey struct {
 	al        *AgentLoop
@@ -185,8 +187,9 @@ func (al *AgentLoop) keepStopDiscardHookWhileStopping(sessionID string, notify f
 	al.forgetStopDiscardHook(sessionID, token)
 }
 
-// endStopDiscardWindow removes sessionID's kept Stop hook: the window ended
-// because the stop landed (its fence was cleared) or the session was revived.
+// endStopDiscardWindow removes sessionID's kept Stop hook and releases the
+// messages that waited for this moment: the window ended because the stop
+// landed (its fence was cleared) or the session was revived.
 // Called right after the landing or revive write on the lifecycle record.
 // Entries are created only by an accepted Stop and removed by that write. No
 // delete path removes a lifecycle record whose stop is still open (pruning
@@ -195,8 +198,9 @@ func (al *AgentLoop) keepStopDiscardHookWhileStopping(sessionID string, notify f
 func (al *AgentLoop) endStopDiscardWindow(sessionID string) {
 	key := stopDiscardHookKey{al: al, sessionID: strings.TrimSpace(sessionID)}
 	stopDiscardHooksMu.Lock()
-	defer stopDiscardHooksMu.Unlock()
 	delete(stopDiscardHooks, key)
+	stopDiscardHooksMu.Unlock()
+	al.releaseWaitingInputs(sessionID)
 }
 
 // endStopDiscardWindow is the canceller's form for its own landing and revive

@@ -152,6 +152,13 @@ func (al *AgentLoop) runRevivedOrdinaryTurn(msg bus.InboundMessage, sessionKey s
 // goroutine finishes it when the turn is admitted, or when it ends without one.
 // When the goroutine is not started (false), the caller still owns it.
 func (al *AgentLoop) runRevivedOrdinaryTurnNotifying(msg bus.InboundMessage, sessionKey string, onEnded func(error) bool, pending *pendingRedirect) bool {
+	return al.runRevivedOrdinaryTurnThen(msg, sessionKey, onEnded, pending, func() {})
+}
+
+// runRevivedOrdinaryTurnThen is runRevivedOrdinaryTurnNotifying plus after,
+// which runs last: the turn has settled and its reply is published. It is not
+// called when the turn was not started (false).
+func (al *AgentLoop) runRevivedOrdinaryTurnThen(msg bus.InboundMessage, sessionKey string, onEnded func(error) bool, pending *pendingRedirect, after func()) bool {
 	// Tracked in activeRequests so shutdown drains it (#265), like the
 	// unroutable path.
 	if !al.beginActiveRequest() {
@@ -170,6 +177,7 @@ func (al *AgentLoop) runRevivedOrdinaryTurnNotifying(msg bus.InboundMessage, ses
 	pending.handOver()
 	go func() {
 		defer al.endActiveRequest()
+		defer after()
 		defer pending.finish()
 
 		var (

@@ -247,7 +247,7 @@ func (w *sessionWorker) enqueueOrRetry(msg bus.InboundMessage) (handled, retry b
 	if w.deferClearUntilStopped(msg) {
 		return true, false
 	}
-	if w.trySteerIntoLiveTurn(msg) {
+	if w.parent.joinWaitingInputs(msg) || w.trySteerIntoLiveTurn(msg) {
 		w.parent.personWroteDuringTurn(msg)
 		return true, false
 	}
@@ -1029,6 +1029,14 @@ func (w *sessionWorker) abandonQueuedSteering(ctx context.Context, target *conti
 	w.steerMu.Lock()
 	w.inTurn.Store(false)
 	w.steerMu.Unlock()
+
+	// A stopped continuation whose end was already sent at the save deadline is
+	// over for the person: its message was delivered, and nothing follows the end.
+	if ordinaryReplyExpired(ctx, target.Channel, target.ChatID, target.SessionID, ordinaryReplyTurnID(ctx)) {
+		logger.InfoCF("agent.worker", "Stopped continuation already ended for the person; no further notice",
+			map[string]any{"scope": w.scope, "session_key": target.SessionKey, "error": lastErr.Error()})
+		return
+	}
 
 	logger.ErrorCF("agent.worker", "Persistent Continue failure — abandoning queued steering and notifying user",
 		map[string]any{

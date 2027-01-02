@@ -74,6 +74,7 @@ func (al *AgentLoop) publishResponseIfNeeded(ctx context.Context, ag *AgentInsta
 		return
 	}
 
+	claimOrdinaryReplyEnd(ctx)
 	if err := al.bus.PublishOutbound(ctx, bus.OutboundMessage{
 		Channel:   channel,
 		ChatID:    chatID,
