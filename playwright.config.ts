@@ -222,8 +222,8 @@ export default defineConfig({
     // and WebKit 26.5; 24 of 25 compared rows were identical across engines. The
     // matrix exists to keep that true, so all three run the same files.
     // Engine-specific rows in preview-isolation-webserve.spec.ts are filtered by
-    // tag: Chromium and Firefox run the @chromium-firefox rows and never the
-    // WebKit fallback pin; WebKit runs only @webkit-only. On Linux, WebKit
+    // tag: Chromium and Firefox leave out the @webkit-only row, and WebKit leaves
+    // out the @chromium-firefox rows. Untagged rows run in all three. On Linux, WebKit
     // resolves *.localhost through the system resolver, so a Mode 1 pass there
     // says nothing about Safari; FR-024 gives WebKit the fallback link.
     {
