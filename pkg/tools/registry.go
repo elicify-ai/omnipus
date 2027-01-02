@@ -11,8 +11,6 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -638,14 +636,14 @@ func prepareArguments(tool Tool, name string, args map[string]any) (map[string]a
 	// the fingerprint of a genuine leak, so a legitimate value that merely
 	// mentions the tag is left untouched (A1).
 	if repaired, ok := repairLeakedToolArgs(args); ok {
-		if name == channelOutboundToolName {
-			// The approval card of this tool shows exactly this one setting,
-			// so what runs must be what the card showed. A repair here would
-			// run a change nobody saw; the model has to make a new,
-			// well-formed call.
-			logger.WarnCF("tool", "refused repair of a call that runs only exactly as asked",
+		if IsAlwaysAsk(name) {
+			// Channels security S1: an always-ask call executes exactly the
+			// arguments the person approved. A repair here would run an
+			// operation nobody saw on the card, so refuse it; the model must
+			// make a new, well-formed call that gets its own fresh approval.
+			logger.WarnCF("tool", "refused repair of an approved always-ask call",
 				map[string]any{"tool": name})
-			return nil, exactArgumentsRepairRefusal(tool, name)
+			return nil, alwaysAskRepairRefusal(tool, name)
 		}
 		args = repaired
 		logger.WarnCF("tool", "repaired leaked tool-call template tokens in arguments",
@@ -1177,32 +1175,4 @@ func (r *ToolRegistry) GetAll() []Tool {
 		}
 	}
 	return tools
-}
-
-// channelOutboundToolName is the one tool whose damaged arguments are refused
-// instead of repaired (prepareArguments).
-const channelOutboundToolName = "set_channel_outbound"
-
-// exactArgumentsRepairRefusal is the refusal of a call that runs only exactly
-// as asked when its arguments would need template-token repair: nothing runs
-// and nothing is saved. A change tool's refusal carries the outcome envelope.
-func exactArgumentsRepairRefusal(tool Tool, name string) *ToolResult {
-	const message = "the arguments contain leaked tool-call template text and would have to be rewritten " +
-		"before it runs; this tool runs only exactly what was asked for, so nothing was saved"
-	raw, err := json.Marshal(map[string]any{
-		"success": false,
-		"error": map[string]any{
-			"code":       "INVALID_INPUT",
-			"message":    message,
-			"suggestion": "Make the call again with clean arguments",
-		},
-	})
-	if err != nil {
-		raw = []byte(`{"success":false,"error":{"code":"INVALID_INPUT"}}`)
-	}
-	refusal := ErrorResult(string(raw)).WithError(errors.New("arguments of an exact call needed repair"))
-	if _, isChange := tool.(ChangeTool); isChange {
-		refusal = FinalizeChangeResult(name, refusal)
-	}
-	return refusal
 }

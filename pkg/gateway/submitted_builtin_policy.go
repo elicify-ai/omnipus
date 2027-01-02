@@ -2,7 +2,7 @@ package gateway
 
 import (
 	"github.com/elicify-ai/omnipus/pkg/config"
-	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
+	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 // submittedBuiltinToolPolicyNames is the replacement-map universe: every
@@ -29,15 +29,18 @@ func submittedBuiltinToolPolicyNames[V ~string](submitted map[string]V) map[stri
 // implemented-tool refusals with the existing validator. Unknown/wildcard names
 // are never added to the universe; MCP keys retain their documented exception.
 //
-// set_channel_outbound may be left out of a replacement map: leaving it out is
-// how its per-agent entry is cleared, so that the global policy counts again.
+// An always-ask tool (tools.AlwaysAskTools) may be left out of a replacement
+// map: leaving it out is how its per-agent entry is cleared, which restores
+// inheritance of the global policy (channels-spec-r8 FR-037, T-10 rows 8-9).
+// That inheritance can only resolve to ask or deny for such a tool (FR-036),
+// so the omission never loosens the agent below what it stored.
 //
 // Skill may be left out too (Skills & Tools C-21 row): it has no per-agent
 // value, so a map without it is complete.
 func validateSubmittedBuiltinToolPolicyMap[V ~string](submitted map[string]V) config.SubmittedToolPolicyDefects {
 	universe := submittedBuiltinToolPolicyNames(submitted)
 	for name := range universe {
-		if _, supplied := submitted[name]; !supplied && (name == systools.ChannelOutboundToolName || name == config.SkillToolName) {
+		if _, supplied := submitted[name]; !supplied && (tools.IsAlwaysAsk(name) || name == config.SkillToolName) {
 			delete(universe, name)
 		}
 	}

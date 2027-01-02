@@ -10,7 +10,7 @@
 // of the exact arguments shown on the card; every terminal decision writes
 // tool.policy.ask.granted or tool.policy.ask.denied with the same identity,
 // the same digest and the deciding person (empty for a system decision). An
-// approved exact-action call is also indexed by (session, tool call) so the
+// approved always-ask call is also indexed by (session, tool call) so the
 // set_channel_outbound writer can record its outcome against the approval.
 
 package gateway
@@ -27,7 +27,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
-// approvedCallTTL bounds how long an approved exact-action call waits for its
+// approvedCallTTL bounds how long an approved always-ask call waits for its
 // writer outcome to claim it. A claim normally follows within seconds; the
 // bound only stops refused-before-the-writer calls from accumulating.
 const approvedCallTTL = time.Hour
@@ -41,17 +41,17 @@ type approvedCall struct {
 	at         time.Time
 }
 
-// approvedCallIndex maps an approved exact-action call to its approval. The
+// approvedCallIndex maps an approved always-ask call to its approval. The
 // zero value is ready to use.
 type approvedCallIndex struct {
 	mu    sync.Mutex
 	calls map[approvedCallKey]approvedCall
 }
 
-// record indexes e when it is an exact-action call (the calls whose writer may
-// record an outcome are among them), pruning claims older than approvedCallTTL.
+// record indexes e when it is an always-ask call (only those have a writer
+// outcome record), pruning claims older than approvedCallTTL.
 func (x *approvedCallIndex) record(e *approvalEntry) {
-	if e == nil || !tools.IsExactActionTool(e.ToolName) || e.ToolCallID == "" {
+	if e == nil || !tools.IsAlwaysAsk(e.ToolName) || e.ToolCallID == "" {
 		return
 	}
 	now := time.Now()
