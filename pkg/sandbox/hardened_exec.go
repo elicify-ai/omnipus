@@ -578,11 +578,9 @@ func runOnCurrentThread(ctx context.Context, argv []string, env []string, lim Li
 		return Result{}, fmt.Errorf("hardened_exec: apply hardening: %w", err)
 	}
 
-	// HIGH-fix (timeout bypass): exec.CommandContext's default cmd.Cancel
-	// kills only the DIRECT child PID, so a `sh -c 'cmd && sleep N'` grandchild
-	// that inherited the stdout pipe would keep cmd.Wait blocked until it exits
-	// on its own. This arms the stop of the whole process GROUP and the bound
-	// on the wait for output; WaitForCommand below uses both.
+	// exec.CommandContext alone kills only the DIRECT child, so a program it
+	// started would keep the output pipe open and outlive the timeout. This
+	// arms the stop of the whole process GROUP for WaitForCommand below.
 	PrepareCommandForTermination(cmd)
 
 	start := time.Now()
