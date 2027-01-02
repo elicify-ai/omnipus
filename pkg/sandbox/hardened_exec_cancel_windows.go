@@ -26,3 +26,12 @@ func installProcessGroupCancel(cmd *exec.Cmd) {
 	// oversight.
 	_ = cmd
 }
+
+// setChildProcessGroup is a no-op on Windows: Go's os/exec on Windows does
+// not expose Setpgid. Programs a command started can therefore live on after
+// the run ends — the accepted limit named on PrepareCommandForTermination;
+// the WaitDelay backstop it also sets is what guarantees the run itself
+// ends.
+func setChildProcessGroup(cmd *exec.Cmd) {
+	_ = cmd
+}

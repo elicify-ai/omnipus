@@ -37,6 +37,20 @@ import (
 // (5s) so the group is killed before the pipe-drain backstop trips.
 const cancelGraceDuration = 1 * time.Second
 
+// setChildProcessGroup puts the child in its own process group (Setpgid):
+// the child becomes a group leader with pgid == pid, so
+// installProcessGroupCancel can signal everything the command started with
+// one negative-pid kill. The hardened foreground path already sets this via
+// applyPlatformHardening (the re-assert here is the same value); the God Mode
+// path (pkg/tools/shell.go::runUnconstrained) has no hardening of its own,
+// so this is where its process group is created (#2509).
+func setChildProcessGroup(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.Setpgid = true
+}
+
 // installProcessGroupCancel sets cmd.Cancel so that context cancellation (the
 // wall-clock timeout) kills the child's entire process GROUP, not just the
 // direct child PID. Must be called AFTER applyPlatformHardening (which sets
