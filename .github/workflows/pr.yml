@@ -19,9 +19,10 @@ on:
 # A draft gets only a small run (job `changes`, output `full`); marking it ready
 # starts the full run through `ready_for_review`.
 # Paid llm-* shards run after merging: pushes to release/v0.1.1 and main retain the
-# full shard plan. On a ready PR the run-e2e label still selects them, only for
-# exceptions by name; it never makes a draft's run a full one. The nightly
-# scheduler is follow-up #1127, not delivered by this workflow change.
+# full shard plan. The browser tests without a paid model (the other E2E shards and
+# the real-Chrome jobs) run after merging too, so no pull request runs any E2E
+# shard and the run-e2e label has no effect (job `changes`, output `browser`). The
+# nightly scheduler is follow-up #1127, not delivered by this workflow change.
 # Cancel the superseded run on each new push instead of letting it spend money
 # on opted-in paid LLM work (model source: tests/e2e/e2e-model.json). For a
 # release-branch/main push (no `pull_request` context), `github.event.pull_request.number`
@@ -106,7 +107,9 @@ jobs:
       # 'false' only on a small run (a draft pull request). The big jobs need
       # 'true'; on a small run ci-required has another name.
       full: ${{ steps.full.outputs.full }}
-      # The same for the browser tests without a paid model and the jobs they need.
+      # For the browser tests without a paid model and the jobs they need: 'false' on
+      # every pull request, draft or ready; 'true' on a push. No other job may be
+      # skipped by it or by needing one of those: "CI" counts a skip as passed.
       browser: ${{ steps.full.outputs.browser }}
     steps:
       - name: Filter changed paths — anything-but-docs (pull_request only)
@@ -277,9 +280,10 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           IS_DRAFT: ${{ github.event.pull_request.draft }}
-          # The switch: 'false' leaves the browser tests without a paid model out
-          # of a ready pull request. They then run only after merging, on the push.
-          BROWSER_TESTS_BEFORE_LANDING: 'true'
+          # The switch: 'false' (founder, 2027-01-02) leaves the browser tests without
+          # a paid model out of a ready pull request. They run only after merging, on
+          # the push. 'true' brings them back before landing.
+          BROWSER_TESTS_BEFORE_LANDING: 'false'
         run: |
           set -euo pipefail
           full=true
@@ -3757,7 +3761,8 @@ jobs:
         uses: actions/checkout@v7
       - name: Compute shard matrix from tests/e2e/shards.json
         id: plan
-        # Evaluate PR labels at job time, without a labeled trigger.
+        # Evaluate PR labels at job time, without a labeled trigger. The label counts
+        # only while BROWSER_TESTS_BEFORE_LANDING is 'true'; else no PR gets here.
         env:
           RUN_LLM_E2E: >-
             ${{ github.event_name == 'push' ||

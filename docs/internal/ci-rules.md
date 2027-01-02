@@ -37,7 +37,8 @@ PR events include `opened`, `synchronize`, `reopened`, `ready_for_review`, and
 `converted_to_draft`. Unrestricted manual
 full-workflow dispatch was removed from PR, build, Cross-Platform and Shellcheck;
 PR's now-dead `llm_e2e` input was removed with it. Release/main pushes retain the
-full shard plan, with the paid LLM shards. Unrelated scheduled/manual workflows are unchanged.
+full shard plan, with the paid LLM shards, and are the only runs with browser tests
+(see "Small run for drafts"). Unrelated scheduled/manual workflows are unchanged.
 
 Trunk-based landing (founder, 2026-10-29): teams push directly to the train's
 `landing/<train>` branch, and those pushes start no full CI. Before each push the
@@ -50,8 +51,8 @@ runner for heavy local commands (on a pod, `/usr/local/bin/heavy`). The cut, whe
 the team leads say the train is ready, is the chief's draft PR from the landing
 branch to `release/v0.1.1`: it starts the single full CI run, on exactly the cut
 commit, and regressions are found there. That run starts when the PR is marked
-ready, not while it is a draft. The paid LLM shards run after merging, with the
-push to the release branch.
+ready, not while it is a draft. The browser tests, with and without a paid model,
+run after merging, with the push to the release branch.
 
 ## Small run for drafts
 
@@ -61,7 +62,7 @@ full run comes before landing.
 | Event | Run | Name of the check |
 |---|---|---|
 | Push to `main` or `release/v0.1.1` | Full | `CI` |
-| Ready pull request | Full | `CI` |
+| Ready pull request | Full, without the browser tests | `CI` |
 | Draft, with or without the label `run-e2e` | Small | `CI small run, not enough for landing` |
 
 - **A landing needs the full run on the final commit.** A commit that had only a
@@ -69,9 +70,9 @@ full run comes before landing.
   the small run has another name instead of a skipped `CI`.
 - **Start the full run:** mark the pull request as ready. Running an old run again
   keeps its size, because GitHub reuses the old event.
-- **Nobody sets `run-e2e` on a pull request.** The paid LLM tests run after merging,
-  with the push to the release branch. The label still selects them in the full run
-  of a ready pull request, only for exceptions by name.
+- **Nobody sets `run-e2e` on a pull request.** It has no effect: no pull request runs
+  an E2E shard. The paid LLM tests run after merging, with the push to the release
+  branch.
 - **Left out of a small run:** all Go tests (with and without race, and the chat
   history tests), Vitest, all E2E shards, the real-Chrome tests, the design system
   browser, appearance and enforcement checks, the 100k-prefix measurement, the
@@ -88,10 +89,29 @@ The job `changes` in `.github/workflows/pr.yml` decides this once (output `full`
 in doubt everything runs. The job behind `CI` fails if a full run was due but the
 big jobs were left out.
 
-One line there decides whether the browser tests without a paid model (the E2E
-shards and the real-Chrome tests) run before landing:
-`BROWSER_TESTS_BEFORE_LANDING: 'true'`. With `'false'` a ready pull request can get
-a green `CI` without them, and they run only after merging. A push always runs them.
+## Browser tests run after merging
+
+Founder, 2027-01-02: the browser tests without a paid model (the E2E shards and the
+real-Chrome jobs) also run only after merging. One line in the job `changes` decides
+this: `BROWSER_TESTS_BEFORE_LANDING: 'false'` (output `browser`).
+
+- **On a pull request, draft or ready, they are left out.** A ready one gets a green
+  `CI` without them, so a green `CI` there says nothing about the browser tests.
+- **On a push to `main` or `release/v0.1.1` they run.** A red one turns `CI` red
+  there, and so does one that was left out.
+- **Who changes the browser itself runs its browser tests by name before landing**
+  and keeps the log. "The browser itself" is `pkg/tools/browser`, the browser parts
+  of `pkg/gateway` and `pkg/agent`, and the screens of the live browser.
+  - Go: `OMNIPUS_BROWSER_E2E=1 CGO_ENABLED=0 go test -v -tags goolm,stdjson,s1seams
+    -count=1 -p 1 -run '^TestName$' ./pkg/tools/browser`. Look for `--- PASS` with
+    that name: `go test` also ends with 0 when the test skipped or no name matched.
+  - Screens: `npx playwright test <file>.spec.ts` (setup: `tests/e2e/README.md`).
+- **Only six jobs may be left out this way:** `e2e-plan`, `history-e2e-fixtures`,
+  `playwright`, `browser-e2e-parts`, `browser-e2e` and `browser-e2e-outside`. `CI`
+  counts a skipped job as passed, so no other job may be skipped by the output
+  `browser` or by needing one of the six. `Tests` and `CI` need them, but always run.
+- **The ordinary Go jobs are unchanged.** Some of their tests start a Chrome too,
+  and those still run on a ready pull request.
 
 ## Closing linked issues
 
@@ -258,4 +278,4 @@ product documentation change is required. The Fly worker's raw verdict and log
 parsing are unchanged; it does not apply GitHub's aggregate exceptions.
 
 ## Why a landing runs the full CI twice (founder, 2026-10-29)
-The cut PR, once marked ready, runs the full CI once without the paid live-model (llm-*) shards. The push to the release branch at landing always runs the full CI including those live-model shards. That second run is intended and is the run that exercises the live-model tests: do not suppress it. Both runs are on the same commit when the landing is a fast-forward.
+The cut PR, once marked ready, runs the full CI once without the browser tests: no E2E shard, paid (llm-*) or not, and no real-Chrome job. The push to the release branch at landing always runs the full CI including all of those. That second run is intended and is the run that exercises the browser and live-model tests: do not suppress it. Both runs are on the same commit when the landing is a fast-forward.
