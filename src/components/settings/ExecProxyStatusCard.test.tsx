@@ -73,8 +73,11 @@ describe('ExecProxyStatusCard — common Save failure outcomes (F2 / FR-020)', (
     vi.mocked(updateConfig).mockRejectedValue(new Error('proxy bind failed: address already in use'))
     renderCard()
     await toggleAndSave()
-    expect(await screen.findByText('These changes were not saved. Save them again.')).toBeInTheDocument()
-    expect(screen.getByText('1 change could not be saved')).toBeInTheDocument()
+    // No answer to the write: it may still be running (FR-020 outcome 4).
+    expect(await screen.findByText('1 change may not have been saved')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(screen.queryByText(/These changes were not saved/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/could not be saved/)).not.toBeInTheDocument()
     expect(screen.getByRole('switch')).toBeChecked()
     expect(screen.queryByText(/Saved at/)).not.toBeInTheDocument()
     expect(mockAddToast).not.toHaveBeenCalled()

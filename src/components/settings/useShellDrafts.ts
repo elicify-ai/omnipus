@@ -4,7 +4,7 @@
 // shell's in-app leave prompt and gold-button rule see the page total, and
 // registers the browser's own leave prompt while drafts exist.
 
-import { useEffect, useId } from 'react'
+import { useEffect, useId, useLayoutEffect } from 'react'
 import { useSettingsShell } from './SettingsShellContext'
 
 export function useShellDrafts(count: number): void {
@@ -12,18 +12,12 @@ export function useShellDrafts(count: number): void {
   const owner = useId()
   const { setDraftCount, setSaveBarVisible } = shell
 
-  useEffect(() => {
-    setDraftCount(owner, count)
-    setSaveBarVisible(owner, count > 0)
-  }, [owner, count, setDraftCount, setSaveBarVisible])
+  // With the commit that changes it, not later: "Changes saved." asks for it.
+  useLayoutEffect(() => setDraftCount(owner, count), [owner, count, setDraftCount])
+  useLayoutEffect(() => () => setDraftCount(owner, 0), [owner, setDraftCount])
 
-  useEffect(
-    () => () => {
-      setDraftCount(owner, 0)
-      setSaveBarVisible(owner, false)
-    },
-    [owner, setDraftCount, setSaveBarVisible],
-  )
+  useEffect(() => setSaveBarVisible(owner, count > 0), [owner, count, setSaveBarVisible])
+  useEffect(() => () => setSaveBarVisible(owner, false), [owner, setSaveBarVisible])
 
   useEffect(() => {
     if (count === 0) return

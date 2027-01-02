@@ -112,7 +112,10 @@ export function LimitsSection({ prefillOverride }: LimitsSectionProps) {
           pending. The group headers stay, so a group can be opened early. */}
       {context.loading && performance.loading && <SectionLoading label="Limits" />}
       <ListGroup label="Context and tool results" expanded={open.context} onExpandedChange={toggle('context')} data-testid="limits-group-context">
-        <div className="pt-[var(--space-2)]">{context.fieldsView}</div>
+        <div className="space-y-[var(--space-2)] pt-[var(--space-2)]">
+          {context.refreshError}
+          {context.fieldsView}
+        </div>
       </ListGroup>
       {/* ListGroup passes no extra attributes to the page, so the row
           marker sits on a wrapper around the whole group (FR-075). */}
@@ -124,7 +127,10 @@ export function LimitsSection({ prefillOverride }: LimitsSectionProps) {
           onExpandedChange={toggle('overrides')}
           data-testid="limits-group-overrides"
         >
-          <div className="pt-[var(--space-2)]">{context.ready ? context.overridesView : context.fieldsView}</div>
+          <div className="space-y-[var(--space-2)] pt-[var(--space-2)]">
+            {context.refreshError}
+            {context.ready ? context.overridesView : context.fieldsView}
+          </div>
         </ListGroup>
       </div>
       <SaveOutcomeLine message={message('context')} />

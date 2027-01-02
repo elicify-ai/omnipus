@@ -11,7 +11,10 @@
 //   3. not saved — a 4xx refusal (the draft stays, the server's message goes
 //      under its field);
 //   4. unknown — any other 5xx, a connection failure or a lost response. The
-//      caller then runs the saved-state check (savedStateCheck below).
+//      caller then runs the saved-state check (savedStateCheck below). A read
+//      equal to the value before the Save proves "not saved" only when the
+//      gateway itself answered the write; without an answer the write may
+//      still be running.
 //
 // The write itself is abstracted as a fetch-like response so a section can
 // hand in either a raw `fetch` result or an adapted API-client call
@@ -53,7 +56,9 @@ export type WriteOutcome = // not-wire-format: screen-side classification of a w
   | { kind: 'saved'; body: unknown }
   | { kind: 'saved-not-in-use'; keys: string[]; body: unknown; requiresRestart: boolean }
   | { kind: 'not-saved'; message: string; field?: string; status: number; body: unknown }
-  | { kind: 'unknown'; reason: string }
+  /** `gatewayAnswered`: the write has ended (status 500). A 502, 503 or 504
+   *  comes from something in front of the gateway and proves nothing. */
+  | { kind: 'unknown'; reason: string; gatewayAnswered: boolean }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -75,7 +80,7 @@ export async function classifyWrite(write: () => Promise<WriteResponse>): Promis
   } catch (err) {
     // A connection failure or a lost response: nothing is known.
     const reason = err instanceof Error && err.message ? err.message : 'no answer'
-    return { kind: 'unknown', reason }
+    return { kind: 'unknown', reason, gatewayAnswered: false }
   }
   const body = await readJson(res)
   const err = isRecord(body) ? (body as Partial<ErrorResponse>) : undefined
@@ -98,7 +103,7 @@ export async function classifyWrite(write: () => Promise<WriteResponse>): Promis
     return { kind: 'not-saved', message, field: typeof err?.field === 'string' ? err.field : undefined, status: res.status, body }
   }
   const reason = typeof err?.error === 'string' && err.error.trim() ? err.error : `status ${res.status}`
-  return { kind: 'unknown', reason }
+  return { kind: 'unknown', reason, gatewayAnswered: res.status === 500 }
 }
 
 /**

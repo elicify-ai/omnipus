@@ -194,7 +194,7 @@ describe('ADR-087 D1 / U6 — truncation notice belongs only to its historical m
     expect(screen.queryByText('(cut off at the output limit)')).toBeNull()
   })
 
-  it('D4a: a truncated entry with EMPTY content still renders its row (not collapsed/hidden) with the suffix', async () => {
+  it('D4a: a truncated entry with EMPTY content still renders its row (not collapsed/hidden) with the no-answer notice', async () => {
     const now = new Date().toISOString()
     const msg: ChatMessage = {
       id: 'msg_empty_cutoff',
@@ -213,8 +213,11 @@ describe('ADR-087 D1 / U6 — truncation notice belongs only to its historical m
 
     // The bubble row itself must still mount (not skipped for empty content).
     expect(document.querySelector('[data-message-id="msg_empty_cutoff"]')).not.toBeNull()
-    expect(within(screen.getByTestId('assistant-message')).getByText('(cut off at the output limit)', { exact: true })).toBeInTheDocument()
-    expect(screen.getAllByText('(cut off at the output limit)', { exact: true })).toHaveLength(1)
+    const row = screen.getByTestId('assistant-message')
+    expect(row).toBeVisible()
+    expect(within(row).getByText('No answer: the model reached its output limit before it could answer. Choose another model, then send your message again.', { exact: true })).toBeVisible()
+    expect(screen.getAllByTestId('no-answer-notice')).toHaveLength(1)
+    expect(screen.queryByText('(cut off at the output limit)', { exact: true })).toBeNull()
     expect(screen.queryByTestId('truncated-marker')).toBeNull()
   })
 })

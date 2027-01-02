@@ -4,6 +4,7 @@
 // write path), on the Save bar. Storage figures and "Clear all chat history"
 // stay from the old Data section.
 
+import { useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Callout, CalloutDescription, CalloutTitle } from '@/components/ui/callout'
 import { fetchRetentionSettings, updateRetentionSettings } from '@/lib/api'
@@ -12,8 +13,7 @@ import { SaveBar } from './SaveBar'
 import { toWriteResponse } from './saveOutcome'
 import type { SaveBarField, SaveBarValue } from './useSaveBar'
 import { DataSection } from './DataSection'
-import { ReadErrorCallout } from './ReadErrorCallout'
-import { useSettingsShell } from './SettingsShellContext'
+import { CHANGES_KEPT_ACTION, ReadErrorCallout } from './ReadErrorCallout'
 import { SectionLoading } from './SectionLoading'
 
 const RETENTION_QUERY_KEY = ['settings', 'retention'] as const
@@ -31,11 +31,12 @@ function dayRange(min: number, max: number) {
 
 export function DataRetentionSection() {
   const queryClient = useQueryClient()
-  const shell = useSettingsShell()
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: RETENTION_QUERY_KEY,
     queryFn: fetchRetentionSettings,
   })
+  const readFailed = useRef(false)
+  readFailed.current = isError
 
   let retention: React.ReactNode
   if (isLoading) {
@@ -96,7 +97,7 @@ export function DataRetentionSection() {
             onRetry={() => void refetch()}
             retrying={isFetching}
             data-testid="retention-error"
-            action="Your changes are kept. Press Retry to load the settings again, then save."
+            action={CHANGES_KEPT_ACTION}
           />
         )}
         {locked && (
@@ -110,11 +111,7 @@ export function DataRetentionSection() {
         <SaveBar
           section="data"
           fields={fields}
-          preSave={async () => {
-            if (!isError) return true
-            shell.announce('Nothing was saved. The retention settings could not be loaded; press Retry first.')
-            return false
-          }}
+          blocked={() => readFailed.current}
           onSave={(body) =>
             toWriteResponse(() => updateRetentionSettings(body as RetentionSettingsUpdate))
           }
