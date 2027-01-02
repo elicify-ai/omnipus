@@ -5,6 +5,7 @@
 import type { StoreApi } from 'zustand'
 import { produce } from 'immer'
 import { generateId } from '@/lib/constants'
+import { retainToolCallMetadata } from '@/lib/api/sessions'
 import { useUiStore } from '@/store/ui'
 import { useSessionStore } from '@/store/session'
 import { queryClient } from '@/lib/queryClient'
@@ -472,7 +473,7 @@ function applyAssistantReplayCoalesce(
           .filter((id) => draft.toolCalls[id])
           .map((id) => stampToolCallOffset(id, draft.toolCalls[id], draft.textAtToolCallStart, existingById.get(id)?.textOffset))
         const mergedById = new Map<string, PositionedToolCall>(existingCalls.map((tc) => [tc.id, tc]))
-        for (const tc of baked) mergedById.set(tc.id, tc)
+        for (const tc of baked) mergedById.set(tc.id, retainToolCallMetadata(tc, existingById.get(tc.id)))
         candidate.tool_calls = Array.from(mergedById.values())
         draft.toolCalls = {}
         draft.toolCallOrder = []

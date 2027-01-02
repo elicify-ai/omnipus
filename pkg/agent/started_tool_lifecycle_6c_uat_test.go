@@ -67,9 +67,10 @@ func Test6cUAT_UD16_e_SteeredCrashLeftRunningRecordReloadsInterrupted(t *testing
 	f.sid = child.ID
 	f.newTurn()
 	f.append(t, uat6cAEntry(t))
-	f.begin(t) // genuine dispatch; deliberately no completion or cancellation
+	start := time.Now().UTC()
+	f.begin(t, start) // genuine dispatch; deliberately no completion or cancellation
 	f.append(t, uat6cSteerEntry(t))
-	running := session.ToolCall{ID: uat6cCall, Tool: "bash", Status: "running", Parameters: map[string]any{"command": uat6cCmd}}
+	running := session.ToolCall{ID: uat6cCall, Tool: "bash", Status: "running", Parameters: map[string]any{"command": uat6cCmd}, StartedAt: &start}
 	require.Equal(t, []session.ToolCall{running}, toolCallsFor(t, f.store, f.sid, uat6cCall))
 	address, source := uat6cOnlyToolSource(t, f.store, f.sid)
 	oldBoot := session.NewBootEpochStore(f.home)
@@ -259,11 +260,15 @@ func Test6cUAT_UD16_f_AskDispatchKeepsOneRecordThroughPendingRunningDone(t *test
 	assert.Empty(t, accounting.ToolCalls, "the accounting source is not a second tool receipt")
 	assert.Equal(t, []string{uat6cA, accounting.ID, string(uat6cCall)}, uat6cIDs(pendingEntries))
 
+	beforeApproval := time.Now()
 	allowOnce.Do(func() { close(allow) })
 	assert.Equal(t, args, uat6cReceive(t, tool.entered, "approved real dispatch"))
+	afterDispatch := time.Now()
 	running := pending
 	running.Status = "running"
-	require.Equal(t, []session.ToolCall{running}, toolCallsFor(t, store, meta.ID, uat6cCall), "the already approved call must be running, not still pending")
+	runningCalls := toolCallsFor(t, store, meta.ID, uat6cCall)
+	running.StartedAt = uat6cStartWithin(t, runningCalls, beforeApproval, afterDispatch)
+	require.Equal(t, []session.ToolCall{running}, runningCalls, "the already approved call must be running, not still pending")
 	runningAddr, runningSource := uat6cOnlyToolSource(t, store, meta.ID)
 	assert.Equal(t, address, runningAddr)
 	assert.Equal(t, source, runningSource, "pending to running settles the same immutable source")
@@ -286,7 +291,11 @@ func Test6cUAT_UD16_f_AskDispatchKeepsOneRecordThroughPendingRunningDone(t *test
 	calls[0].DurationMS = 0 // elapsed duration is unspecified; compare every stable field exactly
 	done := pending
 	done.Status = "success"
+	done.StartedAt = running.StartedAt
 	done.Result = map[string]any{"text": "approved operation completed"} // ToolCall.yaml: the projected content the model saw
+	// The #2313 field: a real tool return is an explicit elapsed measurement,
+	// even when the comparison zeroes DurationMS above.
+	done.DurationMeasured = true
 	assert.Equal(t, []session.ToolCall{done}, calls)
 	doneAddr, doneSource := uat6cOnlyToolSource(t, reloaded, meta.ID)
 	assert.Equal(t, address, doneAddr)
@@ -350,9 +359,10 @@ func Test6cUAT_UD16_g_CancelRacingDispatchWriteKeepsOneCancelledRecord(t *testin
 		unblock()
 		uat6cReceive(t, dispatchExited, "dispatch goroutine cleanup")
 	})
+	start := time.Now().UTC()
 	go func() {
 		defer close(dispatchExited)
-		accepted <- ex.beginStartedTool(providers.ToolCall{ID: string(uat6cCall), Name: "bash"}, time.Now())
+		accepted <- ex.beginStartedTool(providers.ToolCall{ID: string(uat6cCall), Name: "bash"}, start)
 	}()
 	uat6cReceive(t, gate.entered, "real dispatch serialization barrier")
 	require.Equal(t, before, f.archiveBytes(t), "instrument: dispatch is in progress, but its source is not accepted yet")
@@ -378,7 +388,7 @@ func Test6cUAT_UD16_g_CancelRacingDispatchWriteKeepsOneCancelledRecord(t *testin
 	require.Len(t, calls, 1, "the overlap must not create a running source after a cancelled source")
 	assert.GreaterOrEqual(t, calls[0].DurationMS, int64(0))
 	calls[0].DurationMS = 0
-	want := session.ToolCall{ID: uat6cCall, Tool: "bash", Status: "cancelled", Parameters: map[string]any{"command": uat6cCmd}}
+	want := session.ToolCall{ID: uat6cCall, Tool: "bash", Status: "cancelled", Parameters: map[string]any{"command": uat6cCmd}, StartedAt: &start}
 	assert.Equal(t, []session.ToolCall{want}, calls)
 	address, source := uat6cOnlyToolSource(t, f.store, f.sid)
 	assert.Equal(t, "running", source.ToolCalls[0].Status, "the dispatch source exists once; cancellation settles it in place")

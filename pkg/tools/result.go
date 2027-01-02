@@ -50,6 +50,10 @@ type ToolResult struct {
 	// When true, the tool will complete later and notify via callback.
 	Async bool `json:"async"`
 
+	// AcknowledgementOnly reports admission or launch, not completion of the
+	// underlying work. Unlike Async, it does not change callback handling.
+	AcknowledgementOnly bool `json:"-"`
+
 	// Err is the underlying error (not JSON serialized).
 	// Used for internal error handling and logging.
 	Err error `json:"-"`

@@ -8,6 +8,7 @@ import {
   AuiIf,
   useMessage,
   useThreadViewportStore,
+  type ToolCallMessagePart,
 } from '@assistant-ui/react'
 import {
   User,
@@ -19,8 +20,9 @@ import { OMNIPUS_MARK_URL as OmnipusAvatar } from '@/lib/brandAssets'
 import { Wordmark } from '@/components/shared/Wordmark'
 import { GenericToolCall } from './tools/GenericToolCall'
 import { resolvedToolPartError, resolvedToolPartStatus } from '@/lib/assistant-tool-status'
-import { detectToolResultSentinels } from './tools/toolResultSentinels'
+import { detectToolResultSentinels, isHistoryResultPreview } from './tools/toolResultSentinels'
 import { renderHistoricalToolCall } from './tools/HistoricalToolCallBlock'
+import { groupToolSteps, hasStepFailureResult, isGenericStepCall, runningStepLabel, type StepRow } from './tools/ChatToolStep'
 import { classifySetGoalCall } from './tools/SetGoalToolUI'
 import { RateLimitIndicator } from './RateLimitIndicator'
 import { ProviderRetryIndicator } from './ProviderRetryIndicator'
@@ -66,7 +68,8 @@ import { DelegationEventLineColumn, DelegationInlineProvider, DelegationLiveTail
 import { isGoalRecordEmpty } from '@/lib/goalSetupState'
 import { messageSetsGoal } from '@/lib/goalCommandMessage'
 import { getMessageStatusSuffix } from '@/lib/truncation'
-import { buildTerminalMessageStatus } from '@/lib/omnipus-runtime'
+import { buildTerminalMessageStatus, toolPartActivityDescription } from '@/lib/omnipus-runtime'
+import { retainToolCallMetadata } from '@/lib/api/sessions'
 import { GoalCommandMarker } from '@/components/chat/GoalCommandMarker'
 import { GoalSetupFailureLine } from './tools/GoalSetupFailureLine'
 import { fetchAgents, fetchCommands, fetchSkills } from '@/lib/api'
@@ -85,7 +88,7 @@ import { ChatImage } from './ChatImage'
 import { AttachmentCard } from './AttachmentCard'
 import { messageFiles, useSavedAttachmentMedia } from './savedAttachmentMedia'
 import { AssistantMediaList } from './AssistantMediaList'
-import { CREATE_IMAGE_TOOL, useOrdinaryAssistantMedia } from './createdImageProjection'
+import { CREATE_IMAGE_TOOL, CreatedImageProjectionContext, useOrdinaryAssistantMedia } from './createdImageProjection'
 import { CreateImageToolBlock } from './tools/CreateImageToolUI'
 import { PreviewAnnouncer } from './PreviewAnnouncer'
 import {
@@ -474,6 +477,9 @@ function AssistantTextPart() {
 // episode owned above their split, including the identity-loading fallback.
 function InlineThinkingIndicator({ agentId }: { agentId: string | null }) {
   const message = useMessage()
+  const owners = useLiveToolCallOwners()
+  const fallbackReply = useOwnerlessLiveStepReply(message.id)
+  const events = useContext(LiveStepEvents)
   const turnId = useChatStore((state) => state.messagesById[message.id]?.turnId ?? null)
   const isRunning = message.status?.type === 'running'
   const storeToolCalls = useChatStore((s) => s.toolCalls)
@@ -504,11 +510,20 @@ function InlineThinkingIndicator({ agentId }: { agentId: string | null }) {
 
   if (!showsFeedMark(phase)) return null
   const label = feedMarkLabel(phase)
+  const actionLabel = !verboseChatEnabled && phase.kind === 'working'
+    ? runningStepLabel(message.content?.flatMap(part => {
+      if (part.type !== 'tool-call') return []
+      const key = part.toolCallId
+      if (events?.get(key)?.length || !isOwnedRunningCall(message.id, owners?.[key], storeToolCalls[key], key, fallbackReply)) return []
+      const call = liveGenericStepCall(part, true, goalRecordEmpty)
+      return call ? [{ key, call }] : []
+    }) ?? [])
+    : null
   return (
     <React.Suspense
-      fallback={<AgentStatusIndicator phase={phase.kind} label={label} turnId={turnId} />}
+      fallback={<AgentStatusIndicator phase={phase.kind} label={label} actionLabel={actionLabel} turnId={turnId} />}
     >
-      <ResolvedAgentMark agentId={agentId} phase={phase.kind} label={label} turnId={turnId} />
+      <ResolvedAgentMark agentId={agentId} phase={phase.kind} label={label} actionLabel={actionLabel} turnId={turnId} />
     </React.Suspense>
   )
 }
@@ -517,11 +532,13 @@ function ResolvedAgentMark({
   agentId,
   phase,
   label,
+  actionLabel,
   turnId,
 }: {
   agentId: string | null
   phase: 'thinking' | 'working' | 'waiting' | 'unavailable'
   label: string | null
+  actionLabel: string | null
   turnId: string | null
 }) {
   const agents = useChatAgents()
@@ -530,6 +547,7 @@ function ResolvedAgentMark({
     <AgentStatusIndicator
       phase={phase}
       label={label}
+      actionLabel={actionLabel}
       turnId={turnId}
       figure={agent?.figure}
       role={agent?.role}
@@ -1002,6 +1020,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
   // Hooks) — reading getState() instead would silently freeze this row's
   // gating at whatever the preference was on its last actual re-render.
   const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
+  const createdImages = useContext(CreatedImageProjectionContext).byMessage.get(message.id)
   // §12.2 row L9: the error's Technical details (Verbose and Debug).
   const showTechnicalDetails = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L9'))
   const technicalDetailsOpen = useChatPreferencesStore((s) => s.detailLevel === 'debug')
@@ -1015,14 +1034,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
   // association (no goalId) is neutral.
   const goalPills = useChatStore((s) => s.goalPills)
   const goalRecordEmpty = isGoalRecordEmpty(message.goalId, goalPills)
-  const isLastAssistant = useChatStore((s) => {
-    if (!liveRow) return false
-    const list = s.messages
-    for (let i = list.length - 1; i >= 0; i--) {
-      if (list[i]?.role === 'assistant') return list[i]?.id === message.id
-    }
-    return false
-  })
+  const isLastAssistant = useChatStore((s) => liveRow && lastAssistantReply(s.messages)?.id === message.id)
 
   // Replay finalizes saved bubbles even when their producing turn is still
   // running. Keep the existing indicator on the last confirmed active reply,
@@ -1057,9 +1069,14 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
   const positionedToolCalls = useMemo(() => {
     const calls = new Map<string, PositionedToolCall>()
     for (const call of (message.tool_calls ?? []) as PositionedToolCall[]) {
-      const live = toolCalls[call.id]
+      const owner = toolCallOwners?.[call.id]
+      const live = verboseChatEnabled || owner === undefined || owner === message.id ? toolCalls[call.id] : undefined
+      const sameOccurrence = !verboseChatEnabled && live?.tool === call.tool
       calls.set(call.id, live
-        ? stampToolCallOffset(call.id, live, textAtToolCallStart, call.textOffset)
+        ? stampToolCallOffset(
+          call.id, sameOccurrence ? retainToolCallMetadata(live, call) : live,
+          textAtToolCallStart, call.textOffset,
+        )
         : call)
     }
     for (const id of toolCallOrder) {
@@ -1074,7 +1091,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
     // bubble in the thread answers is hidden — the reply bubble IS that
     // chip's display. Render-only: the persisted transcript keeps every call.
     return [...calls.values()].filter((tc) => !isSendChipHiddenByReply(tc.tool, tc.params, pairedReplyToIds))
-  }, [message.id, message.tool_calls, toolCalls, toolCallOrder, textAtToolCallStart, toolCallOwners, isLastAssistant, pairedReplyToIds])
+  }, [message.id, message.tool_calls, toolCalls, toolCallOrder, textAtToolCallStart, toolCallOwners, isLastAssistant, pairedReplyToIds, verboseChatEnabled])
 
   // Live results must invalidate the split even without a message bake.
   const partGroups = useHistoryPartGroups(message, positionedToolCalls, activeSessionId ?? '') // #1452 D2 saved-preview text controls; S11 per-part markers
@@ -1133,6 +1150,44 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
   const emptyPlaceholderLabel = goalRecordEmpty
     ? deriveGoalAwareThinkingLabel(runningToolNames, true)
     : null
+  // Use the rendered sections as the source for both Step and reply labels.
+  const sections = partGroups.map(group => group.parts.map((part: DisplayPart, idx): StepRow | null => {
+    if (part.type === 'text') {
+      if (failedReply) return null
+      return { key: `text-${idx}`, node: <HistoricalMessageMarkdown key={`text-${idx}`} content={part.text} chatLinks /> }
+    }
+    if (part.type === 'more') return { key: `more-${part.position}`, node: <HistoryShowRest key={`more-${part.position}`} sessionId={activeSessionId ?? ''} position={part.position} originalSizeBytes={part.originalSizeBytes} /> }
+    const callId = part.call.id
+    const tc = verboseChatEnabled ? toolCalls[callId] ?? part.call : part.call
+    const inlineEvents = delegationSplit.byCall.get(callId)
+    // A saved pending call must not borrow another turn's Running label.
+    const owner = toolCallOwners?.[callId]
+    const live = callId in toolCalls && (verboseChatEnabled || owner === undefined || owner === message.id)
+    const running = tc.status === 'running' && (live || (!!activeTurnId && message.turnId === activeTurnId))
+    const node = <div key={callId} data-history-tool-row={callId}>{renderHistoricalToolCall({
+      tc, callId, inlineEvents, activeSessionId, verboseChatEnabled, goalRecordEmpty, liteMode,
+      historyPosition: historyCallPosition(message, callId), messageId: message.id, running,
+    })}</div>
+    const row = { key: callId, node }
+    if (verboseChatEnabled || inlineEvents?.length) return row
+    if (tc.tool === CREATE_IMAGE_TOOL) {
+      const slot = createdImages?.get(callId)
+      return !liveRow || (slot?.inRow && !slot.row && !running) ? null : row
+    }
+    if (isHistoryResultPreview(tc.result)) {
+      return shouldRenderToolCall(tc.tool, tc.params, false, tc.status === 'error') ? row : null
+    }
+    if (tc.tool === 'set_goal' && tc.status === 'running') return null
+    if (!wouldToolCallBeVisible(tc.tool, tc.params, tc.result, tc.status === 'error', false)) return null
+    if (!isGenericStepCall(tc.tool, tc.params, tc.result) || (goalRecordEmpty && tc.status === 'error')) return row
+    const failed = tc.status === 'error' || (tc.status !== 'running' && tc.status !== 'cancelled' && hasStepFailureResult(tc.result))
+    return { ...row, call: {
+      tool: tc.tool, activityDescription: tc.activity_description, result: tc.result, error: tc.error, failed,
+      running: replyStreaming && running && !tc.savedFromHistory
+        && isOwnedRunningCall(message.id, owner, toolCalls[callId], callId, isLastAssistant ? message : undefined),
+      sessionId: activeSessionId ?? undefined,
+    } }
+  }))
   const positionedToolLabel = derivePositionedHiddenRunningLabel(positionedToolCalls, verboseChatEnabled)
   const replyPhase = useReplySlotPhase({
     streaming: replyStreaming,
@@ -1204,30 +1259,10 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
               text-segment boundary — so the finished view now matches what
               was on screen while it was still streaming, instead of
               (incorrectly) rendering the paragraph as one unbroken block. */}
-          {partGroups.map(group => <div key={group.key} data-history-part={group.position} data-live-parts={replyStreaming || undefined}>{group.parts.map((part: DisplayPart, idx) => {
-            if (part.type === 'text') {
-              if (failedReply) return null
-              return <HistoricalMessageMarkdown key={`text-${idx}`} content={part.text} chatLinks />
-            }
-            if (part.type === 'more') return <HistoryShowRest key={`more-${part.position}`} sessionId={activeSessionId ?? ''} position={part.position} originalSizeBytes={part.originalSizeBytes} />
-            const callId = part.call.id
-            const tc = toolCalls[callId] ?? part.call
-            return <div key={callId} data-history-tool-row={callId}>{renderHistoricalToolCall({
-              tc,
-              callId,
-              inlineEvents: delegationSplit.byCall.get(callId),
-              activeSessionId,
-              verboseChatEnabled,
-              goalRecordEmpty,
-              liteMode,
-              historyPosition: historyCallPosition(message, callId),
-              messageId: message.id,
-              // A running call is live only when the live store holds it or
-              // its row belongs to the active turn; another turn's saved
-              // pending call never borrows that turn's Running label.
-              running: tc.status === 'running' && (callId in toolCalls || (!!activeTurnId && message.turnId === activeTurnId)),
-            })}</div>
-          })}</div>)}
+          {(() => {
+            const rendered = verboseChatEnabled ? sections.map(rows => rows.map(row => row?.node)) : groupToolSteps(sections)
+            return partGroups.map((group, index) => <div key={group.key} data-history-part={group.position} data-live-parts={replyStreaming || undefined}>{rendered[index]}</div>)
+          })()}
           {failedReply && <FailedReplyLine message={message} />}
           {/* Inline indicator — 1b (founder UI feedback 2026-10-11): rendered
               AFTER the parts, pinned at the bottom of the running reply, in
@@ -1237,6 +1272,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
             <AgentStatusIndicator
               phase={replyPhase.kind}
               label={feedMarkLabel(replyPhase)}
+              actionLabel={verboseChatEnabled ? null : runningStepLabel(sections.flat())}
               turnId={message.turnId}
               figure={agent?.figure}
               role={agent?.role}
@@ -1382,6 +1418,8 @@ export function VirtualizerAutoFollow({
 }
 
 
+const LiveStepEvents = React.createContext<ReadonlyMap<string, readonly DelegationEvent[]> | undefined>(undefined)
+
 export function StreamingDelegation({
   message,
   events,
@@ -1406,10 +1444,95 @@ export function StreamingDelegation({
   const { claimed, reportMatched } = useClaimedCallIds()
   return (
     <DelegationInlineProvider byCall={split.byCall} reportMatched={reportMatched}>
-      {children}
+      <LiveStepEvents.Provider value={split.byCall}>{children}</LiveStepEvents.Provider>
       <DelegationLiveTail byCall={split.byCall} trailing={split.trailing} claimed={claimed} />
     </DelegationInlineProvider>
   )
+}
+
+function useLiveToolCallOwners() {
+  const sessionId = useSessionStore((s) => s.activeSessionId)
+  return useChatStore((s) => sessionId ? s.sessionsById[sessionId]?.toolCallOwnerMessageId : undefined)
+}
+
+function lastAssistantReply(messages: readonly ChatMessage[]): ChatMessage | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]
+    if (message?.role === 'assistant') return message
+  }
+  return undefined
+}
+
+function useOwnerlessLiveStepReply(replyId: string) {
+  return useChatStore((s) => {
+    const last = lastAssistantReply(s.messages)
+    return last?.id === replyId ? last : undefined
+  })
+}
+
+function isOwnedRunningCall(
+  replyId: string,
+  owner: string | undefined,
+  call: Pick<PositionedToolCall, 'status' | 'savedFromHistory'> | undefined,
+  callId: string,
+  fallbackReply: ChatMessage | undefined,
+): boolean {
+  if (call?.status !== 'running' || call.savedFromHistory) return false
+  if (owner !== undefined) return owner === replyId
+  // The caller is already rendering this part. Only a loose call (not a
+  // baked part) could have been placed by the last-assistant fallback.
+  return fallbackReply?.id === replyId && !fallbackReply.tool_calls?.some((baked) => baked.id === callId)
+}
+
+// null is invisible; undefined is visible but rendered outside a Step.
+function liveGenericStepCall(part: ToolCallMessagePart, liveRunning: boolean, goalRecordEmpty: boolean): StepRow['call'] | null {
+  const { toolName: tool, result, artifact } = part
+  const args = part.args
+  const isError = !!part.isError
+  const status = resolvedToolPartStatus({ type: 'complete' } as const, artifact)
+  if (tool === 'set_goal' && status.type === 'running') return null
+  if (!wouldToolCallBeVisible(tool, args, result, isError, false)) return null
+  if (!isGenericStepCall(tool, args, result) || (goalRecordEmpty && isError)) return undefined
+  const cancelled = status.type === 'incomplete' && status.reason === 'cancelled'
+  return {
+    tool, activityDescription: toolPartActivityDescription(artifact), result, error: resolvedToolPartError(artifact),
+    failed: isError || (status.type !== 'running' && !cancelled && hasStepFailureResult(result)),
+    running: status.type === 'running' && liveRunning && !isError,
+  }
+}
+
+function LiveToolStepGroup({ children, startIndex, endIndex }: React.ComponentProps<typeof DelegationToolGroup>) {
+  const normal = useChatPreferencesStore((s) => s.detailLevel === 'normal')
+  const message = useMessage()
+  const goalPills = useChatStore((s) => s.goalPills)
+  const toolCalls = useChatStore((s) => s.toolCalls)
+  const owners = useLiveToolCallOwners()
+  const fallbackReply = useOwnerlessLiveStepReply(message.id)
+  const events = useContext(LiveStepEvents)
+  const createdImages = useContext(CreatedImageProjectionContext).byMessage.get(message.id)
+  if (!normal) return <DelegationToolGroup startIndex={startIndex} endIndex={endIndex}>{children}</DelegationToolGroup>
+
+  const goalRecordEmpty = isGoalRecordEmpty(messageGoalIdFromAssistantUi(message), goalPills)
+  const rows = React.Children.toArray(children).map((node, index): StepRow | null => {
+    const partIndex = startIndex + index
+    const part = message.content?.[partIndex]
+    const standalone = <DelegationToolGroup startIndex={partIndex} endIndex={partIndex}>{node}</DelegationToolGroup>
+    if (part?.type !== 'tool-call') return { key: `part-${partIndex}`, node: standalone }
+    const { toolCallId: key, toolName: tool, artifact } = part
+    const row = { key, node: standalone }
+    if (events?.get(key)?.length) return row
+    if (tool === CREATE_IMAGE_TOOL) {
+      const status = resolvedToolPartStatus({ type: 'complete' } as const, artifact)
+      const running = status.type === 'running' && message.status?.type === 'running' && !toolCalls[key]?.savedFromHistory
+      const slot = createdImages?.get(key)
+      return slot?.inRow && !slot.row && !running ? null : row
+    }
+    const liveRunning = message.status?.type === 'running'
+      && isOwnedRunningCall(message.id, owners?.[key], toolCalls[key], key, fallbackReply)
+    const call = liveGenericStepCall(part, liveRunning, goalRecordEmpty)
+    return call === null ? null : call ? { ...row, call } : row
+  })
+  return <>{groupToolSteps([rows])[0]}</>
 }
 
 export function AssistantMessage({ endingNoticeOwner }: { endingNoticeOwner?: string | null } = {}) {
@@ -1527,7 +1650,7 @@ export function AssistantMessage({ endingNoticeOwner }: { endingNoticeOwner?: st
                 <MessagePrimitive.Parts
                   components={{
                     Text: AssistantTextPart,
-                    ToolGroup: DelegationToolGroup,
+                    ToolGroup: LiveToolStepGroup,
                     tools: {
                       Fallback: FallbackToolUI as unknown as import('@assistant-ui/react').ToolCallMessagePartComponent,
                     },

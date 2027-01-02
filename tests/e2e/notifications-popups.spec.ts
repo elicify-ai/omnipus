@@ -80,7 +80,7 @@ test('pop-ups: show on created, Dismiss, no pop without popup:true, sticky error
     const origin = gateway.baseURL
     await page.context().addCookies([{ name: 'csrf', value: 'popup-journey-fixture', url: origin }])
 
-    await page.routeWebSocket('**/api/v1/chat/ws', (socket) => {
+    await page.routeWebSocket(url => url.pathname === '/api/v1/chat/ws', (socket) => {
       // Transport edge: never forward to a server. The client's frames are
       // recorded (a D39 action must never send an approval from the pop-up);
       // pings keep the connection alive, everything else is unexpected.

@@ -44,7 +44,7 @@
  */
 
 import { describe, it, expect, assert, vi, beforeEach, afterEach } from 'vitest'
-import { render, act, screen, within } from '@testing-library/react'
+import { render, act, screen, within, fireEvent } from '@testing-library/react'
 import * as React from 'react'
 import { useChatStore, makeBucketMessages } from '@/store/chat'
 import type { ChatMessage } from '@/store/chat'
@@ -269,11 +269,14 @@ describe('F4 — ghost ThinkingIndicator over a visible failed ToolSearch row', 
     // placeholder could sit above a legitimately visible row; a settled
     // reply still paints no indicator and no status word (covered in
     // ChatScreen.reply-label.test.tsx and the wave1 pack).
-    // At Normal the failed call is a name-only line (§12.2 row L6); the
-    // outcome word shows from Verbose.
-    expect(screen.getByTestId('tool-call-compact-line')).toHaveAttribute('data-tool', 'ToolSearch')
-    expect(screen.queryByText('Failed')).toBeNull()
+    // #2313 AC-2: show the failure cue while keeping tool details behind disclosure.
+    const step = screen.getByRole('button', { name: 'Step failed', expanded: false })
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
+    expect(screen.queryByText('Failed', { exact: true })).toBeNull()
     expect(screen.getByTestId('reply-status-indicator')).toBeInTheDocument()
+    fireEvent.click(step)
+    expect(screen.getByTestId('tool-call-compact-line')).toHaveAttribute('data-tool', 'ToolSearch')
+    expect(screen.getByText('Failed', { exact: true })).toBeVisible()
     act(() => useChatPreferencesStore.getState().setDetailLevel('verbose'))
     expect(screen.getByText('Failed')).toBeInTheDocument()
     expect(screen.getByTestId('reply-status-indicator')).toBeInTheDocument()
@@ -316,15 +319,15 @@ describe('plain-list fallback — real tool frame phase transition', () => {
     expect(reply.getByTestId('reply-status-indicator')).toHaveAttribute('data-agent-status-motion', 'thinking')
 
     startToolSearch(callId, messageId)
-    // Founder replacement contract: motion changes; the chosen visual fallback
-    // and accessible label do not. Assert phase independently of random copy.
-    // Soft failures still fail CI but let the real result transition run too.
+    // #2313 AC-3–6: the eligible running tool supplies the working label.
+    // The original fallback returns after the tool settles.
     expect.soft(
       reply.getByTestId('reply-status-indicator'),
       'real tool_call_start must select Working motion on the same plain reply',
     ).toHaveAttribute('data-agent-status-motion', 'working')
-    expect.soft(reply.getByTestId('reply-status-fallback').textContent, 'tool start must preserve the chosen fallback').toBe(fallback)
-    expect.soft(reply.getByText('Thinking', { exact: true }), 'accessible copy stays stable during execution').toHaveClass('sr-only')
+    const workingLabel = reply.getByText('Find & load tools', { exact: true, selector: '[data-testid="reply-status-fallback"]' })
+    expect(workingLabel).toBeVisible()
+    expect(workingLabel).not.toHaveAttribute('aria-hidden', 'true')
 
     resolveToolSearch(callId, 'success', { ok: true })
     expect(reply.getByTestId('reply-status-indicator'), 'real tool_call_result must restore Thinking motion').toHaveAttribute('data-agent-status-motion', 'thinking')

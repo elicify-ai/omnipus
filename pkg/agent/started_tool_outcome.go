@@ -67,6 +67,14 @@ func (ex *agentLoopRunTurnToolsExecute) reserveStartedTool(tc providers.ToolCall
 		},
 		startDone: make(chan struct{}), endDone: make(chan struct{}), picture: ex.pictureBody,
 	}
+	// A tool hook may redirect the call to a different tool.
+	if ex.toolName == ex.ledgerToolName {
+		o.call.ActivityDescription = ex.activityDescription
+	}
+	if !at.IsZero() {
+		startedAt := at.UTC()
+		o.call.StartedAt = &startedAt
+	}
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	if ts.hardAbort || ts.abandoned.Load() {
@@ -75,6 +83,15 @@ func (ex *agentLoopRunTurnToolsExecute) reserveStartedTool(tc providers.ToolCall
 	ts.startedTools = append(ts.startedTools, o)
 	ex.started = o
 	return o
+}
+
+// startedToolDisplayMetadata reads the immutable receipt; a pre-start refusal
+// may emit an event for display but has no admitted execution metadata.
+func (ex *agentLoopRunTurnToolsExecute) startedToolDisplayMetadata() (*time.Time, string) {
+	if ex.started == nil {
+		return nil, ""
+	}
+	return ex.started.call.StartedAt, ex.started.call.ActivityDescription
 }
 
 // writeStartedReceipt attempts the running write after the live start and
@@ -190,7 +207,10 @@ func (o *startedToolOutcome) emitTerminal(call session.ToolCall, result string) 
 	o.al.emitEvent(EventKindToolExecEnd, o.ts.eventMeta("runTurn", "turn.tool.end"), ToolExecEndPayload{
 		ToolCallID: call.ID, Tool: call.Tool, ChatID: o.ts.chatID,
 		SessionID: u9ToolExecSessionIDs(o.ts), Duration: time.Duration(call.DurationMS) * time.Millisecond,
-		IsError: true, Cancelled: call.Status == "cancelled", ParentSpawnCallID: call.ParentToolCallID,
+		DurationMeasured: false, // cancellation default, never the tool's own return
+		IsError:          true, Cancelled: call.Status == "cancelled", ParentSpawnCallID: call.ParentToolCallID,
 		AgentID: o.ts.resolveActiveAgentID(), Result: result,
+		StartedAt:           call.StartedAt,
+		ActivityDescription: call.ActivityDescription,
 	})
 }

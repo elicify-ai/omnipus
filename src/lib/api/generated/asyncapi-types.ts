@@ -510,6 +510,8 @@ export interface ToolCallStartFrame {
   session_id: string;
   tool: string;
   call_id: string;
+  started_at?: string;
+  activity_description?: string;
   params: {
     [key: string]: unknown;
   };
@@ -618,6 +620,8 @@ export interface ToolCallResultFrame {
   session_id: string;
   tool: string;
   call_id: string;
+  started_at?: string;
+  activity_description?: string;
   result: unknown;
   status: "success" | "error" | "cancelled";
   duration_ms?: number;

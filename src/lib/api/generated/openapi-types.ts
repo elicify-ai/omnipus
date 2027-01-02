@@ -5870,6 +5870,13 @@ export interface components {
              */
             status: "success" | "error" | "pending" | "denied" | "running" | "cancelled" | "interrupted" | "parked";
             /**
+             * Format: date-time
+             * @description RFC3339 timestamp of the recorded execution start. Omitted when unknown.
+             */
+            started_at?: string;
+            /** @description Sanitized, single-line display text for this tool call, not an invocation argument. Omitted when unavailable. */
+            activity_description?: string;
+            /**
              * Format: int64
              * @description Elapsed time in milliseconds. Absent when still running.
              * @example 234

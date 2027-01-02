@@ -151,9 +151,14 @@ test('XSS F3 tool result: the actual expanded saved tool output retains exact ho
     .map(frame => frame.type === 'tool_call_result' ? { tool: frame.tool, status: frame.status, result: frame.result } : undefined),
   'the actual native result carries exactly the hostile object, not ordinary text or a fabricated DOM pane')
     .toEqual([{ tool: 'grep', status: 'success', result }]);
-  // Notifications spec :1048,2234: the named row is visible at Normal, the exact output at Verbose.
+  // #2313 AC-1: disclose the Step, then check the named row and its exact output.
   const row = assistantRow(page, entryId);
+  const step = row.getByRole('button', { name: /^Step\b(?! failed)/ });
+  await expect(step).toHaveCount(1);
+  await expect(step).toHaveAttribute('aria-expanded', 'false');
   const compact = row.getByTestId('tool-call-compact-line');
+  await expect(compact).toHaveCount(0);
+  await step.click();
   await expect(compact).toHaveCount(1);
   await expect(compact).toHaveAttribute('data-tool', 'grep');
   await expect(compact).toHaveText('Grep');

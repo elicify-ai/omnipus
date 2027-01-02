@@ -854,6 +854,19 @@ func (sr *streamReplayState) prepareReplay() {
 	}
 }
 
+// toolFrameDisplayMetadata projects only recorded execution facts into the
+// optional live and replay fields. The description is already sanitized.
+func toolFrameDisplayMetadata(start *time.Time, description string) (startedAt, activityDescription *string) {
+	if start != nil && !start.IsZero() {
+		formatted := start.UTC().Format(time.RFC3339Nano)
+		startedAt = &formatted
+	}
+	if description != "" {
+		activityDescription = &description
+	}
+	return startedAt, activityDescription
+}
+
 // buildStartFrame builds a tool-call start frame with schema-safe parameters.
 func (sr *streamReplayState) buildStartFrame(tc session.ToolCall, agentID string, parentCallID string) generated.ToolCallStartFrame {
 	params := tc.Parameters
@@ -867,6 +880,7 @@ func (sr *streamReplayState) buildStartFrame(tc session.ToolCall, agentID string
 		Tool:      tc.Tool,
 		Params:    params,
 	}
+	f.StartedAt, f.ActivityDescription = toolFrameDisplayMetadata(tc.StartedAt, tc.ActivityDescription)
 	if agentID != "" {
 		f.AgentId = &agentID
 	}
@@ -894,6 +908,7 @@ func (sr *streamReplayState) buildResultFrame(tc session.ToolCall, agentID strin
 		Status:     toolCallResultStatus(tc.Status),
 		DurationMs: &durationMs,
 	}
+	f.StartedAt, f.ActivityDescription = toolFrameDisplayMetadata(tc.StartedAt, tc.ActivityDescription)
 	if agentID != "" {
 		f.AgentId = &agentID
 	}

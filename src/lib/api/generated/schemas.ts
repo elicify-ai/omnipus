@@ -483,6 +483,8 @@ type ToolCall = {
     | "cancelled"
     | "interrupted"
     | "parked";
+  started_at?: string | undefined;
+  activity_description?: string | undefined;
   duration_ms?: number | undefined;
   error?: string | undefined;
   parameters?: {} | undefined;
@@ -4783,6 +4785,13 @@ export const ToolCall: z.ZodType<ToolCall> = z.object({
     "interrupted",
     "parked",
   ]),
+  started_at: z.string().datetime({ offset: true }).optional(),
+  activity_description: z
+    .string()
+    .min(1)
+    .max(80)
+    .regex(/^[^\r\n\x85]+$/)
+    .optional(),
   duration_ms: z.number().int().gte(0).optional(),
   error: z.string().optional(),
   parameters: z.object({}).partial().passthrough().optional(),
@@ -22754,6 +22763,8 @@ export const ToolCallStartFrame = z
     session_id: z.string().min(1).max(255),
     tool: z.string().min(1).max(128),
     call_id: z.string().min(1),
+    started_at: z.string().optional(),
+    activity_description: z.string().min(1).max(80).regex(/^[^\r\n\x85]+$/).optional(),
     params: z.record(z.unknown()),
     parent_call_id: z.string().optional(),
     agent_id: z.string().optional(),
@@ -22888,6 +22899,8 @@ export const ToolCallResultFrame = z
     session_id: z.string().min(1).max(255),
     tool: z.string().min(1).max(128),
     call_id: z.string().min(1),
+    started_at: z.string().optional(),
+    activity_description: z.string().min(1).max(80).regex(/^[^\r\n\x85]+$/).optional(),
     result: z.unknown(),
     status: z.enum(["success", "error", "cancelled"]),
     duration_ms: z.number().int().optional(),

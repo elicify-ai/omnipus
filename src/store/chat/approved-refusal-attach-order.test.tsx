@@ -1,6 +1,7 @@
 // #2310 §2, row C: the gateway wire can contain replay and live results with
 // the same ID. The actual chat page must still draw one call entry.
-import { waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it } from 'vitest'
 import { useChatStore } from '@/store/chat'
 import { openHistory, sendFrames, stopHistory } from '../../../tests/chat-history-paging/application'
@@ -39,6 +40,10 @@ it('draws one call on the attached page when its saved refusal is followed by th
     { type: 'done', session_id: MAIN_ID },
     { type: 'catch_up_complete', session_id: MAIN_ID, seq: 101, boot_id: 'history-boot', mode: 'snapshot' },
   ])
+  // #2313 AC-2: the failed Step discloses the saved refusal on demand.
+  const step = await screen.findByRole('button', { name: 'Step failed', expanded: false })
+  expect(countRows(), 'the collapsed Step hides the refusal row').toBe(0)
+  await userEvent.setup().click(step)
   await waitFor(() => expect(countRows(), 'instrument: the saved refusal is actually rendered').toBe(1))
   await sendFrames(app.socket, [{
     type: 'tool_call_result', session_id: MAIN_ID, seq: 102, agent_id: 'mia',

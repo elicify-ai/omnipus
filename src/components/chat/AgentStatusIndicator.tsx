@@ -1,5 +1,5 @@
 // Inline reply status for the chat feed. The mark is the published AgentIcon;
-// work copy is an active form or one fixed fallback. The icon fetches nothing.
+// work copy is an active form, a Normal action label, or one fixed fallback. The icon fetches nothing.
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import '@/styles/agent-icon-motion.css'
@@ -220,8 +220,7 @@ export function useReplySlotPhase(input: {
     return { kind: 'waiting', text: waitingCopy(approvalTool, questionPending) }
   }
 
-  // Execution chooses motion; AgentStatusIndicator selects work copy from
-  // the accepted active form or its one fixed fallback, not these labels.
+  // Execution chooses motion; AgentStatusIndicator selects work copy separately.
   if (input.streaming && input.hasRunningTool) {
     return { kind: 'working', text: input.goalLabel ?? input.toolLabel ?? 'Working on it…' }
   }
@@ -248,6 +247,7 @@ export function AgentStatusIndicator({
   color,
   name,
   fallbackPhrase,
+  actionLabel,
   turnId,
 }: {
   phase: MarkPhase
@@ -259,6 +259,8 @@ export function AgentStatusIndicator({
   name?: string
   /** Optional standalone adapter override; ChatScreen uses its shared episode owner. */
   fallbackPhrase?: string
+  /** The owning Normal reply’s eligible running action summary. */
+  actionLabel?: string | null
   turnId?: string | null
 }) {
   const sharedFallback = useContext(ReplyStatusFallbackContext)
@@ -270,6 +272,7 @@ export function AgentStatusIndicator({
   const workPhase = phase === 'thinking' || phase === 'working'
   const todo = useCurrentTodo(workPhase)
   const activeForm = workPhase ? todo.activeForm : null
+  const action = phase === 'working' && !activeForm ? actionLabel : null
   const [standaloneFallback] = useState(() => episodeFallback ?? fallbackPhrase ?? pickThinkingPhrase())
   const fallback = episodeFallback ?? fallbackPhrase ?? standaloneFallback
   const drawnFigure = isFigure(figure) ? figure : null
@@ -306,14 +309,14 @@ export function AgentStatusIndicator({
           />
         </span>
       )}
-      {workPhase && <span className="sr-only">{activeForm ? 'Working on a checklist item' : 'Thinking'}</span>}
+      {workPhase && !action && <span className="sr-only">{activeForm ? 'Working on a checklist item' : 'Thinking'}</span>}
       <span key={`text-${epoch}`} data-testid="agent-status-text" className="agent-status-text min-w-0 flex-1">
         {workPhase ? activeForm ? (
           <span data-testid="reply-current-todo" aria-hidden="true">
             <WordBoundaryText text={activeForm} title={activeForm} className="truncate text-[length:var(--type-utility-xs-size)]" />
           </span>
         ) : (
-          <span data-testid="reply-status-fallback" aria-hidden="true" className="text-[length:var(--type-utility-xs-size)]">{fallback}</span>
+          <span data-testid="reply-status-fallback" aria-hidden={action ? undefined : true} className="text-[length:var(--type-utility-xs-size)]">{action ?? fallback}</span>
         ) : (
           <span className="text-[length:var(--type-utility-xs-size)]">{label}</span>
         )}

@@ -347,9 +347,10 @@ func (t *ExecTool) runBackground(
 		data = marshalErrorFallback(marshalErr)
 	}
 	return &ToolResult{
-		ForLLM:  string(data),
-		ForUser: fmt.Sprintf("Session %s started", sessionID),
-		IsError: marshalErr != nil,
+		ForLLM:              string(data),
+		ForUser:             fmt.Sprintf("Session %s started", sessionID),
+		IsError:             marshalErr != nil,
+		AcknowledgementOnly: true,
 	}
 }
 
