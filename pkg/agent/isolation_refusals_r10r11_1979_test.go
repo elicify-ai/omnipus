@@ -153,13 +153,9 @@ func TestIsolationRefusal1979_ChangedWhileQueuedIsDA1(t *testing.T) {
 				t.Fatalf("Launch: %v", err)
 			}
 			row.change(t, f.proj)
-			_, err = f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
 			want := "The helper could not start: work/proj no longer meets the isolation rules (" + row.reason +
 				"). Nothing was delegated. Fix this first, or delegate without isolation."
-			var stopped *tools.DelegateAdmissionStoppedError
-			if !errors.As(err, &stopped) || stopped.Text != want {
-				t.Fatalf("Dispatch error = %v\nwant outcome %q", err, want)
-			}
+			starts2486CheckLegacyRefusal(t, f, starts2486DispatchFirstCopy(t, f, res), want, "")
 		})
 	}
 }

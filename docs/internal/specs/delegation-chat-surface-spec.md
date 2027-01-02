@@ -127,7 +127,7 @@ transitions, which `useRunningActivity` already tracks — not by the parent's c
 | AC-1 | A background command alone mounts the Commands pill and opens the panel. |
 | AC-2 | An agent child alone mounts the Agents pill; its count excludes bash. |
 | AC-3 | Both pills open the same panel; Commands scrolls to the shell section. |
-| AC-4 | A queued child appears in the panel under **Queued** with its dispatch position, and produces no chat line. |
+| AC-4 | **2026-12-31:** A queued child appears under **Waiting to start** in Activity with its dispatch position and the row label **Waiting to start**, and produces no chat line. Queued task and scheduled runs use the same section and row label. |
 | AC-5 | A `status`/`peek`/`inbox` call produces no chat line. |
 | AC-6 | A child's terminal transition produces exactly ONE finish line, not one per poll. |
 | AC-7 | No child-authored text appears in any line (D1). |

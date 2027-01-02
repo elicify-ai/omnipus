@@ -239,7 +239,7 @@ function ChatActivityBar({ sessionId, workspaceId, messageInputRef }: Pick<Activ
     runningChildren,
     `${runningChildren} running`,
     failedAgents.length,
-    queuedAgents > 0 ? `${queuedAgents} queued` : 'Activity',
+    queuedAgents > 0 ? `${queuedAgents} waiting to start` : 'Activity',
   )
   const commandLabel = activityLabel(
     bashRunning,

@@ -33,6 +33,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 )
 
@@ -187,21 +188,38 @@ func TestIsolationCopyCreation1979_AdmissionLockNotHeld(t *testing.T) {
 
 	t.Run("stop ends the hanging attempt", func(t *testing.T) {
 		lifecycle := al.GetSessionLifecycleStore()
+		wakes := observeU1ParentNoticeWakes(t, al, parentID)
+		stopping := make(chan error, 1)
 		go func() {
-			_, _ = NewSteerCanceller(lifecycle).StopTurns(context.Background(), childID, w1hOwner("iso-adm-1979-owner"), false, al.SteerGenerationCancel)
+			_, err := NewSteerCanceller(lifecycle).StopTurns(context.Background(), childID, w1hOwner("iso-adm-1979-owner"), false, al.SteerGenerationCancel)
+			stopping <- err
 		}()
 		select {
-		case <-dispatchErr:
-			// The hanging attempt returned: the stop ended it.
+		case err := <-stopping:
+			if err != nil {
+				t.Fatalf("StopTurns: %v", err)
+			}
 		case <-time.After(isoAdm1979Bound):
-			t.Fatalf("Stop did not end the hanging copy creation within %s — the admission attempt is stuck past the stop", isoAdm1979Bound)
+			t.Fatal("StopTurns did not return while the Git command hung")
 		}
-		if !w1hWaitFor(t, isoAdm1979Bound, "the stop outcome is recorded", func() bool {
+		select {
+		case <-dispatchErr:
+			// Dispatch can return before the Git command exits; its result is not the settlement witness.
+		case <-time.After(isoAdm1979Bound):
+			t.Fatal("Dispatch did not return")
+		}
+		if !w1hWaitFor(t, isoAdm1979Bound, "the stopped attempt has retired", func() bool {
+			rec, err := lifecycle.Load(childID)
+			if err != nil || rec.State != session.LifecycleStopped || al.getActiveTurnState(childID) != nil || al.steerAdmission().hasExecutionReservation(executionClaimFor1979(rec)) {
+				return false
+			}
 			trs, err := lifecycle.ListStoppedTransitions(childID)
 			return err == nil && len(trs) >= 1
 		}) {
-			t.Fatal("the hanging child's record never carried the stop outcome")
+			t.Fatal("the hanging Git attempt did not retire with a landed Stop and a free place")
 		}
+		starts2486WaitLegacyRuns(t, al)
+		starts2486CheckQuietStop(t, al, parentID, childID, wakes)
 		// Slot released: a plain (non-isolated) child dispatches afterwards.
 		l := NewSteerLauncher(al)
 		res, err := l.Launch(context.Background(), steer.LaunchRequest{
