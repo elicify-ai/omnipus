@@ -131,6 +131,73 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+// A preview with no result text is saved without the `text` key
+// (pkg/agent/document_preview_display.go::previewToolRecord), while the live
+// frame carried the empty text itself.
+const textlessRecord = Object.fromEntries(Object.entries(previewRecord).filter(([key]) => key !== 'text'))
+
+function outputPanes(): Array<{ label: string; text: string }> {
+  return screen.queryAllByRole('region', { name: 'Tool output' }).map((pane) => ({
+    label: pane.previousElementSibling?.textContent?.trim() ?? '',
+    text: pane.textContent ?? '',
+  }))
+}
+
+function badge(result: unknown) {
+  const tc: ToolCall & { call_id: string } = {
+    id: 'call-badge-textless', call_id: 'call-badge-textless', tool: 'preview_document',
+    params: args, status: 'success', result, duration_ms: 12,
+  }
+  return <ToolCallBadge toolCall={tc} />
+}
+
+// CHANGELOG, "A document preview's result stays readable after a reload": "Now
+// it shows the same text as before." docs/documents.md: "it reads the same
+// after a reload."
+describe('preview_document reload of a result with no text', () => {
+  it.each([
+    ['tool card', () => liveCard(''), () => reloadedCard('preview_document', args, textlessRecord)],
+    ['expanded badge', () => badge(''), () => badge(textlessRecord)],
+  ])('the reloaded %s shows what the live one shows, not the saved record', (_name, liveView, reloadedView) => {
+    const live = render(liveView())
+    openAll(live.container)
+    expect(live.container.querySelector('[aria-expanded="true"]'), 'instrument: the live row is open').not.toBeNull()
+    const livePanes = outputPanes()
+    live.unmount()
+
+    const { container } = render(reloadedView())
+    openAll(container)
+    expect(container.querySelector('[aria-expanded="true"]'), 'instrument: the reloaded row is open').not.toBeNull()
+    expect(outputPanes()).toStrictEqual(livePanes)
+    expect(container.textContent, 'the saved record is not printed as raw JSON').not.toContain('"presentation"')
+  })
+
+  it('a shortened history row loads the textless record and shows no raw data', async () => {
+    const sid = 'sess-preview-textless'
+    const position = pos(1)
+    const marker = { _history_preview: true as const, original_size_bytes: 51201, preview: 'preview shortened by history paging' }
+    const tc: ToolCall = {
+      id: 'call-history-textless', tool: 'preview_document', params: args,
+      status: 'success', result: marker, duration_ms: 12,
+    }
+    const full = entry(1, {
+      id: 'textless-owner', role: 'assistant', content: '',
+      tool_calls: [{ id: tc.id, tool: tc.tool, status: 'success', content_state: 'full', parameters: args, result: textlessRecord }],
+    })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(full), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    })))
+    const { container } = render(<HistoryPreviewToolCall tc={tc} marker={marker} sessionId={sid} historyPosition={position} />)
+    fireEvent.click(screen.getByTestId('tool-call-toggle'))
+    expect(screen.getByRole('region', { name: 'Tool output preview' }), 'instrument: not loaded yet').toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Tool output preview' })).toBeNull())
+    // Live, this call's result text is empty.
+    expect(outputPanes().map((pane) => pane.text).join('')).toBe('')
+    expect(container.textContent, 'the saved record is not printed as raw JSON').not.toContain('"presentation"')
+    releaseHistoryEntryReads(sid)
+  })
+})
+
 describe('preview_document reload result', () => {
   it('a reloaded preview call shows its result text, not the saved record as JSON', () => {
     const live = render(liveCard(resultText))
