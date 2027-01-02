@@ -2,12 +2,10 @@ title: BrowserHandoverNoticeFrame
 description: >
   Server → client. ADR-085 BROWSER-FR-041/FR-042 — the visible waiting
   surface: a system-authored line delivered LIVE to the open chat thread
-  stating that the agent has stopped driving the browser (a human took the
-  wheel, or the agent called `browser_handover`) and that sending a message
-  returns it. Session-scoped (registered in `SESSION_SCOPED_FRAME_TYPES`).
-  Delivered through the single `WaitingSurfaceEmitter` seam shared by all
-  three producers (the take, `browser_handover`, and the FR-031a idle
-  sweeper) — this schema does not distinguish which producer raised it.
+  stating that the agent asks the person to do something in the browser. The
+  agent called `browser_handover`, or it met a check that only a person can
+  solve. It is a request: nobody is kept from using the browser.
+  Session-scoped (registered in `SESSION_SCOPED_FRAME_TYPES`).
   BROWSER-FR-043: the SAME notice is also persisted as a `type: system,
   system_subtype: browser_handover_notice` transcript entry
   (`Message.yaml`) so a replay renders the identical line in the identical
@@ -43,13 +41,10 @@ properties:
     type: string
     minLength: 1
     description: >
-      BROWSER-FR-044 — a deterministic id derived from `(sessionID,
-      holdStartedAtUnixNano)` (a wall-clock nanosecond timestamp minted at
-      the transition INTO a stood-down state — a take or a
-      `browser_handover` call — and reused verbatim for every emission
-      within that unbroken hold, never a per-process counter, which would
-      collide across a gateway restart). Exactly ONE notice is emitted per
-      unbroken held period (FR-044) — the SPA reducer drops a notice whose
+      BROWSER-FR-044 — a deterministic id derived from the session and the
+      time of the request in nanoseconds, never a per-process counter, which
+      would collide across a gateway restart. Exactly ONE notice is emitted per
+      request (FR-044) — the SPA reducer drops a notice whose
       id it already holds, exactly as the existing goal-ack line's
       `goalAckMessageId` idempotency pattern does. The SAME id is stamped
       onto the persisted transcript entry's own `id`, so the live delivery
@@ -60,8 +55,8 @@ properties:
     type: string
     maxLength: 2000
     description: >
-      BROWSER-FR-041 — the notice body: that the agent has stopped driving
-      the browser and that sending a message returns it. BROWSER-FR-048a:
+      BROWSER-FR-041 — the notice body: that the agent asks the person to do
+      something in the browser and waits for their message. BROWSER-FR-048a:
       when raised by the `browser_handover` tool, the body ALSO includes
       the tool's model-authored `reason` argument, rendered as plain text
       and truncated to 200 runes (never HTML/Markdown — an
@@ -69,4 +64,4 @@ properties:
       surface if treated as markup). An empty or whitespace-only reason
       produces no empty parenthetical — the body falls back to its
       agent-neutral copy.
-    example: "A person has taken control of the browser. Send a message to get it back."
+    example: "The agent asks you to do something in the browser. Send a message when you are done."

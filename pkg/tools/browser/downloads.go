@@ -357,15 +357,15 @@ func (d *downloads) began(life context.Context, b *chromedp.Browser, ev *browser
 	d.mu.Lock()
 	m := d.mgr
 	d.mu.Unlock()
-	personDrives := it.tabSet != "" && m.Live().IsStoodDown(it.tabSet)
+	byPerson := it.tabSet != "" && m.personActedLast(it.tabSet)
 	// Before anyone hears of the download, so that a refused one never counts as
 	// started. Its events wait here, so nothing of it is saved meanwhile either.
 	refusal := refusedDownload(life, m, it)
 
 	d.mu.Lock()
 	it.owner = d.owners[it.tabSet]
-	// A download of a person who is driving does not end with the agent's turn.
-	if it.owner != nil && !personDrives && d.turns[it.owner.turn] {
+	// A download that a person began does not end with the agent's turn.
+	if it.owner != nil && !byPerson && d.turns[it.owner.turn] {
 		it.turn = it.owner.turn
 	}
 	running := 0
@@ -726,9 +726,6 @@ func (d *downloads) endTurn(ctx context.Context, turn string) {
 // downloadNotes names, in every result, the downloads that began and that ended
 // since the result before, and says when the browser can't download.
 func downloadNotes(_ context.Context, scope turnScope) []resultNote {
-	if scope.mgr.Live().IsStoodDown(scope.sid) {
-		return nil // what the person downloads is told when they give back
-	}
 	d := downloadsOf(scope.mgr)
 	if d == nil {
 		return nil

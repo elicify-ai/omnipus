@@ -81,11 +81,11 @@ func (ex *agentLoopRunTurnToolsExecute) checkpointRecordedResult() (err error) {
 }
 
 func (ex *agentLoopRunTurnToolsExecute) contextWindowExit(err error) agentLoopRunTurnToolsExecuteFlow {
+	ex.cancelReplyBodies()
 	rt := ex.rx.rr.rq.ri.rf.rt
 	res, status, exitErr := rt.al.contextWindowTurnExit(rt.ts, rt.iteration, rt.llmModel, err)
 	ex.rx.rr.rq.ri.turnStatus = status
 	ex.rx.ret0, ex.rx.ret1 = res, exitErr
-	ex.ret0 = agentLoopRunTurnToolsReturn
 	return agentLoopRunTurnToolsExecuteReturn
 }
 
