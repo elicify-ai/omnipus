@@ -68,7 +68,7 @@ func callingRunAsksBeforeApproval(ctx context.Context, store *task.Store, lookup
 		if err != nil {
 			slog.Warn(toolName+": could not tell whether the calling chat belongs to a task run; no task was created",
 				"agent_id", callerID, "error", err)
-			return false, errors.New("could not tell whether Auto is off for the calling run, so no task was created")
+			return false, errors.New("could not tell whether the calling run asks before steps that need approval, so no task was created")
 		}
 		runTaskID = found
 	}
@@ -80,7 +80,8 @@ func callingRunAsksBeforeApproval(ctx context.Context, store *task.Store, lookup
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("could not read whether Auto is off for the running task, so no task was created: %w", err)
+		return false, fmt.Errorf("could not read whether the running task asks before "+
+			"steps that need approval, so no task was created: %w", err)
 	}
 	return running.AskBeforeApprovalSteps, nil
 }
