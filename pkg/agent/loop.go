@@ -53,7 +53,11 @@ type AgentLoop struct {
 	connLaneMap map[string]*connectorLane
 	// admitDispatchHook, when set, replaces admitAndDispatch (tests only).
 	admitDispatchHook func(context.Context, bus.InboundMessage)
-
+	toolCallsTestMode
+	// onToolReplyBodyReady is nil in production. A test sets it before the
+	// turn and leaves it unchanged. It observes a buffered body result by
+	// zero-based reply position, before the worker closes the channel.
+	onToolReplyBodyReady func(position int)
 	// Core dependencies
 	bus      *bus.MessageBus
 	cfg      *config.Config
@@ -112,6 +116,13 @@ type AgentLoop struct {
 	// after a not-yet-started pairing was revoked and before its stopped
 	// frame is published. Nil in production.
 	pairingRevokeHook func()
+	// turnWaitBudgetOverride is a test seam (SetTurnWaitBudget, s1seams
+	// build only): the D14 per-turn wait budget in nanoseconds for turns
+	// started after it is set. 0 in production: providers.MaxWaitBudgetPerTurn.
+	turnWaitBudgetOverride atomic.Int64
+	// incidentFeed holds the gateway's incident feeds (SetIncidentFeed,
+	// incident_feed.go); empty without a notifier.
+	incidentFeed incidentFeedState
 	// pendingRequests / remindedRequests back the unanswered-request reminder
 	// (request_reminder.go): request id -> receiver session id, and the ids that
 	// already got their one reminder.
@@ -287,8 +298,13 @@ type AgentLoop struct {
 	// ssrfChecker is the singleton SSRFChecker built from cfg.Sandbox.SSRF at
 	// startup (SEC-24). It is nil when SSRF protection is disabled. All outbound
 	// HTTP tool surfaces (web_search, skills installer, browser, exec proxy)
-	// receive this instance so the allow_internal policy is honored uniformly.
+	// receive this instance so the allow_internal policy is honored uniformly;
+	// setConfigLocked replaces the list inside it when the configuration changes.
 	ssrfChecker *security.SSRFChecker
+	// browserAddresses is the address check that the browser's checks are cloned
+	// from: ssrfChecker itself, or one with the same list when that is nil. The
+	// browser is always protected, so the allowed addresses must always count for it.
+	browserAddresses *security.SSRFChecker
 
 	// browserMgrs holds one BrowserManager per BROWSING KEY — one browser, one
 	// Chrome, one profile directory, one workspace (ADR-075 FR-001). The map
@@ -867,7 +883,15 @@ func (al *AgentLoop) recordRateLimitDenial(
 		// the internal text, which the D-A guard would replace with the
 		// generic sentence.
 		ts.appendClassifiedError(EventKindRateLimit.String(), "rate_limit",
-			agentRequestLimitLLMError(waitMinutesFor(payload.RetryAfterSeconds)))
+			savedAgentRequestLimitLLMError(payload.RetryAfterSeconds))
+		return
+	}
+	if payload.Resource == toolCallLimitResource {
+		// A denied tool call does not end the reply. It is saved as the
+		// warning the page shows live for the rate_limit frame, not as an
+		// error record: the page shows such a record with its code's
+		// sentence, and that one blames the model provider.
+		ts.saveToolCallLimitLine(payload.Tool)
 		return
 	}
 	ts.appendClassifiedError(EventKindRateLimit.String(), "rate_limit", LLMError{
@@ -1400,7 +1424,10 @@ func (al *AgentLoop) writeTurnCancelledRestartForActiveTurns() {
 	al.activeTurnStates.Range(func(key, value any) bool {
 		sessionKey, _ := key.(string)
 		ts, _ := value.(*turnState)
-		if ts == nil || ts.agent == nil || ts.agent.Sessions == nil {
+		if ts == nil {
+			return true
+		}
+		if agent := ts.currentAgent(); agent == nil || agent.Sessions == nil {
 			return true
 		}
 
@@ -1755,7 +1782,7 @@ func (al *AgentLoop) runAgentLoopBody(
 	if opts.InitialDelegationDepth > 0 {
 		ts.depth = opts.InitialDelegationDepth
 	}
-	result, err := al.runTurn(ctx, ts)
+	result, err := al.runTurnForReply(ctx, ts)
 	// Snapshot the result for test observability (lastTurnResult field).
 	// This is the only writer; production callers never read lastTurnResult.
 	al.lastTurnResultMu.Lock()
@@ -1906,6 +1933,8 @@ func (al *AgentLoop) runTurn(ctx context.Context, ts *turnState) (turnResult, er
 		return rz.rc.ret0, rz.rc.ret1
 	}
 
+	// Runs right after turnCancel: a browser tab that was still opening is gone too.
+	defer al.closeTurnBrowserTabs(ts.turnID)
 	defer rz.rc.turnCancel()
 	// SFH-02: a turn that exits with a dequeued batch still uninjected (a rate
 	// limit, an error, a cancel) gives back those saved inputs' claims. Their
@@ -2199,7 +2228,9 @@ func (al *AgentLoop) typedTurnExit(ts *turnState, iteration int, llmModel string
 	}
 	llm := typedExitError(code, cause)
 
-	al.emitTurnExitFrame(ts, ts.eventMeta("runTurn", "turn.error"), "llm", "runTurn", llm) // #1775: transcript write deferred
+	if !al.cutByShutdown(ts, code) {
+		al.emitTurnExitFrame(ts, ts.eventMeta("runTurn", "turn.error"), "llm", "runTurn", llm) // #1775: transcript write deferred
+	}
 	level("agent", "Turn exited: "+string(code), map[string]any{
 		"agent_id":  ts.agent.ID,
 		"iteration": iteration,
@@ -2208,6 +2239,19 @@ func (al *AgentLoop) typedTurnExit(ts *turnState, iteration int, llmModel string
 		"cause":     cause.Error(),
 	})
 	return turnResult{status: status}, status, fmt.Errorf("%w: %w", sentinel, cause)
+}
+
+// cutByShutdown reports whether the loop's own shutdown ended the turn and
+// nobody stopped it. The chat then shows the restart notice, which offers to
+// generate the answer again; the turn_canceled sentence beside it would give a
+// second reason and hide that offer.
+func (al *AgentLoop) cutByShutdown(ts *turnState, code LLMErrorCode) bool {
+	if code != CodeTurnCanceled || ts == nil || ts.cancelFired.Load() || ts.hardAbortRequested() {
+		return false
+	}
+	// A stop signal cancels the context Run was started with, and the running
+	// turns with it, before the shutdown calls Stop.
+	return al.inboundRunContext().Err() != nil || (al.loopCtx != nil && al.loopCtx.Err() != nil)
 }
 
 // emitTurnErrorFrame emits one EventKindError frame for a turn that ended on a

@@ -1,7 +1,9 @@
+Status: Superseded
+
 # Feature Specification: Browser control handover without turn cancellation
 
 **Created**: 2026-09-09
-**Status**: Draft
+**Status**: Superseded on 2026-12-29 by the note at the top of [ADR-085](../architecture/ADR-085-browser-control-handover.md): there is no control lock any more. Kept as history.
 **Source of truth**: [`docs/internal/architecture/ADR-085-browser-control-handover.md`](../architecture/ADR-085-browser-control-handover.md) — **revision 5 §8**, which records the corrections this spec's second grill produced (§6 = revision 3, §7 = revision 4 remain as written)
 **Branch / base commit**: `feat/adr-081-work-first-goal` @ `5622756b`
 **Written non-interactively** — every point where the `plan-spec` skill would have stopped for
@@ -238,7 +240,7 @@ and Ambiguity A3.
 | `pkg/tools/browser/live.go::LiveView.takeControl` / `.releaseControl` / `.ensureControlForInput` / `.detach` | extends | Lock lifecycle; `detach` clears on clean close only. Handover-pending (C5) and the FR-026a stand-down latch land here. |
 | `pkg/tools/browser/live.go::ControlSink` / `.snapshotControlSinksExceptLocked` / `broadcastControl` | modifies | The take/release fan-out. It **excludes the acting viewer by construction**, and `ControlSink`'s doc comment states that as an invariant ("the acting viewer … already gets an authoritative `browser_status` frame as the direct response to its own `browser_control` request"). That is only true for a release the holder itself requested — FR-031b amends both the behaviour and the comment. |
 | `pkg/tools/browser/manager.go::ViewerHeartbeat` / `.ViewerAttached` / `.ViewerDetached` / `.ReapIdleSessions` | calls | Viewer liveness and the existing `idle_ttl` tab reaper. `ViewerHeartbeat` is stamped from the live panel's WS `PongHandler` (`pkg/gateway/browser_ws.go`) — the "somebody is still watching" proof FR-031a's liveness rule needs. `ReapIdleSessions` today does **not** touch any `LiveView`, which is the gap FR-031a closes. |
-| `pkg/tools/browser/register.go::resolveTurn` / `resolveTurnScope` / `resolveTurnTabSet` | unchanged | The one path every browser tool starts with. **It is deliberately NOT the root-chat-id seam** — see the next row and FR-021. |
+| `pkg/tools/browser/register.go::resolveTurn` / `resolveTurnScope` | unchanged | The one path every browser tool starts with. **It is deliberately NOT the root-chat-id seam** — see the next row and FR-021. |
 | `pkg/tools/base.go` (`ctxKeyTranscriptSessionID` and its `WithTool…` / `ToolTranscriptSessionID` pair) | extends | Gains the root-chat-session-id tool-context key (FR-021). Chosen over changing `ManagerResolver.ManagerFor`'s signature, which would break the interface and every fake in `pkg/tools/browser`'s tests, and would drag `register.go` into three waves at once. |
 | `pkg/bus/types.go::InboundMessage` | modifies | Gains `OperatorPrompt bool` — the fail-closed release discriminator (C7.2, FR-029), modelled on the `UserInitiated` field directly above it. |
 | `pkg/agent/loop.go::processMessage` | extends | Where the inbound message is resolved to a session, and therefore where the release **action** fires — gated on `OperatorPrompt`. Also the convergence point for `ProcessDirectWithChannel`'s cron message, which is why the gate is the field (C7.2). |

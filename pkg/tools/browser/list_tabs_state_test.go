@@ -18,6 +18,7 @@
 package browser
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -83,36 +84,36 @@ func declaredTabStateValues(t *testing.T) []string {
 	return out
 }
 
-// --- test 9 (FR-015 + FR-034) ----------------------------------------------
+// --- test 9 (FR-015 + FR-034, corrected to the spec's own answers) ---------
 
-// interimSharedBrowserLiteral is §3.3's INTERIM literal. It survives at
-// EXACTLY ONE site — tools.go's `clear` parameter description — which FR-034a
-// says stays interim at both stages.
+// interimSharedBrowserLiteral is the RETIRED interim claim. Its last home was
+// tool_type.go's `clear` parameter description of browser_list_tabs, and
+// FR-036's tool table (row 14) removes that parameter outright — list_tabs
+// takes NO parameters — so the claim has no site left to live on. It must
+// appear in no product source.
 const interimSharedBrowserLiteral = "the browser this workspace's agents share"
 
-// finalWorkspaceBrowserLiteral is §3.3's FINAL (stage-P) phrasing for the four
-// model-visible tab-tool descriptions.
-const finalWorkspaceBrowserLiteral = "this workspace's browser"
+// thirdGroupLiteral is FR-017's wording for the extra-tab ability, as the
+// descriptions must carry it (FR-036: the tool search reads only names and
+// descriptions, so an ability's words must stand there): extra tabs stay
+// listed as a third group until the turn ends.
+const thirdGroupLiteral = "Extra tabs are listed as a third group in browser_list_tabs until the turn ends"
 
-// finalIsolationLiteral is §3.3's FINAL isolation SENTENCE, added to
-// browser_list_tabs and browser_open_tab only.
-//
-// It makes a CROSS-WORKSPACE claim, and it may only ship in the same commit as
-// FR-037 — the change that gives each workspace its own Chrome process and its
-// own --user-data-dir profile directory. Before that commit one Chrome served
-// every workspace and this sentence was false; a product asserting an
-// isolation guarantee it does not have is the exact defect ADR-075 §1.1
-// records (MAJ-107).
-const finalIsolationLiteral = "Each workspace has its own browser, with its own logins; " +
-	"you cannot see or use another workspace's."
+// The stage-P isolation sentence ("Each workspace has its own browser…") is
+// retired with the final texts: this spec mandates no such sentence, and the
+// descriptions it lived in were rewritten. What must stay true is the MECHANISM
+// (pool.go, FR-037 — one Chrome process and one --user-data-dir per workspace,
+// where before one Chrome served every workspace and the sentence would have
+// been false, the exact defect ADR-075 §1.1 records, MAJ-107) and the absence
+// of any shared-claim wording — asserted below.
 
 // TestToolDescriptions_NoFalseSharedClaim — stage P form.
 //
 // The assertion that matters is the LAST one, and it is what stops this test
-// from becoming decoration: the isolation sentence is only permitted because
-// pool.go exists. If the pool were deleted or reverted while the sentence
-// stayed, the model would keep being told a guarantee the build no longer
-// provides, and every other assertion here would still pass.
+// from becoming decoration: the per-workspace wording is only permitted because
+// pool.go exists. If the pool were deleted or reverted, the per-workspace tab
+// sets the descriptions still name would be words over nothing, and every
+// other assertion here would still pass.
 func TestToolDescriptions_NoFalseSharedClaim(t *testing.T) {
 	sources := packageGoSources(t)
 
@@ -120,34 +121,44 @@ func TestToolDescriptions_NoFalseSharedClaim(t *testing.T) {
 		assert.NotContains(t, src, "shared browser session",
 			"%s still claims \"shared browser session\" — one browser is no longer shared by every "+
 				"agent in the install, and the phrase says nothing about who shares what", name)
+		// FR-036 tool table, row 14: browser_list_tabs takes NO parameters, so
+		// the retired interim claim — whose last home was that tool's `clear`
+		// parameter description — has no site left anywhere.
+		assert.NotContains(t, src, interimSharedBrowserLiteral,
+			"%s still carries the retired interim claim %q; FR-036 (row 14) removed the "+
+				"`clear` parameter it lived in", name, interimSharedBrowserLiteral)
 	}
 
-	joined := strings.Join([]string{sources["tabs.go"], sources["tools.go"]}, "\n")
+	// FR-017 no longer has a third group. Test every registered tool's
+	// description and parameter descriptions, as exposed to the model.
+	mgr := newTestManagerWithFakeTabs(t)
+	t.Cleanup(mgr.Shutdown)
+	registry := tools.NewToolRegistry()
+	require.NoError(t, RegisterTools(registry, newFixedResolver(mgr), true, t.TempDir(), true))
+	for _, name := range parityS036ToolNames {
+		_, ok := registry.Get(name)
+		require.True(t, ok, "the wording guard must cover %s", name)
+	}
+	for _, tool := range registry.GetAll() {
+		params, err := json.Marshal(tool.Parameters())
+		require.NoError(t, err)
+		text := strings.ToLower(tool.Description() + "\n" + string(params))
+		for _, retired := range []string{"third group", "third set", "hidden tab", "extra tabs of the agent", "agent's own extra tabs"} {
+			assert.NotContains(t, text, retired, "%s still claims a retired tab group: %q", tool.Name(), retired)
+		}
+	}
+	for name, src := range sources {
+		assert.NotContains(t, src, thirdGroupLiteral, "%s still carries the exact retired third-group wording", name)
+	}
 
-	// The four model-visible tab-tool descriptions carry the final phrasing.
-	assert.GreaterOrEqual(t, strings.Count(sources["tabs.go"], finalWorkspaceBrowserLiteral), 4,
-		"all four tab-tool Description() strings must name \"%s\"", finalWorkspaceBrowserLiteral)
-
-	// The isolation sentence lands on exactly the two tools §3.3 names —
-	// browser_list_tabs and browser_open_tab — and nowhere else.
-	assert.Equal(t, 2, strings.Count(joined, finalIsolationLiteral),
-		"the isolation sentence belongs on browser_list_tabs and browser_open_tab, and on no other tool")
-
-	// FR-034a: tools.go's `clear` parameter description keeps the interim
-	// form, deliberately. It describes what the parameter does to a tab set,
-	// not who owns the browser, so the isolation claim would be noise there.
-	assert.Equal(t, 1, strings.Count(sources["tools.go"], interimSharedBrowserLiteral),
-		"tools.go's parameter description keeps the interim literal at both stages (FR-034a)")
-	assert.NotContains(t, sources["tabs.go"], interimSharedBrowserLiteral,
-		"tabs.go moved to the final literal — the interim one must be gone from it")
-
-	// THE CLAIM MUST NOT OUTLIVE THE BEHAVIOUR.
+	// THE WORDS MUST NOT OUTLIVE THE MECHANISM.
 	//
-	// The sentence above promises a per-workspace browser. What makes that
-	// true is the pool: one Chrome process and one --user-data-dir per
-	// BrowsingKey. Assert the mechanism is present, so that removing it
-	// without removing the claim turns this red instead of shipping a
-	// guarantee the build does not honour.
+	// The descriptions still name this chat's tabs and the person's tabs.
+	// What makes the workspace isolation claim true is
+	// the pool: one Chrome process and one --user-data-dir per BrowsingKey
+	// (FR-037). Assert the mechanism is present, so that removing it without
+	// removing the wording turns this red instead of shipping a guarantee the
+	// build does not honour.
 	pool, ok := sources["pool.go"]
 	require.True(t, ok,
 		"pool.go is gone, but the tool descriptions still promise each workspace its own browser — "+

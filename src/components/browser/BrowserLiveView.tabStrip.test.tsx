@@ -1,3 +1,4 @@
+import { tabId, tabFixture, tabButtonId, tabCloseButtonId } from '../../../tests/browser-live-tab-operand'
 // BrowserLiveView.tabStrip.test.tsx — ADR-041 D4 (live-panel tab strip)
 // coverage: rendering the strip from a `browser_tabs` frame, the active-tab
 // highlight, switch/close/open actions calling `sendTabAction` with the
@@ -49,9 +50,10 @@ vi.mock('@/lib/browserLiveWs', async (importOriginal) => {
   }
 })
 
-vi.mock('@/lib/browserInputWebRTC', async () => {
+vi.mock('@/lib/browserInputWebRTC', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/browserInputWebRTC')>()
   const { dedicatedInputSessionStub } = await import('./dedicatedInputTestUtils')
-  return { BrowserInputWebRTCSession: dedicatedInputSessionStub(mockDedicatedSendInput) }
+  return { ...actual, BrowserInputWebRTCSession: dedicatedInputSessionStub(mockDedicatedSendInput) }
 })
 
 import { BrowserLiveView } from './BrowserLiveView'
@@ -68,10 +70,11 @@ function fakeMediaStream(id = 'stream-1'): MediaStream {
 function connectAndFrame() {
   act(() => {
     callbacksRef.current?.onConnected?.()
+    callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'attached' })
   })
 }
 
-function emitTabs(activeIndex: number, tabs: Array<{ index: number; title?: string; url?: string; active?: boolean }>) {
+function emitTabs(activeIndex: number, tabs: ReturnType<typeof tabFixture>[]) {
   act(() => {
     callbacksRef.current?.onTabs?.({
       type: 'browser_tabs',
@@ -97,69 +100,69 @@ describe('BrowserLiveView — tab strip (ADR-041 D4)', () => {
   it('renders a strip entry per tab, even for a single tab', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    emitTabs(0, [{ index: 0, title: 'Only tab', url: 'https://example.com', active: true }])
+    emitTabs(0, [tabFixture(tabId.a, { title: 'Only tab', url: 'https://example.com', active: true })])
 
     expect(screen.getByTestId('browser-tab-strip')).toBeInTheDocument()
-    expect(screen.getByTestId('browser-tab-0')).toHaveTextContent('Only tab')
+    expect(screen.getByTestId(tabButtonId(tabId.a))).toHaveTextContent('Only tab')
   })
 
   it('highlights the active tab (aria-pressed) and not the inactive ones', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     emitTabs(1, [
-      { index: 0, title: 'First', url: 'https://example.com' },
-      { index: 1, title: 'Second', url: 'https://example.org' },
+      tabFixture(tabId.a, { title: 'First', url: 'https://example.com' }),
+      tabFixture(tabId.b, { title: 'Second', url: 'https://example.org' }),
     ])
 
-    expect(screen.getByTestId('browser-tab-0')).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.getByTestId('browser-tab-1')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId(tabButtonId(tabId.a))).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByTestId(tabButtonId(tabId.b))).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('falls back to the URL hostname when title is absent', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    emitTabs(0, [{ index: 0, url: 'https://sub.example.com/path?x=1', active: true }])
+    emitTabs(0, [tabFixture(tabId.a, { url: 'https://sub.example.com/path?x=1', active: true })])
 
-    expect(screen.getByTestId('browser-tab-0')).toHaveTextContent('sub.example.com')
+    expect(screen.getByTestId(tabButtonId(tabId.a))).toHaveTextContent('sub.example.com')
   })
 
   it('falls back to "New tab" when both title and url are absent', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    emitTabs(0, [{ index: 0, active: true }])
+    emitTabs(0, [tabFixture(tabId.a, { active: true })])
 
-    expect(screen.getByTestId('browser-tab-0')).toHaveTextContent('New tab')
+    expect(screen.getByTestId(tabButtonId(tabId.a))).toHaveTextContent('New tab')
   })
 
-  it('clicking a tab calls sendTabAction("switch", index)', () => {
+  it('clicking a tab calls sendTabAction("switch", tabId)', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     emitTabs(0, [
-      { index: 0, title: 'First', active: true },
-      { index: 1, title: 'Second' },
+      tabFixture(tabId.a, { title: 'First', active: true }),
+      tabFixture(tabId.b, { title: 'Second' }),
     ])
 
-    fireEvent.click(screen.getByTestId('browser-tab-1'))
-    expect(mockSendTabAction).toHaveBeenCalledWith('switch', 1)
+    fireEvent.click(screen.getByTestId(tabButtonId(tabId.b)))
+    expect(mockSendTabAction).toHaveBeenCalledWith('switch', tabId.b)
   })
 
-  it('clicking a tab\'s close ✕ calls sendTabAction("close", index) without also switching to it', () => {
+  it('clicking a tab\'s close ✕ calls sendTabAction("close", tabId) without also switching to it', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     emitTabs(0, [
-      { index: 0, title: 'First', active: true },
-      { index: 1, title: 'Second' },
+      tabFixture(tabId.a, { title: 'First', active: true }),
+      tabFixture(tabId.b, { title: 'Second' }),
     ])
 
-    fireEvent.click(screen.getByTestId('browser-tab-close-1'))
-    expect(mockSendTabAction).toHaveBeenCalledWith('close', 1)
-    expect(mockSendTabAction).not.toHaveBeenCalledWith('switch', 1)
+    fireEvent.click(screen.getByTestId(tabCloseButtonId(tabId.b)))
+    expect(mockSendTabAction).toHaveBeenCalledWith('close', tabId.b)
+    expect(mockSendTabAction).not.toHaveBeenCalledWith('switch', tabId.b)
   })
 
-  it('clicking the ＋ new-tab button calls sendTabAction("open") with no index', () => {
+  it('clicking the ＋ new-tab button calls sendTabAction("open") with no tab ID', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    emitTabs(0, [{ index: 0, title: 'Only tab', active: true }])
+    emitTabs(0, [tabFixture(tabId.a, { title: 'Only tab', active: true })])
 
     fireEvent.click(screen.getByTestId('browser-tab-new'))
     expect(mockSendTabAction).toHaveBeenCalledWith('open')
@@ -169,51 +172,51 @@ describe('BrowserLiveView — tab strip (ADR-041 D4)', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     emitTabs(0, [
-      { index: 0, title: 'First', active: true },
-      { index: 1, title: 'Second' },
+      tabFixture(tabId.a, { title: 'First', active: true }),
+      tabFixture(tabId.b, { title: 'Second' }),
     ])
-    expect(screen.getByTestId('browser-tab-0')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId(tabButtonId(tabId.a))).toHaveAttribute('aria-pressed', 'true')
 
     // Backend re-broadcasts after the switch actually lands — the active
     // tab flips even though nothing else in the component wrote it.
     emitTabs(1, [
-      { index: 0, title: 'First' },
-      { index: 1, title: 'Second', active: true },
+      tabFixture(tabId.a, { title: 'First' }),
+      tabFixture(tabId.b, { title: 'Second', active: true }),
     ])
 
-    expect(screen.getByTestId('browser-tab-0')).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.getByTestId('browser-tab-1')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId(tabButtonId(tabId.a))).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByTestId(tabButtonId(tabId.b))).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('reflects a tab closing (fewer tabs in the next frame) and never shows zero tabs', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     emitTabs(0, [
-      { index: 0, title: 'First', active: true },
-      { index: 1, title: 'Second' },
+      tabFixture(tabId.a, { title: 'First', active: true }),
+      tabFixture(tabId.b, { title: 'Second' }),
     ])
     // No more role="tab" (a11y fix — see the tab-strip's own doc comment):
     // each tab chip is a plain button identified by its own testid.
-    expect(screen.getAllByTestId(/^browser-tab-\d+$/)).toHaveLength(2)
+    expect(screen.getByTestId('browser-tab-strip').querySelectorAll('button[aria-pressed]')).toHaveLength(2)
 
     // Closing tab 1 — backend activates the remaining neighbour.
-    emitTabs(0, [{ index: 0, title: 'First', active: true }])
+    emitTabs(0, [tabFixture(tabId.a, { title: 'First', active: true })])
 
-    expect(screen.getAllByTestId(/^browser-tab-\d+$/)).toHaveLength(1)
+    expect(screen.getByTestId('browser-tab-strip').querySelectorAll('button[aria-pressed]')).toHaveLength(1)
     expect(screen.getByTestId('browser-tab-strip')).toBeInTheDocument()
   })
 
   it('disables the tab chip, tab-close, and new-tab buttons while disconnected', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    emitTabs(0, [{ index: 0, title: 'Only tab', active: true }])
+    emitTabs(0, [tabFixture(tabId.a, { title: 'Only tab', active: true })])
 
     act(() => {
       callbacksRef.current?.onDisconnected?.()
     })
 
-    expect(screen.getByTestId('browser-tab-0')).toBeDisabled()
-    expect(screen.getByTestId('browser-tab-close-0')).toBeDisabled()
+    expect(screen.getByTestId(tabButtonId(tabId.a))).toBeDisabled()
+    expect(screen.getByTestId(tabCloseButtonId(tabId.a))).toBeDisabled()
     expect(screen.getByTestId('browser-tab-new')).toBeDisabled()
   })
 
@@ -230,15 +233,15 @@ describe('BrowserLiveView — tab strip (ADR-041 D4)', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     emitTabs(0, [
-      { index: 0, title: 'First', active: true },
-      { index: 1, title: 'Second' },
+      tabFixture(tabId.a, { title: 'First', active: true }),
+      tabFixture(tabId.b, { title: 'Second' }),
     ])
 
     act(() => {
       callbacksRef.current?.onDisconnected?.()
     })
 
-    const chip = screen.getByTestId('browser-tab-1')
+    const chip = screen.getByTestId(tabButtonId(tabId.b))
     expect(chip).toBeDisabled()
     expect(chip.className).toContain('cursor-not-allowed')
     expect(chip.className).not.toContain('cursor-pointer')
@@ -251,16 +254,16 @@ describe('BrowserLiveView — tab strip (ADR-041 D4)', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     emitTabs(0, [
-      { index: 0, title: 'First', active: true },
-      { index: 1, title: 'Second' },
+      tabFixture(tabId.a, { title: 'First', active: true }),
+      tabFixture(tabId.b, { title: 'Second' }),
     ])
 
-    const chip = screen.getByTestId('browser-tab-1')
+    const chip = screen.getByTestId(tabButtonId(tabId.b))
     expect(chip).not.toBeDisabled()
     expect(chip.className).toContain('cursor-pointer')
 
     fireEvent.click(chip)
-    expect(mockSendTabAction).toHaveBeenCalledWith('switch', 1)
+    expect(mockSendTabAction).toHaveBeenCalledWith('switch', tabId.b)
   })
 
   it('the tab strip container is role="group" (not role="tablist") with an accessible label', () => {
@@ -269,7 +272,7 @@ describe('BrowserLiveView — tab strip (ADR-041 D4)', () => {
     // pattern must not be promised via role="tablist"/role="tab".
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    emitTabs(0, [{ index: 0, title: 'Only tab', active: true }])
+    emitTabs(0, [tabFixture(tabId.a, { title: 'Only tab', active: true })])
 
     expect(screen.getByRole('group', { name: 'Browser tabs' })).toBeInTheDocument()
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
@@ -282,9 +285,9 @@ describe('BrowserLiveView — tab strip (ADR-041 D4)', () => {
     // sibling button, Close must be reachable as its own named button.
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    emitTabs(0, [{ index: 0, title: 'Only tab', active: true }])
+    emitTabs(0, [tabFixture(tabId.a, { title: 'Only tab', active: true })])
 
-    const chip = screen.getByTestId('browser-tab-0')
+    const chip = screen.getByTestId(tabButtonId(tabId.a))
     const closeBtn = screen.getByRole('button', { name: 'Close tab: Only tab' })
     expect(closeBtn).toBeInTheDocument()
     // Sibling, not descendant.
@@ -293,47 +296,44 @@ describe('BrowserLiveView — tab strip (ADR-041 D4)', () => {
   })
 })
 
-describe('BrowserLiveView — tab strip actions request ownership before the control action', () => {
-  it('switching a tab while idle sends control:take before browser_tab_action', () => {
+describe('BrowserLiveView — tab strip actions send one command without ownership', () => {
+  it('switches a tab with one command and no ownership request', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     emitTabs(0, [
-      { index: 0, title: 'First', active: true },
-      { index: 1, title: 'Second' },
+      tabFixture(tabId.a, { title: 'First', active: true }),
+      tabFixture(tabId.b, { title: 'Second' }),
     ])
 
-    fireEvent.click(screen.getByTestId('browser-tab-1'))
+    fireEvent.click(screen.getByTestId(tabButtonId(tabId.b)))
 
-    expect(mockSendControl).toHaveBeenCalledWith('take')
-    expect(mockSendControl.mock.invocationCallOrder[0]).toBeLessThan(mockSendTabAction.mock.invocationCallOrder[0])
-    expect(mockSendTabAction).toHaveBeenCalledWith('switch', 1)
+    expect(mockSendControl).not.toHaveBeenCalled()
+    expect(mockSendTabAction).toHaveBeenCalledExactlyOnceWith('switch', tabId.b)
   })
 
-  it('closing a tab sends control:take before browser_tab_action', () => {
+  it('closes a tab with one command and no ownership request', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     emitTabs(0, [
-      { index: 0, title: 'First', active: true },
-      { index: 1, title: 'Second' },
+      tabFixture(tabId.a, { title: 'First', active: true }),
+      tabFixture(tabId.b, { title: 'Second' }),
     ])
 
-    fireEvent.click(screen.getByTestId('browser-tab-close-1'))
+    fireEvent.click(screen.getByTestId(tabCloseButtonId(tabId.b)))
 
-    expect(mockSendControl).toHaveBeenCalledWith('take')
-    expect(mockSendControl.mock.invocationCallOrder[0]).toBeLessThan(mockSendTabAction.mock.invocationCallOrder[0])
-    expect(mockSendTabAction).toHaveBeenCalledWith('close', 1)
+    expect(mockSendControl).not.toHaveBeenCalled()
+    expect(mockSendTabAction).toHaveBeenCalledExactlyOnceWith('close', tabId.b)
   })
 
-  it('opening a new tab sends control:take before browser_tab_action', () => {
+  it('opens a new tab with one command and no ownership request', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    emitTabs(0, [{ index: 0, title: 'Only tab', active: true }])
+    emitTabs(0, [tabFixture(tabId.a, { title: 'Only tab', active: true })])
 
     fireEvent.click(screen.getByTestId('browser-tab-new'))
 
-    expect(mockSendControl).toHaveBeenCalledWith('take')
-    expect(mockSendControl.mock.invocationCallOrder[0]).toBeLessThan(mockSendTabAction.mock.invocationCallOrder[0])
-    expect(mockSendTabAction).toHaveBeenCalledWith('open')
+    expect(mockSendControl).not.toHaveBeenCalled()
+    expect(mockSendTabAction).toHaveBeenCalledExactlyOnceWith('open')
   })
 
   // Reviewer finding F2: a failed sendTabAction (e.g. dead/reconnecting
@@ -345,12 +345,12 @@ describe('BrowserLiveView — tab strip actions request ownership before the con
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     emitTabs(0, [
-      { index: 0, title: 'First', active: true },
-      { index: 1, title: 'Second' },
+      tabFixture(tabId.a, { title: 'First', active: true }),
+      tabFixture(tabId.b, { title: 'Second' }),
     ])
     mockSendTabAction.mockReturnValueOnce(false)
 
-    fireEvent.click(screen.getByTestId('browser-tab-1'))
+    fireEvent.click(screen.getByTestId(tabButtonId(tabId.b)))
 
     expect(useUiStore.getState().toasts.some((t) => /could not switch tabs/i.test(t.message))).toBe(true)
   })
@@ -375,7 +375,7 @@ describe('BrowserLiveView — address bar follows the active tab', () => {
   it('shows the active tab url without the user typing anything', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    emitTabs(0, [{ index: 0, title: 'Example Domain', url: 'https://example.com/', active: true }])
+    emitTabs(0, [tabFixture(tabId.a, { title: 'Example Domain', url: 'https://example.com/', active: true })])
 
     expect(addressBar().value).toBe('https://example.com/')
   })
@@ -383,11 +383,11 @@ describe('BrowserLiveView — address bar follows the active tab', () => {
   it('updates when navigation happens without the omnibox — the Back/Refresh case', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    emitTabs(0, [{ index: 0, title: 'Octopus', url: 'https://en.wikipedia.org/wiki/Octopus', active: true }])
+    emitTabs(0, [tabFixture(tabId.a, { title: 'Octopus', url: 'https://en.wikipedia.org/wiki/Octopus', active: true })])
     expect(addressBar().value).toBe('https://en.wikipedia.org/wiki/Octopus')
 
     // Back: the server reports the tab now sits on the previous entry.
-    emitTabs(0, [{ index: 0, title: 'Example Domain', url: 'https://example.com/', active: true }])
+    emitTabs(0, [tabFixture(tabId.a, { title: 'Example Domain', url: 'https://example.com/', active: true })])
     expect(addressBar().value).toBe('https://example.com/')
   })
 
@@ -395,8 +395,8 @@ describe('BrowserLiveView — address bar follows the active tab', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
     const tabs = [
-      { index: 0, title: 'Example Domain', url: 'https://example.com/' },
-      { index: 1, title: 'Octopus', url: 'https://en.wikipedia.org/wiki/Octopus' },
+      tabFixture(tabId.a, { title: 'Example Domain', url: 'https://example.com/' }),
+      tabFixture(tabId.b, { title: 'Octopus', url: 'https://en.wikipedia.org/wiki/Octopus' }),
     ]
     emitTabs(0, tabs)
     expect(addressBar().value).toBe('https://example.com/')
@@ -410,7 +410,7 @@ describe('BrowserLiveView — address bar follows the active tab', () => {
   it('never overwrites a url the user is midway through typing', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    emitTabs(0, [{ index: 0, title: 'Example Domain', url: 'https://example.com/', active: true }])
+    emitTabs(0, [tabFixture(tabId.a, { title: 'Example Domain', url: 'https://example.com/', active: true })])
 
     const bar = addressBar()
     fireEvent.focus(bar)
@@ -418,7 +418,7 @@ describe('BrowserLiveView — address bar follows the active tab', () => {
 
     // A tabs frame lands mid-typing (a background title refresh, the agent
     // navigating another tab, a periodic re-broadcast).
-    emitTabs(0, [{ index: 0, title: 'Something Else', url: 'https://unrelated.example/', active: true }])
+    emitTabs(0, [tabFixture(tabId.a, { title: 'Something Else', url: 'https://unrelated.example/', active: true })])
 
     expect(bar.value).toBe('https://my-half-typed-ur')
   })
@@ -431,7 +431,7 @@ describe('BrowserLiveView — address bar follows the active tab', () => {
     fireEvent.change(bar, { target: { value: 'typing…' } })
     fireEvent.blur(bar)
 
-    emitTabs(0, [{ index: 0, title: 'Example Domain', url: 'https://example.com/', active: true }])
+    emitTabs(0, [tabFixture(tabId.a, { title: 'Example Domain', url: 'https://example.com/', active: true })])
     expect(bar.value).toBe('https://example.com/')
   })
 
@@ -440,7 +440,7 @@ describe('BrowserLiveView — address bar follows the active tab', () => {
   it('does not display the blank-tab placeholder', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} />)
     connectAndFrame()
-    emitTabs(0, [{ index: 0, title: 'Omnipus Browser', url: 'about:blank', active: true }])
+    emitTabs(0, [tabFixture(tabId.a, { title: 'Omnipus Browser', url: 'about:blank', active: true })])
 
     expect(addressBar().value).toBe('')
   })
@@ -456,7 +456,7 @@ describe('BrowserLiveView — consolidated two-row header', () => {
   it('keeps Close and Pop-out reachable when the tab list is empty', () => {
     render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} onClose={() => {}} onPopOut={() => {}} />)
     connectAndFrame()
-    emitTabs(0, [{ index: 0, title: 'One', url: 'https://example.com' }])
+    emitTabs(0, [tabFixture(tabId.a, { title: 'One', url: 'https://example.com' })])
     expect(screen.getByTestId('browser-tab-strip')).toBeInTheDocument()
 
     // The tab list arrives empty — the strip itself may go, the controls may not.
@@ -471,32 +471,27 @@ describe('BrowserLiveView — consolidated two-row header', () => {
   // viewport, so a header that changes height forces a full capture rebuild —
   // the measured regression that made the handback hint always-mounted. Folding
   // that hint onto the toolbar keeps it horizontal for exactly this reason.
-  it('never changes header row count or height when the drive state changes', () => {
+  it('keeps the same chrome rows and picture across real panel status changes', () => {
     const { container } = render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} onClose={() => {}} />)
     connectAndFrame()
-    emitTabs(0, [{ index: 0, title: 'One', url: 'https://example.com' }])
+    emitTabs(0, [tabFixture(tabId.a, { title: 'One', url: 'https://example.com' })])
+    const chrome = [...container.firstElementChild!.children].slice(0, 2)
+    const picture = screen.getByTestId('browser-live-frame')
+    const rowCount = container.firstElementChild!.children.length
 
-    const col = container.querySelector('[data-testid="browser-live-frame"]')?.closest('div')?.parentElement
-    const rowsIdle = [...(col?.children ?? [])].length
-    const hint = screen.getByTestId('browser-live-handback-hint')
-    expect(hint).toHaveClass('invisible')
-
-    act(() => {
-      callbacksRef.current?.onStatus?.({ type: 'browser_status', state: 'controlling' })
-    })
-
-    // Same element, same row count — it becomes visible in place rather than
-    // mounting a row and displacing the frame.
-    expect(screen.getByTestId('browser-live-handback-hint')).toBe(hint)
-    expect(hint).not.toHaveClass('invisible')
-    expect([...(col?.children ?? [])].length).toBe(rowsIdle)
+    act(() => callbacksRef.current?.onStatus({ type: 'browser_status', state: 'attached', watch_only: true }))
+    expect(screen.getByRole('textbox', { name: 'Address bar' })).toBeDisabled()
+    chrome.forEach((row, i) => expect(container.firstElementChild!.children[i]).toBe(row))
+    expect(container.firstElementChild!.children).toHaveLength(rowCount)
+    expect(screen.getByTestId('browser-live-frame')).toBe(picture)
+    expect(screen.queryByTestId('browser-live-handback-hint')).not.toBeInTheDocument()
   })
 
   // The consolidation itself: chrome above the frame is two rows, not four.
   it('renders exactly two chrome rows above the live frame', () => {
     const { container } = render(<BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} onClose={() => {}} />)
     connectAndFrame()
-    emitTabs(0, [{ index: 0, title: 'One', url: 'https://example.com' }])
+    emitTabs(0, [tabFixture(tabId.a, { title: 'One', url: 'https://example.com' })])
 
     const root = container.firstElementChild as HTMLElement
     const kids = [...root.children]
@@ -516,22 +511,22 @@ describe('BrowserLiveView — consolidated two-row header', () => {
 // coincidence — a min-width floor on the field, and that the handback hint (the
 // 185px offender) no longer sits in a chrome row at all.
 describe('BrowserLiveView — the address bar cannot be squeezed out', () => {
-  it('gives the address field a min-width floor and keeps the hint off the toolbar', () => {
+  it('gives the address field a min-width floor without an ownership hint', () => {
     const { container } = render(
       <BrowserLiveView sessionId="s1" agentId="a1" mediaStream={fakeMediaStream()} onClose={() => {}} onPopOut={() => {}} canAnnotate />,
     )
     connectAndFrame()
-    emitTabs(0, [{ index: 0, title: 'One', url: 'https://example.com' }])
+    emitTabs(0, [tabFixture(tabId.a, { title: 'One', url: 'https://example.com' })])
 
     const form = container.querySelector('form')
     expect(form?.className).toMatch(/min-w-\[\d+px\]/)
     expect(form?.className).not.toMatch(/min-w-0/)
 
-    // The hint overlays the frame; it must not be a child of either chrome row.
+    // There is no ownership hint in either chrome row or on the picture.
     const rows = [...(container.firstElementChild?.children ?? [])].slice(0, 2)
     for (const row of rows) {
       expect(row.querySelector('[data-testid="browser-live-handback-hint"]')).toBeNull()
     }
-    expect(screen.getByTestId('browser-live-handback-hint')).toBeInTheDocument()
+    expect(screen.queryByTestId('browser-live-handback-hint')).not.toBeInTheDocument()
   })
 })

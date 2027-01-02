@@ -39,7 +39,7 @@ func handoverTestCtx(t *testing.T) context.Context {
 // endpoint at all, since Execute never dials one.
 func newHandoverTestManager(t *testing.T, takeControlEnabled bool) *BrowserManager {
 	t.Helper()
-	mgr, err := NewBrowserManager(BrowserConfig{TakeControlEnabled: takeControlEnabled}, security.NewSSRFChecker(nil))
+	mgr, err := NewBrowserManager(BrowserConfig{LiveViewEnabled: true, TakeControlEnabled: takeControlEnabled}, security.NewSSRFChecker(nil))
 	require.NoError(t, err)
 	mgr.key = testKey
 	return mgr
@@ -47,6 +47,9 @@ func newHandoverTestManager(t *testing.T, takeControlEnabled bool) *BrowserManag
 
 func newHandoverTool(t *testing.T, mgr *BrowserManager) (*HandoverTool, *auditHarness) {
 	t.Helper()
+	if mgr.cfg.TakeControlEnabled {
+		captureHandoverNotices(t)
+	}
 	h := newAuditHarness(t)
 	tool := &HandoverTool{res: newFixedResolver(mgr)}
 	tool.SetAuditLogger(h.log)
@@ -73,54 +76,6 @@ func TestHandoverTool_ReturnsConcludeInstructionAndDoesNotPark(t *testing.T) {
 	assert.False(t, result.ParksTurn, "BROWSER-FR-049: browser_handover MUST NOT set ParksTurn")
 	assert.Contains(t, result.ForLLM, "browser_handover", "the result must name the tool")
 	assert.Contains(t, result.ForLLM, "Conclude", "the result must instruct the agent to conclude its turn")
-}
-
-// TestHandoverTool_SetsHandoverPendingNotAViewerLock pins BROWSER-FR-047:
-// the tool stands the browser down via the handover-pending state, which is
-// distinct from lv.controller (there may be no viewer id to grant — the
-// agent is handing the browser to an operator who need not be attached at
-// all). This also proves the control gate treats it exactly like a held
-// wheel for a SUBSEQUENT browser call in the same turn (US-9 AS-2).
-//
-// BDD (US-9 AS-2): Given the agent handed over, When it attempts browser
-// work in the same turn, Then it defers.
-func TestHandoverTool_SetsHandoverPendingNotAViewerLock(t *testing.T) {
-	mgr := newHandoverTestManager(t, true)
-	tool, _ := newHandoverTool(t, mgr)
-	ctx := handoverTestCtx(t)
-
-	result := tool.Execute(ctx, map[string]any{"reason": "need a human"})
-	require.False(t, result.IsError)
-
-	assert.True(t, mgr.Live().IsStoodDown(testSessionID),
-		"handover must stand the tab set down for the control gate")
-	assert.Empty(t, mgr.Live().Controller(testSessionID),
-		"handover must NOT set a viewer/controller lock — there may be no viewer to grant it to")
-
-	// A subsequent write-class call in the same turn must defer, exactly as
-	// controlledResult defers for a human-held wheel.
-	deferral := controlledResult(ctx, mgr, testKey, testOwner, "browser_navigate", &tool.browserAudit)
-	require.NotNil(t, deferral, "a browser call after a handover must defer")
-	assert.False(t, deferral.IsError)
-	assert.Contains(t, deferral.ForLLM, "human is currently controlling")
-}
-
-// TestHandoverPending_IsNotAffectedByRepeatedCalls proves SetHandoverPending
-// is safe to call twice — e.g. the agent hands over, and (per D-G) is told
-// never to ask for the wheel back, but nothing here should panic or produce
-// a second controller if it is called again before the next release.
-func TestHandoverPending_IsNotAffectedByRepeatedCalls(t *testing.T) {
-	mgr := newHandoverTestManager(t, true)
-	tool, _ := newHandoverTool(t, mgr)
-	ctx := handoverTestCtx(t)
-
-	first := tool.Execute(ctx, map[string]any{"reason": "first"})
-	second := tool.Execute(ctx, map[string]any{"reason": "second"})
-
-	require.False(t, first.IsError)
-	require.False(t, second.IsError)
-	assert.True(t, mgr.Live().IsStoodDown(testSessionID))
-	assert.False(t, second.ParksTurn)
 }
 
 // TestHandoverTool_ReasonAppearsInSurfaceAndAudit is the pkg/tools/browser
@@ -203,6 +158,7 @@ func TestHandoverTool_AuditRecordsAgentAsActor(t *testing.T) {
 // to hand the browser over, Then the handover does not take effect and the
 // agent is told so.
 func TestHandoverTool_RefusedWhenTakeControlDisabled(t *testing.T) {
+	notices := captureHandoverNotices(t)
 	mgr := newHandoverTestManager(t, false)
 	tool, harness := newHandoverTool(t, mgr)
 	ctx := handoverTestCtx(t)
@@ -210,10 +166,10 @@ func TestHandoverTool_RefusedWhenTakeControlDisabled(t *testing.T) {
 	result := tool.Execute(ctx, map[string]any{"reason": "reached a payment step"})
 
 	require.NotNil(t, result)
-	assert.Contains(t, result.ForLLM, "disabled", "the agent must be told the feature is off")
+	assert.True(t, result.IsError, "a watch-only handover must be refused")
+	assert.Contains(t, result.ForLLM, "people can only watch the browser", "the agent must be told why")
 	assert.False(t, result.ParksTurn)
-	assert.False(t, mgr.Live().IsStoodDown(testSessionID),
-		"BROWSER-FR-052: a disabled take-control feature must NOT take effect — no stand-down")
+	requireNoHandoverNotice(t, notices)
 
 	// It must not become a bypass: no audit record for a handover that
 	// never happened.
@@ -221,21 +177,23 @@ func TestHandoverTool_RefusedWhenTakeControlDisabled(t *testing.T) {
 	assert.Empty(t, events, "a refused handover must not be recorded as though it succeeded")
 }
 
-// TestHandoverTool_RefusalOffersNewTabNeverWait pins the D-G addition to
-// this wave: the FR-052 refusal must positively instruct the agent NOT to
-// wait for the flag to change and NOT to ask for the wheel back, and must
-// offer the new-tab route as the way to continue other browser work.
-func TestHandoverTool_RefusalOffersNewTabNeverWait(t *testing.T) {
+// A watch-only installation refuses before any request reaches the chat.
+func TestHandoverTool_WatchOnlyRefusesWithoutRequest(t *testing.T) {
 	mgr := newHandoverTestManager(t, false)
+	notices := captureHandoverNotices(t)
 	tool, _ := newHandoverTool(t, mgr)
 	ctx := handoverTestCtx(t)
 
 	result := tool.Execute(ctx, map[string]any{"reason": "reached a payment step"})
 
 	require.NotNil(t, result)
-	assert.Contains(t, result.ForLLM, "browser_open_tab", "D-G: the refusal must offer the new-tab route")
-	assert.Contains(t, result.ForLLM, "Do not wait", "D-G: the refusal must explicitly say not to wait")
-	assert.Contains(t, result.ForLLM, "do not ask for it back", "D-G: the refusal must explicitly say not to ask for the wheel back")
+	assert.True(t, result.IsError)
+	assert.Equal(t, "browser_handover: people can only watch the browser on this installation "+
+		"(tools.browser.take_control_enabled is off), so nobody can do this there. Tell the person what is needed.", result.ForLLM)
+	assert.Empty(t, result.ForUser, "no message is sent directly to the person")
+	assert.False(t, result.ParksTurn, "no question card parks the turn")
+	requireNoHandoverNotice(t, notices) // This is the sink that creates the chat card and sends the live notice.
+	assert.Zero(t, mgr.TotalOpenTabs(), "the refusal does not open a browser tab")
 }
 
 // TestHandoverTool_NoReasonRequired proves `reason` is optional (FR-046

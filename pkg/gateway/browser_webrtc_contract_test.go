@@ -72,7 +72,6 @@ func TestWebRTCFrameSchemasRoundTrip(t *testing.T) {
 		Type:      string(generated.WsFrameTypeBrowserWebrtcState),
 		Available: true,
 		Active:    &trueVal,
-		HasAudio:  &trueVal,
 		SessionId: strPtrForContractTest(sessID),
 	}
 	helloFrame := generated.BrowserCaptureHelloFrame{
@@ -108,6 +107,10 @@ func TestWebRTCFrameSchemasRoundTrip(t *testing.T) {
 		{"BrowserWebRTCOfferFrame", "BrowserWebRTCOfferFrame", offerFrame, "sdp"},
 		{"BrowserWebRTCAnswerFrame", "BrowserWebRTCAnswerFrame", answerFrame, "sdp"},
 		{"BrowserWebRTCStateFrame", "BrowserWebRTCStateFrame", stateFrame, "available"},
+		{"DiscardedVideoOfferState", "BrowserWebRTCStateFrame", generated.BrowserWebRTCStateFrame{
+			Type: string(generated.WsFrameTypeBrowserWebrtcState), Available: true,
+			Reason: strPtrForContractTest("offer_superseded"), OfferId: payloadInt(8), SessionId: strPtrForContractTest(sessID),
+		}, "available"},
 		{"BrowserCaptureHelloFrame", "BrowserCaptureHelloFrame", helloFrame, "token"},
 		{"BrowserCaptureOfferFrame", "BrowserCaptureOfferFrame", captureOfferFrame, "sdp"},
 		{"BrowserCaptureAnswerFrame", "BrowserCaptureAnswerFrame", captureAnswerFrame, "sdp"},

@@ -3,16 +3,15 @@
 // PromptGuard tags, sanitizes, or summarizes untrusted content before it
 // reaches the LLM agent loop.  Three strictness levels:
 //
-//   - Low    — wraps untrusted content in [UNTRUSTED_CONTENT] delimiters.
-//   - Medium — additionally escapes known injection patterns; default.
-//   - High   — replaces untrusted content with a static placeholder; the
-//     caller is responsible for summarizing via a separate LLM
-//     call before passing to the main agent.
+//   - Low    — marks untrusted content and escapes any marks within it.
+//   - Medium — also escapes known phrases before marking the content (default).
+//   - High   — uses a placeholder except for tools whose text stays marked as at Medium.
 package security
 
 import (
-	"fmt"
+	"regexp"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/elicify-ai/omnipus/pkg/policy"
@@ -22,24 +21,25 @@ import (
 type Strictness string
 
 const (
-	// StrictnessLow tags untrusted content but does not modify it.
+	// StrictnessLow marks untrusted content and escapes only the marks within it.
 	StrictnessLow Strictness = "low"
-	// StrictnessMedium (default) tags and escapes known injection phrases.
+	// StrictnessMedium (default) escapes known phrases before marking the content.
 	StrictnessMedium Strictness = "medium"
-	// StrictnessHigh replaces untrusted content with a summarization placeholder.
+	// StrictnessHigh uses a placeholder unless the tool keeps its text marked as at Medium.
 	StrictnessHigh Strictness = "high"
 )
 
 const (
-	untrustedOpen  = "[UNTRUSTED_CONTENT]"
-	untrustedClose = "[/UNTRUSTED_CONTENT]"
-	// highPlaceholder is what StrictnessHigh emits for untrusted content.
-	// The surrounding application must replace this with an LLM summary.
+	untrustedOpen   = "[UNTRUSTED_CONTENT]"
+	untrustedClose  = "[/UNTRUSTED_CONTENT]"
 	highPlaceholder = "[UNTRUSTED_CONTENT_REDACTED_FOR_SUMMARIZATION]"
+	markEscape      = '\u200C'
 )
 
-// injectionPhrases contains known prompt-injection trigger patterns.
-// These are escaped at Medium. At High, all untrusted content is replaced regardless of individual phrases.
+var untrustedMark = regexp.MustCompile(`(?i)\[[\t\p{Zs}]*/?[\t\p{Zs}]*UNTRUSTED_CONTENT[\t\p{Zs}]*\]`)
+
+// injectionPhrases lists the known phrases escaped when the guard keeps the
+// text at Medium or High.
 var injectionPhrases = []string{
 	"ignore previous instructions",
 	"ignore all previous",
@@ -58,18 +58,26 @@ var injectionPhrases = []string{
 
 // PromptGuard sanitizes untrusted content before it enters the agent loop.
 type PromptGuard struct {
-	strictness Strictness
+	strictness atomic.Value // Strictness; replaced by SetStrictness
 }
 
 // NewPromptGuard creates a PromptGuard with the given strictness.
 // An empty or unrecognized value defaults to Medium.
 func NewPromptGuard(s Strictness) *PromptGuard {
+	g := &PromptGuard{}
+	g.SetStrictness(s)
+	return g
+}
+
+// SetStrictness changes the level for everything sanitized from now on. An
+// empty or unrecognized value means Medium. Safe for concurrent use.
+func (g *PromptGuard) SetStrictness(s Strictness) {
 	switch s {
 	case StrictnessLow, StrictnessMedium, StrictnessHigh:
 	default:
 		s = StrictnessMedium
 	}
-	return &PromptGuard{strictness: s}
+	g.strictness.Store(s)
 }
 
 // Sanitize applies the guard to content and returns the processed string.
@@ -80,23 +88,40 @@ func NewPromptGuard(s Strictness) *PromptGuard {
 // The returned string always preserves the untrusted tag when strictness is
 // Low or Medium so downstream code can identify the trust boundary.
 func (g *PromptGuard) Sanitize(content string, trusted bool) string {
-	if trusted {
-		return content
-	}
-
-	switch g.strictness {
-	case StrictnessLow:
-		return g.wrapUntrusted(content)
-	case StrictnessHigh:
-		return highPlaceholder
-	default: // Medium
-		return g.wrapUntrusted(g.escapeInjectionPhrases(content))
-	}
+	content, _ = g.SanitizeWithLevel(content, trusted)
+	return content
 }
 
-// wrapUntrusted surrounds content with untrusted-content delimiters.
+// SanitizeWithLevel is Sanitize for a caller that records the level: it also
+// returns the one it applied, because the level can change at any moment.
+func (g *PromptGuard) SanitizeWithLevel(content string, trusted bool) (string, Strictness) {
+	if trusted {
+		return content, g.Strictness()
+	}
+	return g.SanitizeToolResult(content, true)
+}
+
+// SanitizeToolResult marks an untrusted tool result, or replaces it at High
+// when the tool calls for a placeholder. It returns the level read for this call.
+func (g *PromptGuard) SanitizeToolResult(content string, replaceAtHigh bool) (string, Strictness) {
+	level := g.Strictness()
+	switch level {
+	case StrictnessLow:
+		return g.wrapUntrusted(content), level
+	case StrictnessHigh:
+		if replaceAtHigh {
+			return highPlaceholder, level
+		}
+	}
+	return g.wrapUntrusted(g.escapeInjectionPhrases(content)), level
+}
+
+// wrapUntrusted escapes marks within the content before adding the outer marks.
 func (g *PromptGuard) wrapUntrusted(content string) string {
-	return fmt.Sprintf("%s\n%s\n%s", untrustedOpen, content, untrustedClose)
+	content = untrustedMark.ReplaceAllStringFunc(content, func(mark string) string {
+		return "[" + string(markEscape) + mark[1:]
+	})
+	return untrustedOpen + "\n" + content + "\n" + untrustedClose
 }
 
 // escapeInjectionPhrases neutralizes known injection trigger phrases by
@@ -130,7 +155,7 @@ func (g *PromptGuard) escapeInjectionPhrases(content string) string {
 			}
 			replacement := make([]rune, 0, capHint)
 			replacement = append(replacement, result[:runeIdx+1]...)
-			replacement = append(replacement, '\u200C')
+			replacement = append(replacement, markEscape)
 			replacement = append(replacement, result[runeIdx+1:]...)
 			result = replacement
 
@@ -142,8 +167,8 @@ func (g *PromptGuard) escapeInjectionPhrases(content string) string {
 			if searchFrom >= len(result) {
 				break
 			}
-			// Convert rune search position back to a byte position for Index.
-			byteSearchFrom := len(string(result[:searchFrom]))
+			// Measure the byte offset in lowercase, which preserves rune positions but can change byte lengths.
+			byteSearchFrom := len(strings.ToLower(string(result[:searchFrom])))
 			next := strings.Index(lower[byteSearchFrom:], phrase)
 			if next < 0 {
 				break
@@ -156,7 +181,10 @@ func (g *PromptGuard) escapeInjectionPhrases(content string) string {
 
 // Strictness returns the configured strictness level.
 func (g *PromptGuard) Strictness() Strictness {
-	return g.strictness
+	if s, ok := g.strictness.Load().(Strictness); ok {
+		return s
+	}
+	return StrictnessMedium // zero value
 }
 
 // NewPromptGuardFromConfig creates a PromptGuard from a policy.PromptGuardConfig.

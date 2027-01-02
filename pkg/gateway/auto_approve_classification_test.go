@@ -43,8 +43,9 @@ import (
 // (§6 point 6): that is the point of the golden copy.
 var goldenAskList = []string{
 	"add_mcp_server",
-	"browser_evaluate",
-	"browser_upload_file",
+	// Browser parity spec #2306 FR-043: browser_evaluate and
+	// browser_upload_file leave the ask-list — with Auto-approve on they run,
+	// and the new browser_login/browser_steps join as AutoRuns, never here.
 	"configure_channel",
 	"configure_provider",
 	"create_agent",
@@ -153,9 +154,13 @@ func checkNoStaleEntries(catalogNames []string, table map[string]tools.AutoAppro
 // may be classified before implementation, but may NOT excuse a catalogue
 // entry with no implementation. In particular, the implemented FR-024 tool
 // set_agent_permissions is not an exception. Never union all static names.
+// Browser parity #2306 FR-043: browser_login and browser_steps join here —
+// FR-043 classifies them before their tools exist; both names come off this
+// list when their tools register.
 var pendingBuiltinClassificationNames = []string{
 	"request_secret", "list_secrets", "remove_secret", "select_secret_version",
 	"connect_channel", "connect_mailbox", "read_conversation", "list_mailboxes",
+	"browser_login", "browser_steps", // #2306 FR-043, until the tools exist
 }
 
 func classifiedNames(t *testing.T) []string {
@@ -436,8 +441,10 @@ func checkAskListLock(table map[string]tools.AutoApproveClass, golden []string) 
 }
 
 func TestAutoApproveClassification_AskListMatchesGoldenCopy(t *testing.T) {
-	if len(goldenAskList) != 31 {
-		t.Fatalf("goldenAskList has %d names, want 31 (+1 set_channel_outbound; 27 historical asks plus five FR-021, minus two r15 retired skill tools)", len(goldenAskList))
+	// Browser parity spec #2306 FR-043: 29 (31 - browser_evaluate -
+	// browser_upload_file, which run under Auto-approve now).
+	if len(goldenAskList) != 29 {
+		t.Fatalf("goldenAskList has %d names, want 29 (+1 set_channel_outbound; 27 historical asks plus five FR-021, minus two r15 retired skill tools, minus browser_evaluate and browser_upload_file per browser parity #2306 FR-043)", len(goldenAskList))
 	}
 	table := tools.AutoApproveClassTable()
 	if errs := checkAskListLock(table, goldenAskList); len(errs) > 0 {

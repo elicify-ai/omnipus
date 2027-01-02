@@ -29,8 +29,9 @@ properties:
       "saved_not_refreshed" is a 500 whose write reached disk but whose
       running settings could not be refreshed; the settings endpoint that
       answers it is named here: PUT /settings/third-party-agents (existing),
-      PUT /config, PUT /settings/context and PUT /settings/retention
-      (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never
+      PUT /config, PUT /settings/context, PUT /settings/retention,
+      PUT /security/sandbox-config (Settings redesign #1519, C-6 outcome table),
+      PUT and DELETE /providers/image-model. A 500 with this code means saved, not in use — never
       "not saved".
       The package routes (/packages/export, /packages/import,
       /packages/import/{staging_id}/apply) use: export_selection_invalid
@@ -108,6 +109,10 @@ properties:
       id), browser_session_is_current (409: the caller's own sign-in; use
       POST /auth/logout) and browser_session_required (409: sign-out-others
       called without a browser sign-in, e.g. with a bearer token).
+      DELETE /mcp-servers/{id} uses mcp_server_removal_unfinished (500: the
+      server is removed, but part of the clean-up is left) and
+      mcp_server_configured (409: with cleanup_only, a server with this name is
+      configured, so nothing was changed).
     example: "csrf_missing"
   field:
     type: string

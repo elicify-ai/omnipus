@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -28,19 +27,19 @@ import (
 // These tests exist so that model cannot silently regress into a lock again.
 
 // TestSharedControl_SecondViewerInputStillDispatches is the direct reproduction
-// of the reported bug: viewerA (say, an automation session) holds control,
-// viewerB (the human) acts, and viewerB's input must reach the page.
+// of the reported bug: when two viewers are attached, the second viewer
+// can navigate the tab.
 func TestSharedControl_SecondViewerInputStillDispatches(t *testing.T) {
 	var dispatched int
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error {
 		dispatched++
 		return nil
 	})
 
-	require.True(t, lv.takeControl("automation-viewer"),
-		"precondition: some other viewer holds the lock, as in the reported session")
+	lv.viewers["automation-viewer"] = struct{}{}
+	lv.viewers["human-viewer"] = struct{}{}
 
-	// The human navigates via the omnibox.
+	// The second viewer navigates via the omnibox.
 	err := lv.dispatchInput("human-viewer", LiveInput{Kind: "navigate", URL: "http://8.8.8.8/"})
 	require.NoError(t, err,
 		"the human's navigation must not be refused because another viewer holds control — "+
@@ -48,22 +47,22 @@ func TestSharedControl_SecondViewerInputStillDispatches(t *testing.T) {
 	require.Equal(t, 1, dispatched)
 }
 
-// TestSharedControl_BothViewersActConcurrently — the agent and the human are
-// both expected to steer the same tab. Neither may lock the other out.
+// TestSharedControl_BothViewersActConcurrently checks that both viewers
+// can steer the same tab without locking each other out.
 func TestSharedControl_BothViewersActConcurrently(t *testing.T) {
 	var dispatched int
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error {
 		dispatched++
 		return nil
 	})
 
 	// Interleaved, with no take/release dance between them.
 	for i := 0; i < 3; i++ {
-		require.NoError(t, lv.dispatchInput("agent-viewer", LiveInput{Kind: "navigate", URL: "http://8.8.8.8/"}))
+		require.NoError(t, lv.dispatchInput("other-viewer", LiveInput{Kind: "navigate", URL: "http://8.8.8.8/"}))
 		require.NoError(t, lv.dispatchInput("human-viewer", LiveInput{Kind: "navigate", URL: "http://8.8.8.8/"}))
 	}
 	require.Equal(t, 6, dispatched,
-		"agent and human must both be able to act on the same tab, interleaved, with no arbitration")
+		"both viewers must be able to act on the same tab, interleaved, with no arbitration")
 }
 
 // TestSharedControl_NoViewerHoldsControl — the common case after a reload or a
@@ -71,14 +70,10 @@ func TestSharedControl_BothViewersActConcurrently(t *testing.T) {
 // be spent acquiring a lock.
 func TestSharedControl_NoViewerHoldsControl(t *testing.T) {
 	var dispatched int
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error {
 		dispatched++
 		return nil
 	})
-
-	lv.mu.Lock()
-	require.Empty(t, lv.controller, "precondition: nobody holds control")
-	lv.mu.Unlock()
 
 	require.NoError(t, lv.dispatchInput("human-viewer", LiveInput{Kind: "navigate", URL: "http://8.8.8.8/"}))
 	require.Equal(t, 1, dispatched, "the very first action must land, not be consumed acquiring a lock")
@@ -98,28 +93,4 @@ func TestSharedControl_RateLimitStillApplies(t *testing.T) {
 	require.Contains(t, lastErr.Error(), "rate limit",
 		"the rate limit must survive the removal of the control gate")
 	require.True(t, IsBenignLiveInputError(lastErr))
-}
-
-// TestSharedControl_ControllerRemainsPresentational — lv.controller is kept for
-// the header chip and the control-sink broadcast. This pins that it is no
-// longer consulted for authorization: taking control must not change whether
-// anyone else's input dispatches.
-func TestSharedControl_ControllerRemainsPresentational(t *testing.T) {
-	var dispatched int
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error {
-		dispatched++
-		return nil
-	})
-
-	require.NoError(t, lv.dispatchInput("viewerB", LiveInput{Kind: "navigate", URL: "http://8.8.8.8/"}))
-	before := dispatched
-
-	require.True(t, lv.takeControl("viewerA"))
-	require.NoError(t, lv.dispatchInput("viewerB", LiveInput{Kind: "navigate", URL: "http://8.8.8.8/"}))
-	require.Equal(t, before+1, dispatched,
-		"whether some viewer holds lv.controller must have NO effect on another viewer's dispatch")
-
-	lv.releaseControl("viewerA")
-	require.NoError(t, lv.dispatchInput("viewerB", LiveInput{Kind: "navigate", URL: "http://8.8.8.8/"}))
-	require.Equal(t, before+2, dispatched, "releasing control must likewise change nothing about dispatch")
 }

@@ -157,6 +157,7 @@ type ModelTokens = {
   cache_write?: number | undefined;
   cache_hit_ratio?: (number | null) | undefined;
   reasoning?: number | undefined;
+  pictures?: number | undefined;
   total: number;
 };
 type SessionDetail = {
@@ -292,6 +293,8 @@ type Message = {
   model?: string | undefined;
   unavailable_model?: string | undefined;
   unavailable_code?: ("rate_limited" | "model_retired") | undefined;
+  provider_says?: string | undefined;
+  failure_class?: ("network" | "api") | undefined;
   verdict?: JudgeVerdict | undefined;
   context_window_notice?: ContextWindowNotice | undefined;
   system_subtype?:
@@ -304,9 +307,19 @@ type Message = {
         | "subagent_state"
         | "subagent_message"
         | "subagent_end"
+        | "system_line"
       )
     | undefined;
   goal_outcome?: GoalOutcome | undefined;
+  system_line?:
+    | {
+        line_id: string;
+        line_type: "info" | "warning" | "error" | "resolved" | "needs_you";
+        text: string;
+        min_level: "normal" | "verbose";
+        created_at: string;
+      }
+    | undefined;
   helper_event?: HelperEvent | undefined;
   subagent_start?:
     | {
@@ -476,6 +489,22 @@ type ToolCall = {
   result?: {} | undefined;
   parent_tool_call_id?: string | undefined;
   content_state?: ("full" | "capped" | "emptied") | undefined;
+  media?:
+    | Array<{
+        type: "image" | "audio" | "video" | "file";
+        url: string;
+        filename: string;
+        content_type: string;
+        caption?: string | undefined;
+        page_number?: number | undefined;
+        library_ref?:
+          | {
+              workspace_id: string;
+              path: string;
+            }
+          | undefined;
+      }>
+    | undefined;
 };
 type participant = {
   kind: "human" | "agent";
@@ -2448,6 +2477,7 @@ type Task = {
   attempt_count?: number | undefined;
   max_attempts?: (number | null) | undefined;
   effective_max_attempts?: number | undefined;
+  approved_logins?: Array<TaskApprovedLogin> | undefined;
   trigger?: TaskTrigger | undefined;
   due?: string | undefined;
   surface?: ("user" | "heartbeat") | undefined;
@@ -2514,6 +2544,13 @@ type AcceptanceCriterion = {
   };
   status: "pending" | "met" | "unmet";
   clause_count?: number | undefined;
+};
+type TaskApprovedLogin = {
+  reference: string;
+  site: string;
+  label: string;
+  approved_at: string;
+  valid: boolean;
 };
 type TaskTrigger = {
   type: "manual" | "once" | "recurring";
@@ -3256,6 +3293,7 @@ type TaskCreateRequest = {
   agent_id?: string | undefined;
   run_isolated?: boolean | undefined;
   priority?: number | undefined;
+  approved_login_references?: Array<string> | undefined;
   trigger?: TaskTrigger | undefined;
   blocked_by?: Array<string> | undefined;
   todos?: Array<Todo> | undefined;
@@ -3311,6 +3349,7 @@ type TaskUpdateRequest = Partial<{
   priority: number;
   blocked_by: Array<string>;
   todos: Array<Todo>;
+  approved_login_references: Array<string>;
   trigger: TaskTrigger;
   due: string;
   clear_due: boolean;
@@ -3555,8 +3594,7 @@ type NotificationKind =
   | "connection_restored"
   | "resources_low"
   | "concurrency_reduced"
-  | "knowledge_drift"
-  | "stop_notice";
+  | "knowledge_drift";
 type FailureReason =
   | "dns_failure"
   | "connection_refused"
@@ -4302,6 +4340,7 @@ type SecretNameEntry = {
     | "mailbox_password"
     | "agent_private"
     | "program"
+    | "website_login"
     | "unbound";
   version: number;
   recipient: {
@@ -4312,11 +4351,16 @@ type SecretNameEntry = {
       | "mailbox_password"
       | "agent_private"
       | "program"
+      | "website_login"
+      | "website_step"
       | "unbound";
     lines: Array<string>;
     program_id?: string | undefined;
   };
   owner?: agent | undefined;
+  site?: string | undefined;
+  label?: string | undefined;
+  username?: string | undefined;
   consumers: Array<string>;
   state: "stored" | "selected" | "superseded";
   available_in_channel_turns?: boolean | undefined;
@@ -4351,6 +4395,58 @@ type RoomInvitationContext = {
   generated_at?: string | undefined;
   cost_micro_usd?: number | undefined;
   cost_unpriced?: boolean | undefined;
+};
+type RoomHistoryResponse = {
+  entries: Array<{
+    id: string;
+    room_id: string;
+    seq: number;
+    client_message_id?: string | undefined;
+    author: {
+      kind: "user" | "agent";
+      agent_id?: string | undefined;
+    };
+    text: string;
+    attachments?: Array<items> | undefined;
+    addressees: Array<string>;
+    after_pause: boolean;
+    deliveries: Array<{
+      agent_id: string;
+      request_id: string;
+      state:
+        | "recorded"
+        | "awaiting_approval"
+        | "admitted"
+        | "held"
+        | "working"
+        | "waiting_on_user"
+        | "answered"
+        | "refused"
+        | "failed"
+        | "interrupted"
+        | "unavailable"
+        | "cancelled"
+        | "unknown";
+      reason?: string | undefined;
+    }>;
+    timestamp: string;
+  }>;
+  has_older: boolean;
+  next_before_seq?: number | undefined;
+};
+type items = {
+  type: "image" | "audio" | "video" | "file";
+  url: string;
+  filename: string;
+  content_type: string;
+  caption?: string | undefined;
+  page_number?: number | undefined;
+  library_ref?:
+    | {
+        workspace_id: string;
+        path: string;
+      }
+    | undefined;
 };
 type AgentDependencyList = {
   agent_id: string;
@@ -4592,6 +4688,7 @@ export const ModelTokens: z.ZodType<ModelTokens> = z
     cache_write: z.number().int().gte(0).optional(),
     cache_hit_ratio: z.number().gte(0).lte(1).nullish(),
     reasoning: z.number().int().gte(0).optional(),
+    pictures: z.number().int().gte(0).optional(),
     total: z.number().int().gte(0),
   })
   .passthrough();
@@ -4713,6 +4810,22 @@ export const ToolCall: z.ZodType<ToolCall> = z.object({
     .enum(["full", "capped", "emptied"])
     .optional()
     .default("full"),
+  media: z
+    .array(
+      z.object({
+        type: z.enum(["image", "audio", "video", "file"]),
+        url: z.string().min(1),
+        filename: z.string().min(1),
+        content_type: z.string().min(1),
+        caption: z.string().optional(),
+        page_number: z.number().int().gte(1).optional(),
+        library_ref: z
+          .object({ workspace_id: z.string().min(1), path: z.string().min(1) })
+          .optional(),
+      })
+    )
+    .min(1)
+    .optional(),
 });
 export const participant: z.ZodType<participant> = z.object({
   kind: z.enum(["human", "agent"]),
@@ -4885,6 +4998,8 @@ export const Message: z.ZodType<Message> = z.object({
   model: z.string().optional(),
   unavailable_model: z.string().min(1).max(256).optional(),
   unavailable_code: z.enum(["rate_limited", "model_retired"]).optional(),
+  provider_says: z.string().min(1).max(2000).optional(),
+  failure_class: z.enum(["network", "api"]).optional(),
   verdict: JudgeVerdict.optional(),
   context_window_notice: ContextWindowNotice.optional(),
   system_subtype: z
@@ -4897,9 +5012,19 @@ export const Message: z.ZodType<Message> = z.object({
       "subagent_state",
       "subagent_message",
       "subagent_end",
+      "system_line",
     ])
     .optional(),
   goal_outcome: GoalOutcome.optional(),
+  system_line: z
+    .object({
+      line_id: z.string().min(1).max(128),
+      line_type: z.enum(["info", "warning", "error", "resolved", "needs_you"]),
+      text: z.string().min(1).max(4096),
+      min_level: z.enum(["normal", "verbose"]),
+      created_at: z.string().datetime({ offset: true }),
+    })
+    .optional(),
   helper_event: HelperEvent.optional(),
   subagent_start: z
     .object({
@@ -7130,6 +7255,34 @@ export const DefaultModelUpdateRequest: z.ZodType<DefaultModelUpdateRequest> =
     model: z.string().min(1).max(256),
     reasoning_effort: z.string().max(32).optional(),
   });
+export const ImageModel = z.object({
+  provider: z.string().min(1).max(64),
+  model: z.string().min(1).max(256),
+  state: z.enum(["ready", "unavailable"]),
+  reason: z
+    .enum(["provider_missing", "not_connected", "address_changed"])
+    .optional(),
+});
+export const ImageModelUpdateRequest = z.object({
+  provider: z.string().min(1).max(64),
+  model: z.string().min(1).max(256),
+});
+export const ImageModelList = z.object({
+  groups: z.array(
+    z.object({
+      provider: z.string().min(1).max(64),
+      name: z.string().min(1),
+      list_failed: z.boolean(),
+      models: z.array(
+        z.object({
+          id: z.string().min(1).max(256),
+          name: z.string().min(1),
+          can_change: z.boolean().optional(),
+        })
+      ),
+    })
+  ),
+});
 export const ProviderUpdateRequest = z
   .object({
     protocol: z.enum([
@@ -7487,6 +7640,13 @@ export const AcceptanceCriterion: z.ZodType<AcceptanceCriterion> = z.object({
   status: z.enum(["pending", "met", "unmet"]),
   clause_count: z.number().int().gte(1).optional(),
 });
+export const TaskApprovedLogin: z.ZodType<TaskApprovedLogin> = z.object({
+  reference: z.string().min(1).max(256),
+  site: z.string().min(1).max(300),
+  label: z.string().min(1).max(40),
+  approved_at: z.string().datetime({ offset: true }),
+  valid: z.boolean(),
+});
 export const TaskTrigger: z.ZodType<TaskTrigger> = z.object({
   type: z.enum(["manual", "once", "recurring"]),
   config: z
@@ -7535,6 +7695,7 @@ export const Task: z.ZodType<Task> = z
     attempt_count: z.number().int().gte(0).optional(),
     max_attempts: z.number().int().gte(1).nullish(),
     effective_max_attempts: z.number().int().gte(1).optional(),
+    approved_logins: z.array(TaskApprovedLogin).max(20).optional(),
     trigger: TaskTrigger.optional(),
     due: z.string().datetime({ offset: true }).optional(),
     surface: z.enum(["user", "heartbeat"]).optional().default("user"),
@@ -7620,6 +7781,10 @@ export const TaskCreateRequest: z.ZodType<TaskCreateRequest> = z.object({
   agent_id: z.string().optional(),
   run_isolated: z.boolean().optional().default(false),
   priority: z.number().int().gte(1).lte(5).optional().default(3),
+  approved_login_references: z
+    .array(z.string().min(1).max(256))
+    .max(20)
+    .optional(),
   trigger: TaskTrigger.optional(),
   blocked_by: z.array(z.string()).optional(),
   todos: z.array(Todo).optional(),
@@ -7689,6 +7854,7 @@ export const TaskUpdateRequest: z.ZodType<TaskUpdateRequest> = z
     priority: z.number().int().gte(1).lte(5),
     blocked_by: z.array(z.string()),
     todos: z.array(Todo),
+    approved_login_references: z.array(z.string().min(1).max(256)).max(20),
     trigger: TaskTrigger,
     due: z.string().datetime({ offset: true }),
     clear_due: z.boolean(),
@@ -7887,7 +8053,6 @@ export const NotificationKind = z.enum([
   "resources_low",
   "concurrency_reduced",
   "knowledge_drift",
-  "stop_notice",
 ]);
 export const FailureReason = z.enum([
   "dns_failure",
@@ -7907,6 +8072,15 @@ export const NotificationList: z.ZodType<NotificationList> = z.object({
   unread_count: z.number().int().gte(0),
   revision: z.number().int().gte(0),
 }).strict();
+export const ConnectionOutageReport = z.object({
+  report_id: z.string().min(36).max(36).uuid(),
+  kind: z.enum(["offline", "server_unreachable"]),
+  started_at: z.string().max(64).datetime({ offset: true }),
+  last_confirmed_at: z.string().max(64).datetime({ offset: true }),
+  ended_at: z.string().max(64).datetime({ offset: true }),
+  reconnect_attempts: z.number().int().gte(0).lte(2147483647),
+  page_reloaded: z.boolean(),
+});
 export const NotificationPreferences: z.ZodType<NotificationPreferences> =
   z.object({
     revision: z.number().int().gte(0),
@@ -9297,6 +9471,7 @@ export const SecretRequestState = z.object({
     "stopped",
     "interrupted",
     "refused",
+    "expired",
   ]),
   reference_names: z.array(z.string().min(1).max(256)).max(8).optional(),
   updated_at: z.string().datetime({ offset: true }),
@@ -9316,6 +9491,7 @@ export const SecretNameEntry: z.ZodType<SecretNameEntry> = z.object({
     "mailbox_password",
     "agent_private",
     "program",
+    "website_login",
     "unbound",
   ]),
   version: z.number().int().gte(1),
@@ -9327,12 +9503,17 @@ export const SecretNameEntry: z.ZodType<SecretNameEntry> = z.object({
       "mailbox_password",
       "agent_private",
       "program",
+      "website_login",
+      "website_step",
       "unbound",
     ]),
     lines: z.array(z.string().min(1).max(500)).min(1).max(8),
     program_id: z.string().min(1).max(64).optional(),
   }),
   owner: agent.optional(),
+  site: z.string().min(1).max(300).optional(),
+  label: z.string().min(1).max(40).optional(),
+  username: z.string().min(1).max(200).optional(),
   consumers: z.array(z.string().min(1).max(200)).max(64),
   state: z.enum(["stored", "selected", "superseded"]),
   available_in_channel_turns: z.boolean().optional(),
@@ -9383,7 +9564,18 @@ export const RoomMembersUpdateRequest = z.object({
   action: z.enum(["add", "remove", "mute", "unmute"]),
   agent_ids: z.array(z.string().min(1).max(128)).min(1).max(256),
 });
-export const RoomHistoryResponse = z.object({
+export const items: z.ZodType<items> = z.object({
+  type: z.enum(["image", "audio", "video", "file"]),
+  url: z.string().min(1),
+  filename: z.string().min(1),
+  content_type: z.string().min(1),
+  caption: z.string().optional(),
+  page_number: z.number().int().gte(1).optional(),
+  library_ref: z
+    .object({ workspace_id: z.string().min(1), path: z.string().min(1) })
+    .optional(),
+});
+export const RoomHistoryResponse: z.ZodType<RoomHistoryResponse> = z.object({
   entries: z
     .array(
       z.lazy(() => RoomEntry)
@@ -12267,6 +12459,40 @@ Includes session_start events from all agent stores and task lifecycle events.
     ],
   },
   {
+    method: "post",
+    path: "/client-events/connection-outage",
+    alias: "reportConnectionOutage",
+    description: `A tab reports one lost connection after it reconnects (notifications spec §7.3, §14.4). The server writes one WARN &quot;client connection outage&quot; per report_id and stores nothing. A repeated report_id returns 204 and writes nothing new while it is among the last 1,000 ids of this process (kept 24 h). The body is at most 4 KiB. At most 10 reports per minute per user.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: ConnectionOutageReport,
+      },
+    ],
+    response: z.void(),
+    errors: [
+      {
+        status: 400,
+        description: `&#x60;invalid_outage_report&#x60; — the body is over 4 KiB, does not match ConnectionOutageReport, or its times are out of order: &#x60;ended_at&#x60; before &#x60;started_at&#x60;, &#x60;last_confirmed_at&#x60; after &#x60;started_at&#x60;, a duration over 7 days, or &#x60;ended_at&#x60; more than 5 minutes after the server&#x27;s clock (notifications spec §5.3). Nothing is logged about an outage.
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 429,
+        description: `Rate limit exceeded.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
     method: "get",
     path: "/commands",
     alias: "listCommands",
@@ -12309,7 +12535,7 @@ Includes session_start events from all agent stores and task lifecycle events.
     method: "put",
     path: "/config",
     alias: "updateConfig",
-    description: `Deep-merges the body into config.json (maps merge one level deep; scalars and arrays replace). Refusals, in order, before anything is written: 503 for a write that touches tools.mcp while dev_mode_bypass is active or the request has no configuration snapshot; 403 for a credential-like field (providers, or a key whose folded name contains api_key, secret or password — a raw GET /config echo is refused here); 403 for a blocked path (sandbox, security, credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …); 400 for a merged result that changes any effective retention value — &quot;retention settings can only be changed through PUT /api/v1/settings/retention&quot; (Settings redesign #1519, FR-044) — or any effective Performance value — &quot;performance settings can only be changed through PUT /api/v1/performance&quot; (FR-100) — or that does not decode into the configuration (&quot;this write does not decode: …&quot;), or that would change the protected agent defaults (#904), or that changes the saved gateway.log_level while OMNIPUS_LOG_LEVEL is set (&quot;the log level is set by the OMNIPUS_LOG_LEVEL environment variable …&quot;, Settings redesign #1519, S-01). The read-only gateway.log_level_env_override is dropped from the body before the merge; it is never stored. A write that stored config.json and then failed to refresh the live settings answers 500 ErrorResponse with code &quot;saved_not_refreshed&quot; and details.keys naming the dotted keys the body changed — saved, not in use — with the keys recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (FR-102). A failure before the write answers 500 without that code. A successful write answers 200 with the configuration map (the GET shape).
+    description: `Deep-merges the body into config.json (maps merge one level deep; scalars and arrays replace). Refusals, in order, before anything is written: 503 for a write that touches tools.mcp while dev_mode_bypass is active or the request has no configuration snapshot; 403 for a credential-like field (providers, or a key whose folded name contains api_key, secret or password — a raw GET /config echo is refused here); 403 for a blocked path (sandbox, security, credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …); 400 for a merged result that changes any effective retention value — &quot;retention settings can only be changed through PUT /api/v1/settings/retention&quot; (Settings redesign #1519, FR-044) — or any effective Performance value — &quot;performance settings can only be changed through PUT /api/v1/performance&quot; (FR-100) — or that does not decode into the configuration (&quot;this write does not decode: …&quot;), or that would change the protected agent defaults (#904), or that leaves out a configured MCP server (&quot;nothing was saved, because these tool servers are missing from the new settings: …&quot;; a body without tools, or with a tools object without mcp, keeps all servers. With configured servers, null for either one and an mcp object with no or empty servers are refused. DELETE /mcp-servers/{id} removes one), or that changes the saved gateway.log_level while OMNIPUS_LOG_LEVEL is set (&quot;the log level is set by the OMNIPUS_LOG_LEVEL environment variable …&quot;, Settings redesign #1519, S-01). A changed agents.defaults.image_creation_model that fails the check of PUT /providers/image-model is a 400 with the same text and &#x60;field&#x60;. Sending agents.defaults replaces that whole block, so a missing image_creation_model counts as cleared. The read-only gateway.log_level_env_override is dropped from the body before the merge; it is never stored. A write that stored config.json and then failed to refresh the live settings answers 500 ErrorResponse with code &quot;saved_not_refreshed&quot; and details.keys naming the dotted keys the body changed — saved, not in use — with the keys recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (FR-102). A failure before the write answers 500 without that code. A successful write answers 200 with the configuration map (the GET shape).
 `,
     requestFormat: "json",
     parameters: [
@@ -12323,7 +12549,7 @@ Includes session_start events from all agent stores and task lifecycle events.
     errors: [
       {
         status: 400,
-        description: `Retention or Performance guard, protected agent defaults, a log level change while OMNIPUS_LOG_LEVEL is set, or a merged result that does not decode. Nothing was written.
+        description: `Retention or Performance guard, protected agent defaults, a configured MCP server left out, a log level change while OMNIPUS_LOG_LEVEL is set, a merged result that does not decode, or a refused image model. Nothing was written.
 `,
         schema: ErrorResponse,
       },
@@ -14649,8 +14875,15 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
         type: "Path",
         schema: z.string(),
       },
+      {
+        name: "cleanup_only",
+        type: "Query",
+        schema: z.boolean().optional(),
+      },
     ],
-    response: z.void(),
+    response: z
+      .object({ status: z.literal("removed"), id: z.string() })
+      .passthrough(),
     errors: [
       {
         status: 400,
@@ -14665,6 +14898,18 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       {
         status: 404,
         description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Only with &#x60;cleanup_only&#x60;. A server with this name is configured, for example because it was added again. Nothing was changed. Code &#x60;mcp_server_configured&#x60;.
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `The removal could not be saved, or it was saved but something is left to do. The second case has the code &#x60;mcp_server_removal_unfinished&#x60;, and its message says what is left. Repeating the request with &#x60;cleanup_only&#x60; tries that again, as long as the gateway was not restarted. A request with &#x60;cleanup_only&#x60; also answers this code when the settings cannot be read; nothing was changed then.
+`,
         schema: ErrorResponse,
       },
       {
@@ -16475,7 +16720,7 @@ An anonymous response inside that window is REDUCED: &#x60;account_label&#x60; i
     method: "put",
     path: "/providers/:id",
     alias: "updateProvider",
-    description: `Adds or updates an LLM provider entry. On new providers, api_key is required. On existing providers, api_key may be omitted to keep the current key. The API key is stored encrypted (AES-256-GCM) in credentials.json. Available before and after onboarding — while onboarding is incomplete and the instance has no authentication authority the route is reachable without a credential, so the wizard can configure a provider before an admin account exists. Rate-limited: 60 requests per minute per IP -&gt; 429. The call is synchronous through a full agent-registry rebuild. The id must be a catalog id (ADR-067 registry identity) or, when the body carries api_base + protocol (openai-compatible | anthropic), an operator-named custom row (Provider.custom: true); any other id → 400 &#x60;unknown provider &quot;&lt;id&gt;&quot;&#x60;. A tier &quot;unsupported&quot; catalog provider → 400 with its unsupported_reason. The reserved path segments &quot;catalog&quot; and &quot;default-model&quot; are dispatched to their own routes before this one and are never valid provider ids.
+    description: `Adds or updates an LLM provider entry. On new providers, api_key is required. On existing providers, api_key may be omitted to keep the current key. The API key is stored encrypted (AES-256-GCM) in credentials.json. Available before and after onboarding — while onboarding is incomplete and the instance has no authentication authority the route is reachable without a credential, so the wizard can configure a provider before an admin account exists. Rate-limited: 60 requests per minute per IP -&gt; 429. The call is synchronous through a full agent-registry rebuild. The id must be a catalog id (ADR-067 registry identity) or, when the body carries api_base + protocol (openai-compatible | anthropic), an operator-named custom row (Provider.custom: true); any other id → 400 &#x60;unknown provider &quot;&lt;id&gt;&quot;&#x60;. A tier &quot;unsupported&quot; catalog provider → 400 with its unsupported_reason. The reserved path segments &quot;catalog&quot;, &quot;default-model&quot;, &quot;image-model&quot; and &quot;image-models&quot; are dispatched to their own routes before this one and are never valid provider ids.
 `,
     requestFormat: "json",
     parameters: [
@@ -16523,7 +16768,7 @@ An anonymous response inside that window is REDUCED: &#x60;account_label&#x60; i
     method: "delete",
     path: "/providers/:id",
     alias: "deleteProvider",
-    description: `Under the config lock and after recomputing dependents / backs_default (the response, not the dialog, is authoritative), runs in order: (1) clear dependents in the agent entity store (primaries cleared, fallback entries removed — never re-pointed); (2) remove the provider row; (2b) remove ContextSettings.model_overrides rows for the provider; (3) delete the &#x60;&lt;id&gt;_API_KEY&#x60; credential (not-found counts as success); (3b) evict the provider&#x27;s entitlement cache entry; (4) audit &#x60;provider.deleted&#x60;; (5) trigger a reload and wait. 404 when the id is not configured (the reserved literals &quot;catalog&quot; and &quot;default-model&quot; are never provider ids); 503 when the credential store is locked (before any change) or under dev-mode bypass (RequireNotBypass via the inline requireAdminAuthz wrapper); 401 with no authenticated user (no pre-onboarding exception); 409 when the provider backs the default model and no valid new_default is supplied; 400 when new_default names the same id or a provider that is not connected | signed_in. A provider that backs the default is never deleted while it backs it, so the last connected provider can never be removed. On a failed step: 500 with deleted false and a retryable state. There is no Undo and no dry run.
+    description: `Under the config lock and after recomputing dependents / backs_default (the response, not the dialog, is authoritative), runs in order: (1) clear dependents in the agent entity store (primaries cleared, fallback entries removed — never re-pointed); (2) remove the provider row; (2b) remove ContextSettings.model_overrides rows for the provider; (2c) clear agents.defaults.image_creation_model when it names the provider (dependent role &#x60;image&#x60;); (3) delete the &#x60;&lt;id&gt;_API_KEY&#x60; credential (not-found counts as success); (3b) evict the provider&#x27;s entitlement cache entry; (4) audit &#x60;provider.deleted&#x60;; (5) trigger a reload and wait. 404 when the id is not configured (the reserved literals &quot;catalog&quot;, &quot;default-model&quot;, &quot;image-model&quot; and &quot;image-models&quot; are never provider ids); 503 when the credential store is locked (before any change) or under dev-mode bypass (RequireNotBypass via the inline requireAdminAuthz wrapper); 401 with no authenticated user (no pre-onboarding exception); 409 when the provider backs the default model and no valid new_default is supplied; 400 when new_default names the same id or a provider that is not connected | signed_in. A provider that backs the default is never deleted while it backs it, so the last connected provider can never be removed. On a failed step: 500 with deleted false and a retryable state. There is no Undo and no dry run.
 `,
     requestFormat: "json",
     parameters: [
@@ -16888,6 +17133,117 @@ An anonymous response inside that window is REDUCED: &#x60;account_label&#x60; i
       {
         status: 500,
         description: `Internal server error.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `dev_mode_bypass is active (RequireNotBypass guard).`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "get",
+    path: "/providers/image-model",
+    alias: "getImageModel",
+    description: `Returns agents.defaults.image_creation_model as a (provider, model) pair with its state, worked out from stored facts without asking the provider. Registered as its own route with adminWrap (withAuth → RequireNotBypass): 401 unauthenticated, 503 under dev-mode bypass. DISPATCH ORDER: &quot;image-model&quot; is a reserved path segment — this route MUST be matched before the /providers/{id} handler, and &quot;image-model&quot; is never a valid provider id.
+`,
+    requestFormat: "json",
+    response: ImageModel,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `No image model is chosen: &#x60;{&quot;error&quot;:&quot;no image model&quot;}&#x60;.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `dev_mode_bypass is active (RequireNotBypass guard).`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "put",
+    path: "/providers/image-model",
+    alias: "updateImageModel",
+    description: `Checks the pair from stored facts only, without asking the provider, and only when it differs from the stored one. Refusals are 400 with &#x60;field&#x60;: provider — &quot;provider is required&quot;, &quot;provider not configured&quot;, &quot;provider cannot make pictures&quot;, &quot;provider not connected&quot;, &quot;provider uses its own address&quot;; model — &quot;model is required&quot;, &quot;model must be at most 256 characters&quot;. The model id is not checked against a list. PUT /config and the set_config tool use the same check and texts. Persists agents.defaults.image_creation_model under the config lock and emits audit provider.image_model.changed. The save puts it in use, without a reload, from the next picture on. A 500 with code saved_not_refreshed means that the change was saved but is not in use yet (details.keys names the changed keys). Any other 500 means that nothing was changed. adminWrap: 401 / 503 under bypass.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: ImageModelUpdateRequest,
+      },
+    ],
+    response: ImageModel,
+    errors: [
+      {
+        status: 400,
+        description: `Bad request — missing or invalid field.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Internal server error.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `dev_mode_bypass is active (RequireNotBypass guard).`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "delete",
+    path: "/providers/image-model",
+    alias: "deleteImageModel",
+    description: `Clears agents.defaults.image_creation_model, also when its provider is signed out. Agents then can&#x27;t make pictures. Emits audit provider.image_model.changed. A 500 with code saved_not_refreshed means that it was removed from the file but is still in use (details.keys names the changed keys). Any other 500 means that nothing was changed. When none is chosen, it answers 204 and changes nothing. adminWrap: 401 / 503 under bypass.
+`,
+    requestFormat: "json",
+    response: z.void(),
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Internal server error.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `dev_mode_bypass is active (RequireNotBypass guard).`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "get",
+    path: "/providers/image-models",
+    alias: "listImageModels",
+    description: `Returns the image models of every provider that is connected, uses its original address and can make pictures. OpenRouter&#x27;s list is loaded live; the others are fixed. A live list that fails is list_failed in its group, not an error, and does not affect the other groups. adminWrap: 401 / 503 under bypass, both before any provider is asked. DISPATCH ORDER: &quot;image-models&quot; is a reserved path segment, matched before the /providers/{id} handler and never a valid provider id.
+`,
+    requestFormat: "json",
+    response: ImageModelList,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
         schema: ErrorResponse,
       },
       {
@@ -17375,7 +17731,7 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
     method: "post",
     path: "/secret-requests/:id/submit",
     alias: "submitSecretRequest",
-    description: `Spec K5, §6.2, §6.7 (FR-062, FR-063). Landing 1 of the Omnipus system agent spec (omnipus-system-agent-spec.md); handler arrives with WU-4. Authenticated web user only. Body is exactly one of &#x60;values&#x60; or &#x60;cancel: true&#x60;. All trust and payload checks run before the atomic store publication; a refusal or failed save writes no values. After publication, a metadata or continuation-dispatch failure returns 503 with state submitted and the committed references. The submission IS saved; boot or chat attach retries an undelivered continuation. If the request service or its saved state is unavailable before this attempt reaches publication, 503 instead carries an ErrorResponse: this attempt stored no values and returns no authoritative state. It does not prove that no request or earlier submission exists; read the state, or retry the same request id once available, and never resend values automatically. A repeated submit is idempotent and returns 409 with the same committed state, without storing another version. Malformed bodies (both values and cancel, missing or extra field, null, value outside limits, NUL) are 400 with a value-free message; a body over 65,536 bytes is 413; a request not pending is 409 with its current state.
+    description: `Spec K5, §6.2, §6.7 (FR-062, FR-063). Landing 1 of the Omnipus system agent spec (omnipus-system-agent-spec.md); handler arrives with WU-4. Authenticated web user only. Body is exactly one of &#x60;values&#x60; or &#x60;cancel: true&#x60;. All trust and payload checks run before the atomic store publication; a refusal or failed save writes no values. After publication, a metadata or continuation-dispatch failure returns 503 with state submitted and the committed references. The submission IS saved; boot or chat attach retries an undelivered continuation. If the request service or its saved state is unavailable before this attempt reaches publication, 503 instead carries an ErrorResponse: this attempt stored no values and returns no authoritative state. It does not prove that no request or earlier submission exists; read the state, or retry the same request id once available, and never resend values automatically. A repeated submit is idempotent and returns 409 with the same committed state, without storing another version. Malformed bodies (both values and cancel, missing or extra field, null, value outside limits, NUL) are 400 with a value-free message; a body over 65,536 bytes is 413; a request not pending is 409 with its current state. A card of kind website_step (spec browser-agent-parity FR-052) stores nothing and starts no turn. It is answered after the attempt to put the value into the page: 200 &#x60;submitted&#x60; when it is there, 409 &#x60;refused&#x60; when it is not.
 `,
     requestFormat: "json",
     parameters: [
@@ -17440,7 +17796,7 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
     method: "get",
     path: "/secrets",
     alias: "listSecrets",
-    description: `Spec K6 (FR-073, FR-086, FR-241). Landing 1 of the Omnipus system agent spec (omnipus-system-agent-spec.md); handler arrives with WU-6. Names and metadata only, never a value.
+    description: `Spec K6 (FR-073, FR-086, FR-241). Landing 1 of the Omnipus system agent spec (omnipus-system-agent-spec.md); handler arrives with WU-6. Names and metadata only, never a value. Website logins (kind &#x60;website_login&#x60;) carry their owner and user name; the task screens offer those of the task&#x27;s agent and workspace whose state is &#x60;selected&#x60; (spec browser-agent-parity FR-051).
 `,
     requestFormat: "json",
     response: z.array(SecretNameEntry),
@@ -17662,7 +18018,7 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
     method: "put",
     path: "/security/prompt-guard",
     alias: "updatePromptGuard",
-    description: `Persists the new prompt injection level to config and hot-reloads. Changes take effect immediately — requires_restart is false on successful hot-reload.
+    description: `Persists the new prompt injection level. The save puts it in use, without a reload or restart; requires_restart is true only when that failed after the level was saved.
 `,
     requestFormat: "json",
     parameters: [
@@ -17796,7 +18152,7 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
     method: "put",
     path: "/security/sandbox-config",
     alias: "updateSandboxConfig",
-    description: `Partial update — any subset of mode, allow_network_outbound, allowed_paths, ssrf_enabled, ssrf_allow_internal, ssrf.allow_internal, auto_approve. At least one field required. mode and allowed_paths are restart-gated (requires_restart&#x3D;true). SSRF and auto_approve are hot-reloaded. Protected by RequireNotBypass middleware (returns 503 when dev_mode_bypass is active).
+    description: `Partial update — any subset of mode, allow_network_outbound, allowed_paths, ssrf_enabled, ssrf_allow_internal, ssrf.allow_internal, auto_approve. At least one field required. mode and allowed_paths are restart-gated (requires_restart&#x3D;true). SSRF and auto_approve are hot-reloaded. A 500 with code saved_not_refreshed means the change was saved but is not in use yet (details.keys names the changed keys). Protected by RequireNotBypass middleware (returns 503 when dev_mode_bypass is active).
 `,
     requestFormat: "json",
     parameters: [
@@ -19352,7 +19708,7 @@ It exposes nothing new: post-ADR-062 reading is open, so an agent can already re
     method: "post",
     path: "/tasks",
     alias: "createTask",
-    description: `Creates a new task. Lands in &#x60;inbox&#x60; regardless of input (Detail #8 landing rule). Workspace-scoped (workspace_id required in the body).
+    description: `Creates a new task. Lands in &#x60;inbox&#x60; regardless of input (Detail #8 landing rule). Workspace-scoped (workspace_id required in the body). Website logins (&#x60;approved_login_references&#x60;) that were replaced or deleted, or that do not belong to the task&#x27;s agent and workspace, are refused with 400 &quot;The login you chose was replaced or deleted, or does not belong to this agent and workspace. Nothing was saved. Choose again.&quot;
 `,
     requestFormat: "json",
     parameters: [
@@ -19372,6 +19728,12 @@ It exposes nothing new: post-ADR-062 reading is open, so an agent can already re
       {
         status: 401,
         description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `The body carries &#x60;approved_login_references&#x60; and the caller is not a signed-in person (CLI token, or development-bypass mode). The ErrorResponse &#x60;code&#x60; is &quot;person_session_required&quot;. Nothing was changed. A body without that field is never refused for this reason (spec browser-agent-parity FR-051).
+`,
         schema: ErrorResponse,
       },
     ],
@@ -19407,7 +19769,7 @@ It exposes nothing new: post-ADR-062 reading is open, so an agent can already re
     method: "patch",
     path: "/tasks/:id",
     alias: "updateTask",
-    description: `Partially updates task fields (PATCH semantics — only provided fields change). Dragging a card to &#x60;in_progress&#x60; / Run is a status PATCH; there is no separate /start endpoint.
+    description: `Partially updates task fields (PATCH semantics — only provided fields change). Dragging a card to &#x60;in_progress&#x60; / Run is a status PATCH; there is no separate /start endpoint. Website logins (&#x60;approved_login_references&#x60;) that were replaced or deleted, or that do not belong to the task&#x27;s agent and workspace, are refused with 400 &quot;The login you chose was replaced or deleted, or does not belong to this agent and workspace. Nothing was saved. Choose again.&quot;
 `,
     requestFormat: "json",
     parameters: [
@@ -19432,6 +19794,12 @@ It exposes nothing new: post-ADR-062 reading is open, so an agent can already re
       {
         status: 401,
         description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `The body carries &#x60;approved_login_references&#x60; and the caller is not a signed-in person (CLI token, or development-bypass mode). The ErrorResponse &#x60;code&#x60; is &quot;person_session_required&quot;. Nothing was changed. A body without that field is never refused for this reason (spec browser-agent-parity FR-051).
+`,
         schema: ErrorResponse,
       },
       {
@@ -21659,7 +22027,7 @@ This operation is the BROWSER-DOWNLOAD byte path only (mail-live-access-landing-
     method: "post",
     path: "/workspaces/:id/mounts",
     alias: "createWorkspaceMount",
-    description: `FR-7.1/FR-5, ADR-063 D4/D6. Validates the name shape and uniqueness (400 on an invalid name, a collision with an existing mount, or a collision with an existing entry in work/; 400 also when host_path does not resolve to an existing, real, on-disk directory), resolves host_path to its realpath, and refuses (403) a target that IS or lies INSIDE $OMNIPUS_HOME (FR-7.5 — checked on the realpath-resolved target, so a symlink to it is refused too) — this is a policy refusal, not malformed input. Otherwise creates the mount and materialises it as a symlink under the workspace&#x27;s work/ directory. A target that is broad but not refused (the operator&#x27;s own home directory, the filesystem root, or a location that CONTAINS $OMNIPUS_HOME) still succeeds (201) but returns a non-empty &#x60;warning&#x60; (FR-7.4/FR-7.6) — the secret set is subtracted from every grant regardless of where it came from, so a broad mount is allowed, but the operator must be told what it covers. Takes effect immediately for every agent on the workspace — no restart (FR-8.1).
+    description: `FR-7.1/FR-5, ADR-063 D4/D6. Validates the name shape and uniqueness (400 on an invalid name, a collision with an existing mount, or a collision with an existing entry in work/; 400 also when host_path does not resolve to an existing, real, on-disk directory), resolves host_path to its realpath, and refuses (403) a target that IS or lies INSIDE $OMNIPUS_HOME (FR-7.5 — checked on the realpath-resolved target, so a symlink to it is refused too) — this is a policy refusal, not malformed input. Otherwise creates the mount and materialises it as a symlink under the workspace&#x27;s work/ directory. A target that is broad but not refused (the operator&#x27;s own home directory, the filesystem root, or a location that CONTAINS $OMNIPUS_HOME) still succeeds (201) but returns a non-empty &#x60;warning&#x60; (FR-7.4/FR-7.6) that names the folder and says that agents in this workspace can change files in all of it. Takes effect immediately for every agent on the workspace — no restart (FR-8.1).
 `,
     requestFormat: "json",
     parameters: [
@@ -21906,7 +22274,7 @@ export function createApiClient(baseUrl: string, options?: ZodiosOptions) {
 // Do not edit directly — re-run: node scripts/_gen-asyncapi-types.mjs
 // These extend the REST schemas above with all WS frame types.
 
-export const WsFrameType = z.enum(["auth", "message", "cancel", "redirect", "ping", "attach_session", "device_pairing_response", "session_started", "message_status", "token", "done", "error", "tool_call_start", "tool_call_result", "tool_result_projection", "subagent_start", "subagent_message", "subagent_state", "subagent_end", "task_status_changed", "task_run_status", "replay_message", "replay_error", "replay_provider_fallback", "rate_limit", "provider_retry", "provider_status", "context_window_notice", "provider_fallback", "media", "tool_approval_required", "tool_approval_resolved", "session_state", "system_overload", "replay_warning", "cancel_stage", "pong", "session_mode_update", "session_mode_updated", "device_pairing_request", "whatsapp_pairing", "whatsapp_pairing_subscribe", "notification_created", "notification_changed", "notification_deleted", "notification_cleared", "browser_attach", "browser_input", "browser_control", "browser_detach", "browser_status", "browser_tab_action", "browser_tabs", "browser_viewport", "browser_webrtc_offer", "browser_webrtc_answer", "browser_webrtc_state", "browser_capture_hello", "browser_capture_offer", "browser_capture_answer", "browser_capture_control", "browser_video_health", "goal_status", "loop_status", "plan_status", "judge_verdict", "ask_user_question", "ask_user_answer", "browser_input_offer", "browser_input_answer", "browser_input_state", "browser_input_control_ack", "browser_handover_notice", "goal_outcome", "helper_event", "library_changed", "session_snapshot", "catch_up_complete", "user_message", "agent_created", "mail_panel_observer", "mail_panel_observer_ack", "mail_panel_observer_error", "secret_request", "secret_request_resolved", "attach_room", "room_snapshot", "room_entry", "room_member_state", "room_meta", "open_in_library", "chat_presence", "cancel_idle", "send_refused", "server_capabilities", "command_received", "turn_started"]);
+export const WsFrameType = z.enum(["auth", "message", "cancel", "redirect", "ping", "attach_session", "device_pairing_response", "session_started", "message_status", "token", "done", "error", "tool_call_start", "tool_call_result", "tool_result_projection", "subagent_start", "subagent_message", "subagent_state", "subagent_end", "task_status_changed", "task_run_status", "replay_message", "replay_error", "replay_provider_fallback", "rate_limit", "provider_retry", "provider_status", "context_window_notice", "provider_fallback", "media", "tool_approval_required", "tool_approval_resolved", "session_state", "system_overload", "replay_warning", "cancel_stage", "pong", "session_mode_update", "session_mode_updated", "device_pairing_request", "whatsapp_pairing", "whatsapp_pairing_subscribe", "notification_created", "notification_changed", "notification_deleted", "notification_cleared", "system_line", "browser_attach", "browser_input", "browser_control", "browser_detach", "browser_status", "browser_tab_action", "browser_tabs", "browser_viewport", "browser_webrtc_offer", "browser_webrtc_answer", "browser_webrtc_state", "browser_capture_hello", "browser_capture_offer", "browser_capture_answer", "browser_capture_control", "browser_video_health", "goal_status", "loop_status", "plan_status", "judge_verdict", "ask_user_question", "ask_user_answer", "browser_input_offer", "browser_input_answer", "browser_input_state", "browser_input_control_ack", "browser_handover_notice", "goal_outcome", "helper_event", "library_changed", "session_snapshot", "catch_up_complete", "user_message", "agent_created", "mail_panel_observer", "mail_panel_observer_ack", "mail_panel_observer_error", "secret_request", "secret_request_resolved", "attach_room", "room_snapshot", "room_entry", "room_member_state", "room_meta", "open_in_library", "chat_presence", "cancel_idle", "send_refused", "server_capabilities", "command_received", "turn_started"]);
 
 export const HistoryEntryOrigin = z
   .object({
@@ -21953,7 +22321,7 @@ export const WorkflowStart = z
 
 export const SecretRecipientDisplay = z
   .object({
-    kind: z.enum(["provider_key", "mcp_env", "channel_credential", "mailbox_password", "agent_private", "program", "unbound"]),
+    kind: z.enum(["provider_key", "mcp_env", "channel_credential", "mailbox_password", "agent_private", "program", "website_login", "website_step", "unbound"]),
     lines: z.array(z.string().min(1).max(500)).min(1).max(8),
     program_id: z.string().min(1).max(64).optional(),
   })
@@ -21963,6 +22331,7 @@ export const SecretRequestField = z
   .object({
     key: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/),
     label: z.string().min(1).max(80),
+    plain: z.boolean().optional(),
   })
   .strict();
 
@@ -21984,7 +22353,7 @@ export const SecretRequestFrame = z
     .strict().optional(),
     purpose: z.string().min(1).max(500),
     recipient: SecretRecipientDisplay,
-    fields: z.array(SecretRequestField).min(1).max(8),
+    fields: z.array(SecretRequestField).min(0).max(8),
   })
   .strict();
 
@@ -21992,7 +22361,7 @@ export const SecretRequestResolvedFrame = z
   .object({
     type: z.literal("secret_request_resolved"),
     request_id: z.string().min(1).max(128),
-    state: z.enum(["submitted", "cancelled", "stopped", "interrupted", "refused"]),
+    state: z.enum(["submitted", "cancelled", "stopped", "interrupted", "refused", "expired"]),
     session_id: z.string().min(1).max(255).optional(),
     root_session_id: z.string().min(1).max(255).optional(),
   })
@@ -22003,7 +22372,7 @@ export const SessionStateSecretRequest = z
     request_id: z.string().min(1).max(128),
     session_id: z.string().min(1).max(255),
     root_session_id: z.string().min(1).max(255).optional(),
-    state: z.enum(["pending", "submitted", "cancelled", "stopped", "interrupted", "refused"]),
+    state: z.enum(["pending", "submitted", "cancelled", "stopped", "interrupted", "refused", "expired"]),
     program_generation: z.number().int().min(1).optional(),
     continuation_unconfirmed: z.boolean().optional(),
     acting_agent_id: z.string().min(1).max(128),
@@ -22018,7 +22387,7 @@ export const SessionStateSecretRequest = z
     .strict().optional(),
     purpose: z.string().min(1).max(500),
     recipient: SecretRecipientDisplay,
-    fields: z.array(SecretRequestField).min(1).max(8),
+    fields: z.array(SecretRequestField).min(0).max(8),
     reference_names: z.array(z.string().min(1).max(256)).max(8).optional(),
     updated_at: z.string(),
   })
@@ -22365,27 +22734,38 @@ export const DoneFrame = z
 
 export const LLMError = z
   .object({
-    code: z.enum(["media_unsupported", "media_too_large", "provider_rejected", "request_too_large", "provider_auth_failed", "rate_limited", "quota_billing", "network", "provider_stalled", "provider_empty_reply", "content_policy", "context_too_long", "tool_args", "tool_call_truncated", "schema", "agent_not_configured", "workspace_unavailable", "model_unavailable", "model_retired", "needs_provider", "model_unassigned", "turn_canceled", "turn_timed_out", "judge_time_limit", "judge_conclusion_failed", "delegated_task_limit", "context_window_unknown", "bad_model", "provider_request_rejected", "model_route_unavailable", "external_cli_invalid_args", "external_cli_model_unavailable", "external_cli_needs_signin", "external_cli_failed", "external_cli_turn_limit", "external_cli_upstream_refused", "provider_error", "agent_request_limit", "tool_assembly_duplicate", "transcript_save_failed", "goal_state_unavailable", "external_cli_not_found", "external_cli_invalid_config", "model_list_unavailable", "delegation_not_resumable", "unknown"]),
+    code: z.enum(["media_unsupported", "media_too_large", "provider_rejected", "request_too_large", "provider_auth_failed", "rate_limited", "quota_billing", "network", "provider_stalled", "provider_empty_reply", "content_policy", "context_too_long", "tool_args", "tool_call_truncated", "schema", "agent_not_configured", "workspace_unavailable", "model_unavailable", "model_retired", "needs_provider", "model_unassigned", "turn_canceled", "turn_timed_out", "judge_time_limit", "judge_conclusion_failed", "delegated_task_limit", "context_window_unknown", "bad_model", "provider_request_rejected", "model_route_unavailable", "external_cli_invalid_args", "external_cli_model_unavailable", "external_cli_needs_signin", "external_cli_failed", "external_cli_turn_limit", "external_cli_upstream_refused", "provider_error", "agent_request_limit", "tool_assembly_duplicate", "transcript_save_failed", "reply_not_saved", "goal_state_unavailable", "external_cli_not_found", "external_cli_invalid_config", "model_list_unavailable", "delegation_not_resumable", "unknown"]),
     message: z.string().min(1).max(4096),
     retryable: z.boolean(),
+    provider_says: z.string().min(1).max(2000).optional(),
+    failure_class: z.enum(["network", "api"]).optional(),
     detail: z.string().max(2048).optional(),
     facts: z
     .object({
       provider: z.string().max(256).optional(),
       model: z.string().max(256).optional(),
       request_id: z.string().max(256).optional(),
+      http_status: z.number().int().optional(),
+      host: z.string().min(1).max(253).optional(),
     })
     .strict().optional(),
-    provider_message: z.boolean().optional(),
+    message_assembled: z.boolean().optional(),
   })
   .strict();
 
 export const LLMErrorReplay = z
   .object({
-    code: z.enum(["media_unsupported", "media_too_large", "provider_rejected", "request_too_large", "provider_auth_failed", "rate_limited", "quota_billing", "network", "provider_stalled", "provider_empty_reply", "content_policy", "context_too_long", "tool_args", "tool_call_truncated", "schema", "agent_not_configured", "workspace_unavailable", "model_unavailable", "model_retired", "needs_provider", "model_unassigned", "turn_canceled", "turn_timed_out", "judge_time_limit", "judge_conclusion_failed", "delegated_task_limit", "context_window_unknown", "bad_model", "provider_request_rejected", "model_route_unavailable", "external_cli_invalid_args", "external_cli_model_unavailable", "external_cli_needs_signin", "external_cli_failed", "external_cli_turn_limit", "external_cli_upstream_refused", "provider_error", "agent_request_limit", "tool_assembly_duplicate", "transcript_save_failed", "goal_state_unavailable", "external_cli_not_found", "external_cli_invalid_config", "model_list_unavailable", "delegation_not_resumable", "unknown"]),
+    code: z.enum(["media_unsupported", "media_too_large", "provider_rejected", "request_too_large", "provider_auth_failed", "rate_limited", "quota_billing", "network", "provider_stalled", "provider_empty_reply", "content_policy", "context_too_long", "tool_args", "tool_call_truncated", "schema", "agent_not_configured", "workspace_unavailable", "model_unavailable", "model_retired", "needs_provider", "model_unassigned", "turn_canceled", "turn_timed_out", "judge_time_limit", "judge_conclusion_failed", "delegated_task_limit", "context_window_unknown", "bad_model", "provider_request_rejected", "model_route_unavailable", "external_cli_invalid_args", "external_cli_model_unavailable", "external_cli_needs_signin", "external_cli_failed", "external_cli_turn_limit", "external_cli_upstream_refused", "provider_error", "agent_request_limit", "tool_assembly_duplicate", "transcript_save_failed", "reply_not_saved", "goal_state_unavailable", "external_cli_not_found", "external_cli_invalid_config", "model_list_unavailable", "delegation_not_resumable", "unknown"]),
     message: z.string().min(1).max(4096),
     retryable: z.boolean(),
-    provider_message: z.boolean().optional(),
+    message_assembled: z.boolean().optional(),
+    facts: z
+    .object({
+      host: z.string().min(1).max(253).optional(),
+    })
+    .strict().optional(),
+    provider_says: z.string().min(1).max(2000).optional(),
+    failure_class: z.enum(["network", "api"]).optional(),
   })
   .strict();
 
@@ -22460,6 +22840,15 @@ export const BashSessionResult = z
   })
   .strict();
 
+export const CreateImageResult = z
+  .object({
+    path: z.string().min(1),
+    shown: z.boolean(),
+    library_ref: LibraryRef.optional(),
+    saved_as: z.enum(["PNG", "JPEG", "WebP"]).optional(),
+  })
+  .strict();
+
 export const DelegationFailure = z
   .object({
     error: z.literal("delegation_denied"),
@@ -22504,6 +22893,16 @@ export const ToolArgumentRefusal = z
     tool: z.string().min(1).max(128),
     size_chars: z.number().int().min(1),
     cap_chars: z.number().int().min(1),
+  })
+  .strict();
+
+export const ImageFailed = z
+  .object({
+    error: z.literal("image_failed"),
+    kind: z.enum(["not_set_up", "sign_in_again", "no_credit", "plan_used_up", "refused", "connection_dropped", "other"]),
+    reason: z.string().min(1),
+    message: z.string().min(1),
+    tool: z.string().min(1),
   })
   .strict();
 
@@ -22648,6 +23047,14 @@ export const ReplayMessageFrame = z
     reply_to_message_id: z.string().min(1).optional(),
     participant: ChatParticipant.optional(),
     reply_to_participant: ChatParticipant.optional(),
+    attachments: z.array(z
+    .object({
+      type: z.enum(["image", "audio", "video", "file"]),
+      path: z.string(),
+      size: z.number().int(),
+      mime_type: z.string(),
+    })
+    .strict()).optional(),
     timestamp: z.string().optional(),
     agent_id: z.string().optional(),
     model: z.string().max(256).optional(),
@@ -22731,6 +23138,10 @@ export const ProviderRetryFrameBase = z
     attempt: z.number().int().min(2),
     max_attempts: z.number().int().min(1),
     error_code: z.string().max(64),
+    reason: z.enum(["dns_failure", "connection_refused", "network_unreachable", "tls_failure", "timed_out", "connection_dropped", "http_status", "invalid_response", "unknown"]).optional(),
+    http_status: z.number().int().optional(),
+    text: z.string().min(1).max(4096),
+    provider_says: z.string().min(1).max(2000).optional(),
     seq: z.number().int().min(1).optional(),
   })
   .strict();
@@ -22790,6 +23201,9 @@ export const ProviderFallbackFrame = z
     answered_model: z.string().min(1).max(256),
     unavailable_model: z.string().min(1).max(256),
     unavailable_code: z.enum(["rate_limited", "model_retired", "model_not_found"]),
+    text: z.string().min(1).max(4096),
+    provider_says: z.string().min(1).max(2000).optional(),
+    failure_class: z.enum(["network", "api"]).optional(),
     seq: z.number().int().min(1).optional(),
   })
   .strict();
@@ -22801,10 +23215,13 @@ export const ProviderFallbackNote = z
     session_id: z.string().min(1).max(255),
     entry_id: z.string().min(1).max(128),
     timestamp: z.string(),
+    turn_id: z.string().min(1).max(128).optional(),
     answered_model: z.string().min(1).max(256).optional(),
     unavailable_model: z.string().min(1).max(256).optional(),
     unavailable_code: z.enum(["rate_limited", "model_retired", "model_not_found"]).optional(),
     message: z.string().min(1).max(4096),
+    provider_says: z.string().min(1).max(2000).optional(),
+    failure_class: z.enum(["network", "api"]).optional(),
   })
   .strict();
 
@@ -23168,7 +23585,7 @@ export const NotificationTarget = NotificationTargetBase.refine((v) => ((v["scre
 export const Notification = z
   .object({
     id: z.string().min(1),
-    type: z.enum(["approval_requested", "question_asked", "goal_paused", "task_started", "task_finished", "task_failed", "schedule_finished", "schedule_failed", "goal_reached", "goal_given_up", "provider_unreachable", "provider_error", "provider_quota_exhausted", "provider_rate_limited", "provider_connections_failing", "connection_restored", "resources_low", "concurrency_reduced", "knowledge_drift", "stop_notice"]),
+    type: z.enum(["approval_requested", "question_asked", "goal_paused", "task_started", "task_finished", "task_failed", "schedule_finished", "schedule_failed", "goal_reached", "goal_given_up", "provider_unreachable", "provider_error", "provider_quota_exhausted", "provider_rate_limited", "provider_connections_failing", "connection_restored", "resources_low", "concurrency_reduced", "knowledge_drift"]),
     category: z.enum(["needs_you", "tasks_plans", "system_wide"]),
     severity: z.enum(["info", "success", "warning", "error", "needs_you"]),
     title: z.string().min(1),
@@ -23239,6 +23656,7 @@ export const BrowserInputFrame = z
   .object({
     type: z.literal("browser_input"),
     kind: z.enum(["mouse_move", "mouse_down", "mouse_up", "wheel", "key_down", "key_up", "text", "navigate", "navigate_back", "reload", "stop_loading"]),
+    tab_id: z.string().min(1).max(64),
     x: z.number().optional(),
     y: z.number().optional(),
     capture_width: z.number().min(1).max(16384).optional(),
@@ -23252,8 +23670,6 @@ export const BrowserInputFrame = z
     text: z.string().max(8192).optional(),
     modifiers: z.number().int().min(0).max(15).optional(),
     url: z.string().max(2048).optional(),
-    capture_generation: z.number().int().min(1).max(9007199254740991).optional(),
-    capture_id: z.string().min(1).max(128).optional(),
     input_epoch: z.number().int().min(0).max(9007199254740991).optional(),
     control_epoch: z.number().int().min(0).max(9007199254740991).optional(),
     reliable_seq: z.number().int().min(1).max(9007199254740991).optional(),
@@ -23265,7 +23681,7 @@ export const BrowserInputFrame = z
 export const BrowserControlFrame = z
   .object({
     type: z.literal("browser_control"),
-    action: z.enum(["take", "release"]),
+    action: z.literal("release"),
     input_epoch: z.number().int().min(0).max(9007199254740991).optional(),
     control_epoch: z.number().int().min(0).max(9007199254740991).optional(),
   })
@@ -23281,11 +23697,9 @@ export const BrowserDetachFrame = z
 export const BrowserStatusFrame = z
   .object({
     type: z.literal("browser_status"),
-    state: z.enum(["attached", "idle", "controlling", "released", "detached", "error"]),
+    state: z.enum(["attached", "idle", "detached", "error"]),
     message: z.string().max(512).optional(),
-    controller: z.string().max(128).optional(),
-    controlled_by_other: z.boolean().optional(),
-    control_only: z.boolean().optional(),
+    watch_only: z.boolean().optional(),
     session_id: z.string().optional(),
     operation_only: z.boolean().optional(),
   })
@@ -23310,7 +23724,7 @@ export const BrowserTabActionFrame = z
     session_id: z.string().max(255).optional(),
     agent_id: z.string().max(128).optional(),
     action: z.enum(["switch", "close", "open"]),
-    index: z.number().int().min(0).optional(),
+    tab_id: z.string().min(1).max(64).optional(),
     input_epoch: z.number().int().min(0).max(9007199254740991).optional(),
     control_epoch: z.number().int().min(0).max(9007199254740991).optional(),
   })
@@ -23323,7 +23737,7 @@ export const BrowserTabsFrame = z
     active_index: z.number().int().min(0),
     tabs: z.array(z
     .object({
-      index: z.number().int().min(0),
+      id: z.string().min(1).max(64),
       title: z.string().max(512).optional(),
       url: z.string().max(4096).optional(),
       active: z.boolean().optional(),
@@ -23360,9 +23774,9 @@ export const BrowserWebRTCStateFrame = z
     type: z.literal("browser_webrtc_state"),
     session_id: z.string().max(255).optional(),
     available: z.boolean(),
-    reason: z.enum(["disabled", "not_capable", "lite_build", "error", "multi_agent_capture_denied", "ingest_timeout"]).optional(),
+    reason: z.enum(["disabled", "not_capable", "lite_build", "error", "multi_agent_capture_denied", "ingest_timeout", "offer_superseded"]).optional(),
+    offer_id: z.number().int().min(1).max(9007199254740991).optional(),
     reason_detail: z.string().max(512).optional(),
-    has_audio: z.boolean().optional(),
     active: z.boolean().optional(),
     ice_servers: z.array(z
     .object({
@@ -23384,6 +23798,7 @@ export const BrowserVideoHealthFrame = z
     detail: z.string().max(512).optional(),
     capture_generation: z.number().int().min(1).max(9007199254740991).optional(),
     target_id: z.string().min(1).max(128).optional(),
+    tab_id: z.string().min(1).max(64).optional(),
     rtp_timestamp: z.number().int().min(0).max(4294967295).optional(),
     capture_id: z.string().min(1).max(128).optional(),
     css_width: z.number().int().min(1).max(16384).optional(),
@@ -23630,6 +24045,30 @@ export const GoalOutcomeFrameOutcome = z
   })
   .strict();
 
+export const SystemLine = z
+  .object({
+    line_id: z.string().min(1).max(128),
+    line_type: z.enum(["info", "warning", "error", "resolved", "needs_you"]),
+    text: z.string().min(1).max(4096),
+    min_level: z.enum(["normal", "verbose"]),
+    created_at: z.string(),
+  })
+  .strict();
+
+export const SystemLineFrameBase = z
+  .object({
+    type: z.literal("system_line"),
+    session_id: z.string().min(1).max(255),
+    seq: z.number().int().min(1).optional(),
+    history_origin: HistoryEntryOrigin.optional(),
+    line: SystemLine,
+  })
+  .strict();
+
+export const SystemLineFrame = SystemLineFrameBase.refine((v) => (v["seq"] !== undefined) || (v["history_origin"] !== undefined), {
+  message: "does not satisfy the schema's anyOf constraint",
+});
+
 export const GoalOutcomeFrame = z
   .object({
     history_origin: HistoryEntryOrigin.optional(),
@@ -23700,6 +24139,25 @@ export const BrowserInputStateFrame = z
     offer_id: z.number().int().min(1).max(9007199254740991),
     state: z.enum(["connecting", "ready", "failed", "closed"]),
     reason: z.string().max(512).optional(),
+  })
+  .strict();
+
+export const BrowserInputFinishedFrame = z
+  .object({
+    type: z.literal("browser_input_finished"),
+    input_epoch: z.number().int().min(1).max(9007199254740991),
+    control_epoch: z.number().int().min(0).max(9007199254740991),
+    finished_through_seq: z.number().int().min(1).max(9007199254740991),
+  })
+  .strict();
+
+export const BrowserInputDroppedFrame = z
+  .object({
+    type: z.literal("browser_input_dropped"),
+    input_epoch: z.number().int().min(1).max(9007199254740991),
+    control_epoch: z.number().int().min(0).max(9007199254740991),
+    through_seq: z.number().int().min(1).max(9007199254740991),
+    lost_unstarted: z.boolean(),
   })
   .strict();
 
@@ -23938,11 +24396,14 @@ export const WsFrame = z.discriminatedUnion("type", [
   JudgeVerdictFrame,
   BrowserHandoverNoticeFrame,
   HelperEventFrame,
+  SystemLineFrameBase,
   GoalOutcomeFrame,
   KnowledgeIndexProgressFrame,
   BrowserInputOfferFrame,
   BrowserInputAnswerFrame,
   BrowserInputStateFrame,
+  BrowserInputFinishedFrame,
+  BrowserInputDroppedFrame,
   BrowserInputControlAckFrame,
   SessionSnapshotFrame,
   CatchUpCompleteFrame,
@@ -23956,6 +24417,7 @@ export const WsFrame = z.discriminatedUnion("type", [
     "message": MessageFrame,
     "provider_retry": ProviderRetryFrame,
     "provider_status": ProviderStatusFrame,
+    "system_line": SystemLineFrame,
   } as Record<string, z.ZodTypeAny>)[v.type];
   if (!refined) return;
   const result = refined.safeParse(v);

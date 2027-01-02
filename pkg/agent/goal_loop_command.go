@@ -591,16 +591,14 @@ func (al *AgentLoop) goalStatusReply(sessionID string, store *session.UnifiedSto
 	// ADR-086 relocated the goal's own fields onto the goal record, not the
 	// session's accounting.
 	var tokensTotal int
-	var cost float64
 	if meta, merr := store.GetMeta(sessionID); merr == nil && meta != nil {
 		tokensTotal = meta.Stats.TokensTotal
-		cost = meta.Stats.Cost
 	}
 	status := fmt.Sprintf(
-		"Goal: %s\nElapsed: %s\nRounds: %d/%d\nToken spend (session, visible-only): %d tokens ($%.4f)\n"+
+		"Goal: %s\nElapsed: %s\nRounds: %d/%d\nToken spend (session, visible-only): %d tokens\n"+
 			"Latest goal reason: %s\nActive loops: %d/%d",
 		rec.Prompt, elapsed, rec.Round, rec.MaxRounds,
-		tokensTotal, cost, reason, active, capN,
+		tokensTotal, reason, active, capN,
 	)
 	if compiled := compiledGoalFromRecord(rec); compiled != nil {
 		status += "\n\n" + formatGoalEcho(compiled)

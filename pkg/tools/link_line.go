@@ -42,7 +42,16 @@ func LinkLine(ctx context.Context, home, hostPath string) string {
 	if !ref.InLibrary() {
 		return ""
 	}
-	link, ok := library.EncodeLibraryLink(ref.WorkspaceID, ref.Rel)
+	return linkLineAt(ctx, ref.WorkspaceID, ref.Rel)
+}
+
+// linkLineAt is LinkLine for a file whose Library address is already known.
+// The same web-chat-only rule holds.
+func linkLineAt(ctx context.Context, workspaceID, rel string) string {
+	if ToolChannel(ctx) != webChannelName {
+		return ""
+	}
+	link, ok := library.EncodeLibraryLink(workspaceID, rel)
 	if !ok {
 		return ""
 	}

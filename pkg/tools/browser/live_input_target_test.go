@@ -5,51 +5,59 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/cdproto/target"
-	"github.com/chromedp/chromedp"
+	"github.com/chromedp/cdproto/input"
+	"github.com/stretchr/testify/require"
 )
 
-// The picture-to-input contract requires the receiving tab, not just the
-// capture identity and generation, to match the displayed picture. Keep real
-// capture admission and manager state; replace only browser command delivery.
-func TestLiveInputCommittedPictureRequiresSameTarget(t *testing.T) {
-	for _, scenario := range []string{"matching target", "different target", "missing target", "missing tab set", "stale context"} {
-		t.Run(scenario, func(t *testing.T) {
-			calls := 0
-			lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error {
-				calls++
+// The active tab, not the capture target, owns input. A missing or retired
+// active tab is still refused before any command is sent to Chrome.
+func TestLiveInputUsesActiveTabInsteadOfCaptureTarget(t *testing.T) {
+	for _, tc := range []struct {
+		name, captureTarget string
+		live                bool
+	}{
+		{"matching target", "active", true},
+		{"different picture target", "other", true},
+		{"missing picture target", "", true},
+		{"missing active tab", "active", false},
+		{"stale active context", "active", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			type tabKey struct{}
+			type dispatch struct{ tab, text string }
+			var deliveries []dispatch
+			lv := newNavigateTestLiveView(t, func(ctx context.Context, _ time.Duration, actions ...tabAction) error {
+				for _, action := range actions {
+					command, ok := commandParams[input.InsertTextParams](action)
+					require.True(t, ok, "expected one text command")
+					tab, _ := ctx.Value(tabKey{}).(string)
+					deliveries = append(deliveries, dispatch{tab, command.Text})
+				}
 				return nil
 			})
-			active := &tabEntry{ctx: lv.tabCtx, targetID: target.ID("displayed-target")}
-			lv.mgr.sessions[lv.sessionID] = &sessionEntry{tabs: []*tabEntry{active}}
-			cs, _ := newRecoveryTestSession(t, &fakeRelay{})
-			lv.mgr.captures = map[string]*CaptureSession{lv.sessionID: cs}
-			frame, err := cs.BeginFrameTransition("displayed-target", 800, 600, 1)
-			if err != nil {
-				t.Fatal(err)
+			active := context.WithValue(lv.tabCtx, tabKey{}, "active")
+			other := context.WithValue(context.Background(), tabKey{}, "other")
+			lv.tabCtx = active
+			lv.mgr.sessions[lv.sessionID] = &sessionEntry{tabs: []*tabEntry{{ctx: active, targetID: "active"}, {ctx: other, targetID: "other"}}}
+			if tc.captureTarget != "" {
+				newPanelPicture(t, lv, lv.sessionID, tc.captureTarget)
 			}
-			if !cs.CommitFrameBoundary(frame.Generation, "displayed-target", 123) {
-				t.Fatal("fixture failed to commit its displayed picture")
-			}
-			switch scenario {
-			case "different target":
-				active.targetID = "another-panels-target"
-			case "missing target":
-				active.targetID = ""
-			case "missing tab set":
+			switch tc.name {
+			case "missing active tab":
 				delete(lv.mgr.sessions, lv.sessionID)
-			case "stale context":
-				var cancel context.CancelFunc
-				active.ctx, cancel = context.WithCancel(context.Background())
-				defer cancel()
+				lv.tabCtx = nil
+			case "stale active context":
+				stale, cancel := context.WithCancel(active)
+				cancel()
+				lv.tabCtx = stale
 			}
-			err = lv.dispatchInput("viewer", LiveInput{Kind: "text", Text: "typed", CaptureID: frame.CaptureID, CaptureGeneration: frame.Generation})
-			if scenario == "matching target" {
-				if err != nil || calls != 1 {
-					t.Fatalf("matching picture must dispatch once: calls=%d err=%v", calls, err)
-				}
-			} else if err == nil || !IsBenignLiveInputError(err) || err.Error() != "browser live: displayed target changed; wait for the current picture" || calls != 0 {
-				t.Fatalf("mismatched picture must reject before command delivery: calls=%d err=%v", calls, err)
+			err := lv.dispatchInput("viewer", LiveInput{Kind: "text", Text: "typed"})
+			if tc.live {
+				require.NoError(t, err)
+				require.Equal(t, []dispatch{{"active", "typed"}}, deliveries)
+			} else {
+				require.Error(t, err)
+				require.Empty(t, deliveries, "a missing or stale tab must not send input to another tab")
 			}
 		})
 	}

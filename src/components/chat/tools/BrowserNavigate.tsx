@@ -2,12 +2,14 @@ import { useState } from 'react'
 import { makeAssistantToolUI } from '@/lib/assistant-tool-status'
 import { Camera, Broadcast } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
+import { browserActivityLine } from '@/lib/browserActivityLine'
 import { Button } from '@/components/ui/button'
 import { DisclosureRow } from '@/components/ui/disclosure-row'
 import { useSessionStore } from '@/store/session'
 import { useUiStore } from '@/store/ui'
 import { leaveGateThen } from '@/components/panel-shell/leaveGate'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { showsDetailRow } from '@/lib/detail-level'
 import { shouldRenderToolCall } from '@/lib/toolVisibility'
 import { getToolBadgeStatusConfig, isCancelledStatus, type ToolBadgeStatusConfig } from '@/lib/toolStatusConfig'
 import { PROTECTION_HIGH_HIDDEN_TEXT, stripUntrustedContentWrapper } from '@/lib/untrustedToolContent'
@@ -25,16 +27,6 @@ interface BrowserResult {
   screenshot?: string // base64-encoded PNG
   content?: string
   error?: string
-}
-
-function displayUrl(url: string): string {
-  try {
-    const u = new URL(url)
-    return u.hostname + (u.pathname !== '/' ? u.pathname : '')
-  } catch {
-    // URL parsing failed — display raw string. Expected for malformed URLs.
-    return url
-  }
 }
 
 function parseResult(saved: unknown): BrowserResult {
@@ -89,14 +81,13 @@ export function BrowserNavigateBlock({
   // shouldRenderToolCall says so for the given tool name/args, unless the
   // user has opted into verbose chat. Must sit after every hook above and
   // before the JSX return (Rules of Hooks) — mirrors BashOutput.tsx's gate.
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
   if (
     !shouldRenderToolCall(toolName, args as unknown as Record<string, unknown>, verboseChatEnabled, !!isError)
   ) {
     return null
   }
 
-  const url = args.url ?? '(unknown URL)'
   const parsed = parseResult(result)
   const hasResult = result != null
   const screenshotData = parsed.screenshot
@@ -152,7 +143,7 @@ export function BrowserNavigateBlock({
           {statusConfig.indicator}
           <span className="text-[var(--color-muted)] shrink-0">browser.navigate</span>
           <span className="font-mono text-[var(--color-accent)] truncate flex-1 min-w-0 text-[length:var(--type-caption-size)]">
-            {displayUrl(url)}
+            {browserActivityLine('browser_navigate', args)}
           </span>
           {pageTitle && !isRunning && (
             <span className="text-[var(--color-muted)] truncate max-w-[120px] text-[length:var(--type-caption-size)] hidden sm:inline">
@@ -187,10 +178,12 @@ export function BrowserNavigateBlock({
           via space-y-2 rather than individual borders/fills. */}
       {expanded && hasDetail && (
         <div className="ml-[var(--space-1)] border-l-2 border-[var(--color-border)] pl-[var(--space-2-5)] py-[var(--space-1)] space-y-[var(--space-2)]">
-          {/* Full URL breadcrumb */}
-          <div>
-            <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)] font-mono break-all">{url}</span>
-          </div>
+          {/* Full URL breadcrumb; going back or changing the screen size has none */}
+          {args.url && (
+            <div>
+              <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)] font-mono break-all">{args.url}</span>
+            </div>
+          )}
 
           {/* Screenshot indicator (image itself renders in the assistant reply bubble via the media frame). */}
           {screenshotData && (

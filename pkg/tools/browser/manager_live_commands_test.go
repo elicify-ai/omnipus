@@ -21,7 +21,7 @@ func TestLiveTabCommandCanceledSwitchDoesNotMoveModel(t *testing.T) {
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err = m.SwitchTabContext(ctx, testSessionID, 0)
+	_, err = m.SwitchTabContext(ctx, testSessionID, testTabIDAt(m, testSessionID, 0))
 	require.ErrorIs(t, err, context.Canceled)
 	_, active, err := m.ListTabs(testSessionID)
 	require.NoError(t, err)
@@ -36,7 +36,7 @@ func TestLiveTabCommandCancellationStopsFocus(t *testing.T) {
 	_, err = m.OpenTab(testSessionID)
 	require.NoError(t, err)
 	entered, release := make(chan struct{}), make(chan struct{})
-	m.tabFocusFn = func(ctx context.Context, _ ...chromedp.Action) error {
+	m.tabFocusFn = func(ctx context.Context, _ ...tabAction) error {
 		select {
 		case <-entered:
 		default:
@@ -52,7 +52,10 @@ func TestLiveTabCommandCancellationStopsFocus(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	result := make(chan error, 1)
-	go func() { _, err := m.SwitchTabContext(ctx, testSessionID, 0); result <- err }()
+	go func() {
+		_, err := m.SwitchTabContext(ctx, testSessionID, testTabIDAt(m, testSessionID, 0))
+		result <- err
+	}()
 	<-entered
 	cancel()
 	select {
@@ -84,7 +87,10 @@ func TestLiveTabCommandCanceledLastCloseKeepsOldTarget(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	result := make(chan error, 1)
-	go func() { _, _, closeErr := m.CloseTabContext(ctx, testSessionID, 0); result <- closeErr }()
+	go func() {
+		_, _, closeErr := m.CloseTabContext(ctx, testSessionID, testTabIDAt(m, testSessionID, 0))
+		result <- closeErr
+	}()
 	<-entered
 	oldErr := old.Err()
 	cancel()
@@ -155,7 +161,7 @@ func TestLiveTabCommandSerializesConcurrentSwitches(t *testing.T) {
 	require.NoError(t, err)
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
-	m.tabFocusFn = func(ctx context.Context, _ ...chromedp.Action) error {
+	m.tabFocusFn = func(ctx context.Context, _ ...tabAction) error {
 		once.Do(func() { close(entered) })
 		select {
 		case <-ctx.Done():
@@ -165,12 +171,18 @@ func TestLiveTabCommandSerializesConcurrentSwitches(t *testing.T) {
 		}
 	}
 	first := make(chan error, 1)
-	go func() { _, firstErr := m.SwitchTabContext(context.Background(), testSessionID, 0); first <- firstErr }()
+	go func() {
+		_, firstErr := m.SwitchTabContext(context.Background(), testSessionID, testTabIDAt(m, testSessionID, 0))
+		first <- firstErr
+	}()
 	<-entered
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	second := make(chan error, 1)
-	go func() { _, secondErr := m.SwitchTabContext(ctx, testSessionID, 1); second <- secondErr }()
+	go func() {
+		_, secondErr := m.SwitchTabContext(ctx, testSessionID, testTabIDAt(m, testSessionID, 1))
+		second <- secondErr
+	}()
 	received := false
 	select {
 	case resultErr := <-second:
@@ -197,8 +209,8 @@ func TestLiveTabCommandFocusFailureIsReportedAfterCommittedSwitch(t *testing.T) 
 	_, err = m.OpenTab(testSessionID)
 	require.NoError(t, err)
 	failure := errors.New("Chrome rejected foreground request")
-	m.tabFocusFn = func(context.Context, ...chromedp.Action) error { return failure }
-	_, err = m.SwitchTabContext(context.Background(), testSessionID, 0)
+	m.tabFocusFn = func(context.Context, ...tabAction) error { return failure }
+	_, err = m.SwitchTabContext(context.Background(), testSessionID, testTabIDAt(m, testSessionID, 0))
 	require.ErrorIs(t, err, failure, "foreground failure must not be reported as command success")
 	_, active, err := m.ListTabs(testSessionID)
 	require.NoError(t, err)

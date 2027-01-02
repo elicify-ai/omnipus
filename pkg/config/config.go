@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -285,7 +286,25 @@ func (c *Config) Clone() (*Config, error) {
 		clone.RegisterSensitiveValues(registered)
 	}
 	clone.CopyChannelOrderFrom(c)
+	clone.carryUnsavedFieldsFrom(c)
 	return clone, nil
+}
+
+// carryUnsavedFieldsFrom copies the fields that are never written to
+// config.json, which Clone's JSON round-trip therefore leaves out.
+// TestConfigClone_CarriesEveryField names one that is missing here.
+func (c *Config) carryUnsavedFieldsFrom(source *Config) {
+	c.Agents.Defaults.RestrictToWorkspace = source.Agents.Defaults.RestrictToWorkspace
+	c.Agents.Defaults.AllowReadOutsideWorkspace = source.Agents.Defaults.AllowReadOutsideWorkspace
+	c.Agents.Defaults.MaxToolIterationsKeyMissing = source.Agents.Defaults.MaxToolIterationsKeyMissing
+	c.Sandbox.AuditLogFromDefault = source.Sandbox.AuditLogFromDefault
+	c.SkippedAgentIDs = slices.Clone(source.SkippedAgentIDs)
+	if source.UnknownFields != nil {
+		c.UnknownFields = make(map[string]json.RawMessage, len(source.UnknownFields))
+		for key, raw := range source.UnknownFields {
+			c.UnknownFields[key] = bytes.Clone(raw)
+		}
+	}
 }
 
 // MergeChannelPoliciesIntoBindings converts OmnipusChannelPolicy routing rules
@@ -993,9 +1012,13 @@ type AgentDefaults struct {
 	// 2026-10-19): an agent's chain is exactly its own configured pairs. A
 	// stale key in config.json is ignored with one load-time WARN
 	// (migration.go::warnRemovedModelFallbacks).
-	ImageModel          string   `json:"image_model,omitempty"           env:"OMNIPUS_AGENTS_DEFAULTS_IMAGE_MODEL"`
-	ImageModelFallbacks []string `json:"image_model_fallbacks,omitempty"`
-	MaxTokens           int      `json:"max_tokens"                      env:"OMNIPUS_AGENTS_DEFAULTS_MAX_TOKENS"`
+	// The keys image_model and image_model_fallbacks are retired (#2310 FR-06):
+	// they are no fields here, so a saved file that holds them loads like one
+	// with any other unknown key in this object.
+	// ImageCreationModel is the image model all agents use; nil = none chosen
+	// (#2310). A pointer, so that null clears it.
+	ImageCreationModel *ImageCreationModel `json:"image_creation_model,omitempty"`
+	MaxTokens          int                 `json:"max_tokens"                      env:"OMNIPUS_AGENTS_DEFAULTS_MAX_TOKENS"`
 	// context_window was deleted by ADR-066 D2 (FR-004, T066-09). The global
 	// default lives in ContextSettings.DefaultContextWindow (the `context`
 	// key, D9) and every agent's window is resolved by the D2 ladder
@@ -1579,7 +1602,7 @@ type GatewayConfig struct {
 	// Tool approval configuration (FR-016, SC-006).
 	// ToolApprovalTimeout is the seconds to wait for a user to approve/deny a
 	// tool call before auto-denying. 0 or negative uses the default (600 s —
-	// gateway.go::defaultToolApprovalTimeout, raised from 300 s per #594).
+	// DefaultToolApprovalTimeout, raised from 300 s per #594).
 	// Expiry always fails CLOSED: the call is denied with reason "timeout",
 	// never approved.
 	ToolApprovalTimeout int `json:"tool_approval_timeout,omitempty" env:"OMNIPUS_TOOL_APPROVAL_TIMEOUT"`
@@ -2102,9 +2125,8 @@ type BrowserToolConfig struct {
 	LiveViewEnabled bool `json:"live_view_enabled" env:"OMNIPUS_TOOLS_BROWSER_LIVE_VIEW_ENABLED"`
 	// TakeControlEnabled gates interactive input injection on top of
 	// LiveViewEnabled (ADR-038 D6). Defaults to true. Setting this false
-	// keeps the live view watch-only: browser_control{action:"take"} is
-	// refused with browser_status(error) even though the screencast itself
-	// still streams.
+	// keeps the live view watch-only: every input, tab and address command is
+	// refused with browser_status(error) while the picture goes on.
 	TakeControlEnabled bool `json:"take_control_enabled" env:"OMNIPUS_TOOLS_BROWSER_TAKE_CONTROL_ENABLED"`
 	// WebRTCEnabled gates the ADR-047 WebRTC media path (audio+video via the
 	// gateway's Pion SFU relay) on top of LiveViewEnabled. Defaults to true.
@@ -2318,35 +2340,6 @@ type BrowserToolConfig struct {
 	// with CPU to spare — see WarmCaptureAtBoot's cost note. Ignored entirely
 	// when WarmCaptureAtBoot is false.
 	WarmCaptureIdleSec int `json:"warm_capture_idle_sec" env:"OMNIPUS_TOOLS_BROWSER_WARM_CAPTURE_IDLE_SEC"`
-
-	// ControlIdleReleaseSec (ADR-085 FR-031a) is how long a held browser
-	// wheel may sit with no proof of life — no input, no attach/detach, no
-	// ViewerHeartbeat, no live media track — before the registry's sweeper
-	// releases it back to the agent. Matches LeaseWaitSec / IdleTTLSec's
-	// naming directly above in this same block. Default 900 seconds.
-	//
-	// Like IdleTTLSec, an unset (zero) field means the shipped default —
-	// "unset means 0" is never the rule this package uses (see
-	// EffectiveIdleCloseTTL / EffectiveCacheTrimInterval above and
-	// EffectiveLeaseWaitSec in lease_wait_clamp.go, none of which have a
-	// pkg/config/defaults.go entry either — the browser-control-handover
-	// spec's own §"Deployment / runtime" is explicit that this key follows
-	// the same "translation happens at the reader" rule and takes NO
-	// defaults.go entry, unlike the judge budget keys below).
-	//
-	// The spec's prose also says "0 disables expiry, for an operator who
-	// genuinely wants an indefinite hold" — but a plain Go int cannot tell
-	// an omitted key apart from an explicit 0 (both decode to the zero
-	// value), so treating 0 as "disable" would silently disable the safety
-	// window on every fresh install (no defaults.go entry means a
-	// freshly-seeded config.json carries exactly 0 here) and defeat the
-	// entire point of FR-031a. EffectiveControlIdleReleaseSec below resolves
-	// that tension by using a NEGATIVE value as the explicit "disable
-	// expiry" sentinel instead of 0 — an operator who wants an indefinite
-	// hold sets e.g. -1. This is a deliberate deviation from the spec's
-	// literal wording, reported as a spec defect rather than silently
-	// implemented either way.
-	ControlIdleReleaseSec int `json:"control_idle_release" env:"OMNIPUS_TOOLS_BROWSER_CONTROL_IDLE_RELEASE"`
 }
 
 type SearchCacheConfig struct {

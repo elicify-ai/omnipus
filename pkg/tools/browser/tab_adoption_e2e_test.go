@@ -151,13 +151,17 @@ func TestExecute_OpenTab_RealChromium_OpensBlankTab(t *testing.T) {
 	require.False(t, openRes.IsError, "browser_open_tab (no url) must succeed; got: %s", openRes.ForLLM)
 	openData := decodeJSON(t, openRes.ForLLM)
 	assert.Equal(t, true, openData["success"])
-	assert.EqualValues(t, 1, openData["active_index"], "the new tab must be tab index 1")
 
 	tabs, activeIdx, err := mgr.ListTabs(testSessionID)
 	require.NoError(t, err)
 	require.Len(t, tabs, 2, "browser_open_tab must ADD a tab, not reuse the current one")
 	assert.Equal(t, 1, activeIdx, "the new tab must become active")
 	assert.True(t, tabs[1].Active)
+	require.NotEmpty(t, tabs[1].ID, "the manager lists the new tab's ID")
+	require.NotEqual(t, tabs[0].ID, tabs[1].ID, "the previous tab has a different ID")
+	require.Equal(t, tabs[1].ID, openData["tab_id"], "the result names the new active tab")
+	require.NotContains(t, openData, "active_index")
+	require.NotContains(t, openData, "active_tab_id", "the opened tab itself is active")
 
 	// Tab 0's content must be untouched — proves this genuinely opened a
 	// SECOND tab rather than navigating the existing one away.
@@ -166,7 +170,7 @@ func TestExecute_OpenTab_RealChromium_OpensBlankTab(t *testing.T) {
 	tab0Ctx, err := mgr.Session(testSessionID)
 	require.NoError(t, err)
 	var heading string
-	require.NoError(t, chromedp.Run(tab0Ctx, chromedp.Text("h1", &heading, chromedp.ByQuery)))
+	require.NoError(t, runTab(tab0Ctx, tabRead(chromedp.Text(chromedp.CSS("h1")), &heading)))
 	assert.Equal(
 		t,
 		"Contact",

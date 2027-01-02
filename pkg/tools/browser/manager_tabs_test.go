@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
@@ -316,12 +317,9 @@ func TestListTabs_DelegatesAndNeverReturnsSilentEmpty(t *testing.T) {
 		})
 	}
 
-	// The structural half: the literal `return nil, 0, nil` — the silent
-	// empty-success shape — must not exist anywhere in the manager*.go family
-	// any more. The scan reads the whole family, not manager.go by name, so a
-	// ListTabs that moves between siblings cannot smuggle the shape back in.
-	assert.NotContains(t, readManagerSourcesForTest(t), "return nil, 0, nil",
-		"the manager*.go family must not return the silent nil,0,nil empty-success shape once ListTabsState exists (§5)")
+	// Reject the three-result empty-success shape anywhere in the manager
+	// source family without mistaking a longer error return for it (§5).
+	requireNoSilentEmptyManagerTabReturns(t)
 }
 
 // --- FR-080's payload half --------------------------------------------------
@@ -450,13 +448,13 @@ func TestSwitchTab_WithAViewportAppliedRecapturesOnceWithTheVerifiedSize(t *test
 	lv.mu.Lock()
 	lv.lastRequestedW, lv.lastRequestedH, lv.lastRequestedScale = 633, 686, 2
 	previous := lv.runCDP
-	lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+	lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 		switch a := actions[0].(type) {
 		case layoutMetricsAction:
 			*a.w, *a.h = 633, 686
 		case viewportFrameGeometryAction:
 			*a.width, *a.height, *a.scale = 633, 686, 2
-		case documentPaintAction, chromedp.ActionFunc:
+		case documentPaintAction, tabActionFunc:
 			return previous(ctx, timeout, actions...)
 		}
 		return nil
@@ -560,13 +558,13 @@ func TestOpenTab_FailedLoad_DoesNotStrandTheTabOnTheTarget(t *testing.T) {
 	defer cancel()
 
 	var location string
-	require.NoError(t, chromedp.Run(readCtx, chromedp.Location(&location)))
+	require.NoError(t, runTab(readCtx, tabRead(chromedp.Location(), &location)))
 	require.NotContains(t, location, "/stall",
 		"the new tab was left parked on the failed target")
 }
 
 // TestDeHeadlessUA verifies the User-Agent de-Headless rewrite used by
-// applyStealth removes the biggest automation giveaway (the "HeadlessChrome"
+// removeHeadlessToken removes the biggest automation giveaway (the "HeadlessChrome"
 // / "Headless" token) while leaving a normal UA untouched.
 func TestDeHeadlessUA(t *testing.T) {
 	cases := []struct {
@@ -646,7 +644,7 @@ func TestSwitchTab_ActivatesBeforeNotifyingTabsChanged(t *testing.T) {
 
 	var mu sync.Mutex
 	var order []string
-	m.tabFocusFn = func(_ context.Context, actions ...chromedp.Action) error {
+	m.tabFocusFn = func(_ context.Context, actions ...tabAction) error {
 		if focusTreatment(actions) != "foreground" {
 			return nil // the release-of-focus half; ordering here is about activation
 		}
@@ -736,7 +734,7 @@ func TestSwitchTab_ActivatesUnderNoManagerLock(t *testing.T) {
 	m := newTestManagerWithFakeTabs(t)
 
 	var reentered atomic.Bool
-	m.tabFocusFn = func(context.Context, ...chromedp.Action) error {
+	m.tabFocusFn = func(context.Context, ...tabAction) error {
 		// Would deadlock if SwitchTab held m.mu across the activation.
 		if _, _, err := m.ListTabs(testSessionID); err == nil {
 			reentered.Store(true)
@@ -794,7 +792,7 @@ func TestRunTabFocusCDP_NonChromedpContextDoesNotAllocate(t *testing.T) {
 	cfg, err := DefaultConfig()
 	require.NoError(t, err)
 	m := &BrowserManager{cfg: cfg}
-	err = m.runTabFocusCDP(context.Background(), page.BringToFront())
+	err = m.runTabFocusCDP(context.Background(), newTabCommand(page.BringToFront, cdp.Empty{}))
 	require.NoError(t, err, "a non-chromedp context must be a no-op, not a new Chrome")
 }
 
@@ -813,7 +811,7 @@ func TestRunTabFocusCDP_UnattachedChromedpContextDoesNotAllocate(t *testing.T) {
 	c := chromedp.FromContext(ctx)
 	require.NotNil(t, c, "NewContext must install a chromedp context")
 	require.Nil(t, c.Target, "a never-Run NewContext must have no Target — that is the fake-tab shape")
-	err = m.runTabFocusCDP(ctx, page.BringToFront())
+	err = m.runTabFocusCDP(ctx, newTabCommand(page.BringToFront, cdp.Empty{}))
 	require.NoError(t, err, "an unattached chromedp context must be a no-op, not a new Chrome")
 }
 
@@ -826,7 +824,7 @@ func TestSwitchTab_ActivationPrecedesTabsChangedNotification(t *testing.T) {
 	m := newTestManagerWithFakeTabs(t)
 	rec := &chainRecorder{}
 
-	m.tabFocusFn = func(_ context.Context, actions ...chromedp.Action) error {
+	m.tabFocusFn = func(_ context.Context, actions ...tabAction) error {
 		if focusTreatment(actions) == "foreground" {
 			rec.add("chrome-activated")
 		}
@@ -867,7 +865,7 @@ func TestSwitchTab_EverySwitchActivatesAndNotifies(t *testing.T) {
 	m := newTestManagerWithFakeTabs(t)
 	rec := &chainRecorder{}
 
-	m.tabFocusFn = func(_ context.Context, actions ...chromedp.Action) error {
+	m.tabFocusFn = func(_ context.Context, actions ...tabAction) error {
 		if focusTreatment(actions) == "foreground" {
 			rec.add("activate")
 		}
@@ -912,7 +910,7 @@ func TestSwitchTab_ActivatesTabMatchingResolvedSession(t *testing.T) {
 	// context for later comparison is exactly the pattern that lint discourages.
 	var mu sync.Mutex
 	activatedCtxs := make([]context.Context, 0, 1)
-	m.tabFocusFn = func(tabCtx context.Context, actions ...chromedp.Action) error {
+	m.tabFocusFn = func(tabCtx context.Context, actions ...tabAction) error {
 		if focusTreatment(actions) != "foreground" {
 			return nil
 		}
@@ -1008,7 +1006,7 @@ func TestSwitchTab_SlowActivationDoesNotBlockOtherSessions(t *testing.T) {
 	// as SwitchTab (review finding F9 — opening a tab moves the active tab
 	// too), so a hook that blocks forever would hang the setup instead of the
 	// switch this test is about.
-	m.tabFocusFn = func(context.Context, ...chromedp.Action) error {
+	m.tabFocusFn = func(context.Context, ...tabAction) error {
 		select {
 		case entered <- struct{}{}:
 		default:
@@ -1355,7 +1353,7 @@ func TestOpenTab_RealChromium_SecondTabSharesSameBrowser(t *testing.T) {
 
 	tab0Ctx, err := mgr.Session(testSessionID)
 	require.NoError(t, err)
-	require.NoError(t, chromedp.Run(tab0Ctx, chromedp.Navigate(srv.URL)))
+	require.NoError(t, runTab(tab0Ctx, tabStep(chromedp.Navigate(srv.URL))))
 
 	tab1, err := mgr.OpenTab(testSessionID)
 	require.NoError(t, err,
@@ -1374,7 +1372,7 @@ func TestOpenTab_RealChromium_SecondTabSharesSameBrowser(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, sameChromedpContext(tab0Ctx, tab1Ctx), "tab 0 and tab 1 must be distinct chromedp contexts")
 	var title string
-	require.NoError(t, chromedp.Run(tab1Ctx, chromedp.Navigate(srv.URL), chromedp.Title(&title)),
+	require.NoError(t, runTab(tab1Ctx, tabStep(chromedp.Navigate(srv.URL)), tabRead(chromedp.Title(), &title)),
 		"tab 1 must be able to navigate — it is a real, independently-usable tab in the running browser")
 	assert.Equal(t, "Contact", title)
 
@@ -1387,7 +1385,7 @@ func TestOpenTab_RealChromium_SecondTabSharesSameBrowser(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, sameChromedpContext(tab0Ctx, tab0CtxAgain), "Session must follow SwitchTab back to the original tab 0 context")
 	var heading string
-	require.NoError(t, chromedp.Run(tab0CtxAgain, chromedp.Text("h1", &heading, chromedp.ByQuery)))
+	require.NoError(t, runTab(tab0CtxAgain, tabRead(chromedp.Text(chromedp.CSS("h1")), &heading)))
 	assert.Equal(t, "Contact", heading)
 }
 
@@ -1439,12 +1437,12 @@ func TestCloseTab_RealChromium_ClosingTab0KeepsBrowserAndSurvivorAlive(t *testin
 	var title string
 	require.NoError(
 		t,
-		chromedp.Run(survivorCtx, chromedp.Navigate(srv.URL+"/booked"), chromedp.Title(&title)),
+		runTab(survivorCtx, tabStep(chromedp.Navigate(srv.URL+"/booked")), tabRead(chromedp.Title(), &title)),
 		"the surviving tab must still be able to navigate after tab 0 was closed — the browser must not have died",
 	)
 	assert.Equal(t, "Booked", title)
 	var heading string
-	require.NoError(t, chromedp.Run(survivorCtx, chromedp.Text("#sched", &heading, chromedp.ByQuery)))
+	require.NoError(t, runTab(survivorCtx, tabRead(chromedp.Text(chromedp.CSS("#sched")), &heading)))
 	assert.Equal(t, "Scheduling", heading)
 
 	// And via the actual browser_get_text TOOL path too (not just raw
@@ -1472,13 +1470,13 @@ func TestSwitchTab_RealChromium_SessionFollowsActiveTab(t *testing.T) {
 
 	tab0Ctx, err := mgr.Session(testSessionID)
 	require.NoError(t, err)
-	require.NoError(t, chromedp.Run(tab0Ctx, chromedp.Navigate(srv.URL)))
+	require.NoError(t, runTab(tab0Ctx, tabStep(chromedp.Navigate(srv.URL))))
 
 	_, err = mgr.OpenTab(testSessionID)
 	require.NoError(t, err)
 	tab1Ctx, err := mgr.Session(testSessionID)
 	require.NoError(t, err)
-	require.NoError(t, chromedp.Run(tab1Ctx, chromedp.Navigate(srv.URL+"/booked")))
+	require.NoError(t, runTab(tab1Ctx, tabStep(chromedp.Navigate(srv.URL+"/booked"))))
 
 	require.False(t, sameChromedpContext(tab0Ctx, tab1Ctx), "tab 0 and tab 1 must be distinct chromedp contexts")
 
@@ -1488,7 +1486,7 @@ func TestSwitchTab_RealChromium_SessionFollowsActiveTab(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, sameChromedpContext(tab0Ctx, followedCtx), "Session(default) must follow SwitchTab back to tab 0")
 	var title string
-	require.NoError(t, chromedp.Run(followedCtx, chromedp.Title(&title)))
+	require.NoError(t, runTab(followedCtx, tabRead(chromedp.Title(), &title)))
 	assert.Equal(t, "Contact", title, "tab 0 must still show its OWN page (Contact), not tab 1's (Booked)")
 
 	_, err = mgr.SwitchTab(testSessionID, 1)
@@ -1497,7 +1495,7 @@ func TestSwitchTab_RealChromium_SessionFollowsActiveTab(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, sameChromedpContext(tab1Ctx, followedCtx2), "Session(default) must follow SwitchTab to tab 1")
 	var title2 string
-	require.NoError(t, chromedp.Run(followedCtx2, chromedp.Title(&title2)))
+	require.NoError(t, runTab(followedCtx2, tabRead(chromedp.Title(), &title2)))
 	assert.Equal(t, "Booked", title2, "tab 1 must retain ITS own navigation state independent of tab 0")
 }
 
@@ -1524,7 +1522,7 @@ func TestCloseTab_RealChromium_ActiveTabClose_LiveViewFollowsSurvivorNoFalseDeat
 
 	tab0Ctx, err := mgr.Session(testSessionID)
 	require.NoError(t, err)
-	require.NoError(t, chromedp.Run(tab0Ctx, chromedp.Navigate(srv.URL)))
+	require.NoError(t, runTab(tab0Ctx, tabStep(chromedp.Navigate(srv.URL))))
 
 	tab1, err := mgr.OpenTab(testSessionID)
 	require.NoError(t, err)
@@ -1539,9 +1537,8 @@ func TestCloseTab_RealChromium_ActiveTabClose_LiveViewFollowsSurvivorNoFalseDeat
 		statusMu.Unlock()
 	}
 
-	controlledByOther, err := mgr.Live().Attach(testSessionID, "viewer1", onStatus, nil, nil)
+	err = mgr.Live().Attach(testSessionID, "viewer1", onStatus, nil)
 	require.NoError(t, err)
-	require.False(t, controlledByOther)
 	t.Cleanup(func() { mgr.Live().Detach(testSessionID, "viewer1") })
 
 	tab1Ctx, err := mgr.Session(testSessionID)
@@ -1615,14 +1612,14 @@ func TestCloseTab_RealChromium_TargetGenuinelyClosedInChrome(t *testing.T) {
 	// --- Set up two real tabs and record Chrome's OWN target IDs for both. ---
 	tab0Ctx, err := mgr.Session(testSessionID)
 	require.NoError(t, err)
-	require.NoError(t, chromedp.Run(tab0Ctx, chromedp.Navigate(srv.URL)))
+	require.NoError(t, runTab(tab0Ctx, tabStep(chromedp.Navigate(srv.URL))))
 	tab0ID := chromeTargetIDOf(t, tab0Ctx)
 
 	_, err = mgr.OpenTab(testSessionID)
 	require.NoError(t, err)
 	tab1Ctx, err := mgr.Session(testSessionID)
 	require.NoError(t, err)
-	require.NoError(t, chromedp.Run(tab1Ctx, chromedp.Navigate(srv.URL+"/booked")))
+	require.NoError(t, runTab(tab1Ctx, tabStep(chromedp.Navigate(srv.URL+"/booked"))))
 	tab1ID := chromeTargetIDOf(t, tab1Ctx)
 	require.NotEqual(t, tab0ID, tab1ID, "sanity: two distinct tabs must have two distinct real CDP TargetIDs")
 
@@ -1881,7 +1878,7 @@ func TestCloseTab_CancelsTheClosedTabsContext(t *testing.T) {
 
 // --- ADR-041 fix F3: passive Target.targetCreated listener re-arm ---
 //
-// chromedp.ListenTarget's registration is scoped to the ctx it was given, so
+// listenTab's registration is scoped to the ctx it was given, so
 // closing the tab whose ctx currently holds the ADR-041 D2 passive listener
 // silently ends new-tab detection forever unless something re-installs it on
 // whichever tab becomes the new tab 0. installTargetListenerLocked does this
@@ -2487,64 +2484,4 @@ func TestSetTabsChangedFunc_NeverInvokedWithLockHeld(t *testing.T) {
 	default:
 		t.Fatal("tabs-changed callback never completed — possible deadlock calling back into the manager")
 	}
-}
-
-// TestOpenTab_IsTheControlGateEscapeHatch is D-G's requirement, asserted from
-// the production path: with a human holding the wheel, browser_open_tab must
-// NOT come back as a deferral — it must reach the browser and fail on the
-// unreachable CDP endpoint, exactly like an ungated tool.
-//
-// Why it is worth its own test rather than a row in a table. The agent is
-// told, in three separate places (browser_handover's tool description, its
-// success message and its FR-052 refusal message), that opening a new tab is
-// the way to keep working while the operator holds the wheel. Before D-G's
-// carve-out landed, browser_open_tab went through controlledResult like every
-// other write verb and returned a deferral — the instruction was unfollowable,
-// and nothing failed to say so. This test is what makes that promise
-// falsifiable.
-//
-// BDD: Given a human viewer currently controls the live browser session,
-// When browser_open_tab's Execute is called,
-// Then the result is NOT a control-gate deferral.
-func TestOpenTab_IsTheControlGateEscapeHatch(t *testing.T) {
-	registry, mgr := newPermissiveRegistry(t, controlTestCfg(t))
-	ctx := context.Background()
-
-	require.True(t, mgr.Live().TakeControl(testSessionID, "human-viewer"),
-		"test setup: taking control must succeed on an uncontrolled session")
-	require.True(t, mgr.Live().IsStoodDown(testSessionID),
-		"test setup: the take must actually have stood the tab set down, or this test proves nothing")
-
-	result := mustGetTool(t, registry, "browser_open_tab").Execute(ctx, map[string]any{})
-	require.NotNil(t, result)
-	assert.NotContains(t, result.ForLLM, "human is currently controlling",
-		"D-G: browser_open_tab must not defer while the wheel is held; got: %s", result.ForLLM)
-	assert.NotContains(t, result.ForLLM, `"deferred":true`,
-		"D-G: browser_open_tab must not defer while the wheel is held; got: %s", result.ForLLM)
-	assert.Nil(t, result.Deferred,
-		"D-G: the structural deferral signal the turn engine's ledger reads must be absent too; got: %+v",
-		result.Deferred)
-	assert.True(t, result.IsError,
-		"browser_open_tab must have gone on to attempt real execution and failed on the unreachable "+
-			"CDP endpoint — a non-error, non-deferral result would mean it short-circuited somewhere "+
-			"else and this test proves nothing; got: %s", result.ForLLM)
-}
-
-// TestOpenTab_IsExcludedFromTheEngineShortCircuitSet is the other half of
-// D-G's carve-out. ControlGatedToolNames() is consumed once, at construction,
-// by pkg/agent/browser_deferral.go to build the FR-016 set the TURN ENGINE
-// short-circuits before dispatch after three deferrals in one turn. A held
-// wheel produces exactly those three deferrals, so leaving browser_open_tab in
-// that set would slam the escape hatch shut from the engine side on precisely
-// the turn the agent needs it — with the gate itself never consulted.
-func TestOpenTab_IsExcludedFromTheEngineShortCircuitSet(t *testing.T) {
-	names := ControlGatedToolNames()
-	require.NotEmpty(t, names, "an empty roster would pass the exclusion assertion vacuously")
-	assert.NotContains(t, names, "browser_open_tab",
-		"D-G: the engine's short-circuit set must not contain the one tool the gate lets through")
-	// Differentiation: a sibling write verb that is NOT the escape hatch must
-	// still be in the set, so this cannot pass by the roster being broken.
-	assert.Contains(t, names, "browser_switch_tab",
-		"the roster must still carry the gated tab verbs — an empty/broken roster would make the "+
-			"exclusion above meaningless")
 }

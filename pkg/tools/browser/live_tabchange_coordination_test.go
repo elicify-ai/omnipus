@@ -26,9 +26,8 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/page"
-	"github.com/chromedp/chromedp"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -103,9 +102,10 @@ func TestOnTabsChanged_BurstOfTabChangesStillReachesTheLastTab(t *testing.T) {
 	tabC, cancelC := context.WithCancel(context.WithValue(context.Background(), viewportTargetTestKey{}, "C"))
 	t.Cleanup(cancelC)
 
-	entry := &tabEntry{ctx: tabB, cancel: cancelB, targetID: "burst-B"}
+	entry := &tabEntry{ctx: tabB, cancel: cancelB, targetID: "burst-B", id: "t-burst-b"}
 	mgr := &BrowserManager{
 		started:  true,
+		cfg:      BrowserConfig{LiveViewEnabled: true, TakeControlEnabled: true},
 		sessions: map[string]*sessionEntry{"s1": {tabs: []*tabEntry{entry}, activeIdx: 0}},
 	}
 	relay := &fakeRelay{}
@@ -123,6 +123,7 @@ func TestOnTabsChanged_BurstOfTabChangesStillReachesTheLastTab(t *testing.T) {
 		sawB     = make(chan struct{})
 		sawBOnce sync.Once
 	)
+	var clicks orderLog
 	var releaseOnce sync.Once
 	releaseB := func() { releaseOnce.Do(func() { close(holdB) }) }
 	t.Cleanup(releaseB)
@@ -131,14 +132,18 @@ func TestOnTabsChanged_BurstOfTabChangesStillReachesTheLastTab(t *testing.T) {
 		sessionID:          "s1",
 		viewers:            make(map[string]struct{}),
 		statusSinks:        make(map[string]StatusSink),
-		controlSinks:       make(map[string]ControlSink),
 		tabsSinks:          make(map[string]TabsSink),
-		lastKnownActiveCtx: tabA,
 		lastRequestedW:     633,
 		lastRequestedH:     686,
 		lastRequestedScale: 2,
 	}
-	lv.runCDP = func(ctx context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	registry := &LiveViewRegistry{mgr: mgr, views: map[string]*LiveView{lv.sessionID: lv}}
+	lv.runCDP = func(ctx context.Context, _ time.Duration, actions ...tabAction) error {
+		for _, action := range actions {
+			if mouse, ok := commandParams[input.DispatchMouseEventParams](action); ok {
+				clicks.add(fmt.Sprintf("%s:%s:%g,%g", ctx.Value(viewportTargetTestKey{}), mouse.Type, mouse.X, mouse.Y))
+			}
+		}
 		switch a := actions[0].(type) {
 		case windowBoundsAction:
 			mu.Lock()
@@ -164,6 +169,8 @@ func TestOnTabsChanged_BurstOfTabChangesStillReachesTheLastTab(t *testing.T) {
 		return nil
 	}
 
+	lv.attach(tabA, "viewer", nil, nil)
+	t.Cleanup(func() { lv.detach("viewer") })
 	lv.onTabsChanged(nil, 0) // switch to B
 	select {
 	case <-sawB:
@@ -174,7 +181,7 @@ func TestOnTabsChanged_BurstOfTabChangesStillReachesTheLastTab(t *testing.T) {
 	// C becomes active while B's re-apply is still in flight.
 	mgr.mu.Lock()
 	entry.ctx = tabC
-	entry.targetID = "burst-C"
+	entry.targetID, entry.id = "burst-C", "t-burst-c"
 	mgr.mu.Unlock()
 	lv.onTabsChanged(nil, 0)
 
@@ -199,11 +206,17 @@ func TestOnTabsChanged_BurstOfTabChangesStillReachesTheLastTab(t *testing.T) {
 		return !lv.viewportReapplyInFlight
 	}, 5*time.Second, 10*time.Millisecond, "the re-apply worker never finished")
 
-	lv.mu.Lock()
-	defer lv.mu.Unlock()
-	assert.Equal(t, 640, lv.cssViewportW,
-		"input must be mapped through the geometry of the tab that is actually active")
-	assert.Equal(t, 480, lv.cssViewportH)
+	// Send a full click through the same live-input entry point as the panel.
+	// At the browser protocol edge, the 320x240 capture maps (100,75) to
+	// (200,150) on C, not to B's (250,187.5).
+	for _, kind := range []string{"mouse_down", "mouse_up"} {
+		err := registry.InputContext(t.Context(), lv.sessionID, "viewer", LiveInput{
+			Kind: kind, TabID: "t-burst-c", Button: "left", HasXY: true, X: 100, Y: 75, CaptureWidth: 320, CaptureHeight: 240,
+		})
+		require.NoError(t, err, kind)
+	}
+	require.Equal(t, []string{"C:mousePressed:200,150", "C:mouseReleased:200,150"}, clicks.snapshot(),
+		"both halves of the click must reach C with C's geometry")
 }
 
 // --- F3: the re-assert belongs on the path users take every time ------------
@@ -223,9 +236,9 @@ func newAttachedLiveManager(t *testing.T) (*BrowserManager, *LiveView, *CaptureS
 	}
 	lv := m.live.view(testSessionID)
 	order := &orderLog{}
-	m.tabFocusFn = func(_ context.Context, actions ...chromedp.Action) error {
+	m.tabFocusFn = func(_ context.Context, actions ...tabAction) error {
 		for _, action := range actions {
-			if _, ok := action.(*page.BringToFrontParams); ok {
+			if isPlainCommand(action, page.BringToFront.Method) {
 				order.add("focus")
 			}
 		}
@@ -234,16 +247,16 @@ func newAttachedLiveManager(t *testing.T) (*BrowserManager, *LiveView, *CaptureS
 	executor := liveInputExecutor(func(_ context.Context, method string, _, result any) error {
 		switch method {
 		case "Page.getFrameTree":
-			fixtureValue[*page.GetFrameTreeReturns](result).FrameTree = &page.FrameTree{Frame: &cdp.Frame{ID: "main", LoaderID: "loaded"}}
+			fixtureValue[*page.GetFrameTreeResult](result).FrameTree = &page.FrameTree{Frame: &cdp.Frame{ID: "main", LoaderID: "loaded"}}
 		case "Page.createIsolatedWorld":
-			fixtureValue[*page.CreateIsolatedWorldReturns](result).ExecutionContextID = 71
+			fixtureValue[*page.CreateIsolatedWorldResult](result).ExecutionContextID = 71
 		case "Runtime.evaluate":
 		default:
 			return fmt.Errorf("unexpected tab fixture protocol command %s", method)
 		}
 		return nil
 	})
-	lv.runCDP = func(ctx context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	lv.runCDP = func(ctx context.Context, _ time.Duration, actions ...tabAction) error {
 		for _, action := range actions {
 			switch a := action.(type) {
 			case viewportFrameGeometryAction:
@@ -251,15 +264,15 @@ func newAttachedLiveManager(t *testing.T) (*BrowserManager, *LiveView, *CaptureS
 				order.add("measure")
 			case layoutMetricsAction:
 				*a.w, *a.h = 800, 600
-			case documentPaintAction, chromedp.ActionFunc:
-				if runErr := action.Do(cdp.WithExecutor(ctx, executor)); runErr != nil {
+			case documentPaintAction, tabActionFunc:
+				if runErr := action.Do(ctx, executor); runErr != nil {
 					return runErr
 				}
 			}
 		}
 		return nil
 	}
-	_, err = m.live.AttachContext(context.Background(), testSessionID, "viewer-1", nil, nil, nil)
+	err = m.live.AttachContext(context.Background(), testSessionID, "viewer-1", nil, nil)
 	require.NoError(t, err)
 	// Discovery belongs to the already-loaded fake page, before capture starts.
 	// Do not leave an asynchronous initial query holding an empty response.

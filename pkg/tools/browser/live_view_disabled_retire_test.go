@@ -11,22 +11,34 @@ package browser
 // connection.
 
 import (
+	"context"
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/target"
 	"github.com/stretchr/testify/require"
 )
 
 func TestLiveViewRetireAllForDisabledBrowsing(t *testing.T) {
 	m := newTestManagerWithFakeTabs(t)
+	// These tabs have no browser that the live view could ask for the page. It
+	// would tell the viewers that, sometimes before the browsing is switched off.
+	newTab := m.createTabFn
+	m.createTabFn = func(allocCtx context.Context, id target.ID) (*tabEntry, error) {
+		tab, err := newTab(allocCtx, id)
+		if err == nil {
+			tab.ctx, tab.cancel = context.WithCancel(context.Background())
+		}
+		return tab, err
+	}
 	reg := m.Live()
 
 	// Two viewers on two tab sets — the retire must reach every one of them.
 	statuses := make(chan string, 4)
-	_, err := reg.Attach(testSessionID, "viewer-off-1", func(msg string) { statuses <- msg }, nil, nil)
+	err := reg.Attach(testSessionID, "viewer-off-1", func(msg string) { statuses <- msg }, nil)
 	require.NoError(t, err, "instrument: the fake-tab manager must attach without Chrome")
 	second := testSessionID + "-second"
-	_, err = reg.Attach(second, "viewer-off-2", func(msg string) { statuses <- msg }, nil, nil)
+	err = reg.Attach(second, "viewer-off-2", func(msg string) { statuses <- msg }, nil)
 	require.NoError(t, err, "instrument: the second tab set must attach too")
 
 	sentence := ErrBrowsingDisabled.Error()

@@ -11,69 +11,91 @@
 package browser
 
 import (
-	"context"
 	"strings"
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
-// TestPressKey_RejectsTextLocatorByName is FR-004's press_key row.
-//
-// `key` is the VALUE dispatched, so `text` collides with it exactly the way
-// browser_type's does. The requirement is not merely "text is ignored" — it is
-// that the refusal NAMES the field, because an agent whose text locator was
-// silently dropped would see the key go somewhere it did not choose and have
-// nothing to read that explains why.
-func TestPressKey_RejectsTextLocatorByName(t *testing.T) {
-	// parseLocatorArgs with textIsLocator=false is the first half: `text` is
-	// not read as a locator at all.
-	loc, err := parseLocatorArgs("browser_press_key", map[string]any{"text": "Submit"}, false)
+// TestPressKey_TakesTextAsLocator is the spec's tool table row for
+// browser_press_key: `key (any key or combination), L` — it takes a locator
+// of ANY kind, text included. `key` is the value dispatched; `text` names the
+// element to press it on. The table's L is the requirement: press_key names
+// its target the same way the other locator tools do.
+func TestPressKey_TakesTextAsLocator(t *testing.T) {
+	// parseLocatorArgs with textIsLocator=true — the call the tool itself
+	// makes — reads `text` as the locator.
+	loc, err := parseLocatorArgs("browser_press_key", map[string]any{"text": "Submit"}, true)
 	if err != nil {
-		t.Fatalf("parseLocatorArgs: %v", err)
+		t.Fatalf("parseLocatorArgs refused a text locator on browser_press_key: %v", err)
 	}
-	if loc.Text != "" {
-		t.Errorf("browser_press_key read `text` as a locator (got %q). `key` is the value it "+
-			"dispatches; a text locator on this tool is the same collision browser_type has",
-			loc.Text)
+	if loc.Text != "Submit" {
+		t.Errorf("browser_press_key did not read `text` as the locator (got %q); the table gives "+
+			"it L, so text names the element the key is pressed on", loc.Text)
 	}
 
-	// The second half is the one that matters: an agent that supplies `text`
-	// anyway must be TOLD, by name.
-	_, verr := validateLocator("browser_press_key", Locator{Text: "Submit"})
-	if verr == nil {
-		t.Fatal("validateLocator accepted a `text` locator on browser_press_key. Silently ignoring " +
-			"it sends the key to whatever happened to have focus, and the agent has nothing to read " +
-			"that explains why its target was not used")
-	}
-	if !strings.Contains(verr.Error(), "text") {
-		t.Errorf("the refusal does not name the offending field: %q", verr.Error())
+	// validateLocator accepts it too: the text locator is a full citizen, not
+	// a tolerated special case.
+	if _, verr := validateLocator("browser_press_key", Locator{Text: "Submit"}); verr != nil {
+		t.Fatalf("validateLocator refused a text locator on browser_press_key: %v", verr)
 	}
 }
 
-// TestPressKey_UnknownKeyErrorsAndIsNeverTyped pins the closed accepted set.
+// TestPressKey_UnknownKeyErrorsAndIsNeverTyped pins the refused side of the
+// accepted set, and the error's honest shape.
 //
 // The dangerous failure here is not the error — it is the ABSENCE of one. A
 // fall-through that typed the unrecognised name as literal text would put
 // "Banana" into whatever field had focus: a plausible-looking, silent, wrong
 // action that no error surface would ever mention.
 func TestPressKey_UnknownKeyErrorsAndIsNeverTyped(t *testing.T) {
-	for _, spec := range []string{"Banana", "Ctrl+Banana", "a", ""} {
-		keys, _, err := parseKeySpec(spec)
-		if err == nil {
-			t.Errorf("parseKeySpec(%q) accepted an unrecognised key and would dispatch %q", spec, keys)
+	// A single printable character IS a key (the table: "any key or
+	// combination"; S-050.13 presses "a") — accepted and dispatched, never
+	// refused with the named keys.
+	keys, _, err := parseKeySpec("a")
+	if err != nil {
+		t.Fatalf("parseKeySpec(\"a\") refused a single character, which is a key: %v", err)
+	}
+	if keys != "a" {
+		t.Errorf("parseKeySpec(\"a\") would dispatch %q, want \"a\"", keys)
+	}
+
+	for _, tc := range []struct{ spec, unknownPart string }{
+		{"Banana", "Banana"},
+		{"Ctrl+Banana", "Banana"},
+	} {
+		sent, _, specErr := parseKeySpec(tc.spec)
+		if specErr == nil {
+			t.Errorf("parseKeySpec(%q) accepted an unrecognised key and would dispatch %q", tc.spec, sent)
 			continue
 		}
-		if keys != "" {
-			t.Errorf("parseKeySpec(%q) returned a key sequence alongside its error", spec)
+		if sent != "" {
+			t.Errorf("parseKeySpec(%q) returned a key sequence alongside its error", tc.spec)
 		}
-		// The error must list what IS accepted; "not a key" alone leaves the
-		// agent to guess, and it will guess by trying text.
-		for _, want := range []string{"Enter", "Escape", "browser_type"} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("parseKeySpec(%q) error does not mention %q: %s", spec, want, err)
-			}
+		// M-17 names the part it could not understand — for a combination, the
+		// unknown PART, not the whole spec — and offers the near matches. That
+		// is how the agent corrects itself without guessing by trying text.
+		const m17 = `the key "Banana" is unknown`
+		if !strings.Contains(specErr.Error(), m17) {
+			t.Errorf("parseKeySpec(%q) error does not name the unknown part the way M-17 says (%s); got: %s",
+				tc.spec, m17, specErr)
 		}
+		if !strings.Contains(specErr.Error(), "Did you mean") {
+			t.Errorf("parseKeySpec(%q) error does not offer near matches: %s", tc.spec, specErr)
+		}
+	}
+
+	// An empty spec has its own plain answer: say what is missing.
+	keys, _, err = parseKeySpec("")
+	if err == nil {
+		t.Fatalf("parseKeySpec(\"\") must be refused: there is no key to press")
+	}
+	if keys != "" {
+		t.Errorf("parseKeySpec(\"\") returned a key sequence alongside its error")
+	}
+	if !strings.Contains(err.Error(), "'key' parameter is required") {
+		t.Errorf("the empty-key error does not say what is missing: %s", err)
 	}
 }
 
@@ -133,10 +155,13 @@ func TestSelectOption_ValueAndLabelConflictNamesBothFields(t *testing.T) {
 		"value":    "de",
 		"label":    "Germany",
 	})
-	if res == nil || !res.IsError {
-		t.Fatal("browser_select_option accepted both `value` and `label`. With a precedence rule " +
-			"the agent gets a success it cannot interpret: it does not know which of its two " +
-			"instructions was applied")
+	if res == nil {
+		t.Fatal("browser_select_option returned no result")
+	}
+	if !res.IsError {
+		t.Fatalf("browser_select_option accepted both `value` and `label`. With a precedence rule "+
+			"the agent gets a success it cannot interpret: it does not know which of its two "+
+			"instructions was applied. The tool answered: %s", res.ForLLM)
 	}
 	for _, want := range []string{"value", "label"} {
 		if !strings.Contains(res.ForLLM, want) {
@@ -157,8 +182,11 @@ func TestSelectOption_ValueAndLabelConflictNamesBothFields(t *testing.T) {
 func TestSelectOption_RequiresOneOfValueOrLabel(t *testing.T) {
 	tool := &SelectOptionTool{}
 	res := tool.Execute(t.Context(), map[string]any{"selector": "#country"})
-	if res == nil || !res.IsError {
-		t.Fatal("browser_select_option accepted a call naming no option at all")
+	if res == nil {
+		t.Fatal("browser_select_option returned no result")
+	}
+	if !res.IsError {
+		t.Fatalf("browser_select_option accepted a call naming no option at all. The tool answered: %s", res.ForLLM)
 	}
 	for _, want := range []string{"label", "value"} {
 		if !strings.Contains(res.ForLLM, want) {
@@ -170,8 +198,11 @@ func TestSelectOption_RequiresOneOfValueOrLabel(t *testing.T) {
 	// An EMPTY array is a caller error, not "absent". Reading it as absent
 	// would fall through to the message above and misdescribe what happened.
 	empty := tool.Execute(t.Context(), map[string]any{"selector": "#c", "label": []any{}})
-	if empty == nil || !empty.IsError {
-		t.Fatal("an empty `label` array was accepted")
+	if empty == nil {
+		t.Fatal("browser_select_option returned no result for an empty `label` array")
+	}
+	if !empty.IsError {
+		t.Fatalf("an empty `label` array was accepted. The tool answered: %s", empty.ForLLM)
 	}
 	if !strings.Contains(empty.ForLLM, "empty") {
 		t.Errorf("an empty array is reported as if the parameter were missing: %s", empty.ForLLM)
@@ -218,8 +249,11 @@ func TestStringOrStringArray(t *testing.T) {
 func TestUploadFile_RequiresPath(t *testing.T) {
 	tool := &UploadFileTool{}
 	res := tool.Execute(t.Context(), map[string]any{"selector": "input[type=file]"})
-	if res == nil || !res.IsError {
-		t.Fatal("browser_upload_file accepted a call with no `path`")
+	if res == nil {
+		t.Fatal("browser_upload_file returned no result")
+	}
+	if !res.IsError {
+		t.Fatalf("browser_upload_file accepted a call with no `path`. The tool answered: %s", res.ForLLM)
 	}
 	if !strings.Contains(res.ForLLM, "path") {
 		t.Errorf("the error does not name the missing parameter: %s", res.ForLLM)
@@ -234,38 +268,65 @@ func TestUploadFile_RequiresPath(t *testing.T) {
 // is silent in the direction that matters: a schema advertising `text` on a
 // tool whose matrix rejects it teaches the model to make a call that always
 // fails.
-func TestInteractTools_LocatorMatrixMatchesTheirSchemas(t *testing.T) {
-	tools := []struct {
-		name   string
-		schema map[string]any
+// TestInteractTools_LocatorKindsMatchTheirSchemas moves
+// TestInteractTools_LocatorMatrixMatchesTheirSchemas. The matrix is gone; the
+// rule it pinned is now: every tool with a locator takes ALL kinds, except
+// text on browser_type (whose text argument is what gets typed). What a
+// tool's schema offers must still be what it accepts — checked per tool,
+// against the same validation the new search runs.
+func TestInteractTools_LocatorKindsMatchTheirSchemas(t *testing.T) {
+	allKinds := []struct {
+		what string
+		loc  Locator
 	}{
-		{"browser_select_option", (&SelectOptionTool{}).Parameters()},
-		{"browser_press_key", (&PressKeyTool{}).Parameters()},
-		{"browser_hover", (&HoverTool{}).Parameters()},
-		{"browser_upload_file", (&UploadFileTool{}).Parameters()},
+		{"selector", Locator{Selector: "#a"}},
+		{"text", Locator{Text: "Buy"}},
+		{"role+name", Locator{Role: "button", Name: "Go"}},
 	}
-	for _, tc := range tools {
-		acc, ok := locatorMatrix[tc.name]
-		if !ok {
-			t.Errorf("%s has no entry in locatorMatrix, so resolveTarget applies no per-tool rule "+
-				"to it at all", tc.name)
-			continue
-		}
-		props, _ := tc.schema["properties"].(map[string]any)
+	for _, tc := range []struct {
+		name   string
+		params func() map[string]any
+	}{
+		{"browser_select_option", (&SelectOptionTool{}).Parameters},
+		{"browser_press_key", (&PressKeyTool{}).Parameters},
+		{"browser_hover", (&HoverTool{}).Parameters},
+		{"browser_upload_file", (&UploadFileTool{}).Parameters},
+	} {
+		props, _ := tc.params()["properties"].(map[string]any)
 		if props == nil {
 			t.Errorf("%s exposes no properties", tc.name)
 			continue
 		}
-		_, advertisesText := props["text"]
-		if advertisesText != acc.text {
-			t.Errorf("%s: schema advertises `text` = %v but the locator matrix accepts it = %v. "+
-				"The model reads the schema and resolveTarget enforces the matrix; a mismatch "+
-				"teaches the model a call that can only fail", tc.name, advertisesText, acc.text)
+		if _, ok := props["text"]; !ok {
+			t.Errorf("%s does not advertise `text`, but every tool with a locator takes text as a "+
+				"locator kind — the capability exists and no model will find it", tc.name)
 		}
 		if _, ok := props["role"]; !ok {
-			t.Errorf("%s does not advertise `role`, but its matrix row accepts a role+name "+
-				"locator — the capability exists and no model will find it", tc.name)
+			t.Errorf("%s does not advertise `role`, but every tool with a locator takes role+name — "+
+				"the capability exists and no model will find it", tc.name)
 		}
+		for _, kind := range allKinds {
+			if _, err := validateLocator(tc.name, kind.loc); err != nil {
+				t.Errorf("%s must accept the %s locator its schema offers; got %v", tc.name, kind.what, err)
+			}
+		}
+	}
+
+	// browser_type: text is what gets typed — so text WITH a field locator is
+	// its NORMAL use (the table's "L2; text or saved_login"): the call is
+	// accepted and the field is the target. The refusal is for text with NO
+	// field at all: the payload alone names nothing to type into (FR-006).
+	loc, err := parseLocatorArgs("browser_type", map[string]any{"text": "hello", "selector": "#field"}, false)
+	if err != nil {
+		t.Errorf("browser_type refused its normal use — text plus the field to type into: %v", err)
+	} else if loc.Selector != "#field" {
+		t.Errorf("browser_type did not read the selector as the field (got %q)", loc.Selector)
+	}
+	_, err = parseLocatorArgs("browser_type", map[string]any{"text": "hello"}, false)
+	if err == nil {
+		t.Error("browser_type must refuse text with no field: the payload alone names nothing to type into")
+	} else if !strings.Contains(err.Error(), "text is what gets typed") {
+		t.Errorf("the refusal must say that text is the payload and name the field; got %q", err)
 	}
 }
 
@@ -273,161 +334,13 @@ func TestInteractTools_LocatorMatrixMatchesTheirSchemas(t *testing.T) {
 // Order 24a — the human-control gate, which IS the write-lease membership
 // ---------------------------------------------------------------------------
 
-// TestActionTools_DeferWhenHumanControls_Table drives all four new verbs
-// through Execute while a human viewer holds control.
-//
-// WHY THIS IS NOT JUST ANOTHER DEFERRAL TEST. Under D1 §14 rule 3 a tool takes
-// the write lease IFF it is controlledResult-gated. So this table is the only
-// local evidence that these four are IN the lease at all — drop the
-// controlledResult call from one of them and the lease silently loses it, with
-// the failure surfacing in the OTHER document's test and no explanation here.
-//
-// The oracle is the NON-ERROR deferral shape, not merely "it did not act": an
-// agent that receives IsError on a deferral treats a temporary condition as a
-// permanent one and gives up.
-//
-// It uses the unreachable-CDP config, so no Chrome is required: any tool that
-// failed to defer would fall through to a connection error instead, which is a
-// visibly different result rather than a hang.
-func TestActionTools_DeferWhenHumanControls_Table(t *testing.T) {
-	registry, mgr := newPermissiveRegistry(t, controlTestCfg(t))
-	ctx := context.Background()
-
-	if !mgr.Live().TakeControl(testSessionID, "human-viewer") {
-		t.Fatal("test setup: taking control must succeed on an uncontrolled session")
-	}
-
-	cases := []struct {
-		tool string
-		args map[string]any
-	}{
-		{"browser_select_option", map[string]any{"selector": "#country", "label": "Germany"}},
-		{"browser_press_key", map[string]any{"key": "Enter"}},
-		{"browser_hover", map[string]any{"selector": "#menu"}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.tool, func(t *testing.T) {
-			result := mustGetTool(t, registry, tc.tool).Execute(ctx, tc.args)
-			if result == nil {
-				t.Fatalf("%s returned no result", tc.tool)
-			}
-			if result.IsError {
-				t.Fatalf("%s reported an ERROR while deferring. A deferral is a temporary, "+
-					"non-error condition — an agent that reads it as a failure gives up instead of "+
-					"retrying after the human releases control: %s", tc.tool, result.ForLLM)
-			}
-			if !strings.Contains(result.ForLLM, "human is currently controlling") {
-				t.Errorf("%s did not defer. Under D1 §14 rule 3 that also removes it from the "+
-					"write lease, and THAT failure surfaces only in the other document's test: %s",
-					tc.tool, result.ForLLM)
-			}
-			if !strings.Contains(result.ForLLM, tc.tool) {
-				t.Errorf("%s's deferral message does not name the deferred tool: %s",
-					tc.tool, result.ForLLM)
-			}
-		})
-	}
-
-	// browser_upload_file is NOT in the registry (FR-029), so it is exercised
-	// directly. Its gate must be wired NOW rather than at registration time,
-	// or the day #659 closes it ships ungated and nobody re-checks.
-	t.Run("browser_upload_file", func(t *testing.T) {
-		tool := &UploadFileTool{res: newFixedResolver(mgr), agentHome: t.TempDir(), restrict: true}
-		result := tool.Execute(ctx, map[string]any{"selector": "input", "path": "x.txt"})
-		if result == nil || result.IsError {
-			t.Fatalf("browser_upload_file did not produce a non-error deferral: %+v", result)
-		}
-		if !strings.Contains(result.ForLLM, "human is currently controlling") {
-			t.Errorf("browser_upload_file is not control-gated: %s", result.ForLLM)
-		}
-	})
-}
-
-// TestSnapshot_DefersButAnExemptToolDoesNot is the counterpart the table above
-// needs to not be vacuous — a table asserting only "the action tools defer"
-// would pass on a build where EVERY browser tool defers.
-//
-// RE-POINTED BY ADR-085 D5 (was TestSnapshot_NotDeferredByViewer; the old name
-// is left here so a grep for it lands on this explanation). It asserted the
-// opposite of what it asserts now, on the strength of the capability spec's
-// FR-038 ("browser_snapshot is read-only: no controlledResult, no write
-// lease"). ADR-085 D5 retires the first half of that requirement by name:
-//
-//	"The read-only capture tools — browser_screenshot, browser_get_text,
-//	 browser_snapshot — are deliberately ungated today ('they don't inject
-//	 input'). Under D1 the agent keeps running, so it can screenshot the
-//	 operator's login form while they type into it. D1 makes this worse, so D5
-//	 is required, not optional."
-//
-// The handover spec's FR-033 states the consequence ("browser_screenshot,
-// browser_get_text and browser_snapshot MUST consult the control gate and
-// return the same non-error deferral while the wheel is held"), and FR-035
-// moves them into the new CAPTURE class: gated, but still never write-leased
-// and never per-call audited. The SECOND half of the old FR-038 — no write
-// lease — therefore survives untouched, and is still asserted by
-// snapshot_test.go::TestSnapshot_IsNotWriteClass.
-//
-// This wave's write-set (ADR-085 wave W1) named this file, but only
-// tools_control_test.go was actually updated, which is why the retired
-// expectation shipped red.
-//
-// Both halves are asserted rather than only the new one, so the test still
-// discriminates: browser_snapshot (capture class) MUST defer, and
-// browser_wait (exempt class) MUST NOT — it reaches the unreachable-CDP
-// endpoint and fails there instead, which is a visibly different result.
-func TestSnapshot_DefersButAnExemptToolDoesNot(t *testing.T) {
-	registry, mgr := newPermissiveRegistry(t, controlTestCfg(t))
-	if !mgr.Live().TakeControl(testSessionID, "human-viewer") {
-		t.Fatal("test setup: taking control must succeed")
-	}
-
-	tool := &SnapshotTool{res: newFixedResolver(mgr)}
-	result := tool.Execute(context.Background(), map[string]any{})
-	if result == nil {
-		t.Fatal("browser_snapshot returned no result")
-	}
-	if result.IsError {
-		t.Errorf("browser_snapshot reported an ERROR while deferring. A deferral is a temporary, "+
-			"non-error condition — an agent that reads it as a failure gives up instead of "+
-			"resuming once the operator sends the next prompt: %s", result.ForLLM)
-	}
-	if !strings.Contains(result.ForLLM, "human is currently controlling") {
-		t.Errorf("browser_snapshot did NOT defer to a human viewer. ADR-085 D5/FR-033 moved it out "+
-			"of the exempt roster and into the capture class precisely because, under D1's "+
-			"'the agent keeps running' turn model, an ungated snapshot describes whatever the "+
-			"operator is mid-typing into: %s", result.ForLLM)
-	}
-	if result.Deferred == nil || result.Deferred.Gate != "browser_control" {
-		t.Errorf("browser_snapshot must carry the STRUCTURAL browser_control deferral the turn "+
-			"engine's ledger reads, not only the prose: %+v", result.Deferred)
-	}
-
-	// The discriminator: an EXEMPT-class tool under the same held wheel must
-	// still reach the browser and fail on the unreachable endpoint. Without
-	// this half, the assertions above would pass on a build where the gate
-	// swallowed every browser tool.
-	waitResult := mustGetTool(t, registry, "browser_wait").
-		Execute(context.Background(), map[string]any{"selector": "#anything"})
-	if waitResult == nil {
-		t.Fatal("browser_wait returned no result")
-	}
-	if strings.Contains(waitResult.ForLLM, "human is currently controlling") {
-		t.Errorf("browser_wait DEFERRED to a human viewer. FR-034 keeps it ungated, and if every "+
-			"browser tool defers then the assertions above prove nothing about the gate "+
-			"discriminating at all: %s", waitResult.ForLLM)
-	}
-	if !waitResult.IsError {
-		t.Errorf("browser_wait must attempt real execution and fail on the unreachable CDP "+
-			"endpoint; a non-error result means it was short-circuited somewhere: %s",
-			waitResult.ForLLM)
-	}
-}
-
 // ---------------------------------------------------------------------------
 // FR-029 — held means UNREGISTERED, not unseeded
 // ---------------------------------------------------------------------------
 
-// TestUploadFile_NotRegistered is FR-029's only gate.
+// TestUploadFile_RegisteredAndAsks is FR-036's twentieth tool: the tool is
+// REGISTERED (FR-029/#659's hold ended with #659), and the shipped state this
+// test pins is registration PLUS the consent gate.
 //
 // It lives in this file rather than scope_test.go because it was silently lost
 // once already when two writers overwrote that file in the same worktree, and
@@ -435,34 +348,30 @@ func TestSnapshot_DefersButAnExemptToolDoesNot(t *testing.T) {
 // test that does not exist is worse than no comment, because it reads as
 // evidence.
 //
-// It is deliberately a GREEN test, not a red one, and it needs BOTH halves:
-// asserting only the absence would pass on a build where the tool was never
-// written, and asserting only the presence of the others would pass on a build
-// where upload is fully callable.
-//
-// There is no guard here on #659's issue state. A network call to GitHub in a
-// unit suite is not acceptable, and a local constant would be this comment
-// with extra steps. When #659 closes, the RegisterReplacing line lands and
-// this test is DELETED in the same commit.
-func TestUploadFile_NotRegistered(t *testing.T) {
+// FR-001/FR-043: every tool follows the normal tool permission, and
+// browser_upload_file has "ask" in the shipped global list — new AND existing
+// installations must have it. Both halves matter: registration without the
+// shipped "ask" would offer the one browser verb that carries the operator's
+// files outward to every agent by default, and the shipped "ask" without
+// registration would describe a tool nothing offers. Auto-approve on, none of
+// them asks (FR-043); in an unattended run a settled-nothing "ask" is refused
+// at once, as today.
+func TestUploadFile_RegisteredAndAsks(t *testing.T) {
 	registry := tools.NewToolRegistry()
 	mgr := &BrowserManager{}
 	if err := RegisterTools(registry, newFixedResolver(mgr), true, t.TempDir(), true); err != nil {
 		t.Fatalf("RegisterTools: %v", err)
 	}
 
-	if _, ok := registry.Get("browser_upload_file"); ok {
-		t.Error("browser_upload_file IS registered. FR-029 holds it out of the registry until " +
-			"issue #659 (AutoDenyAsk not inherited by delegated sub-turns) is closed: its seeded " +
-			"policy is `ask`, so an unattended delegated turn that reaches it raises an approval " +
-			"nobody can answer. Registering it early is not a small win — it is the exact hang " +
-			"#659 describes, on the one browser verb that hands the operator's files outward.")
+	if _, ok := registry.Get("browser_upload_file"); !ok {
+		t.Fatal("browser_upload_file is NOT registered. FR-036 counts it among the 20 browser " +
+			"tools and FR-029's hold ended with #659 — the held-back state was a temporary " +
+			"answer, not the shipped one")
 	}
 
-	// The seeded-but-unregistered half. Absent from BOTH the registry and the
-	// catalog would be a different (and also wrong) state: the catalog-drift
-	// test compares BrowserBuiltinMetadata against coreagent's
-	// allStaticToolNames, and the name must be in both.
+	// Still in the catalog: the catalog-drift test compares
+	// BrowserBuiltinMetadata against coreagent's allStaticToolNames, and the
+	// name must be in both — registered, and known to the policy seeds.
 	var inCatalog bool
 	for _, tool := range BrowserBuiltinMetadata() {
 		if tool.Name() == "browser_upload_file" {
@@ -470,12 +379,24 @@ func TestUploadFile_NotRegistered(t *testing.T) {
 		}
 	}
 	if !inCatalog {
-		t.Error("browser_upload_file is absent from BrowserBuiltinMetadata. Held means " +
-			"UNREGISTERED, not unseeded — the name must stay in the catalog or the drift test " +
-			"against allStaticToolNames fails and the policy seed describes a tool nothing knows about")
+		t.Error("browser_upload_file is absent from BrowserBuiltinMetadata. The name must stay " +
+			"in the catalog or the drift test against allStaticToolNames fails and the policy " +
+			"seed describes a tool nothing knows about")
 	}
 
-	// The positive control, in the same test, so the absence above cannot be
+	// FR-043: the shipped GLOBAL permission is "ask" — consent-gated at the
+	// ceiling, because attaching a host file to a page on the operator's
+	// signed-in session is the one browser action that moves their data
+	// outward. DefaultConfig's Sandbox.ToolPolicies is that shipped global
+	// list, the one new installs ship and old installs self-heal to
+	// (ReconcileToolPolicyCeiling, ADR-077).
+	if got := config.DefaultConfig().Sandbox.ToolPolicies["browser_upload_file"]; got != "ask" {
+		t.Errorf("shipped global policy for browser_upload_file is %q, want \"ask\" (FR-043). "+
+			"Without the ceiling entry the tool resolves to the browser family's \"allow\" and "+
+			"the operator's files leave the machine with nothing asked", got)
+	}
+
+	// The positive control, in the same test, so a failure above cannot be
 	// read as evidence that registration is broken for everything.
 	for _, name := range []string{
 		"browser_select_option", "browser_press_key", "browser_hover", "browser_snapshot",

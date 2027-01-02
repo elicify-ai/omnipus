@@ -42,6 +42,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -50,7 +51,9 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/media"
+	"github.com/elicify-ai/omnipus/pkg/pathsafe"
 	"github.com/elicify-ai/omnipus/pkg/skills"
+	"github.com/elicify-ai/omnipus/pkg/testseam"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
 
@@ -593,6 +596,10 @@ type PathHandle struct {
 	// §5.5). WriteFile then delegates to skills.ApplyChange instead of doing
 	// raw I/O, and MkdirAll refuses (the pipeline creates folders itself).
 	skillWrite *skillWriteTarget
+
+	// fileChangeMode preserves existing permissions when replacing a link's
+	// authorized regular-file target through the locked mutation tools.
+	fileChangeMode *os.FileMode
 }
 
 // recheckUnrestrictedCarveOut re-resolves h.abs (following any symlink that
@@ -664,7 +671,11 @@ func (h *PathHandle) WriteFile(data []byte) error {
 		h.emitSkillsWriteAuditIfNeeded()
 		return nil
 	}
-	if err := writeFileAtomicRoot(h.root, h.rel, data); err != nil {
+	if h.fileChangeMode == nil {
+		if err := writeFileAtomicRoot(h.root, h.rel, data); err != nil {
+			return err
+		}
+	} else if err := writeFileAtomicRootMode(h.root, h.rel, data, h.fileChangeMode); err != nil {
 		return err
 	}
 	h.emitSkillsWriteAuditIfNeeded()
@@ -681,6 +692,217 @@ func (h *PathHandle) emitSkillsWriteAuditIfNeeded() {
 		return
 	}
 	emitSkillPathWriteAudit(*h.skillsWriteAudit, h.abs)
+}
+
+// maxNewNameNumber is the highest number WriteNew tries, as the Library does.
+const maxNewNameNumber = 1000
+
+// WriteNew creates a new file with this name in the handle's folder and returns
+// the name it really got. It never replaces a file: a taken name, whatever the
+// case of its letters, gets a number, and a name that is too long is shortened.
+// h is the handle of the FOLDER; name is one name, not a path.
+func (h *PathHandle) WriteNew(name string, data []byte) (finalName string, err error) {
+	return h.writeNew(name, newFileContents(data))
+}
+
+func newFileContents(data []byte) func(*os.File) error {
+	return func(f *os.File) error {
+		if _, werr := f.Write(data); werr != nil {
+			return fmt.Errorf("failed to write the new file: %w", werr)
+		}
+		if serr := f.Sync(); serr != nil {
+			return fmt.Errorf("failed to sync the new file: %w", serr)
+		}
+		return nil
+	}
+}
+
+// UnfinishedFileError is what WriteNew returns when writing the new file
+// failed and removing that unfinished file failed too: the file is still in
+// the folder. Both errors can name the path.
+type UnfinishedFileError struct {
+	Write   error // why the file was not written
+	Cleanup error // why it was not removed
+}
+
+func (e *UnfinishedFileError) Error() string { return errors.Join(e.Write, e.Cleanup).Error() }
+
+// Unwrap gives both errors to errors.Is and errors.As.
+func (e *UnfinishedFileError) Unwrap() []error { return []error{e.Write, e.Cleanup} }
+
+// writeNew is WriteNew with the writing left to write, which gets the file just
+// created. If write or closing fails, only that file is removed; if that fails
+// as well, the error is an *UnfinishedFileError.
+func (h *PathHandle) writeNew(name string, write func(*os.File) error) (string, error) {
+	return h.writeNewWithLock(name, write, nil)
+}
+
+type newFileLock func(folder *os.Root, name string) (unlock func(), err error)
+
+func (h *PathHandle) writeNewWithLock(name string, write func(*os.File) error, lock newFileLock) (string, error) {
+	if err := h.checkNewFilesAllowed(); err != nil {
+		return "", err
+	}
+	if err := validateNewFileName(name); err != nil {
+		return "", err
+	}
+	folder, err := h.root.OpenRoot(h.rel)
+	if err != nil {
+		return "", fmt.Errorf("failed to open the folder: %w", err)
+	}
+	defer folder.Close()
+
+	f, finalName, unlock, err := createNumbered(folder, name, lock)
+	if err != nil {
+		return "", err
+	}
+	if unlock != nil {
+		defer unlock()
+	}
+	// Both gates fail nothing in a normal build.
+	if err = testseam.NewFileFailure(testseam.NewFileWrite); err == nil {
+		err = write(f)
+	}
+	if cerr := f.Close(); err == nil && cerr != nil {
+		err = fmt.Errorf("failed to close the new file: %w", cerr)
+	}
+	if err == nil {
+		return finalName, nil
+	}
+	rerr := testseam.NewFileFailure(testseam.NewFileCleanup)
+	if rerr == nil {
+		rerr = folder.Remove(finalName)
+	}
+	if rerr != nil {
+		return "", &UnfinishedFileError{
+			Write: err, Cleanup: fmt.Errorf("failed to remove the unfinished file: %w", rerr),
+		}
+	}
+	return "", err
+}
+
+// CheckWritable creates the handle's folder if it is missing and proves that a
+// file can be written there, with a small test file that it removes again.
+func (h *PathHandle) CheckWritable() error {
+	if err := h.checkNewFilesAllowed(); err != nil {
+		return err
+	}
+	if err := h.MkdirAll(0o755); err != nil {
+		return err
+	}
+	folder, err := h.root.OpenRoot(h.rel)
+	if err != nil {
+		return fmt.Errorf("failed to open the folder: %w", err)
+	}
+	defer folder.Close()
+
+	f, name, err := openExclusiveTempInRoot(folder)
+	if err != nil {
+		return err
+	}
+	_, werr := f.WriteString("test")
+	return errors.Join(werr, f.Close(), folder.Remove(name))
+}
+
+// checkNewFilesAllowed refuses every handle that is not an ordinary writable
+// folder inside a root.
+func (h *PathHandle) checkNewFilesAllowed() error {
+	if h.readOnly {
+		return ErrHandleReadOnly
+	}
+	if h.skillWrite != nil || h.skillsWriteAudit != nil || h.root == nil {
+		return fmt.Errorf("%w: new files are only created in an ordinary folder", ErrCarveOut)
+	}
+	return nil
+}
+
+// validateNewFileName checks one file name against the strictest rules, on every
+// system. A name that is only too long passes, because WriteNew shortens it.
+func validateNewFileName(name string) error {
+	if strings.ContainsAny(name, `/\`) {
+		return errors.New("invalid file name: it contains a folder separator")
+	}
+	rules := pathsafe.SanitizeRules
+	rules.MaxComponentRunes = 0
+	if err := rules.ValidateComponent(name); err != nil {
+		return fmt.Errorf("invalid file name: %w", err)
+	}
+	return nil
+}
+
+// createNumbered creates name in folder, or the first free "name (n).ext".
+// A successful candidate retains its optional lock for the rest of the write.
+func createNumbered(folder *os.Root, name string, lock newFileLock) (*os.File, string, func(), error) {
+	taken, err := newFileNames(folder)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	for n := range maxNewNameNumber + 1 {
+		number := ""
+		if n > 0 {
+			number = fmt.Sprintf(" (%d)", n)
+		}
+		candidate := fitFileName(name, number)
+		if _, found := pathsafe.FindFold(taken, candidate); found {
+			continue
+		}
+		var unlock func()
+		if lock != nil {
+			unlock, err = lock(folder, candidate)
+			if errors.Is(err, os.ErrExist) {
+				continue
+			}
+			if err != nil {
+				return nil, "", nil, err
+			}
+		}
+		f, err := folder.OpenFile(candidate, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			return f, candidate, unlock, nil
+		}
+		if unlock != nil {
+			unlock()
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return nil, "", nil, fmt.Errorf("failed to create the new file: %w", err)
+		}
+	}
+	return nil, "", nil, fmt.Errorf("no free name in this folder: %w", os.ErrExist)
+}
+
+func newFileNames(folder *os.Root) ([]string, error) {
+	entries, err := fs.ReadDir(folder.FS(), ".")
+	if err != nil {
+		return nil, fmt.Errorf("failed to read directory: %w", err)
+	}
+	taken := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		taken = append(taken, entry.Name())
+	}
+	return taken, nil
+}
+
+// fitFileName puts number before the ending of name. If the result is too long,
+// the part before the number is cut at its end, never inside a character.
+func fitFileName(name, number string) string {
+	ending := filepath.Ext(name)
+	if utf8.RuneCountInString(ending) > pathsafe.MaxComponentNameLength/2 {
+		ending = "" // a dot somewhere in a long name, not an ending
+	}
+	stem := strings.TrimSuffix(name, ending)
+	tail := number + ending
+	tooLong := func() bool {
+		return len(stem)+len(tail) > pathsafe.MaxComponentNameBytes ||
+			utf8.RuneCountInString(stem)+utf8.RuneCountInString(tail) > pathsafe.MaxComponentNameLength
+	}
+	if !tooLong() {
+		return stem + tail
+	}
+	for tooLong() {
+		_, size := utf8.DecodeLastRuneInString(stem)
+		stem = stem[:len(stem)-size]
+	}
+	return strings.TrimRight(stem, " .") + tail
 }
 
 // ReadDir lists the handle's target directory.
@@ -809,6 +1031,80 @@ func (h *PathHandle) MkdirAll(perm os.FileMode) error {
 		return fmt.Errorf("failed to create directory: %w", err)
 	}
 	return nil
+}
+
+// OpenAppend opens the handle's target, an existing file, to add to its end. The
+// file remains usable after h.Close(), as with Open. Files inside a skill are
+// only ever written in whole, so they are refused. Like the other methods that
+// write, it refuses a readOnly handle.
+func (h *PathHandle) OpenAppend() (*os.File, error) {
+	if h.readOnly {
+		return nil, ErrHandleReadOnly
+	}
+	if h.skillWrite != nil || h.skillsWriteAudit != nil {
+		return nil, fmt.Errorf("%w: a skill is changed only by writing whole files", ErrCarveOut)
+	}
+	const flags = os.O_WRONLY | os.O_APPEND
+	var f *os.File
+	var err error
+	if h.root == nil {
+		if err = h.recheckUnrestrictedCarveOut(); err != nil {
+			return nil, err
+		}
+		f, err = os.OpenFile(h.abs, flags, 0)
+	} else {
+		f, err = h.root.OpenFile(h.rel, flags, 0)
+	}
+	if err != nil {
+		return nil, wrapOpenErr(err)
+	}
+	return f, nil
+}
+
+// Remove removes the handle's target, a file or an empty directory. Files inside a
+// skill and a readOnly handle are refused, as in OpenAppend.
+func (h *PathHandle) Remove() error {
+	if h.readOnly {
+		return ErrHandleReadOnly
+	}
+	if h.skillWrite != nil || h.skillsWriteAudit != nil {
+		return fmt.Errorf("%w: a skill is changed only by writing whole files", ErrCarveOut)
+	}
+	var err error
+	if h.root == nil {
+		if err = h.recheckUnrestrictedCarveOut(); err != nil {
+			return err
+		}
+		err = os.Remove(h.abs)
+	} else {
+		err = h.root.Remove(h.rel)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to remove: %w", err)
+	}
+	return nil
+}
+
+// OpenFolder opens the handle's target, a directory, and keeps it open: the
+// returned root stays on that very directory, whatever its path leads to later.
+// The caller closes it; it remains usable after h.Close(). A readOnly handle and
+// one that leads into a skill are refused, as in OpenAppend, and so is one without a
+// root, for example for a folder outside the working folder that is only read.
+func (h *PathHandle) OpenFolder() (*os.Root, error) {
+	if h.readOnly {
+		return nil, ErrHandleReadOnly
+	}
+	if h.skillWrite != nil || h.skillsWriteAudit != nil {
+		return nil, fmt.Errorf("%w: a skill is changed only by writing whole files", ErrCarveOut)
+	}
+	if h.root == nil {
+		return nil, fmt.Errorf("%w: this folder can't be opened to write", ErrOutsideScope)
+	}
+	folder, err := h.root.OpenRoot(h.rel)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open directory: %w", err)
+	}
+	return folder, nil
 }
 
 // Stat returns the handle's target FileInfo.
@@ -1049,6 +1345,10 @@ func (rp *resolvePath) resolveValidatedPath() (*PathHandle, error) {
 	realAbs, err := resolveRealpathUnderWorkDir(rp.rawPath, rp.policy.WorkDir)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrPathInvalid, err)
+	}
+
+	if !isWithinWorkspace(realAbs, realWorkDir) {
+		realAbs = inRootSpelling(realAbs, rp.policy.AllowedRoots)
 	}
 
 	if denial := rp.protectedPathDenial(realAbs); denial != nil {
@@ -1405,6 +1705,20 @@ func (rp *resolvePath) ownPlaceHandle(realAbs string) (*PathHandle, bool, error)
 		handle.readOnly = rp.op != FSOpWrite
 	}
 	return handle, true, err
+}
+
+// inRootSpelling returns the resolved path with the root it lies in spelled as
+// in roots. Resolving links keeps the caller's spelling of an accent or of
+// upper and lower case, which macOS accepts for the same folder. A path in
+// none of the roots is returned unchanged.
+func inRootSpelling(resolved string, roots []string) string {
+	if _, ok := matchedAllowedRoot(resolved, roots); ok {
+		return resolved
+	}
+	if root, named := fspolicy.GrantedRootOf(resolved, roots); named > 0 {
+		return root + resolved[named:]
+	}
+	return resolved
 }
 
 // matchedAllowedRoot reports whether candidate falls on or under any of roots
@@ -1972,7 +2286,7 @@ func safeRelPath(workDir, rawPath string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("%w: %w", ErrPathInvalid, err)
 		}
-		relDir, err := filepath.Rel(workDir, resolvedDir)
+		relDir, err := filepath.Rel(workDir, inRootSpelling(resolvedDir, []string{workDir}))
 		if err != nil {
 			return "", fmt.Errorf("%w: %w", ErrPathInvalid, err)
 		}
@@ -2026,6 +2340,10 @@ func writeFileAtomicHost(abs string, data []byte) error {
 // the pre-ADR-046 sandboxFs.WriteFile used — this is the confined,
 // os.Root-backed write path FR-006 requires.
 func writeFileAtomicRoot(root *os.Root, relPath string, data []byte) error {
+	return writeFileAtomicRootMode(root, relPath, data, nil)
+}
+
+func writeFileAtomicRootMode(root *os.Root, relPath string, data []byte, mode *os.FileMode) error {
 	dir := filepath.Dir(relPath)
 	if dir != "." && dir != "/" {
 		if err := root.MkdirAll(dir, 0o755); err != nil {
@@ -2048,6 +2366,12 @@ func writeFileAtomicRoot(root *os.Root, relPath string, data []byte) error {
 				map[string]any{"error": rmErr.Error()})
 		}
 		return fmt.Errorf("failed to write temp file: %w", err)
+	}
+
+	if mode != nil {
+		if err := tmpFile.Chmod(*mode); err != nil {
+			return errors.Join(fmt.Errorf("failed to preserve target file permissions: %w", err), tmpFile.Close(), root.Remove(tmpRelPath))
+		}
 	}
 
 	// CRITICAL: Force sync to storage medium before rename. This ensures

@@ -543,14 +543,17 @@ func TestBuildToolManifestNote_PreviewedToolFollowsAgentPolicy(t *testing.T) {
 		denied.Policies[k] = v
 	}
 	denied.Policies["serve_web"] = config.ToolPolicyDeny
+	denied.Policies["create_image"] = config.ToolPolicyDeny
 	deniedTools, deniedVerdicts := tools.FilterToolsByPolicy(allTools, workerAgent.AgentType, denied)
 	require.NotContains(t, deniedVerdicts, "serve_web")
+	require.NotContains(t, deniedVerdicts, "create_image")
 	deniedNote := al.buildToolManifestNote(fakeTurnState(workerAgent, "sess-serveweb-preview-deny"), deniedTools)
-	// serve_web is the ONLY previewed lazy tool (ADR-090 §5.4), so the denied
-	// note is exactly empty — the builder's documented ""-when-nothing-to-
-	// inject contract — rather than merely missing one line.
+	// serve_web and create_image are the previewed lazy tools (D7 row 2 and
+	// image spec FR-02), so denying both leaves the note exactly empty — the
+	// builder's documented ""-when-nothing-to-inject contract — rather than
+	// merely missing one line.
 	assert.Empty(t, deniedNote,
-		"denying the only previewed lazy tool must empty the note entirely (ADR-090 §5.4 previewed set = {serve_web})")
+		"denying both previewed lazy tools must empty the note entirely (previewed set = {create_image, serve_web})")
 	assert.NotContains(t, deniedNote, "  - serve_web")
 }
 

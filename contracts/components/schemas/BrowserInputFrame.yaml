@@ -1,16 +1,21 @@
 title: BrowserInputFrame
 description: >
-  Client → server. A viewer input event to inject into the live browser via CDP
-  Input.dispatch*. Only honoured while the viewer holds control (browser_control
-  action=take). Coordinates are in device (CSS) pixels of the WebRTC video frame,
-  UNLESS capture_width/capture_height are present — then x/y are in that
-  capture-frame pixel space and the server rescales them into the tab's real
-  CSS viewport before dispatch. See ADR-038 and
-  docs/internal/browser-viewport-input-rootcause-2026-07-31.md (fault 3).
+  Client -> server. A viewer input event to inject into the live browser via
+  CDP Input.dispatch*. Refused only when the panel is watch-only
+  (browser_status watch_only). Gestures travel only on the two dedicated
+  input data channels (protocol omnipus.input.v2); navigate, navigate_back,
+  reload and stop_loading travel on the WebSocket. For mouse_move, mouse_down,
+  mouse_up and wheel the server requires x, y, capture_width and
+  capture_height, all from the same measurement: x/y are in that picture's
+  pixel space and the server rescales them into the tab's CSS viewport. A
+  pointer input without them is refused on its own; the connection stays open.
+  The frame names no picture: input never waits for, and is never refused
+  because of, a picture number. See ADR-038 and ADR-081.
 type: object
 required:
   - type
   - kind
+  - tab_id
 additionalProperties: false
 properties:
   type:
@@ -30,25 +35,33 @@ properties:
       - navigate_back
       - reload
       - stop_loading
+  tab_id:
+    type: string
+    minLength: 1
+    maxLength: 64
+    description: >-
+      The tab this input is meant for: the id from browser_tabs of the tab the
+      person saw when they acted. For navigate, navigate_back, reload and
+      stop_loading it is the tab marked active in the tab strip. The server
+      carries the input out only while that tab is the open one. Letting go of
+      a key or button names the tab in which it was pressed. It is accepted
+      with that tab or without a tab, and refused with any other.
   x:
     type: number
-    description: Device (CSS) x for mouse/wheel events.
+    description: x for mouse/wheel events, in the capture_width/capture_height picture space.
   y:
     type: number
-    description: Device (CSS) y for mouse/wheel events.
+    description: y for mouse/wheel events, in the capture_width/capture_height picture space.
   capture_width:
     type: number
     minimum: 1
     maximum: 16384
     description: >-
-      Intrinsic pixel width of the capture frame the client mapped x/y into
-      (the <video> element's videoWidth in WebRTC mode). When present with
-      capture_height, the server rescales x/y from this space into the tab's
-      actual CSS viewport before CDP dispatch — keeping clicks accurate even
-      when the encoder downscales the stream under CPU pressure or renders
-      above DPR 1, where capture pixels no longer equal page CSS pixels
-      (root cause 2026-07-31, fault 3). Absent (older client): x/y are
-      dispatched as-is, assumed to already be CSS pixels.
+      Intrinsic pixel width of the picture x/y were measured on (the <video>
+      element's videoWidth), from the same measurement as x/y. Required by the
+      server for mouse_move, mouse_down, mouse_up and wheel; the server
+      rescales x/y from this space into the tab's CSS viewport before
+      dispatch.
   capture_height:
     type: number
     minimum: 1
@@ -105,23 +118,7 @@ properties:
     description: >-
       Destination URL for the navigate kind (user-driven address bar). The
       server applies the same SSRF/scheme validation as the browser_navigate
-      tool before dispatching page.Navigate, and only while the viewer holds
-      control. See ADR-039.
-  capture_generation:
-    type: integer
-    minimum: 1
-    maximum: 9007199254740991
-    description: >-
-      Server-issued target and CSS geometry generation, scoped to the capture
-      session. Input names the generation actually displayed; stale generations
-      must be rejected. Viewer answers bind the negotiated stream to this value.
-  capture_id:
-    type: string
-    minLength: 1
-    maxLength: 128
-    description: >-
-      Non-secret opaque capture-session identity. Generation claims are valid
-      only within this capture; replacement invalidates all previous claims.
+      tool before dispatching page.Navigate. See ADR-039.
   input_epoch:
     type: integer
     minimum: 0

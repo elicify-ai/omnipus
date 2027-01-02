@@ -44,6 +44,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -58,6 +59,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/memory"
 	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 // toolResultSurface names the cap a result falls under (ADR-066 §5 surface
@@ -100,7 +102,9 @@ func ToolResultLargeTotal() int64 { return toolResultLargeTotal.Load() }
 // denied, skipped, refused arguments) is the builtin-failure surface; an MCP
 // success is the mcp surface; everything else — builtin success, a delegate
 // report, a hydrated attachment, a recall page — is builtin-success. No
-// per-tool or per-server opt-out exists (FR-010).
+// per-tool or per-server opt-out exists (FR-010): text that its tool has cut
+// itself keeps to the same limits, counted without what stands around it
+// (capFor).
 func toolResultSurfaceFor(tool string, isError bool) toolResultSurface {
 	if isError {
 		return surfaceBuiltinFailure
@@ -314,6 +318,9 @@ func encodedArchiveLineLen(msg providers.Message) int {
 
 // toolResultAdmission is what a producer hands the choke point.
 type toolResultAdmission struct {
+	// modelAppendCtx is used only to admit an executed tool's model result.
+	// Synthetic results and terminal receipts keep their own saving paths.
+	modelAppendCtx context.Context
 	// Tool is the registry name of the tool whose call this result answers.
 	// For the mark and the surface it must be the name on the owning
 	// assistant message's tool call (tc.Name), so reload classifies the
@@ -331,6 +338,8 @@ type toolResultAdmission struct {
 	// IsError selects the failure surface. Denied, skipped and refused
 	// results set it.
 	IsError bool
+	// CutText is the claim of the tool's result that it has cut its text itself.
+	CutText *tools.CutText
 	// ParallelN is the number of tool calls on the owning assistant message
 	// (FR-011's N). < 1 is treated as 1.
 	ParallelN int
@@ -412,14 +421,11 @@ func (al *AgentLoop) admitToolResult(ts *turnState, adm toolResultAdmission) adm
 		content = injectionBanner(injectionPattern) + "\n" + content
 	}
 
-	budget := 0
-	if ts != nil && ts.agent != nil {
-		budget = agentContextBudget(ts.agent)
-	}
+	budget := turnBudget(ts)
 	policy := capPolicyFor(cs, budget)
 	surface := toolResultSurfaceFor(adm.Tool, adm.IsError)
 	parallelN := max(1, adm.ParallelN)
-	capChars := policy.effectiveCap(surface, parallelN)
+	capChars := policy.capFor(surface, parallelN, adm.CutText)
 
 	archived := toolResultMessage(adm.ToolCallID, content, adm.Media)
 	archived, origRunes, lineCut, lineOverflow := boundArchivedMessage(archived)

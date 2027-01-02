@@ -4,6 +4,7 @@ package agent
 
 import (
 	"context"
+	"sync"
 
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -75,8 +76,12 @@ func (al *AgentLoop) BrowserManagerForKey(
 	return mgr, nil
 }
 
-// rewireBrowserManagerForKey installs a freshly-configured manager for key,
-// tearing down the one it replaces. Called once per key per reload (FR-026b).
+// rewireBrowserManagerForKey brings key's browser up to date with the
+// configuration just loaded. Called once per key per reload (FR-026b). If
+// nothing changed that a manager is made from (BrowserManager.SameSetup), the
+// running one stays, with its open tabs and whoever drives it: a saved setting
+// or a deleted agent closes nobody's page. Otherwise a new manager takes its
+// place and the old one is torn down.
 //
 // The teardown discipline is ADR-043's, unchanged, with agentID replaced by the
 // browsing key: coordinator.Release drops the old manager's connection and
@@ -101,6 +106,11 @@ func (al *AgentLoop) rewireBrowserManagerForKey(
 	}
 	al.mu.Lock()
 	prior := al.browserMgrs[key.String()]
+	if prior != nil && prior.SameSetup(mgr) {
+		al.mu.Unlock()
+		mgr.Shutdown() // never used, but its background work already runs
+		return
+	}
 	pool := al.browserPool
 	al.browserMgrs[key.String()] = mgr
 	al.mu.Unlock()
@@ -118,7 +128,7 @@ func (al *AgentLoop) rewireBrowserManagerForKey(
 		// from inst.mgrs and then calls inst.coord.Release, and only that
 		// reaches dropConnection -> m.Shutdown(). With inst.coord nil (no
 		// shared Chrome stood up yet) nothing is torn down at all, and the
-		// prior manager's Chromium allocator leaks on every hot reload.
+		// prior manager's browser allocator leaks on every such reload.
 		// TestRegisterSharedTools_HotReload_ShutsDownReplacedBrowserManager
 		// pins exactly that case and caught this being deleted.
 		//
@@ -133,6 +143,17 @@ func (al *AgentLoop) rewireBrowserManagerForKey(
 		prior.Shutdown()
 		prior.InvalidateExecPathCache()
 	}
+}
+
+// closeTurnBrowserTabs undoes what a turn started in the browsers for itself, such as
+// a recording. It returns when that is done, so the next turn can't
+// start before that. EndTurn limits the time and logs what stayed open.
+func (al *AgentLoop) closeTurnBrowserTabs(turnID string) {
+	var wg sync.WaitGroup
+	for _, mgr := range al.BrowserManagers() {
+		wg.Go(func() { mgr.EndTurn(turnID) })
+	}
+	wg.Wait()
 }
 
 // BrowserPool returns the per-workspace browser pool (ADR-075 FR-037), or nil

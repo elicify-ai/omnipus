@@ -42,7 +42,7 @@ func TestLifecycleFirstCreationCannotResurrectRemovedSession(t *testing.T) {
 			t.Cleanup(m.Shutdown)
 			entered, release, canceled := delayNextCreatedTarget(m)
 			done := make(chan error, 1)
-			go func() { done <- m.createFirstTab(testSessionID) }()
+			go func() { done <- m.createFirstTab(context.Background(), testSessionID) }()
 			<-entered
 			if shutdown {
 				m.Shutdown()
@@ -97,6 +97,11 @@ func TestLifecycleLateAppendOrAdoptionCannotRecreateClosedSession(t *testing.T) 
 	}
 }
 
+const (
+	idleFixtureSurvivorID = "t-survivor"
+	idleFixtureOldID      = "t-idle"
+)
+
 func prepareIdleActiveTarget(t *testing.T) *BrowserManager {
 	t.Helper()
 	m := newTestManagerWithFakeTabs(t)
@@ -110,6 +115,7 @@ func prepareIdleActiveTarget(t *testing.T) *BrowserManager {
 	require.NoError(t, err)
 	m.mu.Lock()
 	se := m.sessions[testSessionID]
+	se.tabs[0].id, se.tabs[1].id = idleFixtureSurvivorID, idleFixtureOldID
 	se.tabs[0].title = "survivor"
 	se.tabs[0].url = "about:blank"
 	se.tabs[0].lastActivity = now
@@ -138,7 +144,7 @@ func TestLifecycleReaperSkipsBusyTargetWithoutBlocking(t *testing.T) {
 	require.Empty(t, removed)
 	tabs, active, err := m.ListTabs(testSessionID)
 	require.NoError(t, err)
-	require.Equal(t, []Tab{{Index: 0, Title: "survivor", URL: "about:blank", Active: false}, {Index: 1, Title: "idle", URL: "about:blank", Active: true}}, tabs)
+	require.Equal(t, []Tab{{ID: idleFixtureSurvivorID, Index: 0, Title: "survivor", URL: "about:blank", Active: false}, {ID: idleFixtureOldID, Index: 1, Title: "idle", URL: "about:blank", Active: true}}, tabs)
 	require.Equal(t, 1, active)
 }
 
@@ -157,10 +163,10 @@ func TestLifecycleReaperPublishesSurvivorUnderAdmission(t *testing.T) {
 		publishedActive = active
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
 		defer cancel()
-		_, admissionErr = m.SwitchTabContext(ctx, id, 0)
+		_, admissionErr = m.SwitchTabContext(ctx, id, testTabIDAt(m, id, 0))
 	})
 	require.Empty(t, m.ReapIdleSessions())
-	require.Equal(t, []Tab{{Index: 0, Title: "survivor", URL: "about:blank", Active: true}}, published)
+	require.Equal(t, []Tab{{ID: idleFixtureSurvivorID, Index: 0, Title: "survivor", URL: "about:blank", Active: true}}, published)
 	require.Equal(t, 0, publishedActive)
 	require.Equal(t, 1, publications)
 	require.ErrorIs(t, admissionErr, context.DeadlineExceeded, "reaper must retain admission through observer publication")
@@ -191,10 +197,10 @@ func TestLifecycleNewCreationCanReplaceCanceledPendingOwner(t *testing.T) {
 		return tab, nil
 	}
 	oldDone, newDone := make(chan error, 1), make(chan error, 1)
-	go func() { oldDone <- m.createFirstTab(testSessionID) }()
+	go func() { oldDone <- m.createFirstTab(context.Background(), testSessionID) }()
 	<-oldEntered
 	m.CloseSession(testSessionID)
-	go func() { newDone <- m.createFirstTab(testSessionID) }()
+	go func() { newDone <- m.createFirstTab(context.Background(), testSessionID) }()
 	replacementStarted := false
 	select {
 	case <-newEntered:
@@ -219,7 +225,7 @@ func TestLifecycleRetiresCommandBeforeItRegistersCreation(t *testing.T) {
 	release, err := m.acquireLiveTabCommand(context.Background(), testSessionID)
 	require.NoError(t, err)
 	m.CloseSession(testSessionID)
-	err = m.createFirstTab(testSessionID)
+	err = m.createFirstTab(context.Background(), testSessionID)
 	release()
 	require.ErrorIs(t, err, errBrowserSessionChanged)
 	m.mu.Lock()

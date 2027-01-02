@@ -14,6 +14,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/elicify-ai/omnipus/pkg/security"
+	"github.com/stretchr/testify/require"
 )
 
 // TestActionCondition_SetIsExactlyFour enumerates the constants so a fifth
@@ -53,6 +56,7 @@ func TestWaitActionable_NamesFailedCondition_Table(t *testing.T) {
 		name     string
 		everTrue map[ActionCondition]bool
 		want     ActionCondition
+		says     string // the whole answer, "" when it only has to name the condition
 	}{
 		{
 			name:     "nothing ever true -> visible",
@@ -68,6 +72,8 @@ func TestWaitActionable_NamesFailedCondition_Table(t *testing.T) {
 			name:     "visible and stable but disabled -> enabled",
 			everTrue: map[ActionCondition]bool{CondVisible: true, CondStable: true},
 			want:     CondEnabled,
+			says: `browser_click: element "#go" is switched off (disabled). Nothing was done to it. ` +
+				`Read the page to see what it still needs. If it only needs time, try again.`,
 		},
 		{
 			name:     "visible, stable, enabled but occluded -> hit-testable",
@@ -90,7 +96,10 @@ func TestWaitActionable_NamesFailedCondition_Table(t *testing.T) {
 				t.Fatalf("firstUnmet = %q, want %q", got, tc.want)
 			}
 			err := &ErrNotActionable{Failed: got, Display: "#go", Tool: "browser_click"}
-			if !strings.Contains(err.Error(), string(tc.want)) {
+			if tc.says != "" && err.Error() != tc.says {
+				t.Errorf("the answer is %q, want %q", err.Error(), tc.says)
+			}
+			if tc.says == "" && !strings.Contains(err.Error(), string(tc.want)) {
 				t.Errorf("the error must NAME the condition; %q does not contain %q", err.Error(), tc.want)
 			}
 			if !strings.Contains(err.Error(), "#go") {
@@ -201,32 +210,6 @@ func TestGateEvalCounter_ScopedToTheGate(t *testing.T) {
 	}
 }
 
-func TestGateProbeJS_EmbedsSelectorSafely(t *testing.T) {
-	js, err := buildGateProbeJS(`[data-omnipus-tsel="a\"b"]`, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(js, `"[data-omnipus-tsel="a"b"]"`) {
-		t.Error("the selector must be JSON-encoded into the probe, never concatenated raw")
-	}
-	if !strings.Contains(js, "requestAnimationFrame") {
-		t.Error("the RT2 probe must schedule itself after one animation frame")
-	}
-	plain, err := buildGateProbeJS("#a", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(plain, "var raf = false") {
-		t.Error("the RT1 probe must not wait for a frame")
-	}
-	// The gate must never reach for a separate DOM round trip.
-	for _, banned := range []string{"getNodeForLocation", "getBoxModel"} {
-		if strings.Contains(plain, banned) {
-			t.Errorf("the gate probe must not use %s — it is a second round trip that cannot see shadow roots", banned)
-		}
-	}
-}
-
 // TestActionabilityGate_ConfigKeyIsActuallyRead is the test the config key did
 // not have. tools.browser.actionability_gate shipped with a struct home, an
 // env tag and a documentation row, and NOTHING read it — a setting an operator
@@ -236,10 +219,11 @@ func TestGateProbeJS_EmbedsSelectorSafely(t *testing.T) {
 // pkg/agent (which imports pkg/tools/browser, not the other way round), so a
 // runtime assertion here cannot reach it.
 func TestActionabilityGate_ConfigKeyIsActuallyRead(t *testing.T) {
-	// The read side: the value is consulted INSIDE the gate.
+	// The read side: the value is consulted INSIDE the gate (now
+	// waitElementActionable — moved with the new search, same expected values).
 	src := readSourceForTest(t, "actionable.go")
 	if !strings.Contains(src, "currentActionabilityGate()") {
-		t.Error("nothing reads the actionability gate setting inside waitActionable")
+		t.Error("nothing reads the actionability gate setting inside waitElementActionable")
 	}
 
 	// The write side: something pushes live config in, on reload.
@@ -263,27 +247,29 @@ func TestActionabilityGate_ConfigKeyIsActuallyRead(t *testing.T) {
 // that is not visible.
 // ---------------------------------------------------------------------------
 
-// TestWaitActionable_PageNeverAnswers_ReportsTheTabNotTheElement is the
-// regression for the confident-wrong diagnosis.
+// TestWaitActionable_TabNeverAnswers_ReportsTheTabNotTheElement is the
+// regression for the confident-wrong diagnosis, moved from
+// waitActionableOutcome to the new search's own entry (onElement): when NO
+// probe ever came back from the page, the search has observed nothing about
+// the element, so any sentence about the element is unfounded.
 //
-// The oracle is the requirement, not the code: when NO probe ever came back
-// from the page, the gate has observed nothing about the element, so any
-// sentence about the element is unfounded. The one it used to emit —
-// firstUnmet's answer for an empty everTrue — was `visible`, which an agent
-// reads as "your locator matched nothing" and answers by retrying a locator
-// that will never work while a dialog is up.
-//
-// The probe is driven against a context that is not a chromedp context, so
-// every chromedp.Run returns an error immediately and the page answers
-// nothing. That is the same observable the blocked-renderer case produces (a
+// The call runs against a tabCall whose call context is already past its
+// deadline, so every page command returns an error immediately and the page
+// answers nothing — the same observable the blocked-renderer case produces (a
 // dialog holds the main thread, Runtime.evaluate never returns, the deadline
 // takes every probe), which is why this needs no browser to be a real test of
 // the branch.
-func TestWaitActionable_PageNeverAnswers_ReportsTheTabNotTheElement(t *testing.T) {
+func TestWaitActionable_TabNeverAnswers_ReportsTheTabNotTheElement(t *testing.T) {
 	SetActionabilityGate(ActionabilityGateFull)
 	t.Cleanup(func() { SetActionabilityGate(ActionabilityGateFull) })
 
-	_, err := waitActionableOutcome(context.Background(), "browser_click", "#go", "#go", 60*time.Millisecond)
+	mgr, err := NewBrowserManager(BrowserConfig{}, security.NewSSRFChecker(nil))
+	require.NoError(t, err)
+	c, stop := startTabCall(mgr, context.Background(), context.Background(), -time.Second)
+	defer stop()
+
+	err = onElement(c, "browser_click", Locator{Selector: "#go"}, lookToAct, true,
+		func(el *foundElement) error { return nil })
 	if err == nil {
 		t.Fatal("a gate that never got an answer must still fail")
 	}
@@ -319,10 +305,26 @@ func TestWaitActionable_PageNeverAnswers_ReportsTheTabNotTheElement(t *testing.T
 	}
 }
 
-// TestWaitActionable_PageAnswers_StillNamesTheCondition is the other half, and
-// the reason the fix above is narrow rather than a blanket change: when the
-// page DOES answer, the four-condition verdict is exactly what the agent
-// needs and must be unaffected.
+// TestTabNotAnswering_CountsNoConditionFailure — the same never-answered call
+// path as above: no condition is counted as failed, because nothing about the
+// element was observed. Moved with the new search, same expected values.
+func TestTabNotAnswering_CountsNoConditionFailure(t *testing.T) {
+	t.Cleanup(func() { SetActionabilityGate(ActionabilityGateFull) })
+	SetActionabilityGate(ActionabilityGateFull)
+
+	mgr, err := NewBrowserManager(BrowserConfig{}, security.NewSSRFChecker(nil))
+	require.NoError(t, err)
+	c, stop := startTabCall(mgr, context.Background(), context.Background(), -time.Second)
+	defer stop()
+
+	before := gateFailureTotal(CondVisible)
+	_ = onElement(c, "browser_click", Locator{Selector: "#go"}, lookToAct, true,
+		func(el *foundElement) error { return nil })
+	if after := gateFailureTotal(CondVisible); after != before {
+		t.Errorf("the visible counter moved from %d to %d for a tab that answered nothing", before, after)
+	}
+}
+
 func TestWaitActionable_PageAnswers_StillNamesTheCondition(t *testing.T) {
 	// firstUnmet is the decision the answered path makes; driving it directly
 	// keeps this assertion free of a browser while still asserting that the
@@ -408,14 +410,6 @@ func TestGateVisibilityLoss_PredicateIsShared_AndNarrow(t *testing.T) {
 // CONDITIONS that were checked and failed. A tab that never answered had no
 // condition checked, so counting one would inflate `visible` with cases that
 // say nothing about visibility, and that counter is the evidence a later
-// change is meant to act on.
-func TestTabNotAnswering_CountsNoConditionFailure(t *testing.T) {
-	t.Cleanup(func() { SetActionabilityGate(ActionabilityGateFull) })
-	SetActionabilityGate(ActionabilityGateFull)
-
-	before := gateFailureTotal(CondVisible)
-	_, _ = waitActionableOutcome(context.Background(), "browser_click", "#go", "#go", 40*time.Millisecond)
-	if after := gateFailureTotal(CondVisible); after != before {
-		t.Errorf("the visible counter moved from %d to %d for a tab that answered nothing", before, after)
-	}
-}
+// change is meant to act on. The row lives once, on the new search
+// (startTabCall + onElement above); the old waitActionableOutcome form is
+// gone with the function it called.

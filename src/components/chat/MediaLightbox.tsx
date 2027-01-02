@@ -9,11 +9,14 @@
 // store-owned instance removes both failure modes. An office-preview page
 // group opens the paged PreviewPageViewer instead (office-preview spec §5.4).
 
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
+import { Button } from '@/components/ui/button'
+import { openLibraryAt } from '@/components/library/openLibraryAt'
 import { Copy, ShareNetwork, DownloadSimple } from '@phosphor-icons/react'
 import { ImageLightbox } from './image-lightbox'
 import { PreviewPageViewer } from './PreviewPageViewer'
 import { MediaActionToolbar, type MediaAction } from './MediaActionToolbar'
+import { createdImageComposer } from './useCreatedImageActions'
 import { useUiStore } from '@/store/ui'
 import {
   canCopyImage,
@@ -29,6 +32,25 @@ import {
 export function MediaLightbox() {
   const content = useUiStore((s) => s.mediaLightbox)
   const close = useUiStore((s) => s.closeMediaLightbox)
+  const changeOnClose = useRef(false)
+  const picture = content?.kind === 'image' ? content.createdPicture : undefined
+  const focusEntry = useMemo(() => {
+    if (!picture) return undefined
+    const opener = picture.opener
+    const list = opener?.closest('[data-created-image-list]')
+    return {
+      opener,
+      returnTarget: () => {
+        if (changeOnClose.current) {
+          changeOnClose.current = false
+          return createdImageComposer()
+        }
+        if (!opener || opener.isConnected || !list?.isConnected) return opener
+        return [...list.querySelectorAll<HTMLElement>('[data-created-image-focus="picture"]')].find(item =>
+          item.dataset.imageMessageId === opener.dataset.imageMessageId && item.dataset.imageCallId === opener.dataset.imageCallId)
+      },
+    }
+  }, [picture])
 
   // Toolbar derived from the media kind. Feature-gated: Copy hides where the
   // clipboard image API is unavailable, Share hides without the Web Share API.
@@ -90,6 +112,7 @@ export function MediaLightbox() {
 
   // key forces fresh zoom/pan state when the enlarged media changes.
   const key = content.kind === 'image' ? `img:${content.src}` : `svg:${content.svg.length}`
+  const ref = picture?.libraryRef
 
   return (
     <ImageLightbox
@@ -99,7 +122,31 @@ export function MediaLightbox() {
       svg={content.kind === 'svg' ? content.svg : undefined}
       title={content.kind === 'svg' ? content.title : undefined}
       onClose={close}
-      toolbar={<MediaActionToolbar variant="bar" actions={actions} />}
+      focusEntry={focusEntry}
+      toolbar={picture ? (
+        <div className="flex flex-wrap items-center gap-x-[var(--space-2)]">
+          <MediaActionToolbar variant="bar" actions={actions} />
+          {ref && (
+            <Button type="button" variant="link" size="sm" data-testid="create-image-viewer-open-library"
+              onClick={() => {
+                close()
+                openLibraryAt({ workspaceId: ref.workspace_id, path: ref.path })
+              }}>
+              Open in Library
+            </Button>
+          )}
+          {picture.stageChange && (
+            <Button type="button" variant="link" size="sm" data-testid="create-image-viewer-change"
+              onClick={() => {
+                if (!picture.stageChange?.()) return
+                changeOnClose.current = true
+                close()
+              }}>
+              Change this picture
+            </Button>
+          )}
+        </div>
+      ) : <MediaActionToolbar variant="bar" actions={actions} />}
     />
   )
 }

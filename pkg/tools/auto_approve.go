@@ -93,7 +93,7 @@ const (
 	// AutoShellMode: bash only. Decided by bash's own ADR-092 shell mode
 	// (D3 rules, D7 filesystem, D8 network), never by this classifier. It
 	// is a distinct class so the table can list bash explicitly without
-	// putting it on the 28-name ask-list.
+	// putting it on the ask-list.
 	AutoShellMode
 )
 
@@ -148,6 +148,7 @@ var autoApproveClasses = map[string]AutoApproveClass{
 	"grep":           AutoRuns,
 	"library_list":   AutoRuns,
 	"library_read":   AutoRuns,
+	"create_image":   AutoRuns,
 	"list_mounts":    AutoRuns,
 	"request_mount":  AutoAsks,
 	// preview_document only reads the file it is given (office-preview spec
@@ -249,8 +250,13 @@ var autoApproveClasses = map[string]AutoApproveClass{
 	"browser_switch_tab":    AutoRuns,
 	"browser_close_tab":     AutoRuns,
 	"browser_handover":      AutoRuns,
-	"browser_evaluate":      AutoAsks,
-	"browser_upload_file":   AutoAsks,
+	// Page scripts and uploads follow the normal tool permission like every
+	// other browser tool. Each step inside
+	// browser_steps still follows its own tool's permission.
+	"browser_evaluate":    AutoRuns,
+	"browser_upload_file": AutoRuns,
+	"browser_login":       AutoRuns,
+	"browser_steps":       AutoRuns,
 
 	// System (settings)
 	"get_config": AutoRuns,

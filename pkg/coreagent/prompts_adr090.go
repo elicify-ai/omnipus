@@ -38,9 +38,11 @@ const exactToolDiscoveryRule = `If a named tool is not currently callable, load 
 // discovery beyond exact-name search, so a browser tool absent from this
 // sentence is not undiscoverable — it is merely unnamed here, and permission
 // always comes from the seeded policy, never from a prompt mention.
-// browser_upload_file is deliberately NOT named because it is UNREGISTERED
-// (FR-029, issue #659); name it when the corresponding tool ships.
-const browserControlsSentence = `Browser controls: tool:browser_navigate, tool:browser_click, tool:browser_type, tool:browser_screenshot, tool:browser_get_text, tool:browser_wait, tool:browser_evaluate, tool:browser_list_tabs, tool:browser_switch_tab, tool:browser_open_tab, tool:browser_close_tab, tool:browser_select_option, tool:browser_press_key, tool:browser_hover, tool:browser_snapshot, tool:browser_handle_dialog, and tool:browser_handover.`
+// browser_upload_file, browser_steps and browser_login are named: all 20
+// browser tools of the browser-agent-parity spec are registered (FR-036).
+// It ends with the cards for a sign-in: request_secret, browser_type and
+// browser_wait are allowed for both roles.
+const browserControlsSentence = `Browser controls: open, click, type, read and check pages (tool:browser_navigate, tool:browser_click, tool:browser_type, tool:browser_screenshot, tool:browser_get_text, tool:browser_wait, tool:browser_evaluate, tool:browser_snapshot, tool:browser_hover, tool:browser_select_option, tool:browser_press_key, tool:browser_handle_dialog), manage tabs (tool:browser_list_tabs, tool:browser_switch_tab, tool:browser_open_tab, tool:browser_close_tab), ask the person to do something in the browser (tool:browser_handover), choose files to upload (tool:browser_upload_file), reuse a saved sign-in (tool:browser_login), and do several steps in one call (tool:browser_steps). You and the person use the same browser at the same time; when a result says that they used the browser, look at the page before you go on. Signed out is a step, not a stop: open the sign-in page and sign in without asking first, loading a kept sign-in for the site before that. The person does their part of a sign-in on a card in the chat, so raise the card instead of asking in words: tool:request_secret with website for a login, tool:browser_type with ask_person for a code, tool:browser_wait with ask_person for an approval on their phone.`
 
 // knowledgeReadSentence lists the knowledge reads granted to all ordinary roles.
 // The capability lint verifies these references against effective seeded policies.

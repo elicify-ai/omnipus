@@ -851,11 +851,13 @@ func TestResolvePath_MidStringDotDotReentry_Read_NowOpen(t *testing.T) {
 // resolveAutoCheckedPath (auto_approve.go), which wraps that same
 // ResolvePathAllowingPatterns call with the post-resolution RecheckAutoPin
 // step and passes the identical, still-correct FSOp value straight through.
-// browser_screenshot's own call site was reworded from a literal
-// "browser_screenshot" tool name and a `filename` parameter to t.Name() and
-// screenshotFilename() in the same lane (still FSOpWrite, unchanged
-// semantics) — see 8c4e33e07/88df6af3a. These snippets are re-pointed to
-// that new, equally strict form; none of the pinned FSOp values changed.
+// browser_screenshot delegates its save to page_picture.go::saveInWorkFolder.
+// Pin both that delegation and the helper's FSOpWrite call: a correct helper
+// that the screenshot no longer uses must not make this guard pass.
+// write_file, edit_file and append_file now check their path through the shared
+// fileChangePath.authorize call in file_change_lock.go; the change rows below
+// pin that shared call, each changePath line's own rights and the exact lock
+// call counts in their Execute bodies.
 func TestGenericTools_PassDocumentedFSOp(t *testing.T) {
 	_, thisFile, _, ok := runtime.Caller(0)
 	if !ok {
@@ -883,21 +885,8 @@ func TestGenericTools_PassDocumentedFSOp(t *testing.T) {
 		{
 			dir:     toolsDir,
 			file:    "filesystem.go",
-			tool:    "write_file",
-			snippet: `resolveAutoCheckedPath(ctx, policy, t.Name(), FSOpWrite, path, t.patterns, fspolicy.PathGrantAccessWrite)`,
-		},
-		{
-			dir:     toolsDir,
-			file:    "filesystem.go",
 			tool:    "list_directory",
 			snippet: `resolveAutoCheckedPath(ctx, policy, t.Name(), FSOpList, path, t.patterns, fspolicy.PathGrantAccessRead)`,
-		},
-		{
-			dir:  toolsDir,
-			file: "edit.go",
-			tool: "edit_file / append_file",
-			snippet: "resolveAutoCheckedPath(ctx, policy, t.Name(), FSOpWrite, path, t.patterns,\n" +
-				"\t\tfspolicy.PathGrantAccessRead|fspolicy.PathGrantAccessWrite)",
 		},
 		{
 			// FR-2.3a (ADR-063 / spec unified-file-access-and-mounts):
@@ -924,9 +913,15 @@ func TestGenericTools_PassDocumentedFSOp(t *testing.T) {
 		},
 		{
 			dir:     browserDir,
-			file:    "tools.go",
+			file:    "page_picture.go",
 			tool:    "browser_screenshot",
-			snippet: `tools.ResolvePath(ctx, policy, t.Name(), "", tools.FSOpWrite, screenshotFilename())`,
+			snippet: `tools.ResolvePath(ctx, policy, tool, "", tools.FSOpWrite, name)`,
+		},
+		{
+			dir:     browserDir,
+			file:    "tool_screenshot.go",
+			tool:    "browser_screenshot delegates the save",
+			snippet: `saveInWorkFolder(ctx, t.Name(), scope.files, name, data)`,
 		},
 		// "workspace_read (REST handler)" (pkg/gateway/rest_workspace.go
 		// HandleWorkspace, FR-2.3c) is deliberately NOT pinned here anymore.
@@ -955,6 +950,67 @@ func TestGenericTools_PassDocumentedFSOp(t *testing.T) {
 			if !strings.Contains(data, tc.snippet) {
 				t.Errorf("%s: expected call site for %q not found (FSOp drifted from its documented value):\n  %s",
 					tc.file, tc.tool, tc.snippet)
+			}
+		})
+	}
+
+	// The shared file-change check: one resolveAutoCheckedPath call, each
+	// receiver's changePath with its own rights, and the exact lock call
+	// counts in the three Execute bodies.
+	changeCases := []struct {
+		file    string
+		tool    string
+		snippet string
+		want    int
+	}{
+		{
+			file:    "file_change_lock.go",
+			tool:    "shared file change path check",
+			snippet: `resolveAutoCheckedPath(ctx, policy, p.toolName, FSOpWrite, p.path, p.patterns, p.access)`,
+			want:    1,
+		},
+		{
+			file: "file_change_lock.go",
+			tool: "write_file changePath rights",
+			snippet: "func (t *WriteFileTool) changePath(path string) fileChangePath {\n" +
+				"\treturn fileChangePath{t.agentHome, t.restrict, t.Name(), path, t.patterns, fspolicy.PathGrantAccessWrite}\n}",
+			want: 1,
+		},
+		{
+			file: "file_change_lock.go",
+			tool: "edit_file changePath rights",
+			snippet: "func (t *EditFileTool) changePath(path string) fileChangePath {\n" +
+				"\treturn fileChangePath{t.agentHome, t.restrict, t.Name(), path, t.patterns, fspolicy.PathGrantAccessRead | fspolicy.PathGrantAccessWrite}\n}",
+			want: 1,
+		},
+		{
+			file: "file_change_lock.go",
+			tool: "append_file changePath rights",
+			snippet: "func (t *AppendFileTool) changePath(path string) fileChangePath {\n" +
+				"\treturn fileChangePath{t.agentHome, t.restrict, t.Name(), path, t.patterns, fspolicy.PathGrantAccessRead | fspolicy.PathGrantAccessWrite}\n}",
+			want: 1,
+		},
+		{
+			file:    "filesystem.go",
+			tool:    "write_file lock call",
+			snippet: `t.changePath(path).lock(ctx)`,
+			want:    1,
+		},
+		{
+			file:    "edit.go",
+			tool:    "edit_file and append_file lock calls",
+			snippet: `t.changePath(path).lock(ctx)`,
+			want:    2,
+		},
+	}
+	for _, tc := range changeCases {
+		t.Run(tc.tool, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join(toolsDir, tc.file))
+			if err != nil {
+				t.Fatalf("read %s: %v", tc.file, err)
+			}
+			if got := strings.Count(string(raw), tc.snippet); got != tc.want {
+				t.Errorf("%s: expected %d occurrence(s) of %q, got %d (the file-change path check drifted)", tc.file, tc.want, tc.snippet, got)
 			}
 		})
 	}

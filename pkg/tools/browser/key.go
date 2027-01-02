@@ -98,7 +98,7 @@ var ErrBrowsingDisabled = errors.New(
 // This type is the explicit carrier of the SESSION dimension that used to live
 // only in the accident of one BrowserManager per agent — FR-080.
 //
-// Two shapes, and deliberately no third:
+// Two shapes:
 //
 //	TabOwnerSession(transcriptSessionID)
 //	                        the tabs opened in that chat.  Visible and
@@ -112,7 +112,7 @@ var ErrBrowsingDisabled = errors.New(
 //	                        has no surface (FR-070, §0.7).
 //
 // It resolves to the manager's sessions-map key, so the map holds one entry
-// per SESSION that has browsed plus at most one workspace entry. There is no
+// per SESSION that has browsed and at most one workspace entry. There is no
 // "all tabs" owner: a tool that wants both sets asks for both and says which
 // is which, because "whose tab is this" is exactly the question ADR-075 §1.1
 // records an agent getting wrong.

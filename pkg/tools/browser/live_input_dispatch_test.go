@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/chromedp/cdproto/input"
+	"github.com/chromedp/chromedp/kb"
 	"github.com/stretchr/testify/require"
 )
 
@@ -89,19 +90,17 @@ func TestBuildInputAction_ClampsModifiers(t *testing.T) {
 }
 
 // TestBuildInputAction_KeyEventCarriesVirtualKeyCode guards the UAT keyboard
-// fix: an editing/navigation key (Backspace, Delete, Enter, arrows) and
-// modifier shortcuts (Ctrl+A) only PERFORM their action in the page when the
-// CDP Input.dispatchKeyEvent carries the Windows/native virtual key code —
-// key/code alone deliver an event that does nothing. Assert the built action's
-// params thread KeyCode through to both fields for key_down and key_up.
+// fix: editing/navigation keys and shortcuts keep the Windows virtual key
+// code in CDP Input.dispatchKeyEvent on both press and release. The native
+// virtual key code stays zero: it can cause phantom repeats on macOS.
 func TestBuildInputAction_KeyEventCarriesVirtualKeyCode(t *testing.T) {
 	for _, kind := range []string{"key_down", "key_up"} {
 		action, err := buildInputAction(LiveInput{Kind: kind, Key: "Backspace", Code: "Backspace", KeyCode: 8})
 		require.NoError(t, err)
-		p, ok := action.(*input.DispatchKeyEventParams)
+		p, ok := commandParams[input.DispatchKeyEventParams](action)
 		require.True(t, ok, "%s must build a *input.DispatchKeyEventParams", kind)
 		require.Equal(t, int64(8), p.WindowsVirtualKeyCode, "%s WindowsVirtualKeyCode", kind)
-		require.Equal(t, int64(8), p.NativeVirtualKeyCode, "%s NativeVirtualKeyCode", kind)
+		require.Zero(t, p.NativeVirtualKeyCode, "%s NativeVirtualKeyCode must be zero", kind)
 	}
 }
 
@@ -116,42 +115,42 @@ func TestBuildInputAction_KeyDown_EnterPerformsDefaultAction(t *testing.T) {
 	// Enter with no client-supplied text: synthesized "\r", type keyDown.
 	action, err := buildInputAction(LiveInput{Kind: "key_down", Key: "Enter", Code: "Enter", KeyCode: 13})
 	require.NoError(t, err)
-	p, ok := action.(*input.DispatchKeyEventParams)
+	p, ok := commandParams[input.DispatchKeyEventParams](action)
 	require.True(t, ok, "Enter key_down must build a *input.DispatchKeyEventParams")
-	require.Equal(t, input.KeyDown, p.Type, "Enter must dispatch as keyDown, not rawKeyDown")
+	require.Equal(t, kb.KeyDown, p.Type, "Enter must dispatch as keyDown, not rawKeyDown")
 	require.Equal(t, "\r", p.Text, "Enter must carry the CR text that triggers default actions")
 
 	// Client-supplied text also upgrades to keyDown, verbatim.
 	action, err = buildInputAction(LiveInput{Kind: "key_down", Key: "a", Code: "KeyA", KeyCode: 65, Text: "a"})
 	require.NoError(t, err)
-	p, ok = action.(*input.DispatchKeyEventParams)
+	p, ok = commandParams[input.DispatchKeyEventParams](action)
 	require.True(t, ok, "key_down with client-supplied text must build a *input.DispatchKeyEventParams")
-	require.Equal(t, input.KeyDown, p.Type)
+	require.Equal(t, kb.KeyDown, p.Type)
 	require.Equal(t, "a", p.Text)
 
 	// A textless non-Enter key stays rawKeyDown (no text processing to run).
 	action, err = buildInputAction(LiveInput{Kind: "key_down", Key: "ArrowDown", Code: "ArrowDown", KeyCode: 40})
 	require.NoError(t, err)
-	p, ok = action.(*input.DispatchKeyEventParams)
+	p, ok = commandParams[input.DispatchKeyEventParams](action)
 	require.True(t, ok, "textless key_down must build a *input.DispatchKeyEventParams")
-	require.Equal(t, input.KeyRawDown, p.Type)
+	require.Equal(t, kb.KeyRawDown, p.Type)
 	require.Empty(t, p.Text)
 
 	// key_up never synthesizes text, even for Enter.
 	action, err = buildInputAction(LiveInput{Kind: "key_up", Key: "Enter", Code: "Enter", KeyCode: 13})
 	require.NoError(t, err)
-	p, ok = action.(*input.DispatchKeyEventParams)
+	p, ok = commandParams[input.DispatchKeyEventParams](action)
 	require.True(t, ok, "Enter key_up must build a *input.DispatchKeyEventParams")
-	require.Equal(t, input.KeyUp, p.Type)
+	require.Equal(t, kb.KeyUp, p.Type)
 	require.Empty(t, p.Text)
 }
 
 func TestMouseButton(t *testing.T) {
-	require.Equal(t, input.Left, mouseButton("left"))
-	require.Equal(t, input.Middle, mouseButton("middle"))
-	require.Equal(t, input.Right, mouseButton("right"))
-	require.Equal(t, input.Back, mouseButton("back"))
-	require.Equal(t, input.Forward, mouseButton("forward"))
-	require.Equal(t, input.None, mouseButton(""))
-	require.Equal(t, input.None, mouseButton("not-a-button"))
+	require.Equal(t, input.MouseButtonLeft, mouseButton("left"))
+	require.Equal(t, input.MouseButtonMiddle, mouseButton("middle"))
+	require.Equal(t, input.MouseButtonRight, mouseButton("right"))
+	require.Equal(t, input.MouseButtonBack, mouseButton("back"))
+	require.Equal(t, input.MouseButtonForward, mouseButton("forward"))
+	require.Equal(t, input.MouseButtonNone, mouseButton(""))
+	require.Equal(t, input.MouseButtonNone, mouseButton("not-a-button"))
 }

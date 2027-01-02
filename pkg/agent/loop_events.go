@@ -83,11 +83,17 @@ type turnEventScope struct {
 
 func (al *AgentLoop) newTurnEventScope(agentID, sessionKey string) turnEventScope {
 	seq := al.turnSeq.Add(1)
+	var turnID string
+	if epoch := al.bootEpochFor(); epoch != 0 {
+		turnID = fmt.Sprintf("%s-turn-%d-%d", agentID, epoch, seq)
+	} else {
+		turnID = fmt.Sprintf("%s-turn-%d", agentID, seq)
+	}
 	return turnEventScope{
 		loop:       al,
 		agentID:    agentID,
 		sessionKey: sessionKey,
-		turnID:     fmt.Sprintf("%s-turn-%d", agentID, seq),
+		turnID:     turnID,
 	}
 }
 

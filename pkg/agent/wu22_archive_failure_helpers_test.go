@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -19,6 +20,64 @@ import (
 // baseline 8754a1a4a text independently, so changing messageNotSavedReply and
 // its classifier together cannot adapt the test's expected value.
 const wu22NotSavedNotice = "Sorry, I couldn't save your message — please try again later."
+
+// The notice when the record of a turn that ended without a final reply (the
+// iteration-limit notice) cannot be saved (notifications spec §13.8.5 row B21).
+const wu22NoFinalReplyNotice = "I couldn't save the record of this turn, which ended without a final reply. " +
+	"Check what already ran before deciding to repeat anything."
+
+// The neutral form of the same B21 sentence (LLMError.yaml,
+// transcript_save_failed, neutral variant no_final_reply).
+const wu22NoFinalReplyNeutral = "The record of this turn, which ended without a final reply, could not be saved. " +
+	"Check what already ran before deciding to repeat anything."
+
+// The task row of a turn that ended without a final reply because its record
+// could not be saved: the neutral form of row B21 (notifications spec §13.8.5).
+const wu22TaskRowNoFinalReply = "Task execution failed: " + wu22NoFinalReplyNeutral
+
+// requireRedirectSaveFailureLines counts the saved lines of a redirected task's
+// chat by code, after the answering turn could not save its record: the stopped
+// first turn's turn_canceled line, the answering turn's transcript_save_failed
+// line with the whole B21 sentence, one task row with the neutral sentence, and
+// no other line marked as an error. The error status on the turn_canceled line
+// is how a reload gets its code back, not a fault. answerLineSaved is false
+// where the fault outlives the answering turn, so its line cannot be written;
+// one written anyway must still be the right one.
+func requireRedirectSaveFailureLines(t *testing.T, entries []session.TranscriptEntry, answeringTurnID string, answerLineSaved bool) {
+	t.Helper()
+	var canceled, saveFailed, rows []session.TranscriptEntry
+	others := []string{}
+	for _, entry := range entries {
+		switch {
+		case entry.ErrorCode == string(CodeTurnCanceled):
+			canceled = append(canceled, entry)
+		case entry.ErrorCode == string(CodeTranscriptSaveFailed):
+			saveFailed = append(saveFailed, entry)
+		case strings.HasPrefix(entry.Content, "Task execution failed: "):
+			rows = append(rows, entry)
+		case entry.Status == "error":
+			others = append(others, entry.TurnID+" "+entry.ErrorCode+": "+entry.Content)
+		}
+	}
+	if assert.Len(t, canceled, 1, "exactly one turn_canceled line") {
+		assert.NotEqual(t, answeringTurnID, canceled[0].TurnID, "it is the stopped first turn's line")
+	}
+	if answerLineSaved {
+		assert.Len(t, saveFailed, 1, "exactly one transcript_save_failed line")
+	} else {
+		assert.LessOrEqual(t, len(saveFailed), 1, "never more than one transcript_save_failed line")
+	}
+	for _, entry := range saveFailed {
+		assert.Equal(t, answeringTurnID, entry.TurnID, "it is the answering turn's line")
+		assert.Equal(t, wu22NoFinalReplyNotice, entry.Content, "notifications spec §13.8.5 row B21, whole sentence")
+		assert.Equal(t, "error", entry.Status)
+	}
+	if assert.Len(t, rows, 1, "exactly one task row") {
+		assert.Equal(t, wu22TaskRowNoFinalReply, rows[0].Content, "the task row, notifications spec §13.8.5 row B21")
+		assert.Equal(t, "error", rows[0].Status, "the task row is saved as an error line")
+	}
+	assert.Empty(t, others, "no other line marked as an error")
+}
 
 // WU-22 / #1178 oracles come from L1-AMENDMENTS-20261013.md §4.2.
 // The store, archive, turn stages and event bus are real. Only outgoing

@@ -232,6 +232,8 @@ func (d *askUserResumeDispatcher) DispatchResume(set *askuser.PendingSet, resume
 		SessionID:     set.TranscriptSessionID,
 		Content:       resumeText,
 		UserInitiated: userInitiated,
+		// The answer resumes the turn that asked, on the model picked for it.
+		ContinuesChat: true,
 		Sender: bus.SenderInfo{
 			CanonicalID: "webchat_user",
 		},

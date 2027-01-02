@@ -158,9 +158,11 @@ func (al *AgentLoop) enqueueHelperSteeringFromMessage(msg bus.InboundMessage, ag
 		}
 		return nil
 	}
-	_, _, err = al.enqueueInboundSteeringMessage(msg.SessionID, agentID, providers.Message{
+	// The working helper keeps its model; the pick counts from its next turn,
+	// as in enqueueSteeringFromMessage.
+	_, _, err = al.enqueueSteeringMessageWithPick(msg.SessionID, agentID, providers.Message{
 		Role: "user", Content: msg.Content, Media: append([]string(nil), msg.Media...),
-	}, msg.TranscriptEntryID, inboundInputOrigin(msg))
+	}, "", msg.TranscriptEntryID, inboundInputOrigin(msg), al.joiningModelPickSaver(msg, msg.SessionID))
 	return personSteeringRefusal(err)
 }
 

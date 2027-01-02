@@ -120,7 +120,8 @@ type wsHandlerHandleChatMessage struct {
 // "working" tick is published through the session hub to every bound tab,
 // so nothing here keeps a dead connection alive in memory.
 type pendingMessageStatus struct {
-	clientMessageID string
+	clientMessageID   string
+	transcriptEntryID string
 }
 
 // handleChatMessage mints a new session when frame.SessionID is empty, records
@@ -350,7 +351,7 @@ func (hcm *wsHandlerHandleChatMessage) queueWorkingStatus() {
 	}
 	hcm.h.pendingMessageStatuses[hcm.sessionID] = append(
 		hcm.h.pendingMessageStatuses[hcm.sessionID],
-		pendingMessageStatus{clientMessageID: hcm.clientMessageID},
+		pendingMessageStatus{clientMessageID: hcm.clientMessageID, transcriptEntryID: hcm.transcriptEntryID},
 	)
 	hcm.h.mu.Unlock()
 }
@@ -364,16 +365,22 @@ func (hcm *wsHandlerHandleChatMessage) removeQueuedWorkingStatus() bool {
 // removeQueuedWorkingStatusLocked is removeQueuedWorkingStatus with h.mu
 // already held.
 func (hcm *wsHandlerHandleChatMessage) removeQueuedWorkingStatusLocked() bool {
-	queue := hcm.h.pendingMessageStatuses[hcm.sessionID]
+	return hcm.h.removePendingWorkingStatusLocked(hcm.sessionID, func(p pendingMessageStatus) bool {
+		return p.clientMessageID == hcm.clientMessageID
+	})
+}
+
+func (h *WSHandler) removePendingWorkingStatusLocked(sessionID string, matches func(pendingMessageStatus) bool) bool {
+	queue := h.pendingMessageStatuses[sessionID]
 	for index, pending := range queue {
-		if pending.clientMessageID != hcm.clientMessageID {
+		if !matches(pending) {
 			continue
 		}
 		queue = append(queue[:index], queue[index+1:]...)
 		if len(queue) == 0 {
-			delete(hcm.h.pendingMessageStatuses, hcm.sessionID)
+			delete(h.pendingMessageStatuses, sessionID)
 		} else {
-			hcm.h.pendingMessageStatuses[hcm.sessionID] = queue
+			h.pendingMessageStatuses[sessionID] = queue
 		}
 		return true
 	}
@@ -1196,13 +1203,10 @@ func (hcm *wsHandlerHandleChatMessage) buildInboundMessage() {
 		// OperatorPrompt (ADR-085 BROWSER-FR-029): a fail-closed sibling of
 		// UserInitiated, set true ONLY here, pkg/gateway/sse.go and
 		// pkg/channels/base.go::HandleMessage — the three sites where the
-		// OPERATOR composed this message on THIS session. It is what
-		// releases a held browser wheel (pkg/agent/loop.go::processMessage,
-		// via AgentLoop.SetBrowserWheelReleaseHook) before the turn begins.
+		// OPERATOR composed this message on THIS session.
 		// Deliberately NOT reused from UserInitiated (which is also true on
-		// the question-card resume path, where a release would hand the
-		// browser back mid-drive — see ws_ask_user.go, which must NOT set
-		// this field).
+		// the question-card resume path — see ws_ask_user.go, which must NOT
+		// set this field).
 		OperatorPrompt: true,
 	}
 	if hcm.targetAgentID != "" {
@@ -1216,14 +1220,19 @@ func (hcm *wsHandlerHandleChatMessage) buildInboundMessage() {
 	// whitespace first; empty / whitespace-only values are dropped so the agent
 	// falls back to its configured model. The map is created lazily here so a
 	// model_name-only frame still produces a populated Metadata on the wire.
+	hcm.applyModelChoice(&hcm.msg.Metadata)
+}
+
+// applyModelChoice writes the frame's model, provider and effort into meta.
+func (hcm *wsHandlerHandleChatMessage) applyModelChoice(meta *map[string]string) {
 	trimmedModel := strings.TrimSpace(hcm.modelName)
 	if trimmedModel != "" {
-		if hcm.msg.Metadata == nil {
-			hcm.msg.Metadata = map[string]string{}
+		if *meta == nil {
+			*meta = map[string]string{}
 		}
-		hcm.msg.Metadata["model_name"] = trimmedModel
+		(*meta)["model_name"] = trimmedModel
 	}
-	hcm.choice.apply(&hcm.msg.Metadata)
+	hcm.choice.apply(meta)
 }
 
 // buildTranscriptAttachments resolves each accepted media ref into a

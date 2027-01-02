@@ -4,6 +4,26 @@
 - **Relates to:** ADR-038 D6 / ADR-075 (the control-deferral gate), ADR-039/040/041 (live view, implicit control), ADR-061 (WebRTC is the only video path), ADR-057 FR-011 (a delegated child has its own transcript session), ADR-077 / Constraint #6 (per-tool policy entries)
 - **Spec:** `docs/internal/specs/browser-control-handover-spec.md`
 
+> **Amended 2026-12-29 (founder decision, #2334): there is no control lock any more.** A person and the agent use the same browser tab at the same time. Nobody takes the wheel, and nobody gives it back.
+>
+> **Replaced by this note:** every part that takes, holds, releases or checks the lock, or shows who holds it. That is D2, D4, D5, D8 and D10, the lock parts of D1, D3, D7 and D11, and the corrections to them in sections 6 to 8.
+>
+> **What applies instead:**
+> - An agent action in a tab waits until the person has made no input there for 1 second. It waits at most 3 seconds, or 10 seconds for opening, switching, closing or navigating a tab. Then it goes ahead.
+> - An action with several parts stops between two parts when the person steps in, and tells the agent so. Nobody's typing lands in the other's field, except for the short gap named under "Limit" below.
+> - Screenshots and recordings go on while a person uses the browser (replaces D5).
+> - `browser_handover` stays, only as a request to the person for a step the agent cannot do. It locks nothing, and the agent ends its turn; the person's next message continues the work.
+> - The setting `tools.browser.take_control_enabled: false` now means: people can only watch.
+> - The audit log gets one record at a person's first act per connection: who, which tab set, when. No content and no address. The panel's own buttons count as an act. A refused try in watch-only mode is recorded once per connection.
+>
+> **Limit:** text goes to the field that has the focus. The agent checks the focus before it begins to type, and before each further part whether the person has stepped in. Between a check and the moment the browser takes the text there is a very short gap. A click by the person in that gap can still send that part of the text to another field.
+>
+> **Tabs have a fixed id.** The agent's tools and the panel name a tab by its id, not by its place in the list, so opening or closing another tab never changes which tab is meant. See the note in [ADR-041, Browser tabs](ADR-041-browser-tabs-multi-target.md).
+>
+> **Unchanged:** a person's input never cancels the agent's turn (D1), and a person's input was never an authorization decision (2026-08-03).
+>
+> **Why:** the lock made people click a button before the agent could go on, and it kept the agent out of a browser nobody was using. The founder asked for person and agent to work side by side, with less machinery.
+
 ## 1. Operator direction (verbatim, 2026-09-09)
 
 > the cancel is not good, we need a more elegant solution, like the browser tool signals the agent that the user took control, but does not cancel the turn
@@ -62,6 +82,13 @@ Three changes to the existing gate, and nothing else:
 
 ### D3 — Resume is the operator's next prompt; the agent re-orients by looking
 
+> **Amended 2026-12-25 (founder decision, #2306).** A person's message now gives
+> the wheel back **during a running turn** too, not only when it starts the next
+> one ([browser agent parity spec](../specs/browser-agent-parity-spec.md), FR-017). The later
+> corrections in this document stay: only a person's message counts, never the
+> result of a helper, a timer or another agent; answering a question card does
+> not give the wheel back; and a held wheel still runs out.
+
 No hand-back control is added; ADR-040 D1 stands. The operator's next message is an **ordinary turn** — there is no resume dispatcher, no injected page state, and no memory of the handover beyond the conversation itself. Revision 1's "the resume dispatch carries the current page state" named an artefact with no writer and no reader; it is deleted.
 
 The agent re-orients by calling `browser_screenshot`, whose description already states that it reports the tab's current URL and title "including a page the user navigated to themselves via the live browser panel (the tab is shared)" and instructs the model to read the URL from the tool rather than infer it.
@@ -94,6 +121,13 @@ That is not sufficient on its own, because the deferred tool call may be hidden 
 ### D7 — Agent-initiated handover is a new tool with its own policy entry
 
 `browser_handover(reason)`, used when the agent reaches a sign-in or anything it should not do on the operator's behalf. It passes the lock to the operator, emits the D6 surface, and returns a result instructing the agent to conclude its turn with an explanation. It does **not** park.
+
+> **Amended 2026-12-26 (founder decision, #2306).** A sign-in is no longer a reason to
+> hand over where a card in the chat does it: the password (FR-024) and the second step,
+> a code or an approval on the phone (FR-052). On a page with a password field or a field
+> for a one-time code, `browser_handover` refuses and names the card. The exceptions, among
+> them that the person wants to do it in the browser, are in FR-052 of
+> [the browser parity spec](../specs/browser-agent-parity-spec.md).
 
 Revision 1 claimed this needed "no new policy entry". That was wrong: every browser verb in this codebase is a distinct `tools.Tool` with its own name and its own entry in `pkg/config/defaults.go`. Per Constraint #6 / ADR-077 the new tool requires an entry in `coreagent::allStaticToolNames`, a seeded default in `defaults.go` (`allow`, matching the family), and per-agent seeding — otherwise `ReconcileToolPolicyCeiling` has nothing to reconcile and `ValidateToolPolicyCoverage` fires as genuine internal drift.
 

@@ -21,14 +21,13 @@ package browser
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
 	"time"
 
-	"github.com/chromedp/cdproto/runtime"
+	"github.com/chromedp/cdproto/dom"
 	"github.com/chromedp/chromedp"
 )
 
@@ -61,6 +60,14 @@ var actionConditionOrder = []ActionCondition{CondVisible, CondStable, CondEnable
 // wrong. It is never silent, which is the point; see gateIndeterminateCount.
 const hitTestIndeterminate = "indeterminate"
 
+// hitOccluded is what the hit test says when something else lies over the
+// element.
+const hitOccluded = "occluded"
+
+// switchedOffLimit is how long a tool waits for an element that is only
+// disabled. The time of the call ends the wait earlier when it is shorter.
+const switchedOffLimit = 5 * time.Second
+
 // ErrNotActionable is the ONLY error type the gate returns on timeout.
 //
 // It keeps the Err prefix rather than the XxxError form the errname linter
@@ -88,6 +95,10 @@ type ErrNotActionable struct {
 }
 
 func (e *ErrNotActionable) Error() string {
+	if e.Failed == CondEnabled {
+		return fmt.Sprintf("%s: element %q is switched off (disabled). Nothing was done to it. "+
+			"Read the page to see what it still needs. If it only needs time, try again.", e.Tool, e.Display)
+	}
 	if e.Detail == "" {
 		return fmt.Sprintf("%s: element %q is not actionable: %s", e.Tool, e.Display, e.Failed)
 	}
@@ -152,7 +163,7 @@ const (
 )
 
 // actionabilityGate holds the live tools.browser.actionability_gate value.
-// One chokepoint, read INSIDE waitActionable, so there is no second branch at
+// One chokepoint, read INSIDE waitElementActionable, so there is no second branch at
 // any call site and no restart is needed to flip it.
 var actionabilityGate atomic.Value // string
 
@@ -250,7 +261,7 @@ func gateIndeterminateTotal() uint64 { return gateIndeterminateHits.Load() }
 // ---------------------------------------------------------------------------
 
 // gateEvalCount counts the Runtime.evaluate round trips issued INSIDE the
-// gate. It is armed on waitActionable entry and disarmed on return, so it is
+// actionability check. It is armed on waitElementActionable entry and disarmed on return, so it is
 // scoped to the gate and never to the tool: chromedp.Click issues its own
 // DOM.getBoxModel, DOM.resolveNode, DOM.scrollIntoViewIfNeeded,
 // DOM.getContentQuads and two Input.dispatchMouseEvent AFTER the gate returns,
@@ -301,92 +312,7 @@ func (p gateProbe) sameBox(o gateProbe) bool {
 	return p.X == o.X && p.Y == o.Y && p.W == o.W && p.H == o.H
 }
 
-// gateProbeJS computes the whole gate in one in-page pass.
-//
-// document.elementFromPoint is used rather than DOM.getNodeForLocation on
-// purpose, and this note exists so it is not "simplified" back:
-// getNodeForLocation is a separate round trip, needs a second
-// DOM.describeNode to name the occluder, and cannot see into shadow roots.
-// elementFromPoint gives the hit node, its tag and id, and the shadow-root
-// descent, inside the same evaluate that reads the box.
-const gateProbeJS = `(function(){
-  var sel = %s;
-  var raf = %s;
-  function probe(){
-    var el = document.querySelector(sel);
-    if (!el) { return {found:false}; }
-    var r = el.getBoundingClientRect();
-    var visible = r.width > 0 && r.height > 0;
-    try {
-      var cs = window.getComputedStyle(el);
-      if (cs && (cs.visibility === 'hidden' || cs.display === 'none')) { visible = false; }
-    } catch (e) {}
-    var enabled = !(el.matches('[disabled]') || el.getAttribute('aria-disabled') === 'true');
-    var hit = 'indeterminate';
-    var occluder = '';
-    var cx = r.x + r.width / 2;
-    var cy = r.y + r.height / 2;
-    if (visible && cx >= 0 && cy >= 0 && cx <= window.innerWidth && cy <= window.innerHeight) {
-      var node = null;
-      try { node = document.elementFromPoint(cx, cy); } catch (e) { node = null; }
-      var guard = 0;
-      while (node && node.shadowRoot && guard++ < 32) {
-        var inner = null;
-        try { inner = node.shadowRoot.elementFromPoint(cx, cy); } catch (e) { inner = null; }
-        if (!inner || inner === node) { break; }
-        node = inner;
-      }
-      if (!node) {
-        hit = 'indeterminate';
-      } else if (node === el) {
-        hit = 'self';
-      } else if (el.contains(node)) {
-        hit = 'descendant';
-      } else if (node.tagName === 'IFRAME' || node.tagName === 'FRAME') {
-        hit = 'indeterminate';
-      } else if (node.tagName && node.tagName.indexOf('-') > 0 && node.shadowRoot === null) {
-        hit = 'indeterminate';
-      } else {
-        hit = 'occluded';
-        occluder = String(node.tagName || '').toLowerCase() + (node.id ? ('#' + node.id) : '');
-      }
-    }
-    return {found:true, x:r.x, y:r.y, w:r.width, h:r.height,
-            visible:visible, enabled:enabled, hit:hit, occluder:occluder};
-  }
-  if (!raf) { return Promise.resolve(probe()); }
-  return new Promise(function(resolve){
-    window.requestAnimationFrame(function(){ resolve(probe()); });
-  });
-})()`
-
-func buildGateProbeJS(target string, afterFrame bool) (string, error) {
-	selJSON, err := json.Marshal(target)
-	if err != nil {
-		return "", err
-	}
-	raf := "false"
-	if afterFrame {
-		raf = "true"
-	}
-	return fmt.Sprintf(gateProbeJS, selJSON, raf), nil
-}
-
-// runGateProbe issues exactly ONE Runtime.evaluate.
-func runGateProbe(ctx context.Context, target string, afterFrame bool) (gateProbe, error) {
-	script, err := buildGateProbeJS(target, afterFrame)
-	if err != nil {
-		return gateProbe{}, err
-	}
-	var out gateProbe
-	countGateEval()
-	err = chromedp.Run(ctx, chromedp.Evaluate(script, &out, func(p *runtime.EvaluateParams) *runtime.EvaluateParams {
-		return p.WithAwaitPromise(true)
-	}))
-	return out, err
-}
-
-// gateOutcome is what a PASSING gate reports back to its caller.
+// gateOutcome reports the result of a successful actionability check.
 type gateOutcome struct {
 	// HitTest is "self", "descendant" or hitTestIndeterminate. Callers put
 	// it on the tool result when it is indeterminate, so an operator can see
@@ -394,131 +320,212 @@ type gateOutcome struct {
 	HitTest string
 }
 
-// waitActionable runs the four-condition gate. It is the seam every ACTION
-// tool calls (click, type, select_option, press_key-with-target, hover,
-// upload_file); NEVER a read-only tool (get_text, screenshot, wait, snapshot)
-// and NEVER browser_handle_dialog, which is a recovery verb (FR-035).
-func waitActionable(tabCtx context.Context, toolName, target, display string, timeout time.Duration) error {
-	_, err := waitActionableOutcome(tabCtx, toolName, target, display, timeout)
-	return err
+// ---------------------------------------------------------------------------
+// Actionability checks for a located element
+// ---------------------------------------------------------------------------
+
+// namedJS names an element that is in the way: its tag, its id and what a person
+// reads on it.
+const namedJS = `
+  function named(n) {
+    var says = (n.innerText || (n.getAttribute && (n.getAttribute('aria-label') || n.getAttribute('title') || n.getAttribute('alt'))) || '')
+      .replace(/\s+/g, ' ').trim();
+    if (says.length > 60) { says = says.slice(0, 60) + '...'; }
+    return (n.localName || 'page') + (n.id ? '#' + n.id : '') + (says ? ' "' + says + '"' : '');
+  }`
+
+// belongsJS is a page function for the checks before and after a press. It says
+// whether what a press at node does goes to el: node is el or lies inside it,
+// also through web components, or it lies in the label of el or in the field that
+// el is the label of.
+const belongsJS = `
+  function belongs(el, node) {
+    for (var n = node; n; n = n.assignedSlot || n.parentNode || n.host) {
+      if (n === el || n === el.control) { return true; }
+      for (var i = 0; el.labels && i < el.labels.length; i++) {
+        if (n === el.labels[i]) { return true; }
+      }
+    }
+    return false;
+  }`
+
+// elementProbeJS runs on the element and computes all actionability checks in one pass.
+// afterFrame waits for the next picture first, so that two readings show
+// whether the element moves. A page that the browser doesn't draw at the moment gets
+// no picture, so a timer ends that wait.
+const elementProbeJS = `function(afterFrame) {
+  var el = this, doc = el.ownerDocument, win = doc.defaultView;` + belongsJS + namedJS + `
+  function probe() {
+    if (!el.isConnected || !win) { return {found: false}; }
+    var r = el.getBoundingClientRect();
+    var visible = r.width > 0 && r.height > 0 && win.getComputedStyle(el).visibility !== 'hidden';
+    var enabled = !(el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true');
+    var hit = 'indeterminate', occluder = '';
+    var cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+    if (visible && cx >= 0 && cy >= 0 && cx <= win.innerWidth && cy <= win.innerHeight) {
+      var node = doc.elementFromPoint(cx, cy);
+      while (node && node.shadowRoot) {
+        var inner = node.shadowRoot.elementFromPoint(cx, cy);
+        if (!inner || inner === node) { break; }
+        node = inner;
+      }
+      if (node === el) {
+        hit = 'self';
+      } else if (node && belongs(el, node)) {
+        hit = 'descendant';
+      } else if (node && node.localName !== 'iframe' && node.localName !== 'frame' &&
+          !(node.localName.indexOf('-') > 0 && node.shadowRoot === null)) {
+        hit = 'occluded';
+        occluder = named(node);
+      }
+    }
+    return {found: true, x: r.x, y: r.y, w: r.width, h: r.height,
+            visible: visible, enabled: enabled, hit: hit, occluder: occluder};
+  }
+  if (!afterFrame) { return probe(); }
+  return new Promise(function(done) {
+    var timer = setTimeout(function() { done(probe()); }, 1000);
+    win.requestAnimationFrame(function() { clearTimeout(timer); done(probe()); });
+  });
+}`
+
+// coverProbeJS runs on the <iframe> around an element. x and y are a point in
+// the embedded page. It returns that point in the page around it and what lies
+// over the embedded page there, "" for nothing.
+const coverProbeJS = `function(x, y) {` + namedJS + `
+  var doc = this.ownerDocument, win = doc.defaultView, r = this.getBoundingClientRect();
+  var px = r.left + (this.clientLeft + x) * (r.width / (this.offsetWidth || 1));
+  var py = r.top + (this.clientTop + y) * (r.height / (this.offsetHeight || 1));
+  var over = '';
+  if (px >= 0 && py >= 0 && px <= win.innerWidth && py <= win.innerHeight) {
+    var node = doc.elementFromPoint(px, py);
+    while (node && node.shadowRoot) {
+      var inner = node.shadowRoot.elementFromPoint(px, py);
+      if (!inner || inner === node) { break; }
+      node = inner;
+    }
+    if (node && node !== this) { over = named(node); }
+  }
+  return {x: px, y: py, over: over};
+}`
+
+// probe reads the state of the element once.
+func (el *foundElement) probe(afterFrame bool) (gateProbe, error) {
+	var p gateProbe
+	countGateEval()
+	if err := el.call(elementProbeJS, &p, afterFrame); err != nil {
+		return p, err
+	}
+	if !p.Found {
+		return p, &elementGoneError{}
+	}
+	// The page can't see what lies over the frame that it is in.
+	x, y := p.X+p.W/2, p.Y+p.H/2
+	for f := el.page; afterFrame && f.parent != nil && (p.Hit == "self" || p.Hit == "descendant"); f = f.parent {
+		var at struct {
+			X    float64 `json:"x"`
+			Y    float64 `json:"y"`
+			Over string  `json:"over"`
+		}
+		if err := callOn(f.parent.ctx, f.owner, coverProbeJS, &at, x, y); err != nil {
+			return p, err
+		}
+		if at.Over != "" {
+			p.Hit, p.Occluder = hitOccluded, at.Over
+		}
+		x, y = at.X, at.Y
+	}
+	return p, nil
 }
 
-// waitActionableOutcome is waitActionable with the structured result the
-// hit_test field needs. waitActionable is the fixed-signature seam other units
-// code against; this is the same single implementation, not a second one.
-func waitActionableOutcome(
-	tabCtx context.Context,
-	toolName, target, display string,
-	timeout time.Duration,
-) (gateOutcome, error) {
+// waitElementActionable waits until the element is visible, rests, is enabled
+// and is not covered. Tools that act call it before they send anything; tools
+// that only read, and browser_handle_dialog, don't.
+//
+// It returns at once when the page has removed the element, and after
+// switchedOffLimit when nothing is missing except that the element is enabled:
+// what it needs is then most likely up to the agent.
+func waitElementActionable(el *foundElement, tool string) (gateOutcome, error) {
 	gateEvalActive.Store(true)
 	defer gateEvalActive.Store(false)
+	ctx, display := el.ctx, displayLocator(el.loc)
 
-	// FR-034: read the live revert switch HERE — one chokepoint, no second
-	// branch anywhere else. visible_only is the pre-change behaviour verbatim.
 	if currentActionabilityGate() == ActionabilityGateVisibleOnly {
-		ctx, cancel := context.WithTimeout(tabCtx, timeout)
-		defer cancel()
-		if err := chromedp.Run(ctx, chromedp.WaitVisible(target, chromedp.ByQuery)); err != nil {
-			if gateVisibilityLoss(err) {
-				return gateOutcome{}, visibleOnlyErr(toolName, display)
-			}
+		err := chromedp.Do(ctx, chromedp.WaitVisible(el.name(), el.byObject()))
+		switch {
+		case err == nil:
+			return gateOutcome{HitTest: hitTestIndeterminate}, nil
+		case gateVisibilityLoss(err):
+			return gateOutcome{}, visibleOnlyErr(tool, display)
+		default:
 			return gateOutcome{}, err
 		}
-		// NOT "self". The hit test is not merely unperformed in this mode, it
-		// does not exist in this mode — chromedp.WaitVisible is the whole
-		// check. hitTestIndeterminate is what the field was defined to carry
-		// for "could not be performed" (see gateOutcome.HitTest), and it is
-		// what a caller must see rather than a claim that the element's own
-		// centre point resolved to the element.
-		return gateOutcome{HitTest: hitTestIndeterminate}, nil
 	}
 
-	ctx, cancel := context.WithTimeout(tabCtx, timeout)
-	defer cancel()
+	if el.page.parent != nil {
+		// The browser doesn't draw an embedded page that is out of view.
+		if _, err := ask(ctx, dom.ScrollIntoViewIfNeeded, dom.ScrollIntoViewIfNeededParams{ObjectID: el.id}); isPageGone(err) {
+			return gateOutcome{}, err
+		}
+	}
 
 	everTrue := map[ActionCondition]bool{}
-	var lastDetail = map[ActionCondition]string{}
-
-	// answered latches the first time the PAGE came back with a probe result,
-	// whatever that result said. It is the difference between "we looked and
-	// the element was not visible" and "we never got to look at all" — see the
-	// ctx.Done() branch below.
+	lastDetail := map[ActionCondition]string{}
 	answered := false
-
+	var offSince time.Time // since when nothing but "enabled" is missing
 	for {
-		// RT1 — one Runtime.evaluate: box, visible, enabled, hit, occluder.
-		first, err := runGateProbe(ctx, target, false)
-		if err == nil {
-			answered = true
+		onlyOff := false
+		first, err := el.probe(false)
+		if isPageGone(err) {
+			return gateOutcome{}, err
 		}
-		if err == nil && first.Found && first.Visible {
-			everTrue[CondVisible] = true
-
-			// RT2 — the same script, scheduled after one requestAnimationFrame
-			// INSIDE the page, so the frame wait costs no extra round trip.
-			second, serr := runGateProbe(ctx, target, true)
-			if serr == nil && second.Found {
-				if second.sameBox(first) {
-					everTrue[CondStable] = true
-
-					if second.Enabled {
-						everTrue[CondEnabled] = true
-
-						switch second.Hit {
-						case "self", "descendant":
-							return gateOutcome{HitTest: second.Hit}, nil
-						case hitTestIndeterminate:
-							// PASSES, but never silently: a closed shadow
-							// root or a cross-origin frame is not evidence
-							// the click is wrong.
-							noteGateIndeterminate()
-							return gateOutcome{HitTest: hitTestIndeterminate}, nil
-						default:
-							occ := second.Occluder
-							if occ == "" {
-								occ = "another element"
-							}
-							lastDetail[CondHitTestable] = "covered by " + occ
-						}
-					} else {
-						lastDetail[CondEnabled] = "the element is disabled"
-					}
-				} else {
-					lastDetail[CondStable] = "the element is still moving"
-				}
-			}
-		} else if err == nil && first.Found {
+		answered = answered || err == nil
+		if err == nil && !first.Visible {
 			lastDetail[CondVisible] = "the element is present but has no rendered box"
-		} else if err == nil {
-			lastDetail[CondVisible] = "no element matches this locator"
+		}
+		if err == nil && first.Visible {
+			everTrue[CondVisible] = true
+			second, serr := el.probe(true)
+			switch {
+			case isPageGone(serr):
+				return gateOutcome{}, serr
+			case serr != nil:
+			case !second.sameBox(first):
+				lastDetail[CondStable] = "the element is still moving"
+			case !second.Enabled:
+				everTrue[CondStable] = true
+				lastDetail[CondEnabled] = "the element is disabled"
+				onlyOff = second.Hit != hitOccluded
+			case second.Hit == "self" || second.Hit == "descendant":
+				return gateOutcome{HitTest: second.Hit}, nil
+			case second.Hit == hitTestIndeterminate:
+				noteGateIndeterminate()
+				return gateOutcome{HitTest: hitTestIndeterminate}, nil
+			default:
+				everTrue[CondStable], everTrue[CondEnabled] = true, true
+				lastDetail[CondHitTestable] = "covered by " + second.Occluder
+			}
+		}
+		switch {
+		case !onlyOff:
+			offSince = time.Time{}
+		case offSince.IsZero():
+			offSince = time.Now()
+		case time.Since(offSince) >= switchedOffLimit:
+			noteGateFailure(CondEnabled)
+			return gateOutcome{}, &ErrNotActionable{
+				Failed: CondEnabled, Display: display, Detail: lastDetail[CondEnabled], Tool: tool,
+			}
 		}
 
 		select {
 		case <-ctx.Done():
-			// FR-035 adjacency: the page never answered a single probe, so
-			// the gate observed NO property of the element. Saying "visible"
-			// here — which is what firstUnmet returns for an empty everTrue —
-			// is a confident, specific, wrong diagnosis, and the agent acts on
-			// it by retrying a locator that will never work. A JavaScript
-			// dialog blocks the renderer's main thread and produces exactly
-			// this shape: Runtime.evaluate never returns, so every probe dies
-			// on the deadline. Report the tab, and name the verb that clears
-			// it, instead of reporting the element.
-			//
-			// No noteGateFailure here on purpose: the FR-032 counters count
-			// CONDITIONS that were checked and failed. Nothing was checked.
 			if !answered {
-				return gateOutcome{}, &TabNotAnsweringError{Tool: toolName, Display: display}
+				return gateOutcome{}, &TabNotAnsweringError{Tool: tool, Display: display}
 			}
 			failed, detail := firstUnmet(everTrue, lastDetail)
 			noteGateFailure(failed)
-			return gateOutcome{}, &ErrNotActionable{
-				Failed:  failed,
-				Display: display,
-				Detail:  detail,
-				Tool:    toolName,
-			}
+			return gateOutcome{}, &ErrNotActionable{Failed: failed, Display: display, Detail: detail, Tool: tool}
 		case <-time.After(textResolvePollInterval):
 		}
 	}
@@ -543,7 +550,7 @@ func firstUnmet(everTrue map[ActionCondition]bool, detail map[ActionCondition]st
 // FR-037 — a post-gate failure must not escape as a bare timeout
 // ---------------------------------------------------------------------------
 
-// translatePostGateErr maps a failure from an action the gate had ALREADY
+// postGateErr maps a failure from an action whose actionability check had already
 // passed into ErrNotActionable{CondVisible}.
 //
 // The window is real, not theoretical: the gate runs strictly BEFORE
@@ -626,13 +633,4 @@ func visibleOnlyErr(toolName, display string) error {
 			"stability, enabledness and hit-testability were not evaluated at all",
 		Tool: toolName,
 	}
-}
-
-// translatePostGateErr is postGateErr under the name the other D2 stream
-// reached for first. Two streams landed on two names for one function within
-// the same hour and each kept breaking the other's build; this alias ends
-// that. It is redundant on purpose and should collapse into postGateErr once
-// the wave settles — there is one implementation, so the two cannot drift.
-func translatePostGateErr(err error, toolName, display string) (error, bool) {
-	return postGateErr(err, toolName, display)
 }

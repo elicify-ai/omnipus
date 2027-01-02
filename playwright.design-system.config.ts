@@ -78,7 +78,7 @@ const screenshotExpect = { toHaveScreenshot: { maxDiffPixels: 50, maxDiffPixelRa
 
 export default defineConfig({
   testDir: './tests/design-system',
-  testMatch: ['browser.spec.ts', 'screenshot.spec.ts'],
+  testMatch: ['browser.spec.ts', 'system-line-layout.browser.spec.ts', 'screenshot.spec.ts'],
   outputDir: 'test-results/design-system-browser-artifacts',
   timeout: 30_000,
   // Whole-run budget under CI. A run that overruns stops here with
@@ -97,7 +97,9 @@ export default defineConfig({
   use: { baseURL, trace: 'retain-on-failure', screenshot: 'off', video: 'off' },
   webServer: process.env.STORYBOOK_URL ? undefined : {
     command: staticDir
-      ? `python3 -m http.server ${defaultPort} --directory ${staticDir}`
+      // The stock server lets only 5 new connections wait; a page load opens
+      // about 85, and a turned-away one is only tried again after a second.
+      ? `python3 -c "import functools, http.server as h; h.ThreadingHTTPServer.request_queue_size = 128; h.ThreadingHTTPServer(('127.0.0.1', ${defaultPort}), functools.partial(h.SimpleHTTPRequestHandler, directory='${staticDir}')).serve_forever()"`
       : 'npm run storybook -- --ci --no-open',
     url: baseURL,
     reuseExistingServer: !process.env.CI,

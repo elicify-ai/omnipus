@@ -1,7 +1,9 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -89,7 +91,8 @@ func TestWebRTCContextSinkKeepsOriginalRouteAndExactSource(t *testing.T) {
 		}
 		sources = append(sources, newSource(route))
 	}
-	raw := []byte(`{"type":"browser_input","kind":"mouse_down","x":0,"y":27.5,"button":"left","modifiers":3,"capture_width":640,"capture_height":480,"capture_generation":9,"capture_id":"capture-A"}`)
+	tabID := independentInputTabID2334(t)
+	raw := inputWithTestTab2334(t, `{"type":"browser_input","kind":"mouse_down","x":0,"y":27.5,"button":"left","modifiers":3,"capture_width":640,"capture_height":480}`, tabID)
 	// Creating a second route for the same viewer must not replace the first.
 	for _, source := range sources {
 		sink(source, "same-viewer", raw)
@@ -98,7 +101,8 @@ func TestWebRTCContextSinkKeepsOriginalRouteAndExactSource(t *testing.T) {
 		t.Fatalf("dispatches=%d replies=%v want2 and[1,1]", len(calls), replies)
 	}
 	for index, got := range calls {
-		want := browser.LiveInput{SourceContext: sources[index], Kind: "mouse_down", X: 0, Y: 27.5, HasXY: true, Button: "left", Modifiers: 3, CaptureWidth: 640, CaptureHeight: 480, CaptureGeneration: 9, CaptureID: "capture-A"}
+		want := browser.LiveInput{SourceContext: sources[index], Kind: "mouse_down", TabID: tabID, X: 0, Y: 27.5, HasXY: true, Button: "left", Modifiers: 3, CaptureWidth: 640, CaptureHeight: 480}
+		got.input.Reached = nil // Internal dispatch receipt, not a routed input field.
 		if got.ctx != sources[index] || got.manager != []*browser.BrowserManager{first, second}[index] || got.panel != []string{"panel-A", "panel-B"}[index] || got.viewer != "same-viewer" || got.input != want {
 			t.Errorf("dispatch%d changed immutable route/context/input: %+v want input%+v", index, got, want)
 		}
@@ -129,8 +133,9 @@ func TestWebRTCContextSinkRejectsMissingOrEndedSource(t *testing.T) {
 		calls++
 		return nil
 	})
+	tabID := independentInputTabID2334(t)
 	for _, ctx := range []context.Context{nil, context.Background(), source, detachedCancellation} {
-		sink(ctx, "viewer", []byte(`{"type":"browser_input","kind":"text","text":"old"}`))
+		sink(ctx, "viewer", inputWithTestTab2334(t, `{"type":"browser_input","kind":"text","text":"old"}`, tabID))
 	}
 	if calls != 0 {
 		t.Fatalf("missing/ended origin made%d dispatches", calls)
@@ -138,6 +143,7 @@ func TestWebRTCContextSinkRejectsMissingOrEndedSource(t *testing.T) {
 }
 
 func TestWebRTCContextSinkSuppressesCanceledCompletion(t *testing.T) {
+	tabID := independentInputTabID2334(t)
 	for _, which := range []string{"source", "original"} {
 		t.Run(which, func(t *testing.T) {
 			mgr := webRTCInputRouteManager(t)
@@ -163,7 +169,7 @@ func TestWebRTCContextSinkSuppressesCanceledCompletion(t *testing.T) {
 				}
 				return errors.New("late command failure")
 			})
-			sink(source, "viewer", []byte(`{"type":"browser_input","kind":"text","text":"in-flight"}`))
+			sink(source, "viewer", inputWithTestTab2334(t, `{"type":"browser_input","kind":"text","text":"in-flight"}`, tabID))
 			if calls != 1 || replies != 0 {
 				t.Fatalf("canceled completion dispatches=%d replies=%d want1,0", calls, replies)
 			}
@@ -177,6 +183,7 @@ func TestWebRTCContextSinkSuppressesCanceledCompletion(t *testing.T) {
 // only surface where the adopted range becomes observable.
 func TestWebRTCContextSinkTimingRangeSafeIntegerBound(t *testing.T) {
 	const maximum = 9007199254740991
+	tabID := independentInputTabID2334(t)
 	for _, tc := range []struct {
 		name                      string
 		first, last, count        int
@@ -198,7 +205,7 @@ func TestWebRTCContextSinkTimingRangeSafeIntegerBound(t *testing.T) {
 			sink := newWebRTCContextInputSinkWithDispatchSampling(false, sampling, func(context.Context, *browser.BrowserManager, string, string, browser.LiveInput) error {
 				return nil
 			}, func() webrtc.InputQueueTiming { return queued })
-			sink(route, "viewer", []byte(`{"type":"browser_input","kind":"mouse_down"}`))
+			sink(route, "viewer", inputWithTestTab2334(t, `{"type":"browser_input","kind":"mouse_down"}`, tabID))
 			var record map[string]any
 			sampling.failure("queue_full", time.Now(), func(args ...any) {
 				if record != nil {
@@ -227,14 +234,15 @@ func TestWebRTCContextSinkSchemaAndParsingBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tabID := independentInputTabID2334(t)
 	for _, validate := range []bool{true, false} {
 		var texts []string
 		sink := newWebRTCContextInputSinkWithDispatch(validate, func(_ context.Context, _ *browser.BrowserManager, _, _ string, in browser.LiveInput) error {
 			texts = append(texts, in.Text)
 			return nil
 		})
-		sink(route, "viewer", []byte(`{"type":"browser_input","kind":"text","text":"`+strings.Repeat("a", 8192)+`"}`))
-		sink(route, "viewer", []byte(`{"type":"browser_input","kind":"text","text":"`+strings.Repeat("b", 8193)+`"}`))
+		sink(route, "viewer", inputWithTestTab2334(t, `{"type":"browser_input","kind":"text","text":"`+strings.Repeat("a", 8192)+`"}`, tabID))
+		sink(route, "viewer", inputWithTestTab2334(t, `{"type":"browser_input","kind":"text","text":"`+strings.Repeat("b", 8193)+`"}`, tabID))
 		sink(route, "viewer", []byte(`{"kind":`))
 		want := 1
 		if !validate {
@@ -267,7 +275,7 @@ func TestWebRTCContextSinkProductionWrapperUsesRealManagerErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	sink := newWebRTCContextInputSink(true)
-	sink(route, "viewer", []byte(`{"type":"browser_input","kind":"text","text":"probe"}`))
+	sink(route, "viewer", inputWithTestTab2334(t, `{"type":"browser_input","kind":"text","text":"probe"}`, independentInputTabID2334(t)))
 	var observed observation
 	select {
 	case observed = <-observations:
@@ -279,11 +287,50 @@ func TestWebRTCContextSinkProductionWrapperUsesRealManagerErrors(t *testing.T) {
 	}
 	// This creates a live-view record without attaching the viewer. Its real
 	// benign rejection must remain silent, unlike a missing live view above.
-	mgr.Live().TakeControl("original-panel", "another-viewer")
-	sink(route, "viewer", []byte(`{"type":"browser_input","kind":"text","text":"probe"}`))
+	attached := newHandlerContextFixture(t, false)
+	registry := attached.manager.Live()
+	if attachErr := registry.AttachContext(attached.original, "panel", "another-viewer", nil, nil); attachErr != nil {
+		t.Fatal(attachErr)
+	}
+	t.Cleanup(func() { registry.Detach("panel", "another-viewer") })
+	attachedRoute, err := withWebRTCInputRoute(attached.original, attached.manager, "panel", func(ctx context.Context, kind string, err error) {
+		observations <- observation{ctx: ctx, kind: kind, err: err}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink(attachedRoute, "viewer", inputWithTestTab2334(t, `{"type":"browser_input","kind":"text","text":"probe"}`,
+		activeInputTabID2334(t, attached.manager, "panel")))
 	select {
 	case observed = <-observations:
 		t.Fatalf("benign real-manager rejection surfaced: %v", observed.err)
 	default:
 	}
+
+	t.Run("detached input finishes without a socket error", func(t *testing.T) {
+		commands := make(chan string, 2)
+		c := openGatewayInputClient(t, func(method string, _ map[string]json.RawMessage) (bool, string) {
+			commands <- method
+			return false, ""
+		})
+		// Keep the panel open with a separate viewer. The original viewer's
+		// cleanly decoded packet reaches real manager admission but cannot run.
+		registry := c.fixture.manager.Live()
+		err := registry.AttachContext(c.ctx, "panel", "fixture-other", nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { registry.Detach("panel", "fixture-other") })
+		registry.Detach("panel", "fixture-viewer")
+		c.send(t, 1, 0, string(inputWithTestTab2334(t, `{"kind":"text","text":"must not dispatch"}`,
+			activeInputTabID2334(t, c.fixture.manager, "panel"))))
+		if got := c.next(t); !bytes.Equal(got, gatewayInputReceipt(8, 1, false)) {
+			t.Fatalf("benign refusal sent feedback %x, want a finished receipt for sequence 1", got)
+		}
+		select {
+		case method := <-commands:
+			t.Fatalf("detached input reached Chrome: %s", method)
+		default:
+		}
+	})
 }

@@ -12,12 +12,15 @@ import (
 	"maps"
 	"net/url"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/mcp"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -499,6 +502,9 @@ func (mat *mcpAddToolExecute) changedFields() []string {
 
 // ---- system.mcp.remove ----
 
+// errMCPServerNotFound: the server to remove is not in config.json.
+var errMCPServerNotFound = errors.New("mcp server not found")
+
 type MCPRemoveTool struct{ deps *Deps }
 
 func NewMCPRemoveTool(d *Deps) *MCPRemoveTool   { return &MCPRemoveTool{deps: d} }
@@ -544,72 +550,31 @@ func (t *MCPRemoveTool) Execute(ctx context.Context, args map[string]any) (res *
 		return missing
 	}
 
-	// removedEnvRefs captures the outgoing entry's EnvRefs (credential-store
-	// keys, mcp_<name>_<envKey>) so they can be cleaned up AFTER the config
-	// write succeeds — deleting the credential entries before the config
+	// removed is the outgoing entry. Its stored secrets are cleaned up AFTER
+	// the config write succeeds — deleting the credential entries before the config
 	// write is confirmed would risk destroying secrets for a removal that
 	// then fails to persist.
-	var removedEnvRefs map[string]string
-	if err := t.deps.withSharedResourceWrite(sharedMCPServer, name, expected, func(checkRevision func(*config.Config) error) error {
-		// C-19 remove_mcp_server: delete tools.mcp.servers.<name>, and a
-		// servers object left empty, from the document read inside the lock.
-		return t.deps.WithConfigOperation(func(m map[string]any) error {
-			view, err := config.DecodeDocument(m)
-			if err != nil {
-				return err
-			}
-			if err = checkRevision(view); err != nil {
-				return err
-			}
-			existing, exists := view.Tools.MCP.Servers[name]
-			servers, err := docObject(m, "tools", "mcp", "servers")
-			if err != nil {
-				return err
-			}
-			if _, stored := servers[name]; !exists || !stored {
-				return fmt.Errorf("NOT_FOUND")
-			}
-			removedEnvRefs = existing.EnvRefs
-			delete(servers, name)
-			if len(servers) == 0 {
-				mcp, _ := docObject(m, "tools", "mcp")
-				delete(mcp, "servers")
-			}
-			return nil
-		})
-	}); err != nil {
+	agents, removed, err := t.removeServer(name, expected)
+	cleanup := t.cleanup(name)
+	changedFields := []string{"mcp_server_entry"}
+	if errors.Is(err, errMCPServerNotFound) && cleanup.Unfinished() {
+		// An earlier removal is saved: finish what it left.
+		err, changedFields = nil, []string{}
+	}
+	if err != nil {
 		if r, ok := revisionConflictResult(err, "list_mcp_servers"); ok {
 			return r
 		}
-		if strings.Contains(err.Error(), "NOT_FOUND") {
+		if errors.Is(err, errMCPServerNotFound) {
 			return tools.ErrorResult(errorJSON("MCP_SERVER_NOT_FOUND",
 				fmt.Sprintf("No MCP server named %q", name),
 				"Use list_mcp_servers to see configured servers"))
 		}
 		return tools.ErrorResult(errorJSON("SAVE_FAILED", err.Error(), ""))
 	}
+	disconnectErr := mcp.CancelRetries(t.deps.Home, name)
 
-	// Clean up any credential-store entries add_mcp_server created for this
-	// server's env values — best-effort: a failure here does not
-	// undo the config removal (the server is already gone either way), it
-	// only means an orphaned credential-store entry survives under a name
-	// nothing references any more.
-	var credCleanupFailed bool
-	if len(removedEnvRefs) > 0 {
-		if t.deps.CredStore == nil {
-			credCleanupFailed = true
-			slog.Warn("remove_mcp_server: credential store unavailable, env credentials orphaned",
-				"server", name, "count", len(removedEnvRefs))
-		} else {
-			for envKey, credKey := range removedEnvRefs {
-				if err := t.deps.CredStore.Delete(credKey); err != nil {
-					credCleanupFailed = true
-					slog.Warn("remove_mcp_server: failed to delete env credential",
-						"server", name, "env_key", envKey, "cred_key", credKey, "error", err)
-				}
-			}
-		}
-	}
+	secretsLeft := deleteSecrets(cleanup, name, removed)
 
 	// Trigger live reconciliation so the server is actually disconnected (and
 	// its tools evicted from the per-agent and central registries) instead of
@@ -619,37 +584,179 @@ func (t *MCPRemoveTool) Execute(ctx context.Context, args map[string]any) (res *
 	note := "Server removed from config. Its tools are unregistered on the next agent-loop reload."
 	verdict := savedNotWorking("not checked: live reconciliation is unavailable", "", "the live disconnect")
 	if t.deps.ReconcileMCP != nil {
-		rctx, cancel := context.WithTimeout(ctx, mcpReconcileTimeout)
-		reconcileErr := t.deps.ReconcileMCP(rctx)
+		// The agent's turn may have been stopped: disconnect it all the same.
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mcpReconcileTimeout)
+		disconnectErr = errors.Join(disconnectErr, t.deps.ReconcileMCP(rctx))
 		cancel()
-		if reconcileErr != nil {
-			// The config removal DID succeed — only the live disconnect is in
-			// doubt. Do not claim "disconnected and removed" when reconcile
-			// itself errored; that would assert a live-side outcome we did
-			// not actually observe.
-			slog.Warn("remove_mcp_server: live MCP reconciliation failed", "server", name, "error", reconcileErr)
-			note = fmt.Sprintf("Removed from config; live disconnect may not have completed: %s", reconcileErr)
-			verdict = savedNotWorking("live disconnect not confirmed: "+reconcileErr.Error(), scope)
-		} else {
-			note = "Server disconnected and removed."
-			verdict = working(scope)
-		}
+		note = "Server disconnected and removed."
+		verdict = working(scope)
 	}
+	if err := cleanup.Disconnected(disconnectErr); err != nil {
+		// The config removal DID succeed — only the live disconnect is in
+		// doubt. Do not claim "disconnected and removed" when reconcile
+		// itself errored or a running test did not end; that would assert a
+		// live-side outcome we did not actually observe.
+		slog.Warn("remove_mcp_server: live disconnect not confirmed", "server", name, "error", err)
+		note = fmt.Sprintf("Removed from config; live disconnect may not have completed: %s", err)
+		verdict = savedNotWorking("live disconnect not confirmed: "+err.Error(), scope)
+	}
+
+	// After the reconcile, so that the server no longer writes there.
+	cacheCtx, cancelCache := context.WithTimeout(context.WithoutCancel(ctx), mcpReconcileTimeout)
+	cacheErr := cleanup.DeleteDownloads(cacheCtx)
+	cancelCache()
 
 	result := map[string]any{
 		"name":           name,
 		"removed":        true,
 		"note":           note,
 		"revision":       revisionAbsent,
-		"changed_fields": []string{"mcp_server_entry"},
+		"changed_fields": changedFields,
 	}
-	if credCleanupFailed {
-		result["cred_cleanup_warning"] = "the server was removed but one or more of its stored env " +
-			"credentials could not be deleted and may remain orphaned in the credential store"
-		verdict = partlySaved("the server was removed but some of its stored env credentials could not be deleted",
-			verdict.CheckScope, []string{"env credential deletion"}, verdict.NotTested...)
+	if msg := t.reloadAgents(ctx, agents); msg != "" {
+		slog.Error("remove_mcp_server: agents not refreshed", "server", name, "agent_ids", agents, "error", msg)
+		note += " The agents that used it could not be refreshed: " + msg
+		result["note"] = note
+		verdict = savedNotWorking("the agents that used the server could not be refreshed: "+msg, scope)
+	}
+	if len(secretsLeft) > 0 {
+		kinds := strings.Join(secretsLeft, " and ")
+		result["cred_cleanup_warning"] = "the server was removed but one or more of its stored " + kinds +
+			" credentials could not be deleted and may remain orphaned in the credential store. " + mcpRemoveAgainText
+		missing := make([]string, 0, len(secretsLeft))
+		for _, kind := range secretsLeft {
+			missing = append(missing, kind+" credential deletion")
+		}
+		verdict = partlySaved("the server was removed but some of its stored "+kinds+" credentials could not be deleted",
+			verdict.CheckScope, missing, verdict.NotTested...)
+	}
+	if cacheErr != nil {
+		slog.Warn("remove_mcp_server: failed to delete the server's cache folder", "server", name, "error", cacheErr)
+		result["cache_cleanup_warning"] = "the server was removed but its cache folder could not be deleted: " + cacheErr.Error() +
+			". " + mcpRemoveAgainText
+		reason := "the server was removed but its download folder could not be deleted"
+		if verdict.Reason != "" {
+			reason = verdict.Reason + "; " + reason
+		}
+		verdict = partlySaved(reason, verdict.CheckScope, append(verdict.MissingParts, "download folder deletion"), verdict.NotTested...)
 	}
 	return changeSuccess(result, verdict)
+}
+
+// removeServer takes the server entry, its global permission entries and the
+// agents' assignments and permission entries for it out in one save. It
+// returns the agents it changed and the removed entry.
+func (t *MCPRemoveTool) removeServer(name, expected string) (agents []string, removed config.MCPServerConfig, err error) {
+	home, err := resolveOmnipusHome(t.deps.Home)
+	if err != nil {
+		return nil, removed, err
+	}
+	err = t.deps.withSharedResourceWrite(sharedMCPServer, name, expected, func(checkRevision func(*config.Config) error) error {
+		var removeErr error
+		agents, removeErr = agentstore.RemoveMCPServers(home, t.deps.ConfigPath, []string{name}, func() error {
+			return t.deps.WithConfigOperation(func(m map[string]any) error {
+				var opErr error
+				removed, opErr = deleteServerEntry(m, name, checkRevision)
+				return opErr
+			})
+		})
+		return removeErr
+	})
+	return agents, removed, err
+}
+
+// deleteServerEntry is the C-19 remove_mcp_server change: it deletes
+// tools.mcp.servers.<name>, a servers object left empty, and the global
+// permission entries that name only this server from the document read
+// inside the lock.
+func deleteServerEntry(m map[string]any, name string, checkRevision func(*config.Config) error) (config.MCPServerConfig, error) {
+	view, err := config.DecodeDocument(m)
+	if err != nil {
+		return config.MCPServerConfig{}, err
+	}
+	if err = checkRevision(view); err != nil {
+		return config.MCPServerConfig{}, err
+	}
+	existing, exists := view.Tools.MCP.Servers[name]
+	servers, err := docObject(m, "tools", "mcp", "servers")
+	if err != nil {
+		return config.MCPServerConfig{}, err
+	}
+	if _, stored := servers[name]; !exists || !stored {
+		return config.MCPServerConfig{}, errMCPServerNotFound
+	}
+	delete(servers, name)
+	if len(servers) == 0 {
+		mcp, _ := docObject(m, "tools", "mcp")
+		delete(mcp, "servers")
+	}
+	return existing, config.StripMCPServerPolicyKeys(m, name)
+}
+
+// mcpRemoveAgainText tells the agent how to finish an unfinished clean-up.
+const mcpRemoveAgainText = `To try the clean-up again, repeat remove_mcp_server with expected_revision "absent".`
+
+// cleanup is the clean-up of the removed server name.
+func (t *MCPRemoveTool) cleanup(name string) mcp.RemovalCleanup {
+	return mcp.RemovalCleanup{
+		DataFolder: t.deps.Home, ConfigPath: t.deps.ConfigPath, Name: name,
+		LockSettings: t.deps.LockConfigWrites,
+		DeleteSecret: func(ref string) error {
+			if t.deps.CredStore == nil {
+				return errors.New("the credential store is unavailable")
+			}
+			return t.deps.CredStore.Delete(ref)
+		},
+		Exists: func() bool {
+			_, again := t.deps.GetCfg().Tools.MCP.Servers[name]
+			return again
+		},
+	}
+}
+
+// deleteSecrets deletes the stored secrets of a server that was removed and
+// names the kinds, "env" and "header", of which one could not be deleted.
+// That does not undo the removal.
+func deleteSecrets(cleanup mcp.RemovalCleanup, name string, removed config.MCPServerConfig) (left []string) {
+	refs := make(map[string]string)
+	for _, ref := range removed.EnvRefs {
+		refs[ref] = "env"
+	}
+	for _, ref := range removed.HeaderRefs {
+		refs[ref] = "header"
+	}
+	secretsLeft, err := cleanup.DeleteSecrets(refs)
+	if err != nil {
+		slog.Warn("remove_mcp_server: stored credentials not deleted", "server", name, "count", len(secretsLeft), "error", err)
+	}
+	left = slices.Collect(maps.Values(secretsLeft))
+	slices.Sort(left)
+	return slices.Compact(left)
+}
+
+// reloadAgents makes the running agents ids use their stored records again,
+// as set_agent_permissions does. It returns why that failed, "" when it did
+// not.
+func (t *MCPRemoveTool) reloadAgents(ctx context.Context, ids []string) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	home, err := resolveOmnipusHome(t.deps.Home)
+	if err != nil {
+		return err.Error()
+	}
+	store := agentstore.New(home)
+	var failed []string
+	for _, id := range ids {
+		if err := applyStoredPermissionsLive(ctx, t.deps, store, id); err != nil {
+			failed = append(failed, err.Error())
+			continue
+		}
+		if activation, msg := publishAgentActivation(t.deps, id); activation == agentstore.ActivationFailed {
+			failed = append(failed, msg)
+		}
+	}
+	return strings.Join(failed, "; ")
 }
 
 // ---- system.mcp.list ----

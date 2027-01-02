@@ -4,7 +4,7 @@ A group chat (also called a room) is one conversation between you and two or mor
 
 **Where to find them.** Each workspace in the sidebar has a **Group chats** section under its agents, listing its groups (team room first, then squads, then ad-hoc rooms). Its **+** menu offers **New squad…** and **New quick group…** (an ad-hoc room). Selecting a group opens its room page. **Add participant** — an icon at the right end of an agent's main chat header — starts an ad-hoc room from there. Features marked **not implemented** still need more work. Scripts and integrations can use the same groups through the REST API ([API summary](#api-summary) at the end).
 
-**The group page is the normal chat.** A group opens on the same screen as an agent's chat: the same message list, the same message box and the same centred column. Agents' answers show formatting, tables, code with a **Copy** button, formulas, diagrams, images and files exactly as in a normal chat, each under its author's name and avatar; your own messages sit on the right without a label. The message box has the same card, attach button and send button, but no model picker, no Auto-approve control, no token counter, no skills and no **Stop**: to stop an agent's work, go to that agent's own chat (the member link in the Participants panel, or the link on its working line). Instead of a member list at the top, the right end of the header line shows a small stack of member avatars with the member count: the **Participants** button, which opens the [Participants panel](#participants-panel).
+**The group page is the normal chat.** A group opens on the same screen as an agent's chat: the same message list, the same message box and the same centred column. Agents' answers show formatting, tables, code with a **Copy** button, formulas, diagrams, images and files exactly as in a normal chat, each under its author's name and avatar; your own messages sit on the right without a label. The message box has the same card, attach button and send button, but no model picker, no Auto-approve control, no token counter, no skills and no **Stop**: to stop an agent's work, go to that agent's own chat (the member link in the Participants panel, or **Open <Agent>'s main chat** on its line in the conversation, when that link is shown). Instead of a member list at the top, the right end of the header line shows a small stack of member avatars with the member count: the **Participants** button, which opens the [Participants panel](#participants-panel).
 
 **Glossary.** A group-chat room is not a memory room. The *shared* and *private* memory rooms of the `remember` and `recall_memory` tools are where agents keep notes ([memory](memory.md)). They have nothing to do with group chats.
 
@@ -27,7 +27,7 @@ Every group chat needs at least two different agents.
 | You create a group with fewer than two different agents | Refused. The server's room-rule text is "a room needs at least two agents". With inbound schema validation switched on, a list with fewer than two entries can instead be rejected earlier with a 400 validation error. The same agent listed twice does not count as two |
 | You remove a member and fewer than two would be left | Refused: "a room needs at least two agents — delete the room instead". Muted members count toward the two |
 | An agent leaves the workspace, and a squad or ad-hoc room is left with one agent | The group becomes read-only: "This group has fewer than two agents — add another agent to continue." Nothing is deleted |
-| The workspace drops below two conversation agents | The team room is hidden and read-only: "The team room needs at least two conversation agents in this workspace." Its history, mutes and cost are kept, and it comes back with all of them when a second agent joins |
+| The workspace drops below two conversation agents | The team room is hidden and read-only: "The team room needs at least two conversation agents in this workspace." Its history and mutes are kept, and it comes back with them when a second agent joins |
 
 You cannot add or remove team-room members directly. Change the workspace's team instead: "Team room members are the workspace's agents — add the agent to the workspace". Muting works in the team room as in any other group.
 
@@ -83,13 +83,13 @@ The same one-reminder rule applies when a background update started the turn. St
 
 **In the main chat.** The request and the answer each appear in the agent's main chat as a collapsed entry, "From group <name>: <first line>". Expanding one shows the full text, its author, its images and files, and a link to the group.
 
-**While agents work.** The group shows one line per working member, "<Agent> is working...". No partial answer text is shown while an agent works: each finished answer replaces its member's line, and the other lines stay. A request that ended failed, interrupted, refused, unavailable, held or cancelled shows that state's label instead.
+**While agents work.** The group shows one line per working member, "<Agent> is working...", with a grey clock sign. These lines look like the other notes in a normal chat. No partial answer text is shown while an agent works: each finished answer replaces its member's line, and the other lines stay. A request that ended failed, interrupted, refused, unavailable, held or cancelled shows that state's label instead, for example "Jim — interrupted". A failed or interrupted line has a red sign. An interrupted line also offers **Ask again**, which puts "@<Agent> " in the message box so you can write and send a new message; it sends nothing itself. Refused, unavailable, held and cancelled lines stay grey.
 
 ### Approvals and questions
 
 - **Approving the request itself.** If an agent's `send_message` permission is Allow, the request reaches that agent without approval. If it is Deny, the request is refused. If it is Ask, the request needs your approval unless a standing grant already covers `send_message` for that agent; then no new card is raised. When a card is raised, it belongs to that agent and is labelled "for group <name>", and the group shows the member as awaiting your approval.
 - **Approvals and questions for this group's work.** When an agent asks for an approval or asks a question while working only on this group's request, the card appears in the group, labelled "for group <name>", and in the agent's main chat. It is one card: answer it in either place, and both places show the result without a reload. The first decision counts; a second, simultaneous one has no effect. A question card stays in the group after a reload, and when the agent continues after your answer, its next approval for the same group work appears in the group too. While a question card of this group's work is open, the group's message box waits for it, as a normal chat's does.
-- **Cards that stay in the agent's main chat.** A card stays only in the agent's main chat when the work it belongs to is not only this group's: a step that also handles a message you typed in the agent's own chat, a message from a messaging channel, a task, another agent's message, or a request of a second group. Cards from helpers the agent started, and secret requests, also stay in the agent's main chat. In the group, the agent's avatar (on its working line and in the Participants button) then shows an attention cue with **Open <Agent>'s main chat** (shown when Omnipus can find that main chat), and the member shows "waiting for you in <Agent>'s main chat". The cue stops once the card is resolved. It can also light up while the agent waits for you on unrelated work. When one step answers two groups, both groups show the cue and the link.
+- **Cards that stay in the agent's main chat.** A card stays only in the agent's main chat when the work it belongs to is not only this group's: a step that also handles a message you typed in the agent's own chat, a message from a messaging channel, a task, another agent's message, or a request of a second group. Cards from helpers the agent started, and secret requests, also stay in the agent's main chat. In the group, the agent's line in the conversation then reads "<Agent> is waiting for you in its main chat." with an amber sign and **Open <Agent>'s main chat** (shown when Omnipus can find that main chat). The agent's avatar in the Participants button shows an attention cue, and the Participants panel shows "waiting for you in <Agent>'s main chat". The line and the cue go back to normal once the card is resolved. They can also appear while the agent waits for you on unrelated work. When one step answers two groups, both groups show them. While a card that belongs to this group's work waits, the line stays "<Agent> is working...".
 - **Who is asking.** A question card says "<agent name> needs your input", in the group and in the agent's main chat, and its screen-reader label says "Questions from <agent name>". If the name is not available, for example because the agent has been removed, the card shows the agent's internal id instead.
 - **No Stop in the group.** The group has no Stop control. To stop an agent's work, use Stop in that agent's own chat.
 - **Where they appear.** A card in the agent's main chat is labelled "for group <name>" when a group request raised it. While it waits, that main chat needs your attention in the sidebar.
@@ -118,7 +118,7 @@ The `answer_request` tool's error starts with "reply refused, nothing was sent".
 
 ### Member states
 
-The group shows one state per member: its most recent request. The Participants panel shows these labels for each member ("idle" when it has no request yet); the working line in the conversation reads "<Agent> is working..." for the queued, working, waiting and awaiting-approval states. The server sends the state names in brackets.
+The group shows one state per member: its most recent request. The Participants panel shows these labels for each member ("idle" when it has no request yet); the member's line in the conversation reads "<Agent> is working..." for the queued, working, waiting and awaiting-approval states, or "<Agent> is waiting for you in its main chat." while it waits for you on a card that stays in its main chat. The server sends the state names in brackets.
 
 | Label | Meaning |
 |---|---|
@@ -143,19 +143,11 @@ A group needs your attention while any of its requests waits for your approval o
 - An agent's answer goes only to the members it @-names.
 - `@all` in an agent's answer goes to every other member that is not muted, never back to the agent itself.
 - An answer with no @-names reaches no other agent.
-- There is **no limit** on how many times agents can reply to each other. This is a deliberate choice. You can stop further passing-on with `/pause`. The Participants panel shows each group's cost so far.
+- There is **no limit** on how many times agents can reply to each other. This is a deliberate choice. You can stop further passing-on with `/pause`.
 
 **A rate limit controls the pace; it does not cap the total conversation.** By default, each sender-and-member pair can make at most 60 room delivery attempts a minute. Your messages share one sender identity; each sending agent has its own. The allowance is shared across that pair's groups, not reset for each group. Your operator can change the number with `session_messaging.steer_rate`. An attempt over the limit is not delivered automatically later: the member shows "unavailable: rate limit". Once the minute has passed, retrying the message delivers it.
 
 **Retries must reuse the original `client_message_id`.** Re-post the same request with the same ID after the limiting or storage problem is resolved. A new ID creates a new message and can ask members who already got it to work again. A retry acts only on that message and on the @-names its answers passed on: members who did not get it are sent it again (or woken, if it is recorded but their turn never started), and members removed since show "cancelled — removed". Other messages of the group are not touched. Requests already taken by a turn, or answered, are never run again. Interrupted work is different: ask again with a new message and a new ID. Two overlapping retries of the same message deliver it once. On the room page, a message whose save was not confirmed shows "Not confirmed — your message may not have been recorded." with **Retry**, which re-sends it with its original ID.
-
-### Allocated cost
-
-Each group has an allocated cost: what its members' turns spent on it. The Participants panel shows it as **Cost so far**. It includes the cost of the [invitation context](#invitation-context) summary, counted once.
-
-- **How it is shared.** For each member turn, the group receives the turn's cost multiplied by the number of requests from this group that the turn newly consumed, divided by the number of all inputs it newly consumed. This counts inputs, not their length or token size. One group input and one direct input give the group half of that turn's cost.
-- **Each turn counts once per group.** Each share is rounded to the nearest millionth of a dollar. Exact halves round up: half of a millionth becomes one millionth, and one and a half millionths become two. The header shows the total rounded to cents. The counted shares are kept on disk turn by turn, so a share survives a restart even if the group's summary could not be saved at the time.
-- **Missing prices.** Prices come from each model call's provider catalog entry (see [model-call cache accounting](operations/observability.md#model-call-cache-accounting)). If any call in a turn lacks a complete known price — the call is unpriced, or part of its tokens has no price in the catalog — the whole turn adds no money and marks the total incomplete; the panel marks the cost as incomplete. A ChatGPT sign-in call costs no API dollars and does not set the mark, and a call that reports no token usage adds nothing. The same mark is set if a turn's share could not be recorded.
 
 ## Room commands
 
@@ -201,21 +193,22 @@ The **Participants** button at the right end of the header line (up to three mem
 
 The panel shows:
 
-- each member with its [state](#member-states), whether it is muted, and a link to its own main chat;
+- each member with its [state](#member-states), whether it is muted, and a link to its main chat when that chat can be found;
+- former members marked "left the group", without a member menu;
 - a menu per member with **Mute** or **Unmute** and **Remove from group** (not in the team room);
 - **Ask again** for a member whose request was interrupted;
 - **Add participant** (disabled in the team room, with its explanation) and **Delete group** (squads and ad-hoc rooms);
-- **Cost so far**, marked incomplete when a model call had no known price;
-- **Invitation context**, for a group started from an agent's main chat.
+- **Invitation context**, a summary for a group started from an agent's main chat, or "Invitation context: unavailable" for other groups.
+
+Group chats show no amounts of money. The tokens of the agents' turns are on the [Usage page](using-omnipus-ui.md#where-settings-and-account-live).
 
 ## Invitation context
 
 When you start a group from an agent's main chat with **Add participant**, Omnipus writes a short background summary of that chat (about 200 words) with the starting agent's model, so the invited agents know what the conversation is about. The summary is never posted in the group or in any chat. It is sent once, as quoted background, with each invited agent's first request in the group; the agent you started from does not get it (it already has its chat).
 
-- **Where to read it.** Open the Participants panel: **Invitation context** shows "Invitation context: generating…" while it is being written, then the summary itself (it appears without reloading the page, also if the connection dropped in between). If the summary cannot be fetched, the panel shows an error with **Retry**.
-- **Unavailable.** If it cannot be written — the model provider is down or over quota, it takes longer than 45 seconds, Omnipus restarted while writing it, the group or the starting agent was removed meanwhile, or the chat had nothing to summarise — the panel shows "Invitation context: unavailable" and the group works without it. Groups not started with Add participant show "unavailable" too. Your first message is never held back while the summary is being written; an agent whose first request goes out before the summary is ready simply goes without it.
+- **Where to read it.** Open the Participants panel. It shows "Invitation context: generating…" while the summary is being written. When it is ready, open the **Invitation context** row to read it. You do not need to reload the page, even if the connection dropped while it was being written. If the summary cannot be fetched, opening the row shows an error with **Retry**.
+- **Unavailable.** If it cannot be written — the model provider is down or over quota, it takes longer than 45 seconds, Omnipus restarted while writing it, the starting agent was removed from the group meanwhile, or the chat had nothing to summarise — the panel shows "Invitation context: unavailable" and the group works without it. Groups not started with Add participant show "unavailable" too. Your first message is never held back while the summary is being written; an agent whose first request goes out before the summary is ready simply goes without it.
 - **What it can contain.** The summary is made from at most the newest 40 messages and 16 KiB of the starting chat, of the same workspace only. Secret cards, the results of secret tools and vault content are left out, and recognised keys and credentials (registered secret values and known key formats) are removed before and after the summary is written. **Anything else written in the original chat may appear in it** — including a password typed in plain words, which these filters do not recognise (tracked as issue #1467).
-- **Cost.** The summary's model call counts toward the starting agent's usage and, once, toward the group's cost so far.
 
 ## Deleting a group
 

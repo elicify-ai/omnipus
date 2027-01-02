@@ -87,7 +87,7 @@ const (
 	// never terminated on its own. Ten minutes is a more honest "nobody is
 	// coming" signal. Note this only lengthens each window; it does NOT bound
 	// the retry loop, which is the other half of #594 and is fixed separately.
-	defaultToolApprovalTimeout = 600 * time.Second
+	defaultToolApprovalTimeout = config.DefaultToolApprovalTimeout
 
 	logPath   = "logs"
 	panicFile = "gateway_panic.log"
@@ -940,7 +940,7 @@ func (rc *runContextWithOptions) initializeAgentLoop() (error, bool) {
 	// shutdown can Close it: a fetch that is still in flight when the gateway
 	// stops must not write cache/model_limits.json after RunContext returns.
 	rc.liveLimits = newLiveLimitsForBoot(rc.homePath, rc.credStore, rc.agentLoop, reloadOnLiveWindow(rc.agentLoop))
-	agent.SetLiveWindowLookup(rc.liveLimits.Lookup)
+	agent.InstallLiveLimits(rc.liveLimits)
 
 	// Boot-stage background writers, under one cancel-and-join umbrella. The
 	// three goroutines below used to be bare `go` statements: nothing
@@ -1396,6 +1396,7 @@ func (rc *runContextWithOptions) startServices() (error, bool) {
 	// to wait for. Returns immediately; nothing joins it, and nothing it does
 	// can fail boot.
 	startBrowserWarmBoot(rc.ctx, rc.cfg, rc.homePath, rc.agentLoop, rc.runningServices.browserWS)
+	browser.SetCaptureStarter(rc.runningServices.browserWS.captureForRecording)
 
 	// Surface sandbox state on /health via the existing degraded/check
 	// infrastructure. Registering a RegisterCheck puts the {mode, backend,
@@ -1508,13 +1509,22 @@ func sysagentFastUpsert(al *agent.AgentLoop, home string, reloadTrigger func() e
 				"agent_id", agentID, "error", err)
 			return reloadTrigger()
 		}
-		if _, err := al.UpsertAgentFast(al.GetConfig(), agentID); err != nil {
+		if _, err := al.UpsertLiveAgentFast(agentID); err != nil {
 			slog.Warn("gateway: sysagent fast agent upsert failed; falling back to full reload",
 				"agent_id", agentID, "error", err)
 			return reloadTrigger()
 		}
 		return nil
 	}
+}
+
+// imageModels is the one list the gateway and the agent tools share; nil only
+// without started services.
+func (rc *runContextWithOptions) imageModels() *providers.ImageModels {
+	if rc.runningServices == nil || rc.runningServices.restAPIRef == nil {
+		return nil
+	}
+	return rc.runningServices.restAPIRef.imageModels
 }
 
 // wireSystemTools wires system-tool dependencies and refreshes the central builtin registry.
@@ -1535,6 +1545,7 @@ func (rc *runContextWithOptions) wireSystemTools() {
 		// (config lock -> agent-loop lock, the Settings order).
 		LockConfigWrites: func() func() { return lockConfigWrites(rc.runningServices) },
 		CredStore:        rc.credStore,
+		ImageModels:      rc.imageModels(),
 		ReloadFunc:       rc.reloadTrigger,
 		// channels-spec-r8 FR-020/FR-030: set_channel_outbound calls the same
 		// writer as PUT /api/v1/channels/{id}/outbound, resolved at call
@@ -1552,6 +1563,13 @@ func (rc *runContextWithOptions) wireSystemTools() {
 				return systools.ChannelOutboundPreview{}, errors.New("the outbound preview is not wired")
 			}
 			return rc.runningServices.restAPIRef.previewOutboundChange(ctx, change)
+		},
+		AuditImageModelChange: func(ctx context.Context, old, next *config.ImageCreationModel) {
+			if rc.runningServices == nil || rc.runningServices.restAPIRef == nil {
+				slog.Error("gateway: image model change audit is not wired")
+				return
+			}
+			rc.runningServices.restAPIRef.auditImageModelChangeByAgent(ctx, old, next)
 		},
 		AuditChannelOutboundRefusal: func(ctx context.Context, change systools.ChannelOutboundChange, reason string) {
 			if rc.runningServices == nil || rc.runningServices.restAPIRef == nil {

@@ -310,8 +310,9 @@ func (al *AgentLoop) cancelGoalVerifierIfAny(pe *PlanEngine, sessionID string) {
 	}
 	cancelCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	// The verifier session only (no helper cascade), through the one Stop.
-	_, armed, err := al.requestSweptStop(cancelCtx, verifierSessionID, "", "", false)
+	// The system stops only the verifier session (no helper cascade).
+	by := session.Principal{Kind: session.StopActorSystem}
+	_, armed, err := al.requestSweptStop(cancelCtx, verifierSessionID, by, "", false)
 	switch {
 	case err != nil:
 		logger.WarnCF("agent", "goal: could not cancel in-flight goal verifier session",
@@ -943,7 +944,8 @@ func (gl *agentLoopCheckGoalLoopAfterTurn) handleOutcome() {
 				Content: "An adjudication for this goal is already running in the background. " +
 					"Its verdict will arrive on its own — there is no need to claim again right now.",
 				SessionID: gl.sessionID, SessionKey: gl.opts.SessionKey,
-				Provenance: tools.ToolTurnProvenance(gl.ctx),
+				ContinuesChat: true,
+				Provenance:    tools.ToolTurnProvenance(gl.ctx),
 			})
 			return
 		}

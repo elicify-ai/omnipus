@@ -17,6 +17,9 @@ func (ts *turnState) setOnCancelPersist(fn func(string)) {
 }
 
 func (ts *turnState) persistCancelOutcome(method string) {
+	if method == "hard" && ts.settleCancelledTool() != nil {
+		return // the cut already reported the save failure; do not wait on disk again
+	}
 	ts.mu.RLock()
 	persist := ts.onCancelPersist
 	ts.mu.RUnlock()

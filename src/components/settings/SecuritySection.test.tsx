@@ -637,7 +637,9 @@ describe('SecuritySection — ADR-092 Auto-approve global switch', () => {
     expect(
       within(content).getByText('Adding or removing connected (MCP) servers, and MCP tools not marked safe'),
     ).toBeInTheDocument()
-    expect(within(content).getByText('Browser scripts and uploads')).toBeInTheDocument()
+    // Browser parity #2306 FR-043: page scripts and uploads run under
+    // Auto-approve, so their whole group leaves the "always asks" list.
+    expect(within(content).queryByText('Browser scripts and uploads')).not.toBeInTheDocument()
     expect(
       within(content).getByText('Mounting a folder, or writing files outside your workspace'),
     ).toBeInTheDocument()

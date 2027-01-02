@@ -27,11 +27,9 @@ import (
 // fabricates a tabEntry with a real (but never-dialed) chromedp context —
 // chromedp.NewContext allocates no browser and dials nothing; only Run does,
 // and this fake path never calls Run — instead of an ordinary
-// context.WithCancel context. installTargetListenerLocked's
-// chromedp.ListenTarget call panics with ErrInvalidContext on anything that
-// isn't FromContext-recognizable (see live_deadlock_test.go's identical
-// tabCtx, tabCancel := chromedp.NewContext(...) precedent), so this fake
-// factory must use the real constructor even though it never talks to CDP.
+// context.WithCancel context, so that code which reads the chromedp context of
+// a tab finds one, as in production (see live_deadlock_test.go's identical
+// tabCtx, tabCancel := chromedp.NewContext(...) precedent).
 // Each call gets a fresh, incrementing fake target ID unless targetID is
 // already non-empty (the ADR-041 D2 adoption path), in which case the
 // requested ID is preserved — mirroring createTab's real behavior of
@@ -83,7 +81,7 @@ func newTestManagerWithFakeTabs(t *testing.T) *BrowserManager {
 	// Fake tabs are chromedp contexts with no CDP connection behind them, so
 	// SwitchTab's real Page.bringToFront would block until PageTimeout. Same
 	// rationale as createTabFn — see tabFocusFn's doc comment.
-	m.tabFocusFn = func(context.Context, ...chromedp.Action) error { return nil }
+	m.tabFocusFn = func(context.Context, ...tabAction) error { return nil }
 	return m
 }
 
@@ -93,11 +91,12 @@ func newTestManagerWithFakeTabs(t *testing.T) *BrowserManager {
 // to surface ADR-041 fix F2's unadopted signal to the agent.
 func TestApplyReconcileOutcome_AdoptedVsUnadoptedVsNoop(t *testing.T) {
 	t.Run("adopted", func(t *testing.T) {
-		tab := Tab{Index: 2, URL: "https://cal.com/booking", Active: true}
+		const adoptedID = "adopted-tab"
+		tab := Tab{ID: adoptedID, Index: 2, URL: "https://cal.com/booking", Active: true}
 		result := map[string]any{"success": true}
 		applyReconcileOutcome(result, ReconcileOutcome{Adopted: true, NewActive: &tab})
 		assert.Equal(t, true, result["opened_new_tab"])
-		assert.Equal(t, 2, result["new_tab_index"])
+		assert.Equal(t, adoptedID, result["new_tab_id"])
 		assert.Equal(t, "https://cal.com/booking", result["new_tab_url"])
 		assert.Nil(t, result["tab_opened_but_not_adopted"])
 	})
@@ -149,14 +148,15 @@ func TestApplyReconcileOutcome_AdoptedVsUnadoptedVsNoop(t *testing.T) {
 	// one go — one adopted, one stranded. Both keys must appear together;
 	// before the fix an if/else-if here reported only the Adopted case.
 	t.Run("adopted_and_unadopted_together", func(t *testing.T) {
-		tab := Tab{Index: 1, URL: "https://example.com/a", Active: true}
+		const adoptedID = "adopted-tab-with-stranded-sibling"
+		tab := Tab{ID: adoptedID, Index: 1, URL: "https://example.com/a", Active: true}
 		result := map[string]any{"success": true}
 		applyReconcileOutcome(result, ReconcileOutcome{
 			Adopted: true, NewActive: &tab,
 			Unadopted: true, Reason: tabAdoptReasonMemoryPressure, UnadoptedCount: 1,
 		})
 		assert.Equal(t, true, result["opened_new_tab"], "adoption must still be reported")
-		assert.Equal(t, 1, result["new_tab_index"])
+		assert.Equal(t, adoptedID, result["new_tab_id"])
 		assert.Equal(t, true, result["tab_opened_but_not_adopted"], "the stranded tab must ALSO be reported")
 		assert.Equal(t, "memory_pressure", result["reason"])
 		assert.NotEmpty(t, result["note"])

@@ -115,6 +115,25 @@ func newViewportCDPEndpoint(t *testing.T, pending bool, metricsHooks ...func(int
 // makes the ordering deterministic instead of timed.
 func newViewportCDPEndpointWithHolds(t *testing.T, pending bool, holdMethods []string, metricsHooks ...func(int, int, float64)) (string, func(int, int, float64), <-chan struct{}, <-chan struct{}, *cdpAnswerHold) {
 	t.Helper()
+	return newViewportCDPEndpointWithInput(t, pending, holdMethods, nil, metricsHooks...)
+}
+
+// A hook can leave a single input unanswered or return a CDP error while
+// keeping the browser connection available for subsequent release commands.
+type fixtureCDPInputHook func(method string, params map[string]json.RawMessage) (skipResponse bool, errorMessage string)
+
+func newViewportCDPEndpointWithInput(t *testing.T, pending bool, holdMethods []string, inputHook fixtureCDPInputHook, metricsHooks ...func(int, int, float64)) (string, func(int, int, float64), <-chan struct{}, <-chan struct{}, *cdpAnswerHold) {
+	t.Helper()
+	return newViewportCDPEndpointWithTarget(t, pending, holdMethods, inputHook, nil, metricsHooks...)
+}
+
+func newViewportCDPEndpointWithTarget(t *testing.T, pending bool, holdMethods []string, inputHook fixtureCDPInputHook, targetID func() string, metricsHooks ...func(int, int, float64)) (string, func(int, int, float64), <-chan struct{}, <-chan struct{}, *cdpAnswerHold) {
+	t.Helper()
+	return newViewportCDPEndpointWithTraffic(t, pending, holdMethods, inputHook, targetID, nil, metricsHooks...)
+}
+
+func newViewportCDPEndpointWithTraffic(t *testing.T, pending bool, holdMethods []string, inputHook fixtureCDPInputHook, targetID func() string, traffic *offerDocumentCDP, metricsHooks ...func(int, int, float64)) (string, func(int, int, float64), <-chan struct{}, <-chan struct{}, *cdpAnswerHold) {
+	t.Helper()
 	hold := newCDPAnswerHold(holdMethods...)
 	lifetime, cancel := context.WithCancel(context.Background())
 	var observationMu sync.Mutex
@@ -143,6 +162,12 @@ func newViewportCDPEndpointWithHolds(t *testing.T, pending bool, holdMethods []s
 			return
 		}
 		defer conn.Close()
+		var writeMu sync.Mutex
+		writeJSON := func(frame any) error {
+			writeMu.Lock()
+			defer writeMu.Unlock()
+			return conn.WriteJSON(frame)
+		}
 		mu.Lock()
 		connections = append(connections, conn)
 		mu.Unlock()
@@ -161,6 +186,9 @@ func newViewportCDPEndpointWithHolds(t *testing.T, pending bool, holdMethods []s
 			switch command.Method {
 			case "Target.createTarget":
 				result["targetId"] = "verified-target"
+				if targetID != nil {
+					result["targetId"] = targetID()
+				}
 			case "Target.createBrowserContext":
 				result["browserContextId"] = "fixture-context"
 			case "Target.attachToTarget":
@@ -168,6 +196,10 @@ func newViewportCDPEndpointWithHolds(t *testing.T, pending bool, holdMethods []s
 				result["sessionId"] = fmt.Sprintf("fixture-session-%d", nextSession)
 			case "Target.getTargets":
 				result["targetInfos"] = []any{}
+			case "Target.getTargetInfo":
+				var id string
+				_ = json.Unmarshal(command.Params["targetId"], &id)
+				result["targetInfo"] = map[string]any{"targetId": id, "type": "page", "title": "Fixture", "url": "about:blank", "attached": true}
 			case "Page.addScriptToEvaluateOnNewDocument":
 				result["identifier"] = "fixture-script"
 			case "Page.getFrameTree":
@@ -181,9 +213,23 @@ func newViewportCDPEndpointWithHolds(t *testing.T, pending bool, holdMethods []s
 				second := frameTreeQueries[command.Session] == 2
 				mu.Unlock()
 				if second {
+					if traffic != nil {
+						traffic.bind(command.Session, writeJSON)
+					}
 					watchOnce.Do(func() { close(watchQueried) })
+					if traffic != nil && !traffic.waitDiscovery(lifetime) {
+						return
+					}
 				}
-				result["frameTree"] = map[string]any{"frame": map[string]any{"id": "fixture-frame", "loaderId": "fixture-loader", "url": "about:blank", "securityOrigin": "://", "mimeType": "text/html"}}
+				loader := "fixture-loader"
+				if traffic != nil {
+					loader = traffic.currentLoader()
+				}
+				result["frameTree"] = map[string]any{"frame": map[string]any{"id": "fixture-frame", "loaderId": loader, "url": "about:blank", "securityOrigin": "://", "mimeType": "text/html"}}
+			case "Page.createIsolatedWorld":
+				if traffic != nil {
+					result["executionContextId"] = 71
+				}
 			case "DOM.getDocument":
 				result["root"] = map[string]any{"nodeId": 1, "backendNodeId": 1, "nodeType": 9, "nodeName": "#document", "localName": "", "nodeValue": ""}
 			case "Browser.getWindowForTarget":
@@ -236,6 +282,9 @@ func newViewportCDPEndpointWithHolds(t *testing.T, pending bool, holdMethods []s
 			case "Runtime.evaluate":
 				var expression string
 				_ = json.Unmarshal(command.Params["expression"], &expression)
+				if traffic != nil && strings.Contains(expression, "requestAnimationFrame(") {
+					traffic.observePaint()
+				}
 				result["result"] = viewportRuntimeEvaluate(expression, func() (int, int, float64) {
 					observationMu.Lock()
 					defer observationMu.Unlock()
@@ -243,8 +292,30 @@ func newViewportCDPEndpointWithHolds(t *testing.T, pending bool, holdMethods []s
 				})
 			}
 			response := map[string]any{"id": command.ID, "result": result}
+			if inputHook != nil && strings.HasPrefix(command.Method, "Input.") {
+				skip, failure := inputHook(command.Method, command.Params)
+				if skip {
+					continue
+				}
+				if failure != "" {
+					response = map[string]any{"id": command.ID, "error": map[string]any{"code": -32000, "message": failure}}
+				}
+			}
 			if command.Session != "" {
 				response["sessionId"] = command.Session
+			}
+			if traffic != nil && command.Method == "Page.getLayoutMetrics" {
+				if measured := traffic.measurement.Swap(nil); measured != nil {
+					// Park only this answer, leaving later paint and navigation
+					// observations free to use the same Chrome connection.
+					go func() {
+						if measured.waitRelease(lifetime.Done()) {
+							_ = writeJSON(response)
+						}
+					}()
+					measured.signalArrival(command.Method)
+					continue
+				}
 			}
 			if hold.parks(command.Method) {
 				hold.signalArrival(command.Method)
@@ -252,11 +323,11 @@ func newViewportCDPEndpointWithHolds(t *testing.T, pending bool, holdMethods []s
 					return
 				}
 			}
-			if err := conn.WriteJSON(response); err != nil {
+			if err := writeJSON(response); err != nil {
 				return
 			}
 			if command.Method == "Target.setDiscoverTargets" && command.Session == "" {
-				if err := conn.WriteJSON(map[string]any{"method": "Target.targetCreated", "params": map[string]any{"targetInfo": map[string]any{"targetId": "verified-target", "type": "page", "title": "Fixture", "url": "about:blank", "attached": false}}}); err != nil {
+				if err := writeJSON(map[string]any{"method": "Target.targetCreated", "params": map[string]any{"targetInfo": map[string]any{"targetId": "verified-target", "type": "page", "title": "Fixture", "url": "about:blank", "attached": false}}}); err != nil {
 					return
 				}
 			}
@@ -321,6 +392,17 @@ func newViewportCDPEndpointURL(t *testing.T) string {
 func newViewportCDPEndpointURLWithHolds(t *testing.T, holdMethods []string) (string, *cdpAnswerHold) {
 	t.Helper()
 	endpoint, observe, discovered, watchQueried, hold := newViewportCDPEndpointWithHolds(t, false, holdMethods)
+	_ = observe
+	_ = discovered
+	_ = watchQueried
+	return endpoint, hold
+}
+
+// newViewportCDPEndpointURLWithTarget exposes the URL and hold for tests
+// that provide per-tab targets but don't wait on the viewport signals.
+func newViewportCDPEndpointURLWithTarget(t *testing.T, holdMethods []string, inputHook fixtureCDPInputHook, targetID func() string) (string, *cdpAnswerHold) {
+	t.Helper()
+	endpoint, observe, discovered, watchQueried, hold := newViewportCDPEndpointWithTarget(t, false, holdMethods, inputHook, targetID)
 	_ = observe
 	_ = discovered
 	_ = watchQueried

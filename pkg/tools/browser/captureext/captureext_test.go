@@ -314,24 +314,11 @@ func TestSeed_EncoderJS_ContentGuards(t *testing.T) {
 		)
 	}
 
-	// (f) F12 (external review, 2026-08-13): both the pre-capture unmute and
-	// the shutdown-time mute call chrome.tabs.update, which returns a
-	// Promise in MV3 — a synchronous try/catch around a non-awaited call can
-	// never observe a rejection, and a non-awaited unmute lets getUserMedia
-	// start capturing before Chrome has actually applied it (silent-capture
-	// risk, the same failure class as the --mute-audio incident this file
-	// documents elsewhere, from the opposite direction).
-	if !regexp.MustCompile(`await chrome\.tabs\.update\(tabId,\s*\{\s*muted:\s*false\s*\}\)`).MatchString(content) {
-		t.Error("encoder.js: the pre-capture tab unmute must be awaited before getUserMedia starts (F12)")
-	}
-	if regexp.MustCompile(`try \{ chrome\.tabs\.update\(tabId, \{ muted: false \}\); \} catch`).MatchString(content) {
-		t.Error("encoder.js: the fire-and-forget (non-awaited) pre-capture tab unmute must not reappear (F12)")
-	}
-	if !regexp.MustCompile(`await chrome\.tabs\.update\(capturedTabId,\s*\{\s*muted:\s*true\s*\}\)`).MatchString(content) {
-		t.Error("encoder.js: the shutdown tab-mute must be awaited so a rejection (e.g. a closed tab) is actually caught (F12)")
-	}
-	if regexp.MustCompile(`try \{ chrome\.tabs\.update\(capturedTabId, \{ muted: true \}\); record\(`).MatchString(content) {
-		t.Error("encoder.js: the shutdown tab-mute must not unconditionally record success before the update settles (F12)")
+	// (f) Host silence belongs to managed launch. The capture page may
+	// read tab properties, but must never mute or unmute a tab on start,
+	// recapture or shutdown. The lifetime test also observes actual calls.
+	if regexp.MustCompile(`chrome\s*\.\s*tabs\s*\.\s*update\s*\([^{};]*\{[^{};]*(?:\bmuted\b|["']muted["'])\s*:`).MatchString(content) {
+		t.Error("encoder.js: never update tab mute state; managed Chrome launch owns host silence")
 	}
 }
 
@@ -401,6 +388,14 @@ func TestSeed_AtomicNoPartialLeftovers(t *testing.T) {
 // embedded/manifest.json's "version" together, then ADD a new entry here —
 // never edit an existing entry, the history is the point.
 var versionContentHashes = map[string]string{
+	// 1.0.31: retry the new-tab capture shutdown error once before reconnecting.
+	"1.0.31": "44a936dd7ce006f3d365f7bd6932d7b62df1631c879be6d40e98fbd253b49b0d",
+	// 1.0.30: capture no longer changes tab mute state.
+	"1.0.30": "12ab614cdca9e04ef67d30ed4cf1a323d74a3a21d7cf45fa6aa4456983604d89",
+	// 1.0.29: wording of comments in encoder.js.
+	"1.0.29": "4ac02ebf387ad0e5b90c1aef9021c3305c856a8adfa31316a13d6572c700b89f",
+	// 1.0.28: record the live-view picture of a tab as video (#2306).
+	"1.0.28": "5e118e51082221e134cbc26b88383448ddd5bf27e9da09fd08fc0a378e6ccb03",
 	// 1.0.27: deliver queued capture failures through their executing socket.
 	"1.0.27": "15a730db068792f5941290a7007b62431a42be21923e9d5946919492af7ef98a",
 	// 1.0.26: bind startup sharing to its live attempt and signaling socket.

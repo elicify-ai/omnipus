@@ -81,12 +81,27 @@ function derivedLines(messages: ChatMessage[]) {
   return result.current
 }
 
+/** The words a sighted person reads on each line, without its visually hidden parts. */
 function renderedTexts(events: ReturnType<typeof derivedLines>): string[] {
   return events.map((event) => {
     const { container, unmount } = render(<DelegationEventLine event={event} />)
-    const text = container.querySelector('[data-testid="delegation-event-line"]')?.textContent ?? ''
+    const copy = container.querySelector('[data-testid="delegation-event-line"]')?.cloneNode(true) as Element | undefined
+    copy?.querySelectorAll('.sr-only').forEach((node) => node.remove())
+    const text = copy?.textContent ?? ''
     unmount()
     return text
+  })
+}
+
+/** The visually hidden type prefix of each line, outside any live region (§11.1). */
+function hiddenPrefixes(events: ReturnType<typeof derivedLines>): string[][] {
+  return events.map((event) => {
+    const { container, unmount } = render(<DelegationEventLine event={event} />)
+    const prefixes = Array.from(container.querySelectorAll('[data-testid="delegation-event-line"] .sr-only'))
+      .filter((node) => !node.matches('[role="status"], [role="alert"], [aria-live]'))
+      .map((node) => node.textContent?.trim() ?? '')
+    unmount()
+    return prefixes
   })
 }
 
@@ -118,6 +133,8 @@ describe('#2059 VA-01c round 7 — a background command keeps its lines after a 
     const events = derivedLines(live)
     expect(events.map((event) => event.kind)).toEqual(['bash_launched', 'bash_finished'])
     expect(renderedTexts(events)).toEqual(LIVE_LINES)
+    // §11.2 delegation row: a launch is an information line, a finish a resolved one.
+    expect(hiddenPrefixes(events)).toEqual([['Info:'], ['Resolved:']])
   })
 })
 

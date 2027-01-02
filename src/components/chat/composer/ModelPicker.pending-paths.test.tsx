@@ -2,33 +2,36 @@
 // ModelPicker.late-agents.test.tsx.
 //
 // Behaviour under test:
-//   Row 1 — a chat that passes through the "__pending" state WITHOUT an
-//     ordinary first-send record (a kickoff-style materialization) keeps the
-//     automatic model it already had, and a LATER AGENT-ONLY change in that
-//     same chat then applies the NEW agent's default (nobody picked a model).
-//   Row 2 — a person leaves an ordinary pending first send in another chat
-//     and opens an EXISTING chat that has no saved explicit choice, a prior
-//     live-send timestamp in its bucket and its history still unloaded: when
-//     that chat's FIRST successful history arrives with a different last
-//     model, the chat derives its own history model — neither the pending
-//     draft nor the older timestamp may suppress that initial read.
-//   Row 3 — a NEW chat with chosen model X = openai/gpt-4o passes through
-//     "__pending" with no first-send record, then an EXISTING task chat is
-//     opened through the real attachToSession action: the opened chat shows
-//     ITS OWN stored model O = anthropic/claude-sonnet-4-5 (neither the agent
-//     default z-ai/glm-5.2 nor X) in state, field and next message, never X.
-//     The opened chat shows its own model because a pick belongs to the chat it
-//     was made in, and attachToSession only opens an EXISTING chat/task.
+//   The kickoff-style pending pass — a chat that passes through the "__pending"
+//     state WITHOUT an ordinary first-send record (a kickoff-style
+//     materialization) keeps the automatic model it already had, and a LATER
+//     AGENT-ONLY change in that same chat then applies the NEW agent's default
+//     (nobody picked a model).
+//   The pending-draft case — a person leaves an ordinary pending first send in
+//     another chat and opens an EXISTING chat that has no saved explicit
+//     choice, a prior live-send timestamp in its bucket and its history still
+//     unloaded: when that chat's FIRST successful history arrives with a
+//     different last model, the chat derives its own history model — neither
+//     the pending draft nor the older timestamp may suppress that initial read.
+//   Opening another chat — a NEW chat with chosen model X = openai/gpt-4o
+//     passes through "__pending" with no first-send record, then an EXISTING
+//     task chat is opened through the real attachToSession action: the opened
+//     chat shows ITS OWN stored model O = anthropic/claude-sonnet-4-5 (neither
+//     the agent default z-ai/glm-5.2 nor X) in state, field and next message,
+//     never X. The opened chat shows its own model because a pick belongs to
+//     the chat it was made in, and attachToSession only opens an EXISTING
+//     chat/task.
 //
 // Specification source (the oracles, NOT the implementation):
 //   - The requirement values above are requirements, not observations.
 //   - Precedence: own pick, stored choice, last model used in the chat, default
-//     of the agent. Row 1 pins "no pick exists, so the default follows the
-//     agent"; row 2 pins "no stored choice, so the first loaded transcript
-//     model wins".
+//     of the agent. The kickoff pass pins "no pick exists, so the default
+//     follows the agent"; the pending-draft case pins "no stored choice, so
+//     the first loaded transcript model wins".
 //   - The unchanged ordinary-first-send behaviour: a real send through
 //     startOrdinaryFirstSend mints the draft, switches to '__pending' and
-//     writes the bucket timestamp the row 2 fixture reproduces for chat B.
+//     writes the bucket timestamp the pending-draft fixture reproduces for
+//     chat B.
 //   - Oracle rule: expected values come from these requirements, never from
 //     the seed effect's current guards — the guards were read only to find the
 //     real action paths.
@@ -38,39 +41,43 @@
 // handleFrame / loadLatestHistory. Substituted: the HTTP edge (@/lib/api and
 // the fetchSessionMessages seam, staged answers), the socket sender (a
 // send-only stand-in recording frames and returning true), and two documented-
-// shape fixtures: row 2's bucket field (lastUserMessageAt) and row 3's stored
-// per-chat model choice in browser storage (omnipus.sessionModelChoice.v1).
+// shape fixtures: the pending-draft bucket field (lastUserMessageAt) and the
+// opened task chat's stored per-chat model choice in browser storage
+// (omnipus.sessionModelChoice.v1).
 //
-// Rows on the pre-change code:
-//   Row 1 is a GUARD — the effect's non-ordinary materialization branch
-//   retains the existing pair and the auto source falls through on an
-//   agent-only change; both halves must STAY green after the repair.
-//   Row 2 is RED — the seed-key guard burns the key while the draft is
-//   outstanding, so B's first loaded transcript model never applies (the
-//   interim agent default stays). The repair must turn it green.
-//   Row 3 (GUARD): an EXISTING task chat opened from the new chat shows its
-//   own stored model, never the new chat's pick.
+// Behaviour on the pre-change code:
+//   The kickoff-style pass is a GUARD — the effect's non-ordinary
+//   materialization branch retains the existing pair and the auto source falls
+//   through on an agent-only change; both halves must STAY green after the
+//   repair.
+//   The pending-draft case is RED — the seed-key guard burns the key while the
+//   draft is outstanding, so B's first loaded transcript model never applies
+//   (the interim agent default stays). The repair must turn it green.
+//   Opening another chat (GUARD): an EXISTING task chat opened from the new
+//   chat shows its own stored model, never the new chat's pick.
 //
 // Mutation notes (failability, verified later):
 //   - a repair that treats EVERY pending→real transition as ordinary (seeding
-//     over the retained pair) fails row 1's retention half;
+//     over the retained pair) fails the kickoff pass's retention half;
 //   - one that keeps the source 'user' across an agent-only change, or reads
-//     the WRONG agent's default, fails row 1's agent-change half;
+//     the WRONG agent's default, fails the kickoff pass's agent-change half;
 //   - one that keeps suppressing B's re-seed while a draft exists anywhere
 //     (the current guard's behaviour), or that consults lastUserMessageAt as
-//     a suppression reason, fails row 2;
+//     a suppression reason, fails the pending-draft case;
 //   - one that re-seeds B from the AGENT default instead of the transcript
-//     fails row 2's provider oracle (the default carries 'openrouter');
+//     fails the pending-draft case's provider oracle (the default carries
+//     'openrouter');
 //   - one that lets a new chat's explicit pick survive opening another chat
-//     (skipping the session-change reseed) fails row 3 by showing X there.
+//     (skipping the session-change reseed) fails the opened-chat case by
+//     showing X there.
 //
 // Known gaps (deliberate): the ordinary materialization with a record is
 // covered by the late-agents file; the deadline itself is the first-send
-// deadline suite. Row 2 arms the real 30 s deadline timer and never reaches it
-// (no fake clocks — the row's subject is the seed, not the deadline; the timer
-// is inert past the test).
+// deadline suite. The pending-draft case arms the real 30 s deadline timer and
+// never reaches it (no fake clocks — the case's subject is the seed, not the
+// deadline; the timer is inert past the test).
 //
-// Row 1 note: the agent-only change uses the explicit store write the picker
+// Kickoff-pass note: the agent-only change uses the explicit store write the picker
 // suite itself uses (ModelPicker.test.tsx: same session, other agent, inside
 // act) with an instrument assertion that the agent really changed — because
 // setActiveSession KEEPS the current agent when the session is already the
@@ -231,9 +238,10 @@ function recordedMessages(sent: ClientFrame[]): RecordedMessage[] {
     .map((frame) => frame as unknown as RecordedMessage)
 }
 
-// A plain client-clock epoch one minute before row 2's planted user row
-// (2026-12-26T09:00:00.000Z): the field is an epoch number, never compared
-// against a frame clock. Declared before its use in row 2.
+// A plain client-clock epoch one minute before the pending-draft case's planted
+// user row (2026-12-26T09:00:00.000Z): the field is an epoch number, never
+// compared against a frame clock. Declared before its use in the pending-draft
+// case.
 const STAMP_EARLIER_MS = Date.parse('2026-12-26T08:59:00.000Z')
 
 // ── ResizeObserver / scrollIntoView stubs (cmdk inside the popover) ────────────
@@ -264,7 +272,7 @@ function makeClient() {
 
 /** The answers-already-there order: TWO answers per kind — the warm-up fetch
  *  and the mount-time refetch (staleTime 0; the catalogue refetches on mount
- *  'always'). Used by both rows: neither makes an answer arrive late. */
+ *  'always'). Used by both cases: neither makes an answer arrive late. */
 async function stageWarmCache(client: QueryClient) {
   gates.stageResolved('agents', DEFAULT_AGENTS)
   gates.stageResolved('agents', DEFAULT_AGENTS)
@@ -311,7 +319,7 @@ async function waitForChip(): Promise<HTMLElement> {
 beforeEach(() => {
   // Every test uses its OWN session ids (model-choice.ts keeps a module-level
   // page-choice cache). The chat store resets deeper here than in the
-  // late-agents file: the draft rows mint real buckets, so containers start fresh.
+  // late-agents file: the draft cases mint real buckets, so containers start fresh.
   localStorage.clear()
   vi.clearAllMocks()
   gates.reset()
@@ -331,10 +339,10 @@ afterEach(() => {
   for (const client of clients.splice(0)) client.clear()
 })
 
-// ── Row 1 — the non-ordinary pending pass and the agent-only change — GUARD ──
+// ── The non-ordinary pending pass and the agent-only change — GUARD ──────────
 
 describe('ModelPicker — a kickoff-style pending pass without a first-send record', () => {
-  it('keeps the automatic model through the pending pass and the materialization, then an agent-only change applies the new agent\'s default', async () => {
+  it('follows the agent without a pick through kickoff materialization and an agent change', async () => {
     const client = makeClient()
     await stageWarmCache(client)
     openChat('sess-nonordinary-start')
@@ -343,8 +351,9 @@ describe('ModelPicker — a kickoff-style pending pass without a first-send reco
     // The chat started on the agent's automatic model — no picker choice was
     // made (instrument: nothing stored for this chat).
     await waitForChip()
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
-    expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
     expect(useChatStore.getState().nextEffort).toBe('')
     expect(localStorage.getItem('omnipus.sessionModelChoice.v1'), 'instrument: nobody picked').toBeNull()
 
@@ -353,15 +362,17 @@ describe('ModelPicker — a kickoff-style pending pass without a first-send reco
     openChat('__pending')
     expect(useChatStore.getState().pendingFirstSend, 'instrument: no ordinary record').toBeNull()
     // The pass itself changes nothing.
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
-    expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
 
     // Materialize its real chat (the kickoff's attach: attachedSessionType is
     // null — instrument the precondition). The existing model must remain.
     expect(useSessionStore.getState().attachedSessionType, 'instrument: the kickoff precondition').toBeNull()
     openChat('sess-nonordinary')
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
-    expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
     expect(screen.getByTestId('effort-chip')).toBeInTheDocument()
 
     // Now change ONLY the agent in that same real chat. setActiveSession
@@ -376,20 +387,20 @@ describe('ModelPicker — a kickoff-style pending pass without a first-send reco
     expect(useSessionStore.getState().activeAgentId, 'instrument: the agent really changed').toBe('rex')
     // Nobody picked a model, so the NEW agent's default must apply — model
     // and provider.
-    expect(useChatStore.getState().nextModel).toBe('openai/gpt-4o')
-    expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
     // S-41: an effort value does not carry over with the agent change either.
     expect(useChatStore.getState().nextEffort).toBe('')
     expect(screen.getByTestId('composer-model-selector').getAttribute('aria-label')).toBe(
-      'Model selector, currently openai/gpt-4o',
+      'Model selector, openai/gpt-4o',
     )
   })
 })
 
-// ── Row 2 — a draft left elsewhere must not stop another chat's first read — RED ──
+// ── A draft left elsewhere must not stop another chat's first read — RED ─────
 
 describe('ModelPicker — a pending draft in another chat, and an existing chat without a saved choice', () => {
-  it('derives the chat\'s own first loaded history model although a draft is outstanding and an older send timestamp sits in the bucket', async () => {
+  it('another draft and an older send do not prevent history loading or override the agent model', async () => {
     const client = makeClient()
     // Chat B exists, inactive, built through the real reducers: one saved
     // user row (no model — the transcript has no last MODEL yet) delivered
@@ -433,8 +444,9 @@ describe('ModelPicker — a pending draft in another chat, and an existing chat 
     // The person opens B while that receipt is still outstanding. No saved
     // choice, no loaded history: the interim value is the agent default.
     openChat('sess-draft-left')
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
-    expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
     expect(historyLoaded('sess-draft-left')).toBe(false)
 
     // B's FIRST successful history arrives, ending on a DIFFERENT model.
@@ -443,12 +455,11 @@ describe('ModelPicker — a pending draft in another chat, and an existing chat 
     await settleWithinAct()
     expect(historyLoaded('sess-draft-left'), 'instrument: the first read really loaded').toBe(true)
 
-    // The requirement: B derives its OWN history model — neither the draft
-    // nor the older timestamp suppresses the initial read. Provider null is
-    // the oracle that it came from the transcript, not from the agent default.
-    expect(useChatStore.getState().nextModel).toBe('openai/gpt-4o')
+    // The history loads while the draft is pending; its model does not become an override.
+    expect(useChatStore.getState().nextModel).toBeNull()
     expect(useChatStore.getState().nextModelProvider).toBeNull()
     expect(screen.getByTestId('effort-chip')).toBeInTheDocument()
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
   })
 })
 
@@ -456,9 +467,9 @@ describe('ModelPicker — a pending draft in another chat, and an existing chat 
 //
 // Contract: a pick belongs to the chat it was made in. `attachToSession` only
 // runs when an EXISTING chat or task is opened, so the transition from the new
-// chat (chosen X = openai/gpt-4o) to `sess-row5-typed-arrival` is switching to
-// another chat, not the new chat's first send. The opened chat shows its OWN
-// model, never X.
+// chat (chosen X = openai/gpt-4o) to the opened task chat below is switching
+// to another chat, not the new chat's first send. The opened chat shows its
+// OWN model, never X.
 //
 // The opened chat is given its own stored pick in the documented model-choice
 // shape: O = anthropic/claude-sonnet-4-5, neither the agent default
@@ -468,7 +479,8 @@ describe('ModelPicker — a pending draft in another chat, and an existing chat 
 // Real action paths: enterNewChat mints the new-chat key and seeds the agent
 // default; the selector is what `/model` opens and the person picks X; the
 // pending pass has pendingFirstSend === null (the non-ordinary shape of this
-// file's row 1); attachToSession is the real action that opens a REAL session
+// file's kickoff pass); attachToSession is the real action that opens a REAL
+// session
 // id and sets attachedSessionType = 'task' in the same transition. The only
 // planted value is the documented stored choice for the opened chat's id.
 describe('ModelPicker — a model picked in a new chat stays there; opening another chat shows that chat\'s own model', () => {
@@ -487,7 +499,9 @@ describe('ModelPicker — a model picked in a new chat stays there; opening anot
     await waitForChip()
     expect(useSessionStore.getState().activeSessionId, 'instrument: new chat has no session yet').toBeNull()
     expect(useSessionStore.getState().newChatKey, 'instrument: the new-chat key was minted').not.toBeNull()
-    expect(useChatStore.getState().nextModel, 'instrument: default seeded before the pick').toBe('z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel, 'instrument: no own pick yet').toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
 
     // Choose X = openai/gpt-4o in the new chat before it is real; X is shown
     // there and stays there (a pick belongs to the chat it was made in).

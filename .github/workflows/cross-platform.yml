@@ -59,7 +59,7 @@ jobs:
             arch: arm64
 
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 85
+    timeout-minutes: 100
 
     env:
       CGO_ENABLED: "0"
@@ -110,6 +110,7 @@ jobs:
         # Platform-gated tests skip cleanly via pkg/testutil.SkipIfNotLinux et al.
         # The suite runs on all combinations to catch build-time breakage.
         #
+        # Timeout history (the latest dated entry gives the current limits).
         # #1184, calibrated 2026-10-04. The hang was disproven and these budgets
         # are calibrated to measurement — do not tighten them back. The goroutine
         # dump at the old deadline showed no blocked operation: 62 idle selects
@@ -122,33 +123,45 @@ jobs:
         # pkg/gateway 579.763s of test time alone and 602.0s under full-suite
         # contention, so it missed the 10m per-package cap from contention, not
         # from being stuck; every other package finished in under 95s. This step
-        # is `go test -short ./...`: 127 packages sharing 3 macOS cores. One
+        # ran `go test -short ./...`: 127 packages sharing 3 macOS cores. One
         # verification run was cancelled at the 20-minute job limit. -timeout
-        # 20m is the per-test-binary deadline (~2× the 602s worst case; a genuine
-        # hang still trips it). The job's timeout-minutes is 45 so the SPA build,
+        # 20m was the per-test-binary deadline (~2× the 602s worst case; a genuine
+        # hang would still trip it). The job's timeout-minutes was 45 so the SPA build,
         # the Go build, and those two packages fit under one ceiling.
         #
-        # 2026-10-29: pkg/gateway alone now runs about 20 minutes on the 4-core
+        # 2026-10-29: pkg/gateway alone was taking about 20 minutes on the 4-core
         # ubuntu runners (release b7d4483c9: amd64 hit the 20m deadline, arm64
         # passed just under it; the previous release run passed). The package
-        # grew; nothing was stuck. -timeout is raised to 30m while the slow
-        # tests are identified and cut (founder 2026-10-29: find out why they
-        # are slow). A real hang still trips it; the job limit stays 45.
+        # grew; nothing was stuck. -timeout was raised to 30m pending work to
+        # identify and cut the slow tests (founder 2026-10-29: find out why they
+        # are slow). A real hang would still trip it; the job limit stayed 45.
         #
         # 2026-11-25 (S1, #1991): the s1seams tag turns on the S1 runtime
         # tests, which start real gateways and git repositories; pkg/gateway
         # then needed more than 30m on the 4-core runners (amd64 and arm64 both
         # hit the deadline with nothing stuck: one test was running at the
-        # alarm). -timeout is 50m and the job limit 65 until the slow S1
-        # tests are measured and cut.
+        # alarm). -timeout was raised to 50m and the job limit to 65 while
+        # the slow S1 tests were still to be measured and cut.
         # 2026-12-24: the package needed up to 2,819 s of the 3,000 s limit on healthy runs and
-        # hit it once on a slow runner with nothing stuck; -timeout is 65m, job limit 85.
+        # hit it once on a slow runner with nothing stuck; -timeout was raised to 65m,
+        # job limit to 85.
+        #
+        # 2026-12-28: On release e4c05ca6b5, pkg/gateway needed 3,474 s of the
+        # 3,900 s limit on amd64 with nothing stuck (one unrelated test failed).
+        # -timeout is 80m, job limit 100. The slowest tests are to be measured next.
         #
         # -count=1 (#1137): setup-go restores Go's build cache, which also holds
         # stored test passes. Without the flag, 83 of 156 packages on arm64 were
         # reported `ok ... (cached)` and did not run. Keep it.
         shell: bash
-        run: go test -tags goolm,stdjson,s1seams -count=1 -short -timeout 65m ./...
+        run: go test -tags goolm,stdjson,s1seams -count=1 -short -timeout 80m ./...
+
+      - name: Name the real-Chrome tests this machine skips
+        # Without -v the step above does not show a skip. The same tests have to
+        # pass in pr.yml's job "Real-Chrome tests outside pkg/tools/browser".
+        if: ${{ !cancelled() && matrix.arch == 'arm64' }}
+        shell: bash
+        run: python3 scripts/chrome-tests-outside-browser.py may-skip
 
       - name: Smoke boot + /health
         # Run the compiled binary once with --allow-empty on the local runner

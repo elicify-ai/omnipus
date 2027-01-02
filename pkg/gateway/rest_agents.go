@@ -354,7 +354,10 @@ func (a *restAPI) testAgentRunner(w http.ResponseWriter, r *http.Request, agentI
 // for each supported subagent_3p external CLI, the ORDERED list of arguments
 // pkg/agent/runner/driver_{claude,codex,opencode}.go's buildArgs() actually
 // applies BEFORE any operator-supplied executor.cli_args, plus a note on how
-// the prompt itself reaches the CLI. Not agent-scoped: this is pure reference
+// the prompt itself reaches the CLI. Codex's --sandbox value comes from
+// runner.CodexSandboxMode, the same function its buildArgs uses, because it
+// follows the system-call filter this process installed at boot.
+// Not agent-scoped: this is pure reference
 // documentation sourced directly from the three drivers. There is no runtime
 // introspection of buildArgs — a change to any driver's own flags MUST be
 // mirrored here by hand, or this endpoint drifts from reality.
@@ -379,13 +382,13 @@ func (a *restAPI) listExecutorDefaults(w http.ResponseWriter) {
 				"--ask-for-approval never",
 				"exec",
 				"--json",
-				"--sandbox workspace-write",
+				"--sandbox " + runner.CodexSandboxMode(),
 				"--skip-git-repo-check",
 				"--color never",
 				"-m <configured model> (only when a model is configured)",
 				"-C <agent working directory> (only when a working directory is set — always populated for a real dispatched run)",
 			},
-			Notes: "--ask-for-approval is a GLOBAL codex flag and must precede the exec subcommand (codex errors if it follows exec); --sandbox is an exec-subcommand flag and is placed after exec instead. The prompt is delivered via stdin — a trailing \"-\" argument — never via a --prompt flag. A native-conversation RESUME uses the `codex exec resume <the thread id codex announced on the prior run>` subcommand (FR-043), which accepts a NARROWER flag set than a fresh `codex exec`: it rejects --sandbox, --color and -C, so those three appear only on a fresh run (the working directory reaches the child via the process cwd). Operator cli_args are appended after this list; --dangerously-bypass-approvals-and-sandbox, --sandbox danger-full-access, any --ask-for-approval override, and any --json override (bare or \"=false\"-shaped) are dropped with a WARN (see argsafety.go) — the last one because the driver's own NDJSON stream parser requires --json output.",
+			Notes: "--ask-for-approval is a GLOBAL codex flag and must precede the exec subcommand (codex errors if it follows exec); --sandbox is an exec-subcommand flag and is placed after exec instead. The --sandbox value is workspace-write, except while the Omnipus sandbox runs in Enforce mode: its system-call filter stops Codex's own sandbox from starting, so Codex then runs with danger-full-access (a resumed run gets the same value through -c sandbox_mode). A changed sandbox mode takes effect after a restart. The prompt is delivered via stdin — a trailing \"-\" argument — never via a --prompt flag. A native-conversation RESUME uses the `codex exec resume <the thread id codex announced on the prior run>` subcommand (FR-043), which accepts a NARROWER flag set than a fresh `codex exec`: it rejects --sandbox, --color and -C, so those three appear only on a fresh run (the working directory reaches the child via the process cwd). Operator cli_args are appended after this list; --dangerously-bypass-approvals-and-sandbox, --sandbox danger-full-access, any --ask-for-approval override, and any --json override (bare or \"=false\"-shaped) are dropped with a WARN (see argsafety.go) — the last one because the driver's own NDJSON stream parser requires --json output.",
 		},
 		{
 			Cli: gen.ExternalCliToolOpencode,
@@ -1146,8 +1149,7 @@ func (a *restAPI) fastAgentUpsert(agentID string) string {
 	}
 	err := a.testForceFastUpsertErr
 	if err == nil {
-		cfg := a.agentLoop.GetConfig()
-		_, err = a.agentLoop.UpsertAgentFast(cfg, agentID)
+		_, err = a.agentLoop.UpsertLiveAgentFast(agentID)
 	}
 	if err != nil {
 		logsafeError("rest: fast agent upsert failed; falling back to full reload",
@@ -1379,7 +1381,7 @@ func (a *restAPI) deleteAgent(w http.ResponseWriter, r *http.Request, id string)
 	cascade := systools.RunAgentDeleteCascade(a.homePath, id, revision, a.deleteCascadeStore(),
 		func(sessionID string) string {
 			return a.stopBeforeDeleteFor(r.Context(), sessionID, actorUsername(r))
-		})
+		}, systools.WebsiteLoginCleanup(a.credStore, a.homePath, a.auditor, requestUsername(r), ""))
 	if cascade.CleanupFailed {
 		writeAgentDeletePartial(w, id, "cleanup", cascade.Warnings)
 		return

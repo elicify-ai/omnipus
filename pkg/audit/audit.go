@@ -275,21 +275,17 @@ var validEventNames = map[EventName]struct{}{
 	EventBrowserInstanceCreated: {},
 	EventBrowserAction:          {},
 	// ADR-075 D2 — the two per-call browser events with their own shapes.
-	EventBrowserUploadFile:          {},
-	EventBrowserSnapshot:            {},
-	EventBrowserLiveControlTaken:    {},
-	EventBrowserLiveControlReleased: {},
-	// ADR-085 browser control handover vocabulary (events.go's
-	// "browser_control_*" family plus browser_handover). All four are
-	// emitted for real — pkg/tools/browser/audit.go's
-	// recordControlDeferral, pkg/tools/browser/tools_handover.go and
-	// pkg/gateway/browser_ws.go's sweeper releases — so they belong in
-	// this predicate; without them every ADR-085 deferral, handover and
-	// sweeper release trips the unknown-event warn-once path.
-	EventBrowserControlDeferred:        {},
-	EventBrowserHandover:               {},
-	EventBrowserControlIdleRelease:     {},
-	EventBrowserControlDisabledRelease: {},
+	EventBrowserUploadFile:     {},
+	EventBrowserSnapshot:       {},
+	EventBrowserDownload:       {},
+	EventBrowserRecording:      {},
+	EventBrowserLoginSaved:     {},
+	EventBrowserLoginLoaded:    {},
+	EventBrowserLoginCleared:   {},
+	EventBrowserLoginDeleted:   {},
+	EventBrowserPasswordFilled: {},
+	EventBrowserHandover:       {},
+	EventBrowserPersonInput:    {},
 	// WebRTC capture stream events (ADR-047, wave-plan W2-A).
 	EventBrowserWebRTCStreamStarted:      {},
 	EventBrowserWebRTCStreamStopped:      {},
@@ -335,6 +331,11 @@ var validEventNames = map[EventName]struct{}{
 	// the global default (provider, model) pair (ADR-068 FR-018, T068-11);
 	// details carry the old and new pairs.
 	"provider.default_model.changed": {},
+	// "provider.image_model.changed" is emitted once for every change of
+	// the image model: PUT and DELETE /providers/image-model, PUT /config,
+	// set_config, and removing the provider the image model names; details
+	// carry the old and new pairs.
+	"provider.image_model.changed": {},
 	// "provider.deleted" is emitted once per COMPLETED
 	// DELETE /providers/{id} run (ADR-068 FR-010 step 4, T068-09);
 	// details carry the credential REF NAME (never the value), the
@@ -403,6 +404,9 @@ var validEventNames = map[EventName]struct{}{
 	EventRoomChanged: {},
 	// 6b U2b: a held scheduled task fire that could not start. See events.go.
 	EventTaskTriggerFireNotStarted: {},
+	// Website logins approved for a task. See task_login_events.go.
+	EventTaskLoginApproved: {},
+	EventTaskLoginRemoved:  {},
 	// Settings -> Third-party agents: a changed program path or standard
 	// parameters for one external command-line tool. See events.go. The
 	// gateway passes these names through a helper parameter, so the

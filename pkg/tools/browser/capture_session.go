@@ -51,6 +51,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
@@ -213,6 +214,20 @@ type ingestLiveNotifier interface {
 	SetOnIngestLive(fn func())
 }
 
+// soundTargeter is the optional RelaySession capability to send only the sound
+// of the shown tab. Detected by type assertion, like the interfaces above.
+type soundTargeter interface {
+	ShowSoundOf(targetID string)
+}
+
+// showSoundOf selects the tab whose sound may be sent without waiting for its
+// picture. No new sound writes start for the tab that was just left.
+func (cs *CaptureSession) showSoundOf(targetID string) {
+	if relay, ok := cs.relay.(soundTargeter); ok && targetID != "" {
+		relay.ShowSoundOf(targetID)
+	}
+}
+
 // bitrateTargetNotifier is the optional RelaySession capability that reports a
 // congestion target derived from the VIEWER leg's RTCP receiver reports
 // (ADR-069 Finding 2). Detected by type assertion for the same reason as the
@@ -326,6 +341,7 @@ type CaptureSession struct {
 	captureHealth        CaptureHealthObservation
 	frames               captureFrameTracker
 	documentTransition   *captureDocumentTransition
+	documentPictureFloor *documentPictureFloor
 	onFrameState         func(CaptureFrameState)
 	tabCtx               context.Context
 	tabCancel            context.CancelFunc
@@ -365,6 +381,7 @@ type CaptureSession struct {
 	ingestOfferCancel   context.CancelFunc
 	frameCtx            context.Context
 	frameCancel         context.CancelFunc
+	soundTarget         string // the tab of the last frame generation
 	// viewers maps an attached viewerID to its MOST RECENT registration
 	// attempt's viewerRegistration (generation token + relay identity
 	// handle) -- see AddViewer, RemoveViewerIfCurrent, recordViewerRelayHandle
@@ -382,7 +399,10 @@ type CaptureSession struct {
 	// viewerGenSeq is the monotonic counter AddViewer draws each new
 	// generation token from. Guarded by mu, same as viewers itself.
 	viewerGenSeq uint64
-	stopTimer    *time.Timer
+	// videos counts the recordings that take their picture from this capture. They are
+	// not viewers: opening the live view of another workspace still stops it.
+	videos    int
+	stopTimer *time.Timer
 	// graceAfterFunc substitutes only the clock boundary in lifecycle tests.
 	// Nil uses time.AfterFunc; callbacks must run asynchronously after return.
 	graceAfterFunc func(time.Duration, func()) *time.Timer
@@ -704,11 +724,12 @@ func runEncoderStartup(caller, root context.Context, create func(context.Context
 // captured tab inactive while its capture started. The activation below is
 // therefore not cosmetic focus hygiene; it is the precondition for every
 // later viewport apply to land.
-func refocusCapturedTabBeforeEncoderLoad(ctx context.Context, capturedTargetID string) error {
+func refocusCapturedTabBeforeEncoderLoad(ctx context.Context, s cdp.Session, capturedTargetID string) error {
 	if capturedTargetID == "" {
 		return nil
 	}
-	return target.ActivateTarget(target.ID(capturedTargetID)).Do(ctx)
+	_, err := cdp.Call(ctx, s, target.ActivateTarget, target.ActivateTargetParams{TargetID: target.ID(capturedTargetID)})
+	return err
 }
 
 // startEncoderWithFrame creates an untracked encoder target in the workspace's
@@ -749,28 +770,23 @@ func startEncoderWithFrame(ctx context.Context, mgr *BrowserManager, panelSessio
 		// on Chrome 153. Best-effort: a failed re-focus is logged and the
 		// capture still starts — a working capture at a frozen viewport beats
 		// no capture at all.
-		// Through chromedp.Run, NOT a bare call: Target.activateTarget is a
-		// browser-level command needing a context that carries a CDP executor.
-		// runCtx does not have one, so the direct call returned "invalid
-		// context" on every capture (CI worker, 2026-09-18) — the layout freeze
-		// this exists to prevent kept happening while the code looked wired.
 		// The failure is logged and swallowed by design (a frozen capture beats
-		// no capture), so nothing else revealed it. The helper stays
-		// executor-agnostic so its tests can drive it with a recording executor.
-		if err := chromedp.Run(runCtx, chromedp.ActionFunc(func(c context.Context) error {
-			return refocusCapturedTabBeforeEncoderLoad(c, frame.TargetID)
+		// no capture), so nothing else reveals it: once this command could not
+		// be sent at all, and the layout freeze this
+		// exists to prevent kept happening while the code looked wired. The
+		// helper takes the session, so its tests can drive it with a recording
+		// one.
+		if err := runTab(runCtx, tabActionFunc(func(c context.Context, s cdp.Session) error {
+			return refocusCapturedTabBeforeEncoderLoad(c, s, frame.TargetID)
 		})); err != nil {
 			logger.WarnCF("browser", "live view: could not re-focus the captured tab before its capture starts — the viewport may stop following resizes on Chrome 153", map[string]any{
 				"target_id": frame.TargetID,
 				"error":     err.Error(),
 			})
 		}
-		err := chromedp.Run(runCtx,
-			chromedp.ActionFunc(func(ctx context.Context) error {
-				_, err := page.AddScriptToEvaluateOnNewDocument(injectScript).Do(ctx)
-				return err
-			}),
-			chromedp.Navigate("chrome-extension://"+captureext.ExtensionID+"/encoder.html"),
+		err := runTab(runCtx,
+			newTabCommand(page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: injectScript}),
+			tabStep(chromedp.Navigate("chrome-extension://"+captureext.ExtensionID+"/encoder.html")),
 		)
 		if err != nil {
 			return fmt.Errorf("capture session: inject config + navigate encoder page: %w", err)
@@ -1495,7 +1511,7 @@ func (cs *CaptureSession) AddViewer(viewerID string) uint64 {
 // remain and one isn't already armed or the session already stopped — shared
 // by RemoveViewer and RemoveViewerIfCurrent. Caller must hold cs.mu.
 func (cs *CaptureSession) armGraceStopLocked() {
-	if len(cs.viewers) == 0 && !cs.hasPendingViewerRequestsLocked() && cs.stopTimer == nil && !cs.stopped {
+	if len(cs.viewers) == 0 && cs.videos == 0 && !cs.hasPendingViewerRequestsLocked() && cs.stopTimer == nil && !cs.stopped {
 		after := time.AfterFunc
 		if cs.graceAfterFunc != nil {
 			after = cs.graceAfterFunc
@@ -1503,11 +1519,32 @@ func (cs *CaptureSession) armGraceStopLocked() {
 		var timer *time.Timer
 		timer = after(captureGracePeriod, func() {
 			cs.stopWhen(func() bool {
-				return cs.stopTimer == timer && len(cs.viewers) == 0 && !cs.hasPendingViewerRequestsLocked()
+				return cs.stopTimer == timer && len(cs.viewers) == 0 && cs.videos == 0 && !cs.hasPendingViewerRequestsLocked()
 			})
 		})
 		cs.stopTimer = timer
 	}
+}
+
+// useForVideo keeps a started capture running without a viewer until release, and
+// gives the encoder page that records.
+func (cs *CaptureSession) useForVideo() (page context.Context, release func(), err error) {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if cs.stopped || !cs.started {
+		return nil, nil, fmt.Errorf("capture session: not running")
+	}
+	cs.videos++
+	if cs.stopTimer != nil {
+		cs.stopTimer.Stop()
+		cs.stopTimer = nil
+	}
+	return cs.tabCtx, sync.OnceFunc(func() {
+		cs.mu.Lock()
+		defer cs.mu.Unlock()
+		cs.videos--
+		cs.armGraceStopLocked()
+	}), nil
 }
 
 // RemoveViewer unconditionally unregisters viewerID, regardless of which
@@ -1650,7 +1687,7 @@ func (cs *CaptureSession) stopWhen(allowed func() bool) bool {
 }
 
 // Stats returns the relay's current point-in-time stats (viewer count,
-// codec/track presence) — used to populate has_audio on browser_webrtc_state.
+// codec/track presence).
 func (cs *CaptureSession) Stats() webrtc.Stats {
 	return cs.relay.Stats()
 }

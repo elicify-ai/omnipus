@@ -67,7 +67,7 @@ vi.mock('@/store/auth', () => ({
   useAuthStore: vi.fn((selector: (s: { role: string }) => unknown) => selector({ role: 'admin' })),
 }))
 vi.mock('@/hooks/restart', () => ({
-  usePendingRestart: () => ({ refetch: vi.fn() }),
+  usePendingRestart: () => ({ entries: [], refetch: vi.fn() }),
 }))
 
 import * as api from '@/lib/api'

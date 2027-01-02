@@ -126,24 +126,25 @@ type SandboxApplyResult struct {
 }
 
 // resolveMode implements the CLI > config > default precedence rule from
-// FR-J-006. Returns (mode, disabledBy, error):
+// FR-J-006. Returns (mode, source, error):
 //
 //	"cli_flag"  — CLI flag provided (trumps config, even empty-string config)
-//	"config"    — Mode came from config (cfgMode non-empty)
-//	""          — Mode was derived from defaults (no CLI, empty cfgMode,
-//	              and configTouched=false → fresh install)
+//	"config"    — cfgMode is set: the saved sandbox.mode, or
+//	              OMNIPUS_SANDBOX_MODE, which the config loader puts there
+//	""          — neither is set; the default, enforce, applies
 //
-// configTouched indicates whether the operator has written ANY sandbox
-// settings to disk (Mode set OR a populated AllowedPaths list). When true
-// with an empty Mode we treat it as an explicit "off"; when false we apply
-// the "enforce on capable kernels" default for fresh installs.
+// The last two arguments do not influence the result: a saved allowed folder
+// (#2343) and a container (#2338) both leave the default at enforce. A kernel
+// that cannot enforce is handled later, by SelectBackend's FallbackBackend; a
+// blocked openat2 call stops the command that needs it, with the reason.
+// Neither changes the mode.
 //
 // An invalid CLI value causes an error so cmd/omnipus can exit with code 2
 // (usage error) before any boot logic runs (FR-J-006 second sentence).
 func resolveMode(
 	cliMode, cfgMode string,
-	configTouched bool,
-	getEnv func(string) string,
+	_ bool, // an allowed folder is saved
+	_ func(string) string, // process environment
 ) (sandbox.Mode, string, error) {
 	// CLI takes priority unconditionally. An empty CLIMode means no flag
 	// was passed — defer to config.
@@ -155,25 +156,7 @@ func resolveMode(
 		return mode, "cli_flag", nil
 	}
 
-	// No CLI override. Empty cfgMode + nothing else touched in the sandbox
-	// section means a fresh install — apply the "enforce on capable
-	// kernels" default. Kernel capability is checked separately by
-	// SelectBackend → FallbackBackend on pre-5.13 kernels.
-	//
-	// Docker compat: when running inside a Docker container, the default
-	// unprivileged seccomp profile blocks several syscalls the hardened-exec
-	// path needs (RLIMIT_NPROC manipulation, prctl, Landlock prctl). With
-	// sandbox=enforce, every exec tool call then fails with "fork/exec
-	// /bin/sh: permission denied" and the agent can't do its job.
-	// Docker IS the outer isolation layer, so downgrade to permissive: exec
-	// works AND operators see what would have been blocked in the audit log.
-	// Operators who have configured Docker with the right caps + a custom
-	// seccomp can override with OMNIPUS_SANDBOX_MODE=enforce (env tag on
-	// cfg.Sandbox.Mode) or --sandbox=enforce.
-	if cfgMode == "" && !configTouched {
-		if getEnv != nil && isRunningInDocker(getEnv) {
-			return sandbox.ModePermissive, "docker_autodetect", nil
-		}
+	if cfgMode == "" {
 		return sandbox.ModeEnforce, "", nil
 	}
 
@@ -182,33 +165,6 @@ func resolveMode(
 		return "", "", fmt.Errorf("gateway.sandbox.mode: %w", err)
 	}
 	return mode, "config", nil
-}
-
-// dockerenvPath is the filesystem path probed by isRunningInDocker.
-// Overridden in tests via a package-level variable so tests can create a
-// temp file without requiring root or a real /.dockerenv.
-var dockerenvPath = "/.dockerenv"
-
-// isRunningInDocker reports whether the process appears to be inside a
-// Docker container. Two signals: OMNIPUS_IN_DOCKER=1 explicit override
-// (used by tests), and /.dockerenv presence (the standard runtime marker
-// Docker drops into every container).
-func isRunningInDocker(getEnv func(string) string) bool {
-	if getEnv("OMNIPUS_IN_DOCKER") == "1" {
-		return true
-	}
-	if _, err := os.Stat(dockerenvPath); err == nil {
-		return true
-	} else if !errors.Is(err, os.ErrNotExist) {
-		// EACCES, EPERM, or other non-ENOENT error: the file may exist but is
-		// unreadable (e.g. hardened AppArmor profile, read-only root with restricted
-		// stat).  Log so operators on those setups know why auto-detect fired or
-		// failed, and can set OMNIPUS_IN_DOCKER=1 to force the result.
-		slog.Warn("sandbox: /.dockerenv stat failed — defaulting to non-docker mode",
-			"err", err,
-			"hint", "set OMNIPUS_IN_DOCKER=1 if running inside a container")
-	}
-	return false
 }
 
 // productionNagBanner is the multi-line warning printed to stderr when the
@@ -276,6 +232,25 @@ type applySandboxState struct {
 // never bind the HTTP listener). The returned result is still populated so
 // the caller can inspect what was attempted, but the error overrides it.
 func applySandbox(opts SandboxApplyOptions) (result *SandboxApplyResult, err error) {
+	// A restart runs /proc/self/exe, and Linux then names the process "exe".
+	// The stop command recognises the gateway by this name. It must be written
+	// before the hardening: after that the gateway cannot write this file.
+	if runtime.GOOS == "linux" {
+		if err := os.WriteFile("/proc/self/comm", []byte("omnipus"), 0o600); err != nil {
+			slog.Warn("gateway.process_name_failed",
+				"error", err,
+				"impact", "the stop command may not recognise this gateway")
+		}
+	}
+
+	// First of all, so that it holds in every sandbox mode and with every
+	// backend. A failure is logged, not fatal.
+	if err := sandbox.HardenGatewaySelf(); err != nil {
+		slog.Warn("sandbox.harden_gateway_self_failed",
+			"error", err,
+			"impact", "/proc/<gateway>/environ may be readable by same-uid children")
+	}
+
 	as := &applySandboxState{opts: opts}
 
 	if result, stop, err := as.resolveFilesystemModel(); stop {
@@ -360,15 +335,12 @@ func (as *applySandboxState) resolveModeAndBackend() (*SandboxApplyResult, bool,
 	// cmd/omnipus/internal/gateway/command.go) with exit code 2, so any
 	// error returned here is a bug in the caller; we still guard.
 	cfgMode := ""
-	configTouched := false
+	folderSaved := false
 	if as.opts.Cfg != nil {
 		cfgMode = string(as.opts.Cfg.Sandbox.Mode)
-		// "Operator touched the section" — anything non-zero in the
-		// sandbox config tells us not to apply the fresh-install default.
-		configTouched = as.opts.Cfg.Sandbox.Mode != "" ||
-			len(as.opts.Cfg.Sandbox.AllowedPaths) > 0
+		folderSaved = len(as.opts.Cfg.Sandbox.AllowedPaths) > 0
 	}
-	as.mode, as.disabledBy, as.err = resolveMode(as.opts.CLIMode, cfgMode, configTouched, as.opts.GetEnv)
+	as.mode, as.disabledBy, as.err = resolveMode(as.opts.CLIMode, cfgMode, folderSaved, as.opts.GetEnv)
 	if as.err != nil {
 		return nil, true, as.err
 	}
@@ -505,18 +477,9 @@ func (as *applySandboxState) buildPolicy() {
 		// is nothing to allow-list for it anymore.
 	}
 	// allowedExecPaths is read+execute-only (see sandbox.buildExecPathRules).
-	// Deliberately NOT folded into configTouched below: it is seeded non-empty
-	// on a fresh install, so treating it as "the operator configured something"
-	// would make configTouched permanently true and silently disable the
-	// Docker permissive auto-downgrade.
-
 	if as.opts.Cfg != nil {
 		as.allowedExecPaths = as.opts.Cfg.Sandbox.AllowedExecPaths
 	}
-	// filesystem_model is seeded non-empty and so, like allowedExecPaths, is
-	// deliberately NOT folded into configTouched: treating it as "the operator
-	// configured something" would make configTouched permanently true and
-	// silently disable the Docker permissive auto-downgrade.
 	grants, grantNotes, componentGrants := as.componentStartupGrants()
 	as.policy = sandbox.DefaultBootPolicyForModel(
 		as.filesystemModel, as.opts.HomePath, as.allowedPaths, as.allowedExecPaths, as.warnFn, as.bindPorts, grants)
@@ -781,19 +744,10 @@ func onDiscardedThread(fn func()) {
 	<-done
 }
 
-// applyLinuxSandbox hardens the gateway, applies Landlock before seccomp, and records the final Linux state.
+// applyLinuxSandbox applies Landlock before seccomp and records the final Linux state.
 func (as *applySandboxState) applyLinuxSandbox() (*SandboxApplyResult, error) {
-	// Step 5.5 — process-level self-hardening (PR_SET_DUMPABLE=0). Closes
-	// C6 from the insider-pentest report: same-uid children can read
-	// /proc/<gateway-pid>/environ — and therefore OMNIPUS_MASTER_KEY /
-	// OMNIPUS_BEARER_TOKEN — without this. Applied BEFORE Landlock so a
-	// failure still surfaces via slog. Applied unconditionally because
-	// the property is independent of sandbox mode — even ModeOff benefits
-	// from /proc hardening.
-	if err := sandbox.HardenGatewaySelf(); err != nil {
-		slog.Warn("sandbox.harden_gateway_self_failed",
-			"error", err,
-			"impact", "/proc/<gateway>/environ may be readable by same-uid children")
+	if refused := as.dataFolderRefusedUnderLandlock(); refused != nil {
+		return as.degradeAfterLandlockFailure(refused)
 	}
 
 	// Step 6 — Apply Landlock. Seccomp Install MUST run after this
@@ -876,8 +830,9 @@ func (as *applySandboxState) applyLinuxSandbox() (*SandboxApplyResult, error) {
 	if as.mode == sandbox.ModePermissive {
 		// FR-J-012: prominent banner at boot AND every 60 seconds.
 		fmt.Fprint(as.opts.Stderr, permissiveNagBanner)
-		// Include disabled_by so operators can distinguish "I set permissive explicitly"
-		// from "docker_autodetect downgraded me" without having to curl /health.
+		// Include disabled_by so operators can distinguish a permissive mode from
+		// the saved setting or environment ("config") from one the --sandbox flag
+		// set ("cli_flag") without having to curl /health.
 		// Mirrors the pattern in the sandbox.disabled log above (architect Finding #5).
 		warnArgs := []any{
 			"backend", as.backendName,
@@ -905,7 +860,59 @@ func (as *applySandboxState) applyLinuxSandbox() (*SandboxApplyResult, error) {
 	return as.result, nil
 }
 
+// folderUsabilityChecker is implemented by a backend that can try, before its
+// rules are applied, whether programs can use a folder under them. The Linux
+// backend does. A backend without it means "no check".
+type folderUsabilityChecker interface {
+	CheckFolderUsable(dir string) error
+}
+
+// dataFolderRefusedUnderLandlock tries the data folder under Landlock before
+// the rules are applied, in Enforce only. It returns the error wrapping
+// sandbox.ErrLandlockFolderRefused when the folder works without Landlock and
+// is refused with it (a folder shared into a container can behave this way);
+// the caller then degrades. In every other case it returns nil: the folder is
+// usable, there is nothing to check, or the check could not be made, which is
+// logged and changes nothing.
+//
+// It must run before ApplyWithMode: that call registers the backend for all
+// child programs, so falling back afterwards would leave commands restricted.
+// And the try needs a rule set of its own: under the full rules it could be
+// refused on a healthy system, because the data folder's secrets are left out
+// of them.
+func (as *applySandboxState) dataFolderRefusedUnderLandlock() error {
+	if as.mode != sandbox.ModeEnforce {
+		return nil
+	}
+	checker, ok := as.linuxBE.(folderUsabilityChecker)
+	if !ok {
+		return nil
+	}
+	err := checker.CheckFolderUsable(as.opts.HomePath)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, sandbox.ErrLandlockFolderRefused) {
+		return err
+	}
+	logsafeWarn("sandbox.data_folder_check_failed",
+		"reason", err,
+		"data_folder", as.opts.HomePath,
+		"effect", "the check whether programs can open the data folder under the kernel protection "+
+			"could not be made; the protection stays as chosen")
+	return nil
+}
+
+// dataFolderNotSupportedNote is the note Settings and sandbox-status show
+// when the kernel protection is not used because of the data folder.
+const dataFolderNotSupportedNote = "The kernel protection is not active, because programs could not open " +
+	"the data folder under it. Omnipus's own checks still apply, but a program an agent starts can read " +
+	"Omnipus's secret files. Remedy: in Docker, use a Docker volume " +
+	"for the data folder instead of a folder shared from the computer."
+
 // degradeAfterLandlockFailure swaps the selected backend to FallbackBackend
+// after the data folder was refused under Landlock
+// (sandbox.ErrLandlockFolderRefused, found before ApplyWithMode), or
 // after LinuxBackend.ApplyWithMode returned an error wrapping
 // sandbox.ErrLandlockRulesetRejected — a kernel that advertised Landlock but
 // rejected the requested rights mask on landlock_create_ruleset. The
@@ -916,7 +923,7 @@ func (as *applySandboxState) applyLinuxSandbox() (*SandboxApplyResult, error) {
 // kernels — and the parallel non-LinuxSandbox path above are the reasons
 // this exists.
 //
-// Scope: exactly the ruleset-creation rejection, identified via errors.Is
+// Scope: exactly these two causes, each identified via errors.Is
 // at the call site — not a net-port rule rejection (B1.4-c) or a
 // restrict_self failure, both of which indicate a capable kernel behaving
 // inconsistently rather than a genuinely unsupported feature, and both of
@@ -957,7 +964,7 @@ func (as *applySandboxState) degradeAfterLandlockFailure(applyErr error) (*Sandb
 		// FallbackBackend failure must be able to find it with errors.Is.
 		// Formatting the second one with %v discarded the fallback cause's
 		// identity and left only its text.
-		return as.result, fmt.Errorf("sandbox: Landlock rejected ruleset (%w) and FallbackBackend.Apply failed: %w", applyErr, fbErr)
+		return as.result, fmt.Errorf("sandbox: Landlock cannot be used (%w) and FallbackBackend.Apply failed: %w", applyErr, fbErr)
 	}
 
 	as.backend = fallback
@@ -968,13 +975,36 @@ func (as *applySandboxState) degradeAfterLandlockFailure(applyErr error) (*Sandb
 	as.confinesChildren = false
 	as.abiVersion = 0
 
-	slog.Warn("sandbox.degraded",
-		"reason", "kernel_rejected_ruleset",
+	reason := "kernel_rejected_ruleset"
+	note := fmt.Sprintf(
+		"kernel rejected the Landlock ruleset on %s (ABI v%d reported, %s); "+
+			"falling back to application-level enforcement. No kernel confinement is active "+
+			"for this boot — secret set, port allow-list, and per-turn confinement are NOT "+
+			"enforced at the kernel layer. See the sandbox.degraded WARN above for the "+
+			"kernel-side error.",
+		originalBackend, originalABI, string(as.mode))
+	warnArgs := []any{
 		"requested_backend", originalBackend,
 		"requested_abi", originalABI,
 		"requested_mode", string(as.mode),
 		"fallback_backend", as.backendName,
-		"error", applyErr)
+		"error", applyErr,
+	}
+	if errors.Is(applyErr, sandbox.ErrLandlockFolderRefused) {
+		reason = "data_folder_not_supported"
+		note = dataFolderNotSupportedNote
+		warnArgs = append(warnArgs, "note", note, "data_folder", as.opts.HomePath)
+	}
+	logsafeWarn("sandbox.degraded", append([]any{"reason", reason}, warnArgs...)...)
+	// buildPolicy has already logged the secret files as protected, before
+	// anything was applied. That no longer holds.
+	slog.Warn("sandbox.secret_set.UNPROTECTED",
+		"platform", runtime.GOOS,
+		"backend", as.backendName,
+		"mode", string(as.mode),
+		"entries", sandbox.SecretEntriesRelative,
+		"detail", "the kernel sandbox is not used for this start; master.key and the credential vault are "+
+			"protected by file permissions alone. Do not run untrusted agents here.")
 	warnSkillFoldersUnprotected()
 
 	// Spawn sites use the registered base to derive kernel policies at
@@ -989,16 +1019,8 @@ func (as *applySandboxState) degradeAfterLandlockFailure(applyErr error) (*Sandb
 	as.result.BackendName = as.backendName
 	as.result.Mode = as.mode
 	as.result.ApplyState = sandbox.ApplyState{
-		Mode: as.mode,
-		ExtraNotes: []string{
-			fmt.Sprintf(
-				"kernel rejected the Landlock ruleset on %s (ABI v%d reported, %s); "+
-					"falling back to application-level enforcement. No kernel confinement is active "+
-					"for this boot — secret set, port allow-list, and per-turn confinement are NOT "+
-					"enforced at the kernel layer. See the sandbox.degraded WARN above for the "+
-					"kernel-side error.",
-				originalBackend, originalABI, string(as.mode)),
-		},
+		Mode:       as.mode,
+		ExtraNotes: []string{note},
 	}
 	return as.result, nil
 }

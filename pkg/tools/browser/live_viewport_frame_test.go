@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -39,14 +38,6 @@ func newViewportFrameFixture(t *testing.T) *viewportFrameFixture {
 	tabCtx, err := m.Session(testSessionID)
 	require.NoError(t, err)
 	lv := &LiveView{mgr: m, sessionID: testSessionID, tabCtx: tabCtx, viewers: make(map[string]struct{})}
-	// newTestManagerWithFakeTabs wires a real registry, and every real registry
-	// owns an FR-031a sweeper goroutine that only ITS Shutdown stops. Swapping
-	// m.live to the hand-built one below would orphan the original sweeper —
-	// m.Shutdown then stops the replacement (a nil-stop-channel no-op) while
-	// the real one stays parked in its select, which synctest reports as a
-	// bubble deadlock at teardown. Shut the original down too.
-	prev := m.live
-	t.Cleanup(prev.Shutdown)
 	reg := &LiveViewRegistry{views: map[string]*LiveView{testSessionID: lv}}
 	m.live = reg
 	cs, _ := adapterFixture(t)
@@ -71,7 +62,7 @@ func newViewportFrameFixture(t *testing.T) *viewportFrameFixture {
 		return nil
 	}, func() {})
 	require.NoError(t, err)
-	lv.runCDP = func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	lv.runCDP = func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		for _, action := range actions {
 			switch a := action.(type) {
 			case windowBoundsAction:
@@ -113,9 +104,7 @@ func TestViewportFrameInvalidatesBeforeWriteAndSendsMeasuredOnce(t *testing.T) {
 		if release != nil {
 			release()
 		}
-		f.lv.mu.Lock()
-		gate := f.lv.inputStateLocked().gate
-		f.lv.mu.Unlock()
+		gate := testViewerInputGate(f.lv, "viewer")
 		select {
 		case gate <- struct{}{}:
 			<-gate
@@ -226,10 +215,10 @@ func TestViewportSameTabCommandRecapturesOnlyOriginalPanel(t *testing.T) {
 			f := newViewportFrameFixture(t)
 			_, own, _ := newPanelPicture(t, f.lv, testSessionID, "own-target")
 			_, foreign, _ := newPanelPicture(t, f.lv, f.mgr.OperatorSessionID(), "foreign-target")
-			f.mgr.tabFocusFn = func(context.Context, ...chromedp.Action) error { return nil }
+			f.mgr.tabFocusFn = func(context.Context, ...tabAction) error { return nil }
 			var err error
 			if route == "context" {
-				_, err = f.mgr.SwitchTabContext(context.Background(), testSessionID, 0)
+				_, err = f.mgr.SwitchTabContext(context.Background(), testSessionID, testTabIDAt(f.mgr, testSessionID, 0))
 			} else {
 				_, err = f.mgr.SwitchTab(testSessionID, 0)
 			}
@@ -259,7 +248,7 @@ func TestApplyViewport_DiscardsAMeasurementTheActiveTabHasMovedPast(t *testing.T
 		viewers:            make(map[string]struct{}),
 		lastKnownActiveCtx: tabB,
 	}
-	lv.runCDP = func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	lv.runCDP = func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		if a, ok := actions[0].(layoutMetricsAction); ok {
 			// The user switches to C while this very read-back is happening.
 			lv.mu.Lock()
@@ -298,7 +287,7 @@ func TestApplyViewport_TellsTheViewerWhenTheSharpnessSettingTimedOut(t *testing.
 		viewers:     map[string]struct{}{"v1": {}},
 		statusSinks: map[string]StatusSink{"v1": func(m string) { msgs <- m }},
 	}
-	lv.runCDP = func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	lv.runCDP = func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		switch a := actions[0].(type) {
 		case layoutMetricsAction:
 			*a.w, *a.h = 633, 686
@@ -437,7 +426,7 @@ func TestInvalidateCSSViewportCacheClearsScale(t *testing.T) {
 func TestSettleCSSViewport_RecordsTheTruthWhenItCannotReachTheTarget(t *testing.T) {
 	lv := &LiveView{
 		sessionID: "s1",
-		runCDP: func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+		runCDP: func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 			if lm, ok := actions[0].(layoutMetricsAction); ok {
 				*lm.w, *lm.h = 603, 300
 			}
@@ -449,7 +438,7 @@ func TestSettleCSSViewport_RecordsTheTruthWhenItCannotReachTheTarget(t *testing.
 	require.Equal(t, int64(603), w)
 	require.Equal(t, int64(300), h)
 
-	lv.runCDP = func(context.Context, time.Duration, ...chromedp.Action) error {
+	lv.runCDP = func(context.Context, time.Duration, ...tabAction) error {
 		return fmt.Errorf("transport wedged")
 	}
 	_, _, err = lv.settleCSSViewport(context.Background(), 603, 900)

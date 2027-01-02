@@ -18,7 +18,7 @@ func admittedDedicatedRelease(t *testing.T, f handlerContextFixture) browserComm
 	f.state.commands.mu.Lock()
 	f.state.commands.running = true
 	f.state.commands.mu.Unlock()
-	f.handler.dispatchDedicatedControl(f.conn, f.state, "fixture-viewer", "user", []byte(`{"type":"browser_control","action":"release","input_epoch":0,"control_epoch":1}`), "browser_control", f.cfg)
+	f.handler.dispatchDedicatedControl(f.conn, f.state, "fixture-viewer", []byte(`{"type":"browser_control","action":"release","input_epoch":0,"control_epoch":1}`), "browser_control")
 	f.state.commands.mu.Lock()
 	jobs := f.state.commands.jobs
 	f.state.commands.jobs = nil
@@ -143,25 +143,33 @@ func TestDedicatedQueueFailureRetainsExactControlScope(t *testing.T) {
 	offer := generated.BrowserInputOfferFrame{InputEpoch: 1, OfferId: 1, SessionId: "chat"}
 	send := d.stateSender(wc, browserAttachmentRequest{ctx: ctx}, "viewer", offer, ctx, 2)
 	send("reliable input queue expired")
+	select {
+	case out := <-wc.sendCh:
+		t.Errorf("queue expiry still emitted socket state instead of ordered feedback: %s", out.data)
+	default:
+	}
+	// The original writer check must still discriminate valid scoped state
+	// from any message queued for an already replaced input identity.
+	send("invalid reliable sequence")
 	var queued browserOutboundFrame
 	select {
 	case queued = <-wc.sendCh:
 	default:
-		t.Fatal("current control expiry was not delivered")
+		t.Fatal("current invalid sequence did not publish failed state")
 	}
 	if !wc.canSendFrame(queued) {
-		t.Fatal("current expiry was rejected")
+		t.Fatal("current invalid sequence was rejected by the writer")
 	}
 	d.mu.Lock()
 	d.control = 3
 	d.mu.Unlock()
 	if wc.canSendFrame(queued) {
-		t.Fatal("queued expiry remained authorized after advancing control")
+		t.Fatal("queued state remained authorized after advancing control")
 	}
 	send("reliable input queue expired")
 	select {
 	case envelope := <-wc.sendCh:
-		t.Fatalf("late expiry mislabeled a new control: %s", envelope.data)
+		t.Fatalf("retired expiry mislabeled a new control: %s", envelope.data)
 	default:
 	}
 }

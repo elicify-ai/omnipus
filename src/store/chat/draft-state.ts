@@ -4,6 +4,7 @@
 // store here, so store.ts can seed it without an import cycle.
 
 import type { SendOrigin } from '@/lib/api/generated/asyncapi-types'
+import type { SessionModelChoice } from './model-choice'
 
 /** A file staged in a draft: still local, or already uploaded (spec 4.4.3). */
 export type DraftFile =
@@ -94,6 +95,9 @@ export interface CommandRecord { // not-wire-format: client-side command record
 export interface NewChatInfo { // not-wire-format: client-side new-chat metadata
   workspaceId: string | null
   agentId: string | null
+  /** The model or effort the person chose in K; null or absent = nothing, or cleared.
+   *  A saved chat keeps its choice in browser storage instead (model-choice.ts). */
+  choice?: SessionModelChoice | null
 }
 
 /** Stand-in key while no chat is open and no K exists (the blocked state, C5). */

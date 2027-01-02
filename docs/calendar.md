@@ -43,11 +43,33 @@ Leaving Repeat on Does not repeat, with a time set, creates a one-time task that
 ## How to edit or stop a series
 
 1. In Week or Day, click a chip of the series to open its editor. For a rule-based repeating series, **Upcoming** appears only when future occurrences have loaded. In Month, switch to Week or Day first; clicking a date creates a new event.
-2. Change the title or the agent and save. The schedule stays untouched.
+2. Change the title or the agent and save. Changing only the title or agent leaves the saved schedule intact. Date, time and repetition are saved together.
 3. Change the repeat rule or date/time and save. This starts a fresh occurrence count. A rule-only change to an existing series anchors it at now; a date/time change uses the date/time you selected. The editor warns about restarting the count before you save.
 4. To end a series, edit it and set the end to On date or After N occurrences.
 
-You edit a series as a whole: you cannot change one occurrence alone or drag its chip to another day.
+You edit a series as a whole: you cannot change one occurrence alone or drag its chip to another day. If a save is refused, the reason appears directly above the buttons and the panel stays open with everything you entered.
+
+## How to let a scheduled task sign in to a website
+
+When a task runs by itself, nobody is there to answer a question. It may fill a stored website login only if you approved it for this task. A website where the browser is already signed in can still work without one.
+
+1. Store the login first: ask the agent in its chat to sign in to the website. It asks you with a [secure card](security.md#website-logins).
+2. Open the task's Calendar entry: in Week or Day, click a chip of the task. For a new event, pick the agent first. **Website logins**, directly below **Agent**, lists the logins of the chosen agent in this workspace, each with its website, name and user name. None is ticked at first.
+3. Tick the logins the task may use, at most 20, and save. While a change of the logins or the agent is being saved, the ticks are locked, also if you close the task and open it again.
+
+To take an approval away, remove the tick and save. This blocks later attempts to use the login, but does not undo a fill already in progress. Only a signed-in person can approve a login. An agent cannot do it, and a request with a command-line token is refused.
+
+| What happens | The approval |
+|---|---|
+| You or an agent change something else in the task, or the next occurrence runs | Stays |
+| The task gets another agent | All approvals end. If ticks were cleared, the entry says **Approvals belong to the agent. Choose again.** Logins of the new agent that you tick in the same save are approved |
+| The login is replaced or deleted | Ends. Its line says **No longer valid: this login was replaced or deleted.** Tick the new login, which stands below it |
+| A login you ticked is replaced or deleted before you save | It is not approved yet. Its line says **Replaced or deleted since you ticked it. Tick the new login, or remove this one.** You can save after that |
+| A save includes a login that was replaced while the entry was open | Nothing is saved. Choose the current login and save again |
+| The list can't be refreshed, for example because the server does not answer | Stays. The list says **The logins can't be checked right now — this list may be out of date.** Select **Retry** before you change approvals |
+| The encrypted vault cannot be read | Does not hold until the vault can be read again. The entry shows an error with **Retry** instead of the list |
+
+Without approval, the task can't fill the stored login. The agent then normally reports that it can't go on, and the task ends **Failed**. Its **Result** shows the reason. Unless you switched it off, you get a notification that quotes the start of the agent's reason, or a short cause if it gave none. If the agent can finish the work without this login, the task can still end as done. Select the notification to open the run's chat, or the task if the run or its chat no longer exists.
 
 ## What you see on the calendar
 
@@ -70,6 +92,8 @@ An agent heartbeat is separate from scheduled task work and does not appear on t
 
 A scheduled task that finishes or fails notifies you and pops up by default. A manual **Run now** of a Calendar task counts as an ordinary task result (task finished or task failed), not as a scheduled one. Change this in **Profile → Notifications**; see [notifications](notifications.md).
 
+When a failed scheduled run sends a notice to an agent's chat, the notice says it comes from Omnipus, not from you, and includes the task name and its recorded reason. It asks the agent to report the failure without retrying unless you ask. It does not change the schedule or the stop message in the run's own chat.
+
 ## Limits and things to watch
 
 - **A scheduled run has no time limit.** It runs until the agent finishes or someone stops it. Older versions stopped a run after five minutes (`schedules.run_timeout_seconds`, or a per-schedule timeout); those settings are now ignored. Runs recorded with the status **timeout** by an older version keep that status in the history.
@@ -86,6 +110,7 @@ A scheduled task that finishes or fails notifies you and pops up by default. A m
   - Each of these cases is recorded as a warning in the audit log, with the task and a short reason, such as `task_unreadable`, `dispatch_failed`, `agent_missing` or `task_deleted`. The full error is in the gateway log.
 - A fire that came due while the server was down is marked **missed** on the Calendar (in the occurrence's chip status), so the gap is visible instead of silent. One record per missed instant, at most the 20 most recent per task per boot; the run itself is never replayed. A one-time task's missed fire shows on the task's run history (the Calendar grid renders recurring schedules).
 - If the task was created in a chat app such as Telegram, Omnipus also sends one line to that chat for each day it recorded as missed. It tries this once, at the next start. Tasks created in the web chat get no message; look at the Calendar.
+- A one-time run that a restart interrupted runs again. If that run makes pictures with `create_image`, it may make them again, and your image provider may charge them again.
 - A failed run does not stop the series. The next occurrence fires anyway; the failure is shown on its Week/Day chip.
 - The fastest repeat is once a minute.
 - Monthly on day 29, 30, or 31 lands on the last day of shorter months, so nothing is skipped in February.

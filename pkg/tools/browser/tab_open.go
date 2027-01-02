@@ -71,33 +71,60 @@ func (e *tabOpenTimeoutError) Error() string {
 // failed open never leaves a tab behind in Chrome.
 func openActivatedTarget(
 	ctx context.Context,
-	exec cdp.Executor,
+	s cdp.Session,
 	browserContextID cdp.BrowserContextID,
 ) (target.ID, error) {
-	create := target.CreateTarget("about:blank")
-	if browserContextID != "" {
-		create = create.WithBrowserContextID(browserContextID)
-	}
-	execCtx := cdp.WithExecutor(ctx, exec)
-	id, err := create.Do(execCtx)
+	id, err := createTarget(ctx, s, target.CreateTargetParams{
+		URL:              "about:blank",
+		BrowserContextID: browserContextID,
+	})
 	if err != nil {
 		return "", fmt.Errorf("browser: failed to create the new tab: %w", err)
 	}
-	if err := target.ActivateTarget(id).Do(execCtx); err != nil {
-		closeTargetBestEffort(exec, id, "activating the new tab failed")
+	if _, err := cdp.Call(ctx, s, target.ActivateTarget, target.ActivateTargetParams{TargetID: id}); err != nil {
+		closeTargetBestEffort(s, id, "activating the new tab failed")
 		return "", fmt.Errorf("browser: failed to activate the new tab %s: %w", id, err)
 	}
 	return id, nil
+}
+
+// createTarget creates a page target. If ctx ends while the browser is still creating
+// it, createTarget returns at once and closes the target when the browser's answer
+// comes; without that, a stopped call would leave a tab behind that nobody knows.
+func createTarget(ctx context.Context, s cdp.Session, params target.CreateTargetParams) (target.ID, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	type answer struct {
+		id  target.ID
+		err error
+	}
+	answered := make(chan answer, 1)
+	go func() {
+		created, err := cdp.Call(context.WithoutCancel(ctx), s, target.CreateTarget, params)
+		answered <- answer{created.TargetID, err}
+	}()
+	select {
+	case a := <-answered:
+		return a.id, a.err
+	case <-ctx.Done():
+		go func() {
+			if a := <-answered; a.err == nil {
+				closeTargetBestEffort(s, a.id, "nobody was waiting for it any more")
+			}
+		}()
+		return "", ctx.Err()
+	}
 }
 
 // closeTargetBestEffort closes a target this package created but could not
 // finish opening. It runs on a fresh bounded context because the caller's is
 // typically the one that just expired. A failure is logged, not returned: the
 // caller is already reporting the error that made the tab unusable.
-func closeTargetBestEffort(exec cdp.Executor, id target.ID, why string) {
+func closeTargetBestEffort(s cdp.Session, id target.ID, why string) {
 	ctx, cancel := context.WithTimeout(context.Background(), newTabCloseTimeout)
 	defer cancel()
-	if err := target.CloseTarget(id).Do(cdp.WithExecutor(ctx, exec)); err != nil {
+	if _, err := cdp.Call(ctx, s, target.CloseTarget, target.CloseTargetParams{TargetID: id}); err != nil {
 		logger.WarnCF("browser", "Could not close a new tab that failed to open; it may remain open in Chrome", map[string]any{
 			"target_id": string(id),
 			"reason":    why,
@@ -110,7 +137,7 @@ func closeTargetBestEffort(exec cdp.Executor, id target.ID, why string) {
 // separate from openNewTab so its ordering, budget and cleanup contract can be
 // tested without a browser.
 type newTabSteps struct {
-	// open creates and activates the page target (openActivatedTarget).
+	// open creates the page target and activates it (openActivatedTarget).
 	open func(ctx context.Context) (target.ID, error)
 	// attach builds the tab's chromedp context for id and returns the FIRST
 	// chromedp.Run to perform on it. It must not run it.
@@ -135,7 +162,7 @@ func newTabStepsFor(parent context.Context) (newTabSteps, error) {
 		},
 		attach: func(id target.ID) (context.Context, context.CancelFunc, func() error) {
 			ctx, cancel := chromedp.NewContext(parent, chromedp.WithTargetID(id))
-			return ctx, cancel, func() error { return chromedp.Run(ctx) }
+			return ctx, cancel, func() error { return chromedp.Do(ctx) }
 		},
 		close: func(id target.ID) {
 			closeTargetBestEffort(b, id, "attaching to the new tab did not complete")
@@ -179,7 +206,7 @@ func openNewTab(
 	if err := runFirstAttachContext(parent, firstRun, time.Until(deadline)); err != nil {
 		// Close before cancel: the target still exists and the browser
 		// session is live, so the close is answered; cancelling first would
-		// race chromedp's own (1s-bounded, attach-dependent) cleanup.
+		// race chromedp's own (bounded, attach-dependent) cleanup.
 		steps.close(id)
 		cancel()
 		var timeout *tabOpenTimeoutError

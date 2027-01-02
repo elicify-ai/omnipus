@@ -5,11 +5,9 @@ package agent
 // All stores, receipt writers, approval/dispatch stages and recovery are real.
 // Only external model/tool/user responses and a serialization delay are controlled.
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -318,28 +316,19 @@ func (gate *uat6cDispatchJSONBarrier) MarshalJSON() ([]byte, error) {
 	return json.Marshal(uat6cCmd)
 }
 
-// The stack is a scheduling instrument only: wait until the real canceller has
-// reached a mutex wait inside cancel(). With the serialization channel held, it
-// stays there. This also works if the outcome lock is wrongly removed: then the
-// canceller blocks on the store shard AFTER choosing an append instead of a
-// settle. Release only after observing that overlap, not after an elapsed sleep.
-func uat6cAwaitBlockedCancellation(t *testing.T) {
-	t.Helper()
-	require.Eventually(t, func() bool {
-		buf := make([]byte, 1<<20)
-		n := runtime.Stack(buf, true)
-		if n == len(buf) {
-			return false
+// Exercise the same cancellation race with enough parked goroutines for the
+// all-goroutine dump to exceed 1 MiB. The race itself no longer reads stacks.
+func Test6cUAT_UD16_g_CancellationProbeReadsDumpOver1MiB(t *testing.T) {
+	release := make(chan struct{})
+	var parked sync.WaitGroup
+	t.Cleanup(func() { close(release); parked.Wait() })
+	for len(u2Stacks()) <= 1<<20+64<<10 {
+		for range 500 {
+			parked.Add(1)
+			go func() { defer parked.Done(); <-release }()
 		}
-		for _, stack := range bytes.Split(buf[:n], []byte("\n\n")) {
-			if bytes.Contains(stack, []byte("(*turnState).requestHardAbort(")) &&
-				bytes.Contains(stack, []byte("(*startedToolOutcome).cancel(")) &&
-				bytes.Contains(stack, []byte("sync.(*Mutex).Lock")) {
-				return true
-			}
-		}
-		return false
-	}, 10*time.Second, time.Millisecond, "instrument: cancellation must actually overlap the paused dispatch write")
+	}
+	Test6cUAT_UD16_g_CancelRacingDispatchWriteKeepsOneCancelledRecord(t)
 }
 
 func Test6cUAT_UD16_g_CancelRacingDispatchWriteKeepsOneCancelledRecord(t *testing.T) {
@@ -376,13 +365,15 @@ func Test6cUAT_UD16_g_CancelRacingDispatchWriteKeepsOneCancelledRecord(t *testin
 		defer close(cancelExited)
 		cancelled <- f.ts.requestHardAbort()
 	}()
-	uat6cAwaitBlockedCancellation(t)
+	require.True(t, uat6cReceive(t, cancelled, "cancel receipt while dispatch save is held"))
 	require.True(t, f.ts.hardAbortRequested(), "the real hard-cancel request arrived before the dispatch write finished")
 	unblock()
 	require.True(t, uat6cReceive(t, accepted, "dispatch receipt"))
-	require.True(t, uat6cReceive(t, cancelled, "cancel receipt"))
 	uat6cReceive(t, dispatchExited, "dispatch writer exit")
 	uat6cReceive(t, cancelExited, "cancel writer exit")
+	settled := make(chan error, 1)
+	go func() { settled <- f.ts.settleCancelledTool() }()
+	require.NoError(t, uat6cReceive(t, settled, "cancelled tool settlement"))
 	calls := toolCallsFor(t, f.store, f.sid, uat6cCall)
 	require.Len(t, calls, 1, "the overlap must not create a running source after a cancelled source")
 	assert.GreaterOrEqual(t, calls[0].DurationMS, int64(0))

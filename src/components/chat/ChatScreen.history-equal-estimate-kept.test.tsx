@@ -1,4 +1,4 @@
-// C1 (CHECK round 4): a row whose measured height EQUALS its estimate at
+// A row whose measured height EQUALS its estimate at
 // measurement time must keep that measured height for as long as the width and
 // the verbose setting stay the same — including when the row has left the
 // drawn range and when the average changes afterwards. The trap is that
@@ -27,7 +27,7 @@ import { useChatStore } from '@/store/chat'
 import { VirtualizedMessageList } from './ChatMessageList'
 import { MAIN_ID, json } from '../../../tests/l1-room-ui/harness'
 import { resetStage1App, Stage1Network, stopStage1App } from '../../../tests/l1-room-ui/stage1-harness'
-import { entry, expectValidPage, page, pos } from '../../../tests/chat-history-paging/fixtures'
+import { drainVirtualScrollTimer, entry, expectValidPage, page, pos } from '../../../tests/chat-history-paging/fixtures'
 import { installHistoryLayout } from '../../../tests/chat-history-paging/measurement-layout'
 
 let network: Stage1Network
@@ -41,6 +41,7 @@ beforeEach(() => {
 })
 afterEach(async () => {
   await stopStage1App()
+  await drainVirtualScrollTimer()
   layout.restore()
   expect(network.unexpected, 'all process-edge requests are declared').toStrictEqual([])
 })
@@ -63,11 +64,11 @@ const totalOf = (heights: Map<string, number>) => [...heights.values()].reduce((
 // Rows 0..19 and 21 are exactly the initial 80 px estimate; row 20 (100 px) is
 // the one row whose measurement differs from the estimate and therefore gets a
 // cache entry at all. No width change and no verbose switch happens anywhere in
-// this file, so C1's "for as long as width and verbose stay the same" holds.
-const C1_HEIGHTS = [80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 100, 80]
+// this file, so the "for as long as width and verbose stay the same" condition holds.
+const ROW_HEIGHTS = [80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 100, 80]
 
 it('a measured row keeps its estimate-equal height after leaving the drawn range and across an average-only change', async () => {
-  const heights = new Map(C1_HEIGHTS.map((height, index) => [pos(index + 1), height]))
+  const heights = new Map(ROW_HEIGHTS.map((height, index) => [pos(index + 1), height]))
   const positions = [...heights.keys()]
   const sources = positions.map((_position, index) => entry(index + 1, { role: 'assistant' }))
   const response = page(sources, { sessionId: MAIN_ID, rows: positions.length, info: { limit: 100, min_rows: 20 } })
@@ -109,7 +110,7 @@ it('a measured row keeps its estimate-equal height after leaving the drawn range
   // 0..14, end window ~7..21): the expected geometry below is a sum over
   // measured heights, not over guesses.
   const measured = new Set([...drawnAtBootstrap, ...drawnAfterScroll])
-  for (let index = 0; index < C1_HEIGHTS.length; index++) expect(measured.has(index), `setup: row ${index} was measured on the journey`).toBe(true)
+  for (let index = 0; index < ROW_HEIGHTS.length; index++) expect(measured.has(index), `setup: row ${index} was measured on the journey`).toBe(true)
   const rowAt = (index: number) => mounted().find(item => Number(item.dataset.index) === index)
   expect(rowAt(20)!.getBoundingClientRect().height, 'setup: row 20 sits at its measured 100 px (the one stored height)').toBe(100)
 

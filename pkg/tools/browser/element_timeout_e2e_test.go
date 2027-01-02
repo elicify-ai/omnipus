@@ -33,7 +33,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -283,7 +282,7 @@ func rendererStillAnswers(t *testing.T, mgr *BrowserManager) {
 	tabCtx, err := mgr.Session(testSessionID)
 	require.NoError(t, err)
 	var sum int
-	require.NoError(t, chromedp.Run(tabCtx, chromedp.Evaluate(`1+1`, &sum)),
+	require.NoError(t, runTab(tabCtx, evaluateScript(`1+1`, &sum)),
 		"the renderer must still answer after the failure — the diagnosis must not have killed the tab")
 	require.Equal(t, 2, sum)
 }
@@ -340,72 +339,175 @@ func TestElementTimeout_E2E_PageLimitExpiresBeforeTheWait(t *testing.T) {
 		assert.NotContains(t, res.ForLLM, "stopped answering",
 			"a healthy tab whose page limit expired is not a tab that stopped answering; got: %s", res.ForLLM)
 		rendererStillAnswers(t, mgr)
-		assert.Less(t, elapsed, pageLimit+(4*time.Second),
-			"the diagnosis may add at most three seconds beyond the page limit; took %s", elapsed)
+		// FR-044: a PASSED timeout_ms
+		// (100..60000) counts, also when it is longer than the page limit —
+		// the wait ran its OWN 10 s (the addition pins 10 to 12 s), not the
+		// page limit's 3 s. Without timeout_ms nothing changes (the first
+		// subtest above).
+		assert.GreaterOrEqual(t, elapsed, 10*time.Second,
+			"the passed timeout_ms counts above the page limit — the wait ran its own 10 s; took %s", elapsed)
+		assert.LessOrEqual(t, elapsed, 12*time.Second,
+			"A23's bound: not found after the wait's own 10 s, 10 to 12 s; took %s", elapsed)
 	})
 }
 
-// elementReplaceFixtureHTML — one element matching text=hello, and a
-// MutationObserver that replaces ANY node the resolver marks with an equal
-// twin the moment the marker attribute lands. This is the "page replaces the
-// element with an equal one" case: the locator still matches something, but
-// the temporary marker is gone.
+// elementReplaceFixtureHTML — one element matching text=hello that the page
+// replaces with an equal twin EVERY FEW MILLISECONDS, by itself. The marker
+// machinery the old observer watched is gone; what stays is the situation the
+// row is about: the page keeps replacing the element while a read runs.
 const elementReplaceFixtureHTML = `<!DOCTYPE html>
 <html>
 <head><title>Element Replace Fixture</title></head>
 <body>
   <span id="first">hello</span>
   <script>
-    new MutationObserver(function (muts) {
-      muts.forEach(function (m) {
-        if (m.type === "attributes" && m.target.hasAttribute("data-omnipus-tsel")) {
-          var el = m.target;
-          var twin = document.createElement("span");
-          twin.textContent = el.textContent;
-          el.parentNode.replaceChild(twin, el);
-        }
-      });
-    }).observe(document.documentElement, {attributes: true, attributeFilter: ["data-omnipus-tsel"], subtree: true});
+    setInterval(function () {
+      var el = document.getElementById('first');
+      if (!el) { return; }
+      var twin = document.createElement("span");
+      twin.id = "first";
+      twin.textContent = el.textContent;
+      el.parentNode.replaceChild(twin, el);
+    }, 5);
   </script>
 </body>
 </html>`
 
-// TestElementTimeout_E2E_ReplacedElementReportsPageChanged — G6: a lost
-// temporary marker is NOT "the locator matches nothing". The page replaced
-// the element the resolver had picked (the equal twin still matches
-// text=hello), so the honest answer is that the element found first is gone
-// because the page changed — try again — never a not-found claim about the
-// caller's locator.
-//
-// RED on the pre-round-2 code: the probe confirmed the marker absent and the
-// tool answered "element ... not found — nothing matching it is on the page".
+// elementReadMissFixtureHTML — one element matching text=hello inside a
+// same-origin embedded page. The page itself makes every read of the found
+// element miss: when the tool starts reading the element (the read asks for
+// its localName first), the page removes the embedded page it lives in and
+// puts a fresh one with the same element in its place. The read fails because
+// the page it ran in is gone, and the next search finds the new element —
+// every time, until the wait runs out. window.__found counts the searches
+// that found the element (its getRootNode was asked for while picking it),
+// window.__reads counts the reads that reached the element, and window.__swaps
+// counts the pages replaced.
+const elementReadMissFixtureHTML = `<!DOCTYPE html>
+<html>
+<head><title>Element Read Miss Fixture</title></head>
+<body>
+  <script>
+    window.__swaps = 0;
+    window.__found = 0;
+    window.__reads = 0;
+    window.__armed = false;
+    var frameHTML = '<span id="first">hello</span><script>' +
+      'var s = document.getElementById("first");' +
+      'Object.defineProperty(s, "localName", {get: function () {' +
+      '  if (window.parent.__armed) {' +
+      '    window.parent.__armed = false;' +
+      '    window.parent.__reads++;' +
+      '    window.parent.__swap(window.frameElement);' +
+      '  }' +
+      '  return "span";' +
+      '}});' +
+      'var realRoot = Node.prototype.getRootNode;' +
+      'Node.prototype.getRootNode = function () {' +
+      '  if (this && this.id === "first") {' +
+      '    window.parent.__found++;' +
+      '    window.parent.__armed = true;' +
+      '  }' +
+      '  return realRoot.apply(this, arguments);' +
+      '};' +
+      '<\/script>';
+    window.__swap = function (old) {
+      if (old && old.parentNode) {
+        old.remove();
+        window.__swaps++;
+      }
+      setTimeout(function () {
+        var f = document.createElement('iframe');
+        f.srcdoc = '<!doctype html><html><body>' + frameHTML + '</body></html>';
+        document.body.appendChild(f);
+      }, 0);
+    };
+    window.__swap(null);
+  </script>
+</body>
+</html>`
+
+// TestElementTimeout_E2E_ReplacedElementReportsPageChanged keeps its purpose:
+// a page that replaces the element under a read is NOT "the locator matches
+// nothing". Its page replaces the element by itself every few milliseconds,
+// so the honest answers are the two the rule allows: the read returns the
+// text, or it says that the page kept replacing the element — never "not
+// found". A second case forces every read to miss, so the error wording for
+// reading is checked too.
 func TestElementTimeout_E2E_ReplacedElementReportsPageChanged(t *testing.T) {
 	skipIfNoBrowser(t)
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html")
-		_, _ = w.Write([]byte(elementReplaceFixtureHTML))
+
+	t.Run("the page keeps replacing the element", func(t *testing.T) {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte(elementReplaceFixtureHTML))
+		})
+		srv := httptest.NewServer(mux)
+		t.Cleanup(srv.Close)
+
+		registry, mgr := newPermissiveRegistry(t, testBrowserCfg(t))
+		mgr.memoryPressureFn = func(int) (bool, bool) { return false, true }
+		res := mustGetTool(t, registry, "browser_navigate").Execute(context.Background(), map[string]any{"url": srv.URL})
+		require.False(t, res.IsError, "navigate must succeed; got: %s", res.ForLLM)
+
+		got := mustGetTool(t, registry, "browser_get_text").
+			Execute(context.Background(), map[string]any{"text": "hello"})
+		require.NotNil(t, got)
+		if !got.IsError {
+			// Allowed answer one: the read caught a live twin and returned the text.
+			assert.Contains(t, got.ForLLM, "hello",
+				"a successful read of a self-replacing element returns its text; got: %s", got.ForLLM)
+			return
+		}
+		// Allowed answer two: the failure says the page kept replacing it.
+		assert.Contains(t, got.ForLLM, "kept replacing it",
+			"the honest answer names the page that kept replacing the element; got: %s", got.ForLLM)
+		assert.NotContains(t, got.ForLLM, "not found",
+			"the twin still matches text=hello — the locator does NOT match nothing; got: %s", got.ForLLM)
+		assert.NotContains(t, got.ForLLM, "stopped answering",
+			"the page answered; the tab is not stuck; got: %s", got.ForLLM)
 	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
 
-	registry, mgr := newPermissiveRegistry(t, testBrowserCfg(t))
-	mgr.memoryPressureFn = func(int) (bool, bool) { return false, true }
-	res := mustGetTool(t, registry, "browser_navigate").Execute(context.Background(), map[string]any{"url": srv.URL})
-	require.False(t, res.IsError, "navigate must succeed; got: %s", res.ForLLM)
+	t.Run("every read is forced to miss", func(t *testing.T) {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte(elementReadMissFixtureHTML))
+		})
+		srv := httptest.NewServer(mux)
+		t.Cleanup(srv.Close)
 
-	got := mustGetTool(t, registry, "browser_get_text").
-		Execute(context.Background(), map[string]any{"text": "hello"})
-	require.NotNil(t, got)
-	require.True(t, got.IsError, "the read must fail — the element it resolved was replaced mid-call; got: %s", got.ForLLM)
-	assert.Contains(t, got.ForLLM, "matched first is gone",
-		"the honest answer names the replaced element, not the caller's locator; got: %s", got.ForLLM)
-	assert.Contains(t, got.ForLLM, "try the same",
-		"the answer must point at retrying the locator on the current page; got: %s", got.ForLLM)
-	assert.NotContains(t, got.ForLLM, "not found",
-		"the twin still matches text=hello — the locator does NOT match nothing; got: %s", got.ForLLM)
-	assert.NotContains(t, got.ForLLM, "stopped answering",
-		"the page answered; the tab is not stuck; got: %s", got.ForLLM)
+		registry, mgr := newPermissiveRegistry(t, testBrowserCfg(t))
+		mgr.memoryPressureFn = func(int) (bool, bool) { return false, true }
+		res := mustGetTool(t, registry, "browser_navigate").Execute(context.Background(), map[string]any{"url": srv.URL})
+		require.False(t, res.IsError, "navigate must succeed; got: %s", res.ForLLM)
+
+		got := mustGetTool(t, registry, "browser_get_text").
+			Execute(context.Background(), map[string]any{"text": "hello"})
+		require.NotNil(t, got)
+		require.True(t, got.IsError,
+			"the found element was in a page that was taken out before every read — the read must fail; got: %s", got.ForLLM)
+		assert.Contains(t, got.ForLLM, "kept replacing it",
+			"the honest answer names the page that kept replacing the element; got: %s", got.ForLLM)
+		assert.NotContains(t, got.ForLLM, "not found",
+			"the twin still matches text=hello — the locator does NOT match nothing; got: %s", got.ForLLM)
+		assert.NotContains(t, got.ForLLM, "stopped answering",
+			"the page answered; the tab is not stuck; got: %s", got.ForLLM)
+
+		tab, err := mgr.Session(testSessionID)
+		require.NoError(t, err)
+		var found, reads, swaps int
+		require.NoError(t, runTab(tab, evaluateScript(`window.__found`, &found)))
+		require.NoError(t, runTab(tab, evaluateScript(`window.__reads`, &reads)))
+		require.NoError(t, runTab(tab, evaluateScript(`window.__swaps`, &swaps)))
+		t.Logf("page counts: found=%d read=%d swaps=%d", found, reads, swaps)
+		assert.GreaterOrEqual(t, found, 2,
+			"test set-up: the search must find the element again after the first page was replaced; found=%d", found)
+		assert.Equal(t, found, reads,
+			"test set-up: every found element must have reached its read; found=%d read=%d", found, reads)
+		assert.Positive(t, swaps, "test set-up: the page did not replace the embedded page")
+	})
 }
 
 // TestElementTimeout_E2E_MidWaitTabSwitchReportsTheRightTab — the diagnosis

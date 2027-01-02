@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/pkg/workspace"
 	"github.com/google/uuid"
 )
 
@@ -44,6 +46,8 @@ type Record struct {
 	// as its origin strings; the continuation after submit resumes with it.
 	// Empty means unresolved (fail closed). Server-side only: never on Card.
 	RaisedFromOrigin []string `json:"raised_from_origin,omitempty"`
+	ModelNoteTold    bool     `json:"model_note_told,omitempty"`
+	ModelNoteOnly    bool     `json:"model_note_only,omitempty"` // aged out of card history, still owed to the model
 }
 
 // Options supplies live dependencies; reload never leaves a stale config or
@@ -85,11 +89,19 @@ type Registry struct {
 	// retries the publication instead of treating the cached flag as durable
 	// (gate r1 SFH T2-SF-08).
 	vetoPending map[string]bool
+	// signIns are the open sign-in cards by request id. signInPause holds, for
+	// a chat whose last one ended without an answer, how it ended: no further
+	// card there until the person has written.
+	signIns     map[string]*SignInCard
+	signInPause map[string]SignInEnd
+	closing     bool     // Omnipus is shutting down
+	interrupted []string // the cards that a restart ended
 }
 
 func NewRegistry(opts Options) *Registry {
 	return &Registry{opts: opts, entries: make(map[string]Record), inFlight: make(map[string]bool),
-		receiptRetry: make(map[string]string), vetoPending: make(map[string]bool)}
+		receiptRetry: make(map[string]string), vetoPending: make(map[string]bool),
+		signIns: make(map[string]*SignInCard), signInPause: make(map[string]SignInEnd)}
 }
 
 func (r *Registry) SetSink(sink func(Record)) {
@@ -130,6 +142,10 @@ func (r *Registry) conflict(rec Record, text string) error {
 func (r *Registry) Create(ctx context.Context, sessionID, agentID, chatID, originLabel string, in Input, raisedFrom ...string) (Record, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.createLocked(ctx, sessionID, agentID, chatID, originLabel, in, raisedFrom...)
+}
+
+func (r *Registry) createLocked(ctx context.Context, sessionID, agentID, chatID, originLabel string, in Input, raisedFrom ...string) (Record, error) {
 	if r.initErr != nil {
 		return Record{}, errors.New("secret requests are unavailable: saved state could not be read")
 	}
@@ -157,11 +173,11 @@ func (r *Registry) Create(ctx context.Context, sessionID, agentID, chatID, origi
 	if err != nil {
 		return Record{}, errors.New("secret request root session could not be resolved")
 	}
-	if ancestry.RootSessionID != sessionID && ancestry.RootAgentID != "omnipus" {
+	if parentAsks(sessionID, ancestry) && in.SignInSite == "" {
 		return Record{}, errors.New("ask your parent to request a secret")
 	}
 	if ancestry.RootType != session.SessionTypeChat && ancestry.RootType != session.SessionTypeMain {
-		return Record{}, errors.New("open the web app and ask the agent there")
+		return Record{}, errNoWebChat
 	}
 	cfg := r.opts.Config()
 	name := agentName(cfg, agentID)
@@ -178,7 +194,7 @@ func (r *Registry) Create(ctx context.Context, sessionID, agentID, chatID, origi
 		}
 		pending++
 		if existing.Card.SessionId == sessionID {
-			return Record{}, errors.New("a secret request is already pending in this session")
+			return Record{}, errCardPending
 		}
 	}
 	if pending >= MaxPending {
@@ -197,8 +213,13 @@ func (r *Registry) Create(ctx context.Context, sessionID, agentID, chatID, origi
 	if err != nil {
 		return Record{}, err
 	}
-	if in.Variable != "" {
-		display.Lines = r.privateDisplayLines(cfg, in)
+	if in.Variable != "" || in.Website != "" {
+		display.Lines = DisplayLines(cfg, r.home(), recipients[0])
+	}
+	if in.SignInSite != "" {
+		display.Lines = append(display.Lines, signInAgentLine(name, r.home(), ancestry.WorkspaceID))
+	} else if len(fields) == 0 {
+		return Record{}, errors.New("a secure card needs at least one field")
 	}
 	if len(display.Lines) < 1 || len(display.Lines) > 8 {
 		return Record{}, errors.New("recipient cannot be shown on a secure card")
@@ -249,6 +270,21 @@ func (r *Registry) Create(ctx context.Context, sessionID, agentID, chatID, origi
 	return cloneRecord(rec), nil
 }
 
+// parentAsks reports whether sessionID is a helper that can't raise a card for a
+// secret itself: only in a chat with Omnipus may a helper do that.
+func parentAsks(sessionID string, chat session.InteractionContext) bool {
+	return chat.RootSessionID != sessionID && chat.RootAgentID != "omnipus"
+}
+
+// ParentAsks is the same answer for a caller that wants to know it before the call.
+func (r *Registry) ParentAsks(sessionID string) (bool, error) {
+	if r.opts.Sessions == nil {
+		return false, errors.New("secret request service is unavailable")
+	}
+	chat, err := r.opts.Sessions.ResolveInteractionContext(sessionID)
+	return err == nil && parentAsks(sessionID, chat), err
+}
+
 func agentName(cfg *config.Config, id string) string {
 	if cfg == nil {
 		return ""
@@ -277,7 +313,7 @@ func (r *Registry) getLocked(id, owner string) (Record, error) {
 		return Record{}, failure(http.StatusServiceUnavailable, msgStateUnreconciled)
 	}
 	rec, ok := r.entries[id]
-	if !ok || (rec.Owner != "" && rec.Owner != owner) {
+	if !ok || rec.ModelNoteOnly || (rec.Owner != "" && rec.Owner != owner) {
 		return Record{}, failure(http.StatusNotFound, "secret request not found")
 	}
 	if _, err := r.opts.Sessions.GetMeta(rec.Card.SessionId); err != nil {
@@ -300,6 +336,9 @@ func (r *Registry) Submit(id, owner string, input gen.SecretSubmitRequest) (Reco
 	if checkErr := r.checkRecipientLocked(rec); checkErr != nil {
 		return r.refuseLocked(rec, checkErr.Error())
 	}
+	if card := r.signIns[id]; card != nil {
+		return r.answerSignInLocked(card, rec, input)
+	}
 	if input.Cancel != nil && bool(*input.Cancel) && input.Values == nil {
 		return r.finishLocked(rec, "cancelled")
 	}
@@ -307,17 +346,20 @@ func (r *Registry) Submit(id, owner string, input gen.SecretSubmitRequest) (Reco
 		r.auditRefusalLocked(rec, "invalid_payload")
 		return rec, failure(http.StatusBadRequest, "submit exactly the requested fields, or cancel")
 	}
+	// Only a website login and a private variable belong to a workspace.
+	if slices.ContainsFunc(rec.Recipients, func(c credentials.CardRecipient) bool {
+		return c.WorkspaceID != "" && !workspace.Exists(r.home(), c.WorkspaceID)
+	}) {
+		r.auditRefusalLocked(rec, "workspace_gone")
+		return rec, failure(http.StatusBadRequest, "The workspace of this card no longer exists, so nothing was saved.")
+	}
 	if programID, ok := ProgramID(rec); ok {
 		return r.submitProgramLocked(rec, programID, (*input.Values)[rec.Card.Fields[0].Key])
 	}
-	values := make([]credentials.CardValue, 0, len(rec.Card.Fields))
-	for i, field := range rec.Card.Fields {
-		value, ok := (*input.Values)[field.Key]
-		if !ok || len(value) < 4 || len(value) > 16384 || !utf8.ValidString(value) || strings.ContainsRune(value, 0) {
-			r.auditRefusalLocked(rec, "invalid_value_shape")
-			return rec, failure(http.StatusBadRequest, "each requested value must be 4–16384 UTF-8 bytes without NUL")
-		}
-		values = append(values, credentials.CardValue{BaseName: ReferenceBase(rec.Recipients[i]), Recipient: rec.Recipients[i], Value: value})
+	values, err := cardValues(rec, *input.Values)
+	if err != nil {
+		r.auditRefusalLocked(rec, "invalid_value_shape")
+		return rec, err
 	}
 	if r.opts.Credentials == nil {
 		return rec, failure(http.StatusInternalServerError, msgValuesNotSaved)
@@ -474,6 +516,10 @@ func (r *Registry) refuseLocked(rec Record, reason string) (Record, error) {
 }
 
 func (r *Registry) finishLocked(rec Record, state string) (Record, error) {
+	if card := r.signIns[rec.Card.RequestId]; card != nil {
+		r.endSignInLocked(card, SignInStopped, state, rec.ReasonCode)
+		return cloneRecord(card.final), nil
+	}
 	previous := r.entries[rec.Card.RequestId]
 	rec.Card.State, rec.Card.UpdatedAt = state, time.Now().UTC().Format(time.RFC3339Nano)
 	r.entries[rec.Card.RequestId] = rec
@@ -498,7 +544,7 @@ func (r *Registry) notifyLocked(rec Record, event string) {
 func State(rec Record) gen.SecretRequestState {
 	at, _ := time.Parse(time.RFC3339Nano, rec.Card.UpdatedAt)
 	state := gen.SecretRequestState{RequestId: rec.Card.RequestId, State: gen.SecretRequestStateState(rec.Card.State), UpdatedAt: at}
-	if rec.Card.State == "submitted" {
+	if rec.Card.State == "submitted" && !IsSignInStep(rec) {
 		refs := append([]string{}, rec.Card.ReferenceNames...)
 		state.ReferenceNames = &refs
 	}
@@ -508,7 +554,7 @@ func statePointer(rec Record) *gen.SecretRequestState { state := State(rec); ret
 
 func cloneRecord(rec Record) Record {
 	cloned := rec
-	cloned.Card.Fields = append([]gen.SecretRequestField(nil), rec.Card.Fields...)
+	cloned.Card.Fields = append([]gen.SecretRequestField{}, rec.Card.Fields...) // never null on the wire
 	cloned.Card.ReferenceNames = append([]string(nil), rec.Card.ReferenceNames...)
 	cloned.Card.Recipient.Lines = append([]string(nil), rec.Card.Recipient.Lines...)
 	cloned.RaisedFromOrigin = append([]string(nil), rec.RaisedFromOrigin...)

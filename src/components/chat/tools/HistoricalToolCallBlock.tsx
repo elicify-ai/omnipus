@@ -20,6 +20,8 @@ import { GoalSetupFailureLine } from './GoalSetupFailureLine'
 import { delegationSlotted } from '../DelegationEventLine'
 import { isHistoryResultPreview } from '@/lib/historyPreview'
 import { HistoryPreviewToolCall } from './HistoryPreviewToolCall'
+import { CREATE_IMAGE_TOOL } from '../createdImageProjection'
+import { CreateImageToolBlock } from './CreateImageToolUI'
 
 /**
  * F2: derives the replay MessagePartStatus object from the store's resolved
@@ -102,12 +104,19 @@ interface HistoricalToolCallArgs {
   liteMode: boolean
   /** The saved occurrence owning this call (#1452 D2: addresses its full result). */
   historyPosition?: string
+  /** Owning bubble for joining a created picture to its call. */
+  messageId?: string
   /** 6c Done card: the call is still executing in the live turn (decided by the row). */
   running?: boolean
 }
 
 export function renderHistoricalToolCall(args: HistoricalToolCallArgs): ReactNode {
   const { tc, callId, inlineEvents, activeSessionId, verboseChatEnabled, historyPosition } = args
+  if (tc.tool === CREATE_IMAGE_TOOL) {
+    return delegationSlotted(callId, inlineEvents, (
+      <CreateImageToolBlock key={callId} call={tc} messageId={args.messageId ?? ''} running={args.running === true} />
+    ))
+  }
   // #1452 D2 A2.4: a result the history page shortened reaches no
   // tool-specific renderer (they would try to parse the marker as their own
   // result shape); every tool falls back to the one preview display.

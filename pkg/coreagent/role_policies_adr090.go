@@ -94,8 +94,8 @@ func ADR090RolePolicyInventory(id CoreAgentID) map[string]config.ToolPolicy {
 	// secrets, but not requesting one or reading other conversations.
 	if id == IDMia || id == IDJim {
 		grant(allow, "request_secret", "list_secrets", "read_conversation")
-		grant(allow, "browser_navigate", "browser_click", "browser_type", "browser_screenshot", "browser_get_text", "browser_wait", "browser_evaluate", "browser_list_tabs", "browser_switch_tab", "browser_close_tab", "browser_open_tab", "browser_select_option", "browser_press_key", "browser_hover", "browser_snapshot", "browser_handle_dialog", "browser_handover")
-		grant(ask, "browser_upload_file")
+		grant(allow, "browser_navigate", "browser_click", "browser_type", "browser_screenshot", "browser_get_text", "browser_wait", "browser_evaluate", "browser_list_tabs", "browser_switch_tab", "browser_close_tab", "browser_open_tab", "browser_select_option", "browser_press_key", "browser_hover", "browser_snapshot", "browser_handle_dialog", "browser_handover", "browser_steps")
+		grant(ask, "browser_upload_file", "browser_login")
 	}
 	// Ordinary built-ins get at least the positive core set of their kind.
 	// Apply this only while constructing defaults, never on saved operator

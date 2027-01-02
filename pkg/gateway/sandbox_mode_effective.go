@@ -10,7 +10,7 @@ package gateway
 //
 // sandbox.mode and sandbox.workspace_path_guard may be missing from
 // config.json while the gateway runs a known value: the mode comes from
-// --sandbox or the fresh-install default (resolveMode), the shell workspace
+// --sandbox or the default (resolveMode), the shell workspace
 // limit from its default or OMNIPUS_AGENTS_DEFAULTS_RESTRICT_TO_WORKSPACE
 // (applyWorkspacePathGuard). Comparing the raw stored values listed such a
 // key with running value null, which saving the value back could never
@@ -34,8 +34,8 @@ func (a *restAPI) sandboxModeAfterRestart(cfg *config.Config) (string, bool) {
 	if a.sandboxResult == nil || cfg == nil {
 		return "", false
 	}
-	touched := cfg.Sandbox.Mode != "" || len(cfg.Sandbox.AllowedPaths) > 0
-	mode, _, err := resolveMode(a.sandboxResult.CLIMode, string(cfg.Sandbox.Mode), touched, os.Getenv)
+	folderSaved := len(cfg.Sandbox.AllowedPaths) > 0
+	mode, _, err := resolveMode(a.sandboxResult.CLIMode, string(cfg.Sandbox.Mode), folderSaved, os.Getenv)
 	if err != nil {
 		return "", false
 	}

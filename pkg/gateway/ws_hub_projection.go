@@ -212,9 +212,10 @@ func (p *activeTurnProjection) update(meta hubFrameMeta, frame []byte, sessionID
 	case hubKindDone:
 		// done(T) is published only after T's final answer was persisted
 		// (persist-before-done, §4.3), and every earlier round and tool call
-		// was persisted before it too — so everything is covered by any
-		// transcript read taken from here on. #1537 FR-008: a helper's named
-		// provider notice copy is not part of this chat's own turn and is
+		// was persisted before it too, except for the ordinary Stop save
+		// deadline (#2486): that failed done closes the live projection, not
+		// the pending save. #1537 FR-008: a helper's named provider notice
+		// copy is not part of this chat's own turn and is
 		// never persisted; it stays until that helper turn ends.
 		p.clearKeepingNamedProviderCopies()
 		return

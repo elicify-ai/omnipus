@@ -45,6 +45,9 @@ type ActivationResult struct {
 	Slug     string
 	Shelf    string // "registry" | "builtin"
 	Revision string
+	// InstructionStart and InstructionEnd delimit the body inside Content in
+	// bytes, so callers can page it without counting the activation header.
+	InstructionStart, InstructionEnd int
 }
 
 // LoadForActivation renders the §5.7 load result for slug.
@@ -101,11 +104,7 @@ func LoadActivation(skillsRoot, slug string, opts LoadActivationOptions) (Activa
 	} else if view, err = loadRegistry(root, onDisk, dir, ref, opts); err != nil {
 		return ActivationResult{}, err
 	}
-	content, err := renderLoad(view)
-	if err != nil {
-		return ActivationResult{}, err
-	}
-	return ActivationResult{Content: content, Slug: onDisk, Shelf: view.shelf, Revision: view.revision}, nil
+	return renderLoad(view)
 }
 
 // checkBinding is SD-30's identity half: the agent's binding for the key must
@@ -247,7 +246,7 @@ type loadView struct {
 	opts              LoadActivationOptions
 }
 
-func renderLoad(v loadView) (string, error) {
+func renderLoad(v loadView) (ActivationResult, error) {
 	front, body := splitFrontmatter(string(v.raw))
 	fm, _ := parseFrontmatter(front) // a malformed block renders no metadata; the body is still served
 	folder := v.dir
@@ -259,7 +258,7 @@ func renderLoad(v loadView) (string, error) {
 	}
 	files, total, err := displayFiles(v.dir)
 	if err != nil {
-		return "", err
+		return ActivationResult{}, err
 	}
 
 	var b strings.Builder
@@ -305,9 +304,14 @@ func renderLoad(v loadView) (string, error) {
 		b.WriteString("you may: read all files · run scripts with bash (your bash permission applies) · edit: no\n")
 	}
 	b.WriteString("</skill>\n<instructions>\n")
+	start := b.Len()
 	b.WriteString(strings.TrimRight(body, "\n"))
+	end := b.Len()
 	b.WriteString("\n</instructions>")
-	return b.String(), nil
+	return ActivationResult{
+		Content: b.String(), Slug: v.slug, Shelf: v.shelf, Revision: v.revision,
+		InstructionStart: start, InstructionEnd: end,
+	}, nil
 }
 
 // displayFiles lists the folder's files for the header: control metadata

@@ -69,10 +69,10 @@ export interface BrowserLiveWsCallbacks { // not-wire-format: SPA-only callback 
    * `browser_webrtc_offer` this connection sent. Feed straight into
    * `BrowserWebRTCSession.applyAnswer` (browserWebRTC.ts). */
   onWebRTCAnswer: (frame: BrowserWebRTCAnswerFrame) => void
-  /** ADR-047 — availability/fallback-reason/audio-presence, sent after
+  /** ADR-047 — availability and fallback reason, sent after
    * attach and again whenever it changes (encoder died, tab-capable build
    * absent, etc.). Feed into `BrowserWebRTCSession.applyState`; the caller
-   * also reads `available`/`has_audio` directly to decide whether to call
+   * also reads `available` directly to decide whether to call
    * the machine's `start()`. */
   onWebRTCState: (frame: BrowserWebRTCStateFrame) => void
   /** Issue #674 — health of the SHARED capture feeding every viewer:
@@ -177,8 +177,7 @@ export function parseBrowserFrame(data: unknown): BrowserServerFrame | null {
 //
 // Deliberately excluded from the patterns below (left to pass through
 // as-is): the `sessionErrorStatus(...)` messages in pkg/gateway/browser_ws.go
-// (e.g. "another viewer already controls this browser", "take-control is
-// disabled by the operator", "no browser manager for agent ...") — those are
+// (e.g. "no browser manager for agent ...") — those are
 // already hand-written, human-readable copy, not Go-internal jargon, and the
 // auth-handshake ErrorFrame messages (pkg/gateway/websocket.go /
 // browser_ws.go's `wsAuthErr*` constants), which were fixed at the SOURCE to
@@ -205,10 +204,8 @@ export function parseBrowserFrame(data: unknown): BrowserServerFrame | null {
 // The classifier looks at the WHOLE frame, never at the message alone:
 //
 // - `state === 'error'` — the refusal is always an error-state frame.
-// - NOT `operation_only` and NOT `control_only` — the frame contract
-//   (contracts/components/schemas/BrowserStatusFrame.yaml) says a scoped
-//   operation error "must not assert browser death" and a control-ownership
-//   broadcast carries no lifecycle meaning at all. Without this guard, a
+// - NOT `operation_only` — the frame contract says a scoped operation error
+//   does not describe the attachment lifecycle. Without this guard, a
 //   failed navigate whose message merely QUOTES the setting text inside an
 //   echoed address (pkg/tools/browser/manager.go's ValidateURL wraps the
 //   submitted URL into its error) would read as a refusal.
@@ -217,8 +214,7 @@ export function parseBrowserFrame(data: unknown): BrowserServerFrame | null {
 //   into intentional-close mode, so an unrelated socket drop afterwards
 //   silently lost its reconnect. The gateway's
 //   refusal is a fixed string; equality against it is the one thing no other
-//   error can satisfy. Loose words ("switched off"/"disabled") appear in
-//   unrelated operator copy ("take-control is disabled by the operator") and
+//   error can satisfy. Loose words ("switched off"/"disabled") also appear
 //   in the sibling live-view gate's message
 //   ("tools.browser.live_view_enabled=false"), which must keep today's
 //   untouched behaviour (#1302 F4).
@@ -229,7 +225,6 @@ export function isBrowserDisabledStatus(frame: BrowserStatusFrame): boolean {
   return (
     frame.state === 'error' &&
     !frame.operation_only &&
-    !frame.control_only &&
     frame.message === BROWSER_DISABLED_REFUSAL
   )
 }
@@ -286,9 +281,9 @@ export function translateBrowserErrorMessage(raw: string): string {
     console.debug('[browser] attach failed:', raw)
     return "Couldn't connect to the live browser — try reopening the panel."
   }
-  if (/^browser_control: attach before requesting control/i.test(raw)) {
+  if (/^browser_control: attach before\b/i.test(raw)) {
     console.debug('[browser] control before attach:', raw)
-    return 'Reconnect to the live browser before taking control.'
+    return "The live browser isn't connected. Reopen the panel."
   }
   if (/^browser_control:/i.test(raw)) {
     console.debug('[browser] control failed:', raw)
@@ -561,7 +556,8 @@ export class BrowserLiveWsConnection {
     return this._rawSend(frame)
   }
 
-  sendControl(action: 'take' | 'release'): boolean {
+  /** Releases only the keys and pointer buttons held by this viewer. */
+  sendControl(action: BrowserControlFrame['action']): boolean {
     const control = this.prepareControl()
     if (control === null) return false
     const frame: BrowserControlFrame = { type: 'browser_control', action, ...control }
@@ -580,10 +576,11 @@ export class BrowserLiveWsConnection {
     return this.inputOptions.beforeControl()
   }
 
-  /** ADR-047 (WebRTC build) — sends this connection's non-trickle SDP offer
-   * (all ICE candidates already gathered by the caller — browserWebRTC.ts's
-   * `BrowserWebRTCSession` waits for `iceGatheringState === 'complete'`
-   * before calling this). Carries session_id/agent_id explicitly like
+  /** ADR-047 (WebRTC build) — sends this connection's non-trickle SDP offer.
+   * The caller decides when the offer is worth sending (browserWebRTC.ts's
+   * `waitForIceGatheringComplete`): shortly after the first usable address,
+   * when the address search ends, or at its time bound — never without a
+   * usable address. Addresses found later are not sent. Carries session_id/agent_id explicitly like
    * `sendTabAction`, since both are required fields on the wire frame. */
   sendWebRTCOffer(offer: Pick<BrowserWebRTCOfferFrame, 'sdp' | 'offer_id' | 'capture_id' | 'capture_generation'>): boolean {
     const frame: BrowserWebRTCOfferFrame = {
@@ -596,7 +593,7 @@ export class BrowserLiveWsConnection {
   }
 
   /**
-   * ADR-041 D4 — switch/close/open a tab. `index` is required for
+   * ADR-041 D4 — switch/close/open a tab. `tabId` is required for
    * 'switch'/'close' (identifies which tab) and omitted for 'open' (the
    * backend appends a fresh tab and reports it back on the next
    * `browser_tabs` frame). Carries session_id/agent_id explicitly, same as
@@ -605,7 +602,7 @@ export class BrowserLiveWsConnection {
    * backend can route the action even if this connection is ever
    * multiplexed across sessions.
    */
-  sendTabAction(action: 'switch' | 'close' | 'open', index?: number): boolean {
+  sendTabAction(action: 'switch' | 'close' | 'open', tabId?: string): boolean {
     const control = this.prepareControl()
     if (control === null) return false
     const frame: BrowserTabActionFrame = {
@@ -614,7 +611,7 @@ export class BrowserLiveWsConnection {
       session_id: this.sessionId,
       agent_id: this.agentId,
       action,
-      ...(index !== undefined ? { index } : {}),
+      ...(tabId !== undefined ? { tab_id: tabId } : {}),
     }
     return this._rawSend(frame)
   }

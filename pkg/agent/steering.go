@@ -99,6 +99,19 @@ type steeringQueueItem struct {
 	// secretRequestID is server-minted correlation for a reference-only
 	// continuation; claimed only when this admitted item is consumed.
 	secretRequestID string
+	// savePick saves the model picked with this person's message. The queue runs
+	// it once, when nothing can refuse the item any more, and never stores it.
+	savePick func() error
+}
+
+// storePick runs savePick, if any, and removes it from the item.
+func (item *steeringQueueItem) storePick() error {
+	save := item.savePick
+	item.savePick = nil
+	if save == nil {
+		return nil
+	}
+	return save()
 }
 
 type steeringWake struct {
@@ -221,6 +234,10 @@ func (sq *steeringQueue) pushItemScopeChecked(scope string, item steeringQueueIt
 			sq.mu.Unlock()
 			return false, errSteeringAggregateFull
 		}
+		if err := item.storePick(); err != nil {
+			sq.mu.Unlock()
+			return false, err
+		}
 		transition.finishingItems = append(transition.finishingItems, item)
 		sq.mu.Unlock()
 		return true, nil
@@ -249,6 +266,10 @@ func (sq *steeringQueue) pushItemScopeChecked(scope string, item steeringQueueIt
 	} else if sq.exceedsAggregate(queue, item) {
 		sq.mu.Unlock()
 		return false, errSteeringAggregateFull
+	}
+	if err := item.storePick(); err != nil {
+		sq.mu.Unlock()
+		return false, err
 	}
 	sq.queues[scope] = append(queue, item)
 	sq.mu.Unlock()
@@ -755,7 +776,11 @@ func (al *AgentLoop) enqueueSteeringFromMessage(msg bus.InboundMessage) error {
 		// Preserve the room input's cost-settlement correlation (spec §6.14).
 		correlationID = roomSteerCorrelation(msg.TranscriptEntryID)
 	}
-	_, _, err = al.enqueueSteeringMessageEntry(route.SessionKey, ag.ID, pmsg, correlationID, msg.TranscriptEntryID, origin)
+	// The running turn keeps its model; the pick of a message that joins it
+	// counts from the next turn. A failed save rejects the message here, so it
+	// runs as its own turn, which reports the failure.
+	_, _, err = al.enqueueSteeringMessageWithPick(route.SessionKey, ag.ID, pmsg, correlationID, msg.TranscriptEntryID, origin,
+		al.joiningModelPickSaver(msg, route.SessionKey))
 	return personSteeringRefusal(err)
 }
 
@@ -864,15 +889,36 @@ func (al *AgentLoop) reviveInactiveInbound(route routing.ResolvedRoute, msg bus.
 	// durably stored THIS message (the web chat send, a bound connector, the
 	// channel intake); the revive then names that entry instead of storing
 	// the text a second time.
-	revived, rerr := al.reviveStoppedSessionWith(context.Background(), sessionID, by, msg.Content, false, strings.TrimSpace(msg.TranscriptEntryID), "")
+	store := al.ResolveSessionStore(sessionID)
+	undoPick := func() error { return nil }
+	savePick := func() error {
+		if store == nil {
+			return nil // storing the instruction refuses the revive next
+		}
+		if previous, err := storedModelPick(store, sessionID); err == nil {
+			// A newer message's pick stays. One saved between this comparison and the
+			// write is still lost.
+			undoPick = func() error {
+				if now, err := storedModelPick(store, sessionID); err != nil || now != modelPickFromMetadata(msg.Metadata) {
+					return err
+				}
+				return saveModelPick(previous, store, sessionID)
+			}
+		}
+		return savePersonModelPick(msg, store, sessionID)
+	}
+	revived, rerr := al.reviveStoppedSessionWith(secretCardRevivalContext(msg), sessionID, by, msg.Content, false, strings.TrimSpace(msg.TranscriptEntryID), "", savePick)
 	if rerr != nil {
+		undoErr := undoPick()
 		// #1979 C-3 / S-1: the person sees the chat line, as written; no
 		// execution starts.
 		var finalEnd *finalEndRefusalError
 		if errors.As(rerr, &finalEnd) {
-			return false, &curatedTurnError{text: finalEnd.PersonLine()}
+			rerr = &curatedTurnError{text: finalEnd.PersonLine()}
+		} else {
+			rerr = fmt.Errorf("enqueueSteeringFromMessage: revive stopped session %q: %w", sessionID, rerr)
 		}
-		return false, fmt.Errorf("enqueueSteeringFromMessage: revive stopped session %q: %w", sessionID, rerr)
+		return false, errors.Join(rerr, undoErr)
 	}
 	return revived, nil
 }
@@ -944,15 +990,16 @@ var reviveRedirectAnswerHeldTestHook func(sessionID string, generation int)
 // is what the SPA keys on to drop the "(interrupted)" marker of the redirected
 // turn after reload. Follow-ups, answers and steer completions pass false.
 func (al *AgentLoop) reviveStoppedSession(ctx context.Context, sessionID string, by steer.Principal, instruction string, asRedirect bool) (bool, error) {
-	return al.reviveStoppedSessionWith(ctx, sessionID, by, instruction, asRedirect, "", "")
+	return al.reviveStoppedSessionWith(ctx, sessionID, by, instruction, asRedirect, "", "", nil)
 }
 
 // reviveStoppedSessionWith is reviveStoppedSession with storedEntryID: the id
 // of the transcript entry the caller already wrote for this instruction
 // (#1231, bus.InboundMessage.TranscriptEntryID), or empty when nobody stored
 // it. chatRowText is the text the new chat row shows; "" means the row shows
-// instruction itself. See appendSteeredInstructionWith.
-func (al *AgentLoop) reviveStoppedSessionWith(ctx context.Context, sessionID string, by steer.Principal, instruction string, asRedirect bool, storedEntryID, chatRowText string) (bool, error) {
+// instruction itself. See appendSteeredInstructionWith. savePick saves the
+// model picked with the instruction, or is nil.
+func (al *AgentLoop) reviveStoppedSessionWith(ctx context.Context, sessionID string, by steer.Principal, instruction string, asRedirect bool, storedEntryID, chatRowText string, savePick func() error) (bool, error) {
 	if al == nil {
 		return false, fmt.Errorf("steer: revive %q: no AgentLoop wired", sessionID)
 	}
@@ -1085,6 +1132,13 @@ func (al *AgentLoop) reviveStoppedSessionWith(ctx context.Context, sessionID str
 	}
 	if refusal := finalEndRevivalRefusal(current); refusal != nil {
 		return false, refusal
+	}
+	// The revived turn is rebuilt from the session, not from the message, so the
+	// pick must be there first. Only a failure to store or start is left below.
+	if savePick != nil {
+		if err := savePick(); err != nil {
+			return false, err
+		}
 	}
 	// [Defect 4, ADR-091 fix lane RX-DELIVERY, HIGH] The instruction lands
 	// BEFORE the generation is minted, and a failure refuses the revive
@@ -1409,6 +1463,12 @@ func (al *AgentLoop) enqueueSteeringMessageEntry(scope, agentID string, msg prov
 	if len(origins) > 0 {
 		origin = origins[0]
 	}
+	return al.enqueueSteeringMessageWithPick(scope, agentID, msg, correlationID, transcriptEntryID, origin, nil)
+}
+
+// enqueueSteeringMessageWithPick is enqueueSteeringMessageEntry for a person's
+// message whose model pick savePick saves once the queue accepts it.
+func (al *AgentLoop) enqueueSteeringMessageWithPick(scope, agentID string, msg providers.Message, correlationID, transcriptEntryID string, origin inputOrigin, savePick func() error) (string, EnqueueStatus, error) {
 	origin.approval = origin.approvalFor(al)
 	correlationID, err := callerSteeringCorrelation(correlationID)
 	if err != nil {
@@ -1417,7 +1477,7 @@ func (al *AgentLoop) enqueueSteeringMessageEntry(scope, agentID string, msg prov
 	if correlationID == "" {
 		correlationID = "corr_" + uuid.NewString()
 	}
-	item := steeringQueueItem{message: msg, correlationID: correlationID, transcriptEntryID: transcriptEntryID, origin: origin}
+	item := steeringQueueItem{message: msg, correlationID: correlationID, transcriptEntryID: transcriptEntryID, origin: origin, savePick: savePick}
 	// onPostFinish fires only when the closing hand-off's transition buffer
 	// accepted this item during a terminal transition with non-refusal; its
 	// return value becomes enqueueSteeringItemWithStatus's own returned
@@ -2002,6 +2062,9 @@ func (al *AgentLoop) continueWithConsumedSteering(
 		SkipInitialSteeringPoll:       true,
 		ConsumedInputOrigins:          consumedOrigins,
 		executionDisposition:          ordinaryDispositionFromContext(ctx),
+		// The person's message left over from the last turn saved its pick when
+		// it was queued.
+		continuesChat: true,
 		// FIX 1 (re-review): see AgentLoop.resolveWorkspaceIDForContinuation
 		// (loop.go) for the resolution this value is sourced from — this
 		// function previously left WorkspaceID unset entirely, degrading a
@@ -2762,7 +2825,7 @@ func (al *AgentLoop) HardAbort(sessionKey string) error {
 	ts.Finish(true)
 
 	if ts.session != nil {
-		return ts.restoreSession(ts.agent)
+		return ts.restoreSession(ts.currentAgent())
 	}
 
 	return nil

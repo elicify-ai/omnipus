@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -32,15 +33,22 @@ func (r *Registry) persistLocked(sessionID string) error {
 	return nil
 }
 
-// persistStateLocked publishes the bounded session state without deleting
-// credential receipts. Recovery defers receipt cleanup until its full scan succeeds.
+// persistStateLocked bounds visible history and preserves unread model endings
+// separately from it. Recovery defers receipt cleanup until its full scan succeeds.
 func (r *Registry) persistStateLocked(sessionID string) ([]string, error) {
-	var pending, terminal []Record
-	for _, rec := range r.entries {
+	var pending, terminal, notes []Record
+	var oldNotes, pruned []string
+	for id, rec := range r.entries {
 		if rec.Card.SessionId != sessionID {
 			continue
 		}
-		if rec.Card.State == "pending" {
+		if rec.ModelNoteOnly {
+			if unreadModelEnding(rec) {
+				notes = append(notes, rec)
+			} else {
+				oldNotes = append(oldNotes, id)
+			}
+		} else if rec.Card.State == "pending" {
 			pending = append(pending, rec)
 		} else {
 			terminal = append(terminal, rec)
@@ -52,14 +60,16 @@ func (r *Registry) persistStateLocked(sessionID string) ([]string, error) {
 		}
 		return terminal[i].Card.UpdatedAt < terminal[j].Card.UpdatedAt
 	})
-	var pruned []string
 	if excess := len(terminal) - MaxTerminalPerSession; excess > 0 {
 		for _, rec := range terminal[:excess] {
 			pruned = append(pruned, rec.Card.RequestId)
+			if unreadModelEnding(rec) {
+				notes = append(notes, modelNoteOnlyRecord(rec))
+			}
 		}
 		terminal = terminal[excess:]
 	}
-	all := append(append([]Record{}, terminal...), pending...)
+	all := append(append(append([]Record{}, terminal...), pending...), notes...)
 	raw, err := json.Marshal(all)
 	if err != nil {
 		return nil, err
@@ -70,6 +80,12 @@ func (r *Registry) persistStateLocked(sessionID string) ([]string, error) {
 	for _, id := range pruned {
 		delete(r.entries, id)
 		delete(r.inFlight, id)
+	}
+	for _, id := range oldNotes {
+		delete(r.entries, id)
+	}
+	for _, rec := range notes {
+		r.entries[rec.Card.RequestId] = rec
 	}
 	return pruned, nil
 }
@@ -114,6 +130,9 @@ func (r *Registry) Recover() error {
 			}
 			for _, rec := range records {
 				recovered := r.entries[rec.Card.RequestId]
+				if rec.Card.State == "pending" && recovered.Card.State == "interrupted" {
+					r.interrupted = append(r.interrupted, rec.Card.RequestId)
+				}
 				if recovered.Card.State == "interrupted" && r.opts.Audit != nil {
 					r.opts.Audit(recovered, "interrupted")
 				}
@@ -133,6 +152,13 @@ func (r *Registry) Recover() error {
 	return nil
 }
 
+// InterruptedByRestart names the cards that were open when Omnipus last went down.
+func (r *Registry) InterruptedByRestart() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.interrupted)
+}
+
 // recoveryFault is the value-free boot error: a fixed repair sentence whose
 // typed cause stays reachable for errors.Is/As.
 func recoveryFault(cause error) error {
@@ -146,7 +172,7 @@ func (r *Registry) Snapshot(owner, sessionID string) []gen.SessionStateSecretReq
 	defer r.mu.Unlock()
 	out := make([]gen.SessionStateSecretRequest, 0)
 	for _, rec := range r.entries {
-		if rec.Owner != "" && rec.Owner != owner {
+		if rec.ModelNoteOnly || (rec.Owner != "" && rec.Owner != owner) {
 			continue
 		}
 		if sessionID != "" && rec.Card.SessionId != sessionID && (rec.Card.RootSessionId == nil || *rec.Card.RootSessionId != sessionID) {
@@ -167,7 +193,8 @@ func (r *Registry) Snapshot(owner, sessionID string) []gen.SessionStateSecretReq
 }
 
 // Stop resolves pending requests of the stopped session and every card it
-// owns as a root. Submitted values and receipts are never rolled back.
+// owns as a root. Submitted values and receipts are never rolled back. A sign-in
+// card holds up a running turn, so StopSignIn ends it once that turn is stopped.
 func (r *Registry) Stop(sessionID string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -176,11 +203,14 @@ func (r *Registry) Stop(sessionID string) error {
 		if rec.Card.SessionId != sessionID && (rec.Card.RootSessionId == nil || *rec.Card.RootSessionId != sessionID) {
 			continue
 		}
+		if r.signIns[rec.Card.RequestId] != nil {
+			continue
+		}
 		if rec.Card.State == "pending" {
 			if _, err := r.finishLocked(rec, "stopped"); err != nil {
 				failures = append(failures, err)
 			}
-		} else if rec.Card.State == "submitted" && (!rec.ResumeStopped || r.vetoPending[rec.Card.RequestId]) {
+		} else if rec.Card.State == "submitted" && !IsSignInStep(rec) && (!rec.ResumeStopped || r.vetoPending[rec.Card.RequestId]) {
 			// The veto takes effect in memory at once; it counts as done only
 			// once published. A failed publication stays pending and the
 			// next Stop retries it (never a skip on the cached flag).
@@ -217,6 +247,11 @@ func ResumeMessage(rec Record) string {
 		return fmt.Sprintf("Secret request %s was submitted. The token was stored for %s and its account check is running; the result shows in Settings → Programs. Stored reference names: %s. Do not ask for or repeat secret values.",
 			rec.Card.RequestId, name, strings.Join(rec.Card.ReferenceNames, ", "))
 	}
+	if isWebsiteLogin(rec) {
+		login := rec.Recipients[0]
+		return fmt.Sprintf("Secret request %s was submitted. The login \"%s\" for %s is saved. Go on: open the page and type it with browser_type and saved_login. If the website refuses it, call request_secret again at once and say so in purpose. Don't type the same login twice. Stored reference names: %s. Do not ask for or repeat secret values.",
+			rec.Card.RequestId, login.Label, login.Site, strings.Join(rec.Card.ReferenceNames, ", "))
+	}
 	return fmt.Sprintf("Secret request %s was submitted. Stored reference names: %s. Use these references only for the recipient shown on the card; do not ask for or repeat secret values.", rec.Card.RequestId, strings.Join(rec.Card.ReferenceNames, ", "))
 }
 
@@ -250,7 +285,7 @@ func (r *Registry) RetryResumes() error {
 	defer r.mu.Unlock()
 	var failures []error
 	for _, rec := range r.entries {
-		if rec.Card.State != "submitted" {
+		if rec.Card.State != "submitted" || IsSignInStep(rec) { // a sign-in card's call goes on by itself
 			continue
 		}
 		if r.opts.Stopped != nil {
@@ -350,7 +385,7 @@ func (r *Registry) setUnconfirmedLocked(id string, unconfirmed bool) {
 	}
 }
 
-func ResumeEntryID(id string) string { return "secret-resume-" + id }
+func ResumeEntryID(id string) string { return session.SecretResumeEntryPrefix + id }
 
 // DeferResume releases transport acceptance when downstream worker admission
 // rejected the message. The durable receipt remains the retry source; a full
@@ -378,7 +413,7 @@ func (r *Registry) ClaimResume(id, sessionID string) (Record, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	rec, ok := r.entries[id]
-	if !ok || rec.Card.State != "submitted" || rec.Card.SessionId != sessionID {
+	if !ok || rec.Card.State != "submitted" || rec.Card.SessionId != sessionID || IsSignInStep(rec) {
 		return Record{}, false, errors.New("secret continuation is unavailable")
 	}
 	if rec.ResumeStopped {

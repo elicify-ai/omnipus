@@ -1,4 +1,4 @@
-import { useCallback, useState, useEffect, useRef } from 'react'
+import { useCallback, useState, useEffect, useMemo, useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ShieldCheck,
@@ -19,11 +19,13 @@ import {
   fetchSandboxStatus,
   fetchSandboxConfig,
   updateSandboxConfig,
+  isApiError,
 } from '@/lib/api'
-import type { SandboxStatus, SandboxConfigResponse } from '@/lib/api'
+import type { PendingRestartEntry, SandboxStatus, SandboxConfigResponse } from '@/lib/api'
+import type { components } from '@/lib/api/generated/openapi-types'
 import { Callout, CalloutDescription, CalloutTitle } from '@/components/ui/callout'
 import { PasswordBadge, RestartBadge } from './SaveBar'
-import { checkFormPart, toWriteResponse, type PartCheck } from './saveOutcome'
+import { checkFormPart, sameValue, toWriteResponse, type PartCheck } from './saveOutcome'
 import type { FormSavePart } from './useFormSaveBar'
 import { useSectionSavePart } from './SectionSaveScope'
 import { AllowedPathsEditor } from './AllowedPathsEditor'
@@ -32,7 +34,7 @@ import { settingsRow } from './settingsSections'
 import { cn } from '@/lib/utils'
 import { SectionLoading } from './SectionLoading'
 import { errorCause } from './errorCause'
-import { usePendingRestart } from '@/hooks/restart'
+import { PENDING_RESTART_QUERY_KEY, usePendingRestart } from '@/hooks/restart'
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -355,6 +357,118 @@ function SandboxOption({ checked, label, desc }: { checked: boolean; label: stri
   )
 }
 
+// ── Saved values the gateway does not use yet ─────────────────────────────────
+//
+// GET /security/sandbox-config answers the running configuration. A value that
+// is stored but not in use is named by GET /config/pending-restart, whose
+// persisted_value is read from config.json (C-6). This table maps each value
+// of this section between the two.
+
+interface StoredValue { // not-wire-format: screen-side map from a pending-restart key to this section's value
+  key: string
+  label: string
+  pick: (d: Partial<SandboxConfigResponse>) => unknown
+  /** Writes a saved value into a configuration copy. */
+  put: (d: SandboxConfigResponse, v: unknown) => SandboxConfigResponse
+  /** False for a listed value this section cannot show as the saved one. */
+  usable: (v: unknown, read: SandboxConfigResponse, entry: PendingRestartEntry) => boolean
+}
+
+const isList = (v: unknown) => v === null || (Array.isArray(v) && v.every((e) => typeof e === 'string'))
+/** config.json drops an empty list, so the pending list names it as null. */
+const emptyAsNull = (v: unknown) => (Array.isArray(v) && v.length === 0 ? null : v)
+
+const STORED_VALUES: StoredValue[] = [
+  {
+    key: 'sandbox.mode',
+    label: 'Sandbox mode',
+    pick: (d) => d.mode,
+    put: (d, v) => ({ ...d, mode: v } as SandboxConfigResponse),
+    // The list names the mode a restart would run, which the --sandbox start
+    // option can set. It is the saved mode only while the read still shows
+    // the running one.
+    usable: (v, read, entry) => (v === 'enforce' || v === 'permissive' || v === 'off') && entry.applied_value === read.mode,
+  },
+  {
+    key: 'sandbox.filesystem_model',
+    label: 'Filesystem model',
+    pick: (d) => d.filesystem_model,
+    put: (d, v) => ({ ...d, filesystem_model: v } as SandboxConfigResponse),
+    usable: (v) => v === 'confined' || v === 'open',
+  },
+  ...WORKSPACE_LIMIT_KEYS.map((k): StoredValue => ({
+    key: `sandbox.${k}`,
+    label: 'Shell workspace limit',
+    pick: (d) => (d as Record<string, unknown>)[k],
+    put: (d, v) => ({ ...d, [k]: v } as SandboxConfigResponse),
+    usable: (v, read) => typeof v === 'boolean' && readWorkspaceLimit(read)?.key === k,
+  })),
+  {
+    key: 'sandbox.allowed_paths',
+    label: 'Allowed folders',
+    pick: (d) => d.allowed_paths,
+    put: (d, v) => ({ ...d, allowed_paths: v ?? [] } as SandboxConfigResponse),
+    usable: isList,
+  },
+  {
+    key: 'sandbox.ssrf.allow_internal',
+    label: 'Internal network addresses',
+    pick: (d) => d.ssrf?.allow_internal,
+    put: (d, v) => ({ ...d, ssrf: { ...d.ssrf, allow_internal: v ?? [] } } as SandboxConfigResponse),
+    usable: isList,
+  },
+]
+
+/** The saved configuration: the read, with each listed value that differs from it. */
+function savedConfigOf(read: SandboxConfigResponse, waiting: PendingRestartEntry[]): SandboxConfigResponse {
+  let saved = read
+  for (const value of STORED_VALUES) {
+    const entry = waiting.find((e) => e.key === value.key)
+    if (!entry || !value.usable(entry.persisted_value, read, entry)) continue
+    if (sameValue(emptyAsNull(value.pick(read)), emptyAsNull(entry.persisted_value))) continue
+    saved = value.put(saved, entry.persisted_value)
+  }
+  return saved
+}
+
+/**
+ * The pending list with the values a Save is known to have stored, until the
+ * next read of the list confirms them: a listed key takes the stored value, a
+ * value the running configuration does not hold is added.
+ */
+function withStored(
+  waiting: PendingRestartEntry[] | undefined,
+  running: SandboxConfigResponse | undefined,
+  stored: Partial<SandboxConfigResponse>,
+): PendingRestartEntry[] | undefined {
+  let next = waiting
+  for (const { key, pick } of STORED_VALUES) {
+    const value = pick(stored)
+    if (value === undefined) continue
+    if (next?.some((e) => e.key === key)) {
+      next = next.map((e) => (e.key === key ? { ...e, persisted_value: value } : e))
+    } else if (running && !sameValue(emptyAsNull(pick(running)), emptyAsNull(value))) {
+      next = [...(next ?? []), { key, persisted_value: value, applied_value: pick(running), reason: 'apply_failed' }]
+    }
+  }
+  return next
+}
+
+/**
+ * True when the gateway itself answered that the write failed: a 500 with an
+ * ErrorResponse. That write has ended. A lost connection, or a 502, 503 or 504
+ * from something in front of the gateway, says nothing about it whatever its
+ * body holds; the write may still be running.
+ */
+function gatewayAnswered(err: unknown): boolean {
+  if (!isApiError(err) || err.status !== 500 || !err.body) return false
+  try {
+    return typeof (JSON.parse(err.body) as Partial<components['schemas']['ErrorResponse']> | null)?.error === 'string'
+  } catch {
+    return false
+  }
+}
+
 /** Card layout on top of the kit RadioGroupItem look: glyph left, text wraps. */
 const SANDBOX_OPTION_LAYOUT = 'items-start gap-[var(--space-2)] whitespace-normal p-[var(--space-2)]'
 
@@ -382,7 +496,8 @@ export function SandboxSection(): React.ReactElement {
 
   // ── Config query ──────────────────────────────────────────────────────────
   const {
-    data: configData,
+    data: runningConfig,
+    dataUpdatedAt: configReadAt,
     isLoading: configLoading,
     isError: configIsError,
     error: configError,
@@ -391,6 +506,39 @@ export function SandboxSection(): React.ReactElement {
     queryKey: ['sandbox-config'],
     queryFn: fetchSandboxConfig,
   })
+  // FR-012, FR-020: what the form shows as saved is the stored value, also
+  // while the gateway still runs the old one.
+  const pendingRestart = usePendingRestart()
+  const waiting = pendingRestart.entries
+  // A value that left the list is no longer waiting (a later save, a reload or
+  // a restart): the running configuration held here is older than that. Read
+  // it again; until the answer is here the stored value stays the saved one.
+  const listed = waiting.filter((e) => STORED_VALUES.some(({ key }) => key === e.key))
+  const [held, setHeld] = useState({ listed, left: [] as PendingRestartEntry[], readAt: configReadAt })
+  if (!sameValue(listed, held.listed) || (held.left.length > 0 && configReadAt !== held.readAt)) {
+    const before = configReadAt === held.readAt ? [...held.listed, ...held.left] : held.listed
+    setHeld({ listed, left: before.filter((e) => !listed.some(({ key }) => key === e.key)), readAt: configReadAt })
+  }
+  useEffect(() => {
+    if (held.left.length > 0) void queryClient.invalidateQueries({ queryKey: ['sandbox-config'] })
+  }, [held.left, queryClient])
+  // Stored values go into the list and into what is held of it: two updates,
+  // one after the other. The next read can drop a value before the list is
+  // rendered with it; without the second update the value from before the Save
+  // would then count as the saved one.
+  const noteStored = (running: SandboxConfigResponse | undefined, stored: Partial<SandboxConfigResponse>) => {
+    queryClient.setQueryData<PendingRestartEntry[]>(PENDING_RESTART_QUERY_KEY, (list) => withStored(list, running, stored))
+    setHeld((h) => ({
+      ...h,
+      listed: withStored(h.listed, running, stored) ?? h.listed,
+      left: withStored(h.left, undefined, stored) ?? h.left,
+    }))
+  }
+  const configData = useMemo(
+    () => runningConfig && savedConfigOf(runningConfig, [...waiting, ...held.left]),
+    [runningConfig, waiting, held.left],
+  )
+  const pathsWaiting = waiting.some((e) => e.key === 'sandbox.allowed_paths')
 
   // ── Mode state ─────────────────────────────────────────────────────────────
   const [currentMode, setCurrentMode] = useState<'enforce' | 'permissive' | 'off' | undefined>()
@@ -422,12 +570,11 @@ export function SandboxSection(): React.ReactElement {
   // error) does not list it, so a restart would not apply it: the --sandbox
   // start option or OMNIPUS_SANDBOX_MODE outranks the saved mode. The note
   // then says so instead of asking for a restart.
-  const pendingRestart = usePendingRestart()
   const modeOutranked =
     restartPending &&
     !pendingRestart.isLoading &&
     !pendingRestart.isError &&
-    !pendingRestart.entries.some((entry) => entry.key === 'sandbox.mode')
+    ![...pendingRestart.entries, ...held.left].some((entry) => entry.key === 'sandbox.mode')
 
   // ── ABI v4 banner state ────────────────────────────────────────────────────
   const [bannerDismissed, setBannerDismissed] = useState(() => {
@@ -493,11 +640,13 @@ export function SandboxSection(): React.ReactElement {
     setCurrentWorkspaceLimit(readWorkspaceLimit(data)?.value)
   }, [])
 
-  // After a "changed somewhere else" check the read becomes the saved
-  // configuration, but the sent drafts stay drafts (FR-012, FR-020).
-  const syncOverrideRef = useRef<SandboxConfigResponse | null>(null)
   // What the last Save sent (set by the part's write below).
   const sentRef = useRef<SandboxUpdateBody | null>(null)
+  // The same once that Save is known to be stored. Until then, and after any
+  // other outcome, what was sent stays a draft (FR-012, FR-020).
+  const storedSentRef = useRef<SandboxUpdateBody | null>(null)
+  // True when the gateway answered the last failed write (gatewayAnswered).
+  const answeredRef = useRef(false)
   // The page's drafts as of the last render, read when the saved
   // configuration changes (FR-010, FR-011, F03).
   const draftsRef = useRef<{
@@ -512,12 +661,11 @@ export function SandboxSection(): React.ReactElement {
   }>({})
   useEffect(() => {
     if (!configData) return
-    const incoming = syncOverrideRef.current ?? configData
-    syncOverrideRef.current = null
+    const incoming = configData
     // A new saved configuration replaces a field only when the field holds
     // no newer draft: a draft typed after the Save went out (not sent, or
     // different from what was sent) stays a draft (FR-010, FR-011, F03).
-    const sent = sentRef.current ?? {}
+    const sent = storedSentRef.current ?? {}
     const d = draftsRef.current
     const newer = <T,>(draft: { changed: boolean; value: T } | undefined, sentValue: T | undefined, same: (a: T, b: T) => boolean) =>
       !!draft && draft.changed && (sentValue === undefined || !same(draft.value, sentValue))
@@ -533,8 +681,8 @@ export function SandboxSection(): React.ReactElement {
       merged = { ...merged, ssrf: { ...merged.ssrf, allow_internal: d.ssrf!.value } } as SandboxConfigResponse
     }
     syncFromServer(merged)
-    setPathRestartedRows(new Set())
-  }, [configData, syncFromServer])
+    if (!pathsWaiting) setPathRestartedRows(new Set())
+  }, [configData, pathsWaiting, syncFromServer])
 
   // ── Drafts ────────────────────────────────────────────────────────────────
   const modeChanged = currentMode !== undefined && currentMode !== savedMode
@@ -606,56 +754,40 @@ export function SandboxSection(): React.ReactElement {
     write: ({ reauthToken }) => {
       const body = buildBody()
       sentRef.current = body
+      storedSentRef.current = null
+      answeredRef.current = false
       sentBeforeRef.current = configData ?? null
       setSaveError(null)
       setPathRowErrors({})
       setSsrfAdvancedErrors({})
-      return toWriteResponse(() => updateSandboxConfig(body, reauthToken))
+      return toWriteResponse(() =>
+        updateSandboxConfig(body, reauthToken).catch((err: unknown) => {
+          answeredRef.current = gatewayAnswered(err)
+          throw err
+        }),
+      )
     },
-    // C-6: PUT /security/sandbox-config does not record failed applies, so a
-    // read equal to the value before the Save never proves "not saved"; it
-    // stays unknown. A third value is "changed somewhere else" (FR-020).
+    // C-6: PUT /security/sandbox-config lists a stored value that is not in
+    // use before it answers. So once the gateway answered, a read equal to
+    // the value before the Save proves "not saved". Without an answer the
+    // write may still be running, and the result stays unknown. A third value
+    // is "changed somewhere else" (FR-020).
     check: async (): Promise<PartCheck> => {
       const sent = sentRef.current
       const before = sentBeforeRef.current
       if (!sent || !before) return { kind: 'unknown' }
-      type Item = {
-        key: string; label: string; draft: unknown; before: unknown; recorded: false
-        pick: (d: SandboxConfigResponse) => unknown
-        /** Writes a saved value into a configuration copy. */
-        put: (d: SandboxConfigResponse, v: unknown) => SandboxConfigResponse
-      }
-      const items: Item[] = []
-      const add = (key: string, label: string, draft: unknown, pick: Item['pick'], put: Item['put']) =>
-        items.push({ key, label, draft, before: pick(before), recorded: false, pick, put })
-      if (sent.mode !== undefined) {
-        add('sandbox.mode', 'Sandbox mode', sent.mode, (d) => d.mode, (d, v) => ({ ...d, mode: v } as SandboxConfigResponse))
-      }
-      if (sent.filesystem_model !== undefined) {
-        add('sandbox.filesystem_model', 'Filesystem model', sent.filesystem_model, (d) => d.filesystem_model,
-          (d, v) => ({ ...d, filesystem_model: v } as SandboxConfigResponse))
-      }
-      for (const k of WORKSPACE_LIMIT_KEYS) {
-        if (sent[k] !== undefined) {
-          add(`sandbox.${k}`, 'Shell workspace limit', sent[k], (d) => readWorkspaceLimit(d)?.value,
-            (d, v) => ({ ...d, [k]: v } as SandboxConfigResponse))
-        }
-      }
-      if (sent.allowed_paths !== undefined) {
-        add('sandbox.allowed_paths', 'Allowed folders', sent.allowed_paths, (d) => d.allowed_paths ?? [],
-          (d, v) => ({ ...d, allowed_paths: v } as SandboxConfigResponse))
-      }
-      if (sent.ssrf?.allow_internal !== undefined) {
-        add('sandbox.ssrf.allow_internal', 'Internal network addresses', sent.ssrf.allow_internal, (d) => d.ssrf?.allow_internal ?? [],
-          (d, v) => ({ ...d, ssrf: { ...d.ssrf, allow_internal: v } } as SandboxConfigResponse))
-      }
+      const items = STORED_VALUES.flatMap(({ key, label, pick, put }) => {
+        const draft = pick(sent as Partial<SandboxConfigResponse>)
+        return draft === undefined ? [] : [{ key, label, draft: emptyAsNull(draft), before: emptyAsNull(pick(before)), pick, put }]
+      })
       const fresh: { read: SandboxConfigResponse | null } = { read: null }
       const result = await checkFormPart(items, async (key) => {
         const read = fresh.read ?? (fresh.read = await fetchSandboxConfig())
         const item = items.find((i) => i.key === key)
         if (!item) throw new Error(`no saved-state read for ${key}`)
-        return item.pick(read)
+        return emptyAsNull(item.pick(read))
       })
+      if (result.kind === 'not-saved' && !answeredRef.current) return { kind: 'unknown' }
       if (result.kind === 'saved' && fresh.read) queryClient.setQueryData(['sandbox-config'], fresh.read)
       if (result.kind !== 'changed-elsewhere') return result
       // "Changed somewhere else": the saved configuration must be refreshed
@@ -669,19 +801,13 @@ export function SandboxSection(): React.ReactElement {
         return { kind: 'unknown' }
       }
       // A listed key's saved value is its persisted_value, not the running
-      // read (C-6), so the check's saved values are laid onto the read.
-      let saved = read
+      // read (C-6). What was sent stays a draft on top of it.
+      let elsewhere = {} as SandboxConfigResponse
       for (const item of items) {
-        if (item.key in result.saved) saved = item.put(saved, result.saved[item.key])
+        if (item.key in result.saved) elsewhere = item.put(elsewhere, result.saved[item.key])
       }
-      // The sent values stay drafts on top of the saved configuration.
-      const { ssrf: sentSsrf, ...sentTop } = sent
-      syncOverrideRef.current = {
-        ...saved,
-        ...sentTop,
-        ...(sentSsrf ? { ssrf: { ...saved.ssrf, ...sentSsrf } } : {}),
-      } as SandboxConfigResponse
-      queryClient.setQueryData(['sandbox-config'], saved)
+      queryClient.setQueryData(['sandbox-config'], read)
+      noteStored(read, elsewhere)
       return result
     },
     onOutcome: (outcome) => {
@@ -690,7 +816,19 @@ export function SandboxSection(): React.ReactElement {
       lastSaveRefusedRef.current = outcome.kind === 'not-saved'
       if (outcome.kind === 'saved' || outcome.kind === 'saved-not-in-use') {
         const body = outcome.body as SandboxConfigResponse | undefined
-        if (body && typeof body === 'object' && 'mode' in body) queryClient.setQueryData(['sandbox-config'], body)
+        // The reply leaves out what only a read reports (filesystem model,
+        // workspace limit and its lock): that stays as last read. The time of
+        // that read stays too, so held.left is kept until the next one.
+        if (body && typeof body === 'object' && 'mode' in body) {
+          queryClient.setQueryData<SandboxConfigResponse>(['sandbox-config'], (read) => ({ ...read, ...body }), {
+            updatedAt: queryClient.getQueryState(['sandbox-config'])?.dataUpdatedAt,
+          })
+        }
+        storedSentRef.current = sentRef.current
+        const stored = (sentRef.current ?? {}) as Partial<SandboxConfigResponse>
+        // Stored but not in use: the running configuration still differs.
+        const running = outcome.kind === 'saved-not-in-use' ? queryClient.getQueryData<SandboxConfigResponse>(['sandbox-config']) : undefined
+        noteStored(running, stored)
         if (sentRef.current?.allowed_paths && (outcome.kind === 'saved-not-in-use' || body?.requires_restart)) {
           setPathRestartedRows(new Set(sentRef.current.allowed_paths.map((_, i) => i)))
         }
@@ -1245,6 +1383,12 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
               <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-snug">
                 What an agent may READ and RUN. Neither option changes what it may WRITE —
                 writes stay inside the workspace and any folders you have mounted.
+              </p>
+              <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-snug">
+                Helpers that run on Claude Code, Codex or OpenCode are not restricted by this
+                sandbox. They can read and change any file your account can. Only Codex has a
+                sandbox of its own that limits what it can change; on Linux with this sandbox set
+                to Enforce, it runs without it.
               </p>
               <RadioGroup
                 orientation="vertical"

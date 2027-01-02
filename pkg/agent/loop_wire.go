@@ -581,7 +581,8 @@ func (rw *registerSharedToolsWire3) registerCoreTools(agent *AgentInstance) {
 			WorkspaceID: origin.WorkspaceID,
 			// FR-043: the tool's decision; a start is re-checked at
 			// dispatch and dequeue (FR-044).
-			Operation: busOperation(origin.Operation),
+			Operation:           busOperation(origin.Operation),
+			ExplicitSendMessage: true,
 		})
 	})
 	// Peer and reply forms (session-core U8): the router resolves the live
@@ -653,6 +654,7 @@ func (rw *registerSharedToolsWire3) registerHandoffAndSkills(agentID string, age
 		rw.allowReadPaths,
 	)
 	agent.Tools.RegisterReplacing(sendFileTool)
+	rw.rs.al.registerCreateImage(agent, rw.cfg, rw.allowReadPaths)
 	// #1449 FR-020: answer_request's files that are not workspace references
 	// are resolved with send_file's own file-access checks.
 	if t, ok := agent.Tools.Get("answer_request"); ok {
@@ -1025,6 +1027,7 @@ type registerSharedToolsWire3RegisterBrowserTools struct {
 	pool         *browser.BrowserPool
 	cfgSnapshot  browser.BrowserConfig
 	ssrfSnapshot *security.SSRFChecker
+	portSnapshot int
 	factory      func(key browser.BrowsingKey) (*browser.BrowserManager, error)
 	key          browser.BrowsingKey
 	keyErr       error
@@ -1032,7 +1035,7 @@ type registerSharedToolsWire3RegisterBrowserTools struct {
 
 // registerBrowserTools registers browser tools and manages browser lifecycle.
 func (rw *registerSharedToolsWire3) registerBrowserTools(agentID string, agent *AgentInstance) {
-	bw := &registerSharedToolsWire3RegisterBrowserTools{rw: rw, agentID: agentID}
+	bw := &registerSharedToolsWire3RegisterBrowserTools{rw: rw, agentID: agentID, portSnapshot: rw.cfg.Gateway.Port}
 
 	{
 		browserCfg, cfgErr := browser.DefaultConfig()
@@ -1086,14 +1089,8 @@ func (rw *registerSharedToolsWire3) registerBrowserTools(agentID string, agent *
 			// pkg/tools/browser/pool_ttl_config_reachability_test.go.
 			browserCfg.IdleCloseTTL = bw.rw.cfg.Tools.Browser.EffectiveIdleCloseTTL()
 			browserCfg.CacheTrimInterval = bw.rw.cfg.Tools.Browser.EffectiveCacheTrimInterval()
-			// ADR-085 BROWSER-FR-031a/FR-052: the LiveViewRegistry
-			// idle-release sweeper's window and the take-control
-			// enablement flag it reads on every tick — see
-			// browser.BrowserConfig's doc comments on both fields.
-			browserCfg.ControlIdleRelease = time.Duration(
-				bw.rw.cfg.Tools.Browser.EffectiveControlIdleReleaseSec(),
-			) * time.Second
 			browserCfg.TakeControlEnabled = bw.rw.cfg.Tools.Browser.TakeControlEnabled
+			browserCfg.LiveViewEnabled = bw.rw.cfg.Tools.Browser.LiveViewEnabled
 			// Start page: an operator override wins; otherwise default to
 			// the gateway's own served start page so a fresh tab lands
 			// somewhere branded and legible instead of about:blank (a blank
@@ -1177,15 +1174,8 @@ func (rw *registerSharedToolsWire3) registerBrowserTools(agentID string, agent *
 			// localhost:<gateway.port> there too — the blanket-loopback
 			// widening the ADR rejected. CloneWithGatewayOrigin returns an
 			// independent checker sharing the singleton's block-lists/allowlist
-			// but carrying its own exception. The SSRF-disabled branch already
-			// mints a fresh per-agent checker, so it takes the exception directly.
-			var browserSSRF *security.SSRFChecker
-			if bw.rw.rs.al.ssrfChecker != nil {
-				browserSSRF = bw.rw.rs.al.ssrfChecker.CloneWithGatewayOrigin("localhost", bw.rw.cfg.Gateway.Port)
-			} else {
-				browserSSRF = security.NewSSRFChecker(nil)
-				browserSSRF.AllowGatewayOrigin("localhost", bw.rw.cfg.Gateway.Port)
-			}
+			// but carrying its own exception.
+			browserSSRF := bw.rw.rs.al.browserAddresses.CloneWithGatewayOrigin("localhost", bw.rw.cfg.Gateway.Port)
 
 			// browser_evaluate registration: the tool is ALWAYS registered,
 			// on every agent, regardless of this flag — registration has
@@ -1375,6 +1365,7 @@ func (bw *registerSharedToolsWire3RegisterBrowserTools) createBrowserManager(key
 		return nil, err
 	}
 	m.AttachPool(bw.pool, key)
+	m.SetAddressRules(bw.rw.rs.al.browserAddresses, bw.portSnapshot)
 	return m, nil
 }
 
@@ -1643,6 +1634,14 @@ func (rw *registerSharedToolsWire3) registerSkillTool(agentID string, agent *Age
 			if agent.DocumentRuntime != nil {
 				skillTool.SetDocumentRuntime(*agent.DocumentRuntime)
 			}
+			skillTool.SetInstructionFilter(func(text string) string {
+				// Redact the whole body regardless of length before a page cut
+				// can split a configured sensitive value across two results.
+				if cfg := rw.rs.al.GetConfig(); cfg != nil && cfg.Tools.IsFilterSensitiveDataEnabled() {
+					return cfg.SensitiveDataReplacer().Replace(text)
+				}
+				return text
+			})
 			skillTool.SetResolver(
 				// load resolves slug for the acting agent through the full
 				// per-shelf grant model (ADR-072 D4/D4.1, via
@@ -2045,6 +2044,9 @@ func (al *AgentLoop) wirePlanToolsForAgent(agent *AgentInstance, planStore *plan
 			return nil, errors.New(
 				"plan engine is not installed — the plan cannot be stopped")
 		}
+		// The plan engine also serves the human Stop button, but this call
+		// is from the agent tool. Its session fan-out keeps checklists open.
+		ctx = context.WithValue(ctx, preserveScratchpadOnStop{}, true)
 		return pe.StopPlan(ctx, planID, userID, channel)
 	})
 	agent.Tools.RegisterReplacing(planStop)

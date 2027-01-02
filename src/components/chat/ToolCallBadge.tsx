@@ -4,13 +4,17 @@ import type { MarshalErrorResult } from '@/lib/ws'
 import { cn } from '@/lib/utils'
 import { DisclosureRow } from '@/components/ui/disclosure-row'
 import { humanizeToolName } from '@/lib/humanizeToolName'
+import { browserActivityLine } from '@/lib/browserActivityLine'
 import { savedResultText } from '@/lib/savedToolResult'
+import { withoutOmnipusNote } from '@/lib/untrustedToolContent'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
-import { shouldRenderToolCall } from '@/lib/toolVisibility'
+import { showsDetailRow } from '@/lib/detail-level'
+import { rendersCompactToolLine, shouldRenderToolCall } from '@/lib/toolVisibility'
 import { getToolBadgeStatusConfig, type ToolBadgeStatusConfig } from '@/lib/toolStatusConfig'
 import { detectToolResultSentinels } from './tools/toolResultSentinels'
 import { SetGoalCardBlock, partStatusFromToolCallStatus } from './tools/SetGoalToolUI'
 import { isTaskToolName, TaskToolCardBlock } from './tools/TaskToolUI'
+import { ToolCallCompactLine, ToolCallRawDetails } from './tools/GenericToolCall'
 
 interface ToolCallBadgeProps {
   toolCall: ToolCall & { call_id: string }
@@ -34,21 +38,21 @@ function isMarshalErrorResult(value: unknown): value is MarshalErrorResult {
 export function ToolCallBadge({ toolCall }: ToolCallBadgeProps) {
   const [expanded, setExpanded] = useState(false)
 
-  // Client-side render gate (verbose-chat off by default): hides noisy
-  // background infra calls (ToolSearch, background-bash dispatch/poll/read,
-  // and every delegate action) unless the user has opted into verbose chat,
-  // via shouldRenderToolCall — this component's ONE caller is MessageItem's
+  // Client-side render gate (verbose-chat off by default): hides the calls
+  // another surface already covers (every delegate action, a successful
+  // show_to_user, the raw set_goal chip) unless the user has opted into
+  // verbose chat, via shouldRenderToolCall — this component's ONE caller is MessageItem's
   // historical/live list (ADR-091 D10 deleted SubagentBlock, this badge's
   // other former caller, along with the ActivityPanel step list it fed —
   // see toolVisibility.ts's header comment). shouldRenderToolCall's
   // error/marshal-failure override is per-tool-class (see that function's
-  // doc comment): ToolSearch still forces visible on error. Every delegate
+  // doc comment): show_to_user still forces visible on error. Every delegate
   // action is hidden in the non-verbose thread (spec D2) — isError is not
   // consulted, and the grey event line is the surface. Verbose chat shows
-  // every delegate badge. Background-bash does not consult isError either
-  // (that failure is left to the calling agent's own response text). Must
-  // sit after every hook above and before the JSX return (Rules of Hooks).
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  // every delegate badge. Must sit after every hook above and before the
+  // JSX return (Rules of Hooks).
+  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
+  const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
   const marshalErr = isMarshalErrorResult(toolCall.result)
   // F1: the three structured-failure sentinels (delegation-denied,
   // file-exists refusal, permission-denied) are detected by the ONE shared
@@ -60,7 +64,8 @@ export function ToolCallBadge({ toolCall }: ToolCallBadgeProps) {
   // live/replay path does, instead of a generic red "Failed".
   const sentinels = detectToolResultSentinels(toolCall.result)
   // A reloaded result is the saved { text } envelope; the Result pane shows its text, as live (#2059).
-  const resultText = savedResultText(toolCall.result)
+  const shownResult = withoutOmnipusNote(toolCall.tool, toolCall.result)
+  const resultText = savedResultText(shownResult)
   // ADR-082 D9 review S11: a `set_goal` call in this historical list used to
   // fall into shouldRenderToolCall's hide-by-default `set_goal` case and
   // vanish. Route it to the same dedicated UI the top-level thread uses: the
@@ -116,6 +121,18 @@ export function ToolCallBadge({ toolCall }: ToolCallBadgeProps) {
     sentinels.statusConfig ?? getToolBadgeStatusConfig(toolCall.status, { durationMs: toolCall.duration_ms })
   const isRunning = toolCall.status === 'running'
 
+  // §12.2 L6 at Normal: one compact line naming the tool, without the
+  // duration (timings are row L10, Verbose and Debug only).
+  if (rendersCompactToolLine(toolCall.tool, detailLevel, toolCall.params as Record<string, unknown> | undefined)) {
+    return (
+      <ToolCallCompactLine
+        toolName={toolCall.tool}
+        label={humanizeToolName(toolCall.tool)}
+        isCancelled={toolCall.status === 'cancelled'}
+      />
+    )
+  }
+
   return (
     // Flat text-line design (ticket "Tool components in chat", P2): no
     // border, no surface fill, no rounded frame, no overflow-hidden — the
@@ -138,10 +155,10 @@ export function ToolCallBadge({ toolCall }: ToolCallBadgeProps) {
           data-testid="tool-call-toggle"
         >
           {config.indicator}
-          <span className="text-[var(--color-secondary)] font-medium">
-            {humanizeToolName(toolCall.tool)}
+          <span className="min-w-0 truncate text-[var(--color-secondary)] font-medium">
+            {browserActivityLine(toolCall.tool, toolCall.params) ?? humanizeToolName(toolCall.tool)}
           </span>
-          <span className={cn('text-[var(--color-muted)]')}>{config.label}</span>
+          <span className={cn('shrink-0 text-[var(--color-muted)]')}>{config.label}</span>
         </DisclosureRow>
       </div>
 
@@ -181,7 +198,7 @@ export function ToolCallBadge({ toolCall }: ToolCallBadgeProps) {
               >
                 {typeof resultText === 'string'
                   ? resultText
-                  : JSON.stringify(toolCall.result, null, 2)}
+                  : JSON.stringify(shownResult, null, 2)}
               </pre>
             </div>
           )}
@@ -190,6 +207,7 @@ export function ToolCallBadge({ toolCall }: ToolCallBadgeProps) {
           )}
         </div>
       )}
+      <ToolCallRawDetails record={{ ...toolCall }} />
     </div>
   )
 }

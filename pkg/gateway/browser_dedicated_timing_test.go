@@ -89,7 +89,8 @@ func TestDedicatedTimingReportsMergedRangeAndOldestArrival(t *testing.T) {
 		require.Same(t, source, in.SourceContext)
 		return nil
 	}, func() webrtc.InputQueueTiming { return queued })
-	sink(source, "fixture-viewer", []byte(`{"type":"browser_input","kind":"wheel","input_epoch":7,"control_epoch":3,"reliable_seq":41}`))
+	tabID := activeInputTabID2334(t, f.manager, "panel")
+	sink(source, "fixture-viewer", inputWithTestTab2334(t, `{"type":"browser_input","kind":"wheel","input_epoch":7,"control_epoch":3,"reliable_seq":41}`, tabID))
 	select {
 	case record := <-capture.records:
 		require.Equal(t, int64(41), record["reliable_seq"], "merged wire identity remains the first sequence")
@@ -199,7 +200,7 @@ func (h *dedicatedTimingLog) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h *dedicatedTimingLog) WithGroup(string) slog.Handler      { return h }
 
 func TestDedicatedTimingReportsRealLiveRefusal(t *testing.T) {
-	f := newHandlerContextFixture(t, false)
+	f := newChangedTabTimingFixture(t)
 	t.Setenv("OMNIPUS_BROWSER_INPUT_TIMING", "1")
 	capture := &dedicatedTimingLog{records: make(chan map[string]any, 8)}
 	previous := slog.Default()
@@ -207,12 +208,18 @@ func TestDedicatedTimingReportsRealLiveRefusal(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	source, err := withWebRTCInputRoute(f.original, f.manager, "panel", nil)
 	require.NoError(t, err)
-	// Missing capture claim must reach real live admission and fail before CDP.
-	newWebRTCContextInputSink(true)(source, "fixture-viewer", []byte(`{"type":"browser_input","kind":"text","text":"PRIVATE","input_epoch":7,"control_epoch":3,"reliable_seq":41}`))
+	// Name the tab still attached to the view. The manager has selected the
+	// other tab, so real live admission must refuse before CDP.
+	tabs, active, err := f.manager.ListTabs("panel")
+	require.NoError(t, err)
+	require.Len(t, tabs, 2)
+	require.Equal(t, 1, active)
+	require.NotEmpty(t, tabs[0].ID)
+	newWebRTCContextInputSink(true)(source, "fixture-viewer", inputWithTestTab2334(t, `{"type":"browser_input","kind":"text","text":"PRIVATE","input_epoch":7,"control_epoch":3,"reliable_seq":41}`, tabs[0].ID))
 	select {
 	case record := <-capture.records:
 		require.Equal(t, "text", record["kind"])
-		require.Equal(t, "benign_rejection", record["outcome"])
+		require.Equal(t, "dispatch_error", record["outcome"])
 		offsets, ok := record["stage_offsets_ms"].(map[string]float64)
 		require.True(t, ok)
 		require.Contains(t, offsets, "live_entry")

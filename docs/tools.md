@@ -32,12 +32,25 @@ When an agent calls `list_jobs`, completed and failed jobs are hidden by default
 
 An agent sees common tools directly and searches the rest when a task calls for one. If it does not reach for a tool, name it in your request.
 
+**Long skill instructions.** When `Skill` returns only part of the instructions, it gives the next character offset at the top and bottom of the result. The agent calls `Skill` again with the same `name` and the indicated `offset`, and reads through the end before starting the work. Offsets start at zero and count Unicode characters in the instruction text, not bytes or the skill’s metadata.
+
+Chat cleanup leaves freshly loaded skill instructions intact for the next model request. To make room, it can trim older messages or shorten other tool results. When cleanup shortens a result in place, it keeps the original text if the replacement, including the recall notice, would be as long or longer.
+
 ## When you would use it
 
 - An agent is using a tool you do not want it to use — deny the tool.
 - A tool is risky enough that you want to confirm each use — set it to Ask.
 - You connected a new server and need to decide who may use its tools.
 - You scheduled recurring work and nobody will be present to answer approval prompts.
+
+## When tool calls run together
+
+In a native chat or helper, independent calls can overlap when the model sends them in the **same response**. For example, two different web searches or reads of two different notes can run together. Calls sent in separate responses do not form a group. Workers that use an external command-line tool follow that tool's own rules.
+
+- **Related work stays in order.** Two edits to the same file run in the order the model sent them. If the model sends a file write followed by a folder listing, the listing waits for the write. Shell calls (`bash`) run one at a time within a response. An agent can start a permitted long command with `run_in_background` so the shell job can continue while the agent does other work.
+- **The chat can show several calls running under one reply.** Results are saved and shown in the order the calls were sent, and go back to the model in that order. A later call can finish first and still wait for an earlier call before its result appears.
+- **Permissions and limits are unchanged.** If a call needs your approval, the request appears after earlier calls have settled. No later call starts while the approval is waiting. For a tool from a connected server, the server must explicitly mark it read-only for the call to be eligible to overlap. That hint does not grant permission. The [tool-call limit](agents.md#how-to-lower-one-agents-tool-call-limit) still counts rounds, not the number of calls within a round.
+- **A new message and Stop do different things.** A new instruction can redirect the current turn after calls that have begun are handled. Stop prevents new calls in the current turn and does not undo work already done. See [Stop and redirect commands](using-omnipus-ui.md#stop-and-redirect-commands) for what happens to helpers and background jobs.
 
 ## How to change an agent's tool access
 
@@ -66,7 +79,7 @@ Auto-approve and God Mode are not set here: the **Open Settings** link at the to
 
 ### What the model sees
 
-Each tool and skill also has a level: **Hidden** (never sent up front; search can still find it), **Name only** (the name, no description), **Name and short description** (the name and one line) or **Full** (the whole definition, every turn). A few tools an agent needs to work are always loaded; their row says so instead of offering a level. The levels replace the old **Load tools on demand** switch, which is gone from Settings → Limits.
+Each tool and skill also has a level: **Hidden** (never sent up front; search can still find it), **Name only** (the name, no description), **Name and short description** (the name and one line) or **Full** (the whole definition, every turn). A few tools an agent needs to work are always loaded; their row says so instead of offering a level. On a new installation `request_secret`, the card for a login or another secret, starts at **Full**; an update leaves a level that is already saved as it is. The levels replace the old **Load tools on demand** switch, which is gone from Settings → Limits.
 
 ## Default tool sets for main agents and workers
 
@@ -77,6 +90,16 @@ A **Main** agent talks with you in chats and rooms. A **Worker** runs delegated 
 Both `list_secrets` and `request_secret` are implemented built-in tools. Main agents (Mia, Jim, Omnipus and custom mains) allow both by default; workers allow `list_secrets` and deny `request_secret`. Listing returns names and metadata, never secret values: ordinary agents see only their own private variables in the current workspace, while Omnipus sees all stored references. `read_conversation` in the table below is still reserved for a later implementation and cannot be called yet.
 
 `request_secret` opens a secure card in an interactive web conversation. Enter the value on the card, never in chat or a tool argument. Channel-triggered turns and unattended runs cannot open a card, even in God Mode. Ordinary helpers must ask their parent; a helper with permission under an Omnipus-rooted conversation can show its card in the Omnipus main chat. Submitting stores a version for the destination shown on the card and lets the agent continue with reference names only. Storing an integration secret does not select it for use: that still needs the integration's approved configuration tool. See [Entering a secret from a chat](security.md#entering-a-secret-from-a-chat).
+
+`create_image` makes a picture from a description, or changes up to four existing pictures into a new one. It uses the image model chosen in **Settings**. On a new installation every agent you chat with has it, except Omnipus. On an existing installation Omnipus can make pictures too. Set the tool to Deny for Omnipus if you don't want that. The picture is saved as a new file in the folder `images` of the agent's working folder; no file is replaced. The tool is allowed by default and runs without an approval card. So an agent that works alone, for example in a scheduled task, can make pictures without a question, and each picture can cost money with your image provider.
+
+You can change the setting of `create_image` for one agent or for everyone. What each setting does:
+
+- **Deny:** the agent can't make pictures.
+- **Ask, with Auto-approve on:** the agent still makes pictures without an approval card. Auto-approve runs `create_image` whatever the description is.
+- **Ask, with Auto-approve off:** the normal approval rules apply. A picture needs your approval on a card, unless a time choice you made on an earlier `create_image` card is still running. After **Allow for 1 hour**, **3 hours** or **1 day**, that agent makes pictures without a card until the time choice ends, and each of them can cost money. A scheduled task or another run that nobody watches has no one to approve a card, so a call that needs one is refused there.
+
+To stop pictures you did not ask for, use Deny, or use Ask and turn Auto-approve off. Turning Auto-approve off does not end a time choice that is still running. It ends when its time is up or when Omnipus restarts. To end it at once, set `create_image` to Deny for that agent or for everyone: a change of the tool's stored permission ends it. Then set the tool back to Ask if you want cards again. See [What a time choice covers](security.md#what-a-time-choice-covers).
 
 | Tool or group | Main | Worker |
 |---|---|---|
@@ -94,11 +117,13 @@ Both `list_secrets` and `request_secret` are implemented built-in tools. Main ag
 | Find, read and load skills and tools: `Skill`, `ToolSearch`, `find_skills`, `list_skills`, `get_skill` | Allow | Allow |
 | Change a skill: `edit_skill` (copy, delete a file, delete, restore). A new or edited skill file is written with `write_file`, `edit_file` or `append_file`, which inside a skill folder follows the stricter of its own setting and `edit_skill`; Auto-approve always asks there | Ask | Ask |
 | Search and open the web: `search_web`, `fetch_url` | Allow | Allow |
-| Browser tools, except file upload | Allow | Allow |
+| Browser tools, except the two below | Allow | Allow |
 | Upload a file to a website: `browser_upload_file` | Ask | Ask |
+| Save, load, sign out or delete a website sign-in: `browser_login` | Ask | Ask |
 | Read and find files: `read_file`, `list_directory`, `grep`, `list_mounts`, `library_list`, `library_read` | Allow | Allow |
 | Write and send files: `write_file`, `edit_file`, `append_file`, `send_file` | Allow | Allow |
 | Open the Library beside this chat: `show_to_user` (Main Allow, Worker Off) | Allow | Off |
+| Create and change pictures: `create_image` | Allow | Allow |
 | Request access to a folder: `request_mount` | Ask | Ask |
 | Serve a web preview: `serve_web` | Allow | Allow |
 | Read mail, draft messages and read or download received attachments: `read_inbox`, `search_email`, `read_message`, `create_email_draft`, `list_email_attachments`, `read_email_attachment`, `download_email_attachment` | Allow | Allow |
@@ -107,6 +132,10 @@ Both `list_secrets` and `request_secret` are implemented built-in tools. Main ag
 | Ask you for a secret: `request_secret` | Allow | Off — the main agent requests it on the worker's behalf |
 | List and read workspace details: `list_workspaces`, `get_workspace` | Allow | Allow |
 | Set up an execution environment: `environment_setup` | Ask | Ask |
+
+`browser_steps` runs up to 25 browser steps in one call. Each step needs its own tool permission. The call is refused before it starts if a step is denied, or if it still needs your approval because neither Auto-approve nor an earlier approval covers it. Permissions are checked again before each step; sending a message can interrupt the batch. A step that fails or is only half done, such as a form that a dialog interrupts, stops the rest. A batch has 3 minutes in total. If it stops early, look at its result before you let the agent repeat anything: it says which steps are done, not finished or not run.
+
+On a new installation, uploads and saved browser sessions are set to Ask; page scripts (`browser_evaluate`) are set to Allow for agents allowed to browse. Auto-approve lets those Ask calls run without a card. Turning it off does not change Allow or Deny.
 
 **Skill installs ask by default.** On a new installation the global policy for `install_skill` is Ask, so a person approves each install (it still asks under Auto-approve). An installation that already saved Allow keeps it.
 
@@ -177,7 +206,7 @@ On the approval card, **Approve Once** runs the call and remembers nothing. **Al
 
 **Auto-approve** sits on top of Ask. It never changes a tool set to Allow or Deny. When it is on, a tool set to Ask skips the card for calls Omnipus can judge safe and still shows it for the rest — this now works with or without a kernel sandbox (changed 2026-09-24). Without a kernel sandbox, shell commands ask first, except read-only ones and commands an operator rule allows; see [security](security.md#auto-approve-and-the-kernel-sandbox) for what that means in practice. It is on by default, and you can turn it off globally, for one agent, or for one chat.
 
-Under Auto-approve, most tools run without a card. Reading, listing and searching files (`read_file`, `list_directory`, `grep`) run anywhere outside Omnipus's protected files, so `read_file` of `/etc/hosts` runs. Writing keeps the workspace rule: `write_file`, `edit_file` and `append_file` run only when every path is inside the workspace or a mounted folder, so `write_file` to `notes/plan.md` runs while `write_file` to your Desktop asks. The registered tools on the always-ask list keep asking when their effective policy is Ask, even with Auto-approve on, including `set_agent_permissions`, `delete_task`, `send_email`, `set_config`, `browser_evaluate` and `install_skill`. God Mode removes global Ask; a per-agent Ask or Deny still applies. `send_message` and `send_file` are **not** on that list: messages, and files from inside the workspace, go out to chat channels with no card. show_to_user is allowed by default and Omnipus does not have it. The shell has its own checks: it asks for writes outside the workspace and for network access. See [security](security.md) for the full list and the shell details.
+Under Auto-approve, most tools run without a card. Reading, listing and searching files (`read_file`, `list_directory`, `grep`) run anywhere outside Omnipus's protected files, so `read_file` of `/etc/hosts` runs. Writing keeps the workspace rule: `write_file`, `edit_file` and `append_file` run only when every path is inside the workspace or a mounted folder, so `write_file` to `notes/plan.md` runs while `write_file` to your Desktop asks. The registered tools on the always-ask list keep asking when their effective policy is Ask, even with Auto-approve on, including `set_agent_permissions`, `delete_task`, `send_email`, `set_config` and `install_skill`. God Mode removes global Ask; a per-agent Ask or Deny still applies. `send_message` and `send_file` are **not** on that list: messages, and files from inside the workspace, go out to chat channels with no card. show_to_user is allowed by default and Omnipus does not have it. The shell has its own checks: it asks for writes outside the workspace and for network access. See [security](security.md) for the full list and the shell details.
 
 The **Under Auto** column in the [built-in tool catalog](reference/built-in-tools.md) shows, for every built-in tool, **Runs**, **Runs if inside workspace** or **Asks**. The same answer appears as a small marker — **Auto: runs**, **Auto: runs inside workspace** or **Auto: asks** — next to each tool set to Ask in an agent's **Tools & Permissions** panel. `bash` has no marker, because it has its own checks.
 
@@ -249,13 +278,15 @@ To connect one:
 3. Choose **A network address** (an https address, for hosted services) or **A local program** (a command that runs on your server). A local program first asks "This runs a program on your server", with **Use a network address instead** as the main button.
 4. Save. The service appears as its own group on the tab, and every tool it has, now or later, starts at Ask unless a broader global rule already covers it.
 
-Each service's group header has an on/off switch that acts at once, **Test** (connects and counts its tools), **Edit** and **Remove**. Remove asks "Remove this service? Agents that use it lose its tools." first. A service that cannot connect shows the reason inside its group, with **Retry** and **Edit**.
+Each service's group header has an on/off switch that acts at once, **Test** (checks whether the service answers and counts its tools; a service that is switched off stays off), **Edit** and **Remove**. Remove asks "Remove this service? Agents that use it lose its tools." first. Removing a service also removes its assignment and its saved permissions from every agent. Omnipus deletes its downloads too, unless a service with the same name has been added again, and its stored secrets, except those that your settings still use. If the message says that the server could not be disconnected or that something could not be deleted, select **Retry** in the message to finish. If you have added a service with the same name again, Retry changes nothing and that service stays. If the message offers no **Retry**, check the list, which is loaded again. If the list could not be loaded, select **Retry** above it first; until then, the services in it cannot be changed. Then select **Remove** again if the service is still there. After a restart, Omnipus no longer remembers what was left, and it can stay in the data folder. If you add it again, assign it to your agents and set its permissions again. If the message says that the server was removed but the running agents could not be refreshed, restart Omnipus before you add the service again. A service that cannot connect shows the reason inside its group, with **Retry** and **Edit**.
+
+When you use **Test** or **Retry** on a local program, its group says it is starting and that the first download can take up to 2 minutes. The message stays visible if you close the group and disappears when the test ends.
 
 While `gateway.dev_mode_bypass` is on, the **External tools (MCP)** tab disables **Add service**, the on/off switch, **Test**, **Edit**, **Remove**, and **Retry**. The tab explains why and still lists services and their tools. The REST API also refuses direct requests to add, edit, delete, or test an MCP server, including turning one on or off. See [troubleshooting](troubleshooting.md#every-request-returns-401-unauthorized).
 
 Server tools carry the server's name, so you can tell where a tool came from. In an agent's **Tools & Permissions** panel, they sit in their own group under that name. One Allow, Ask or Deny control covers every tool from that server. Existing global policies still apply: the stricter-wins rule is the same as for any other tool.
 
-From a script, `GET /api/v1/mcp-servers` answers to the gateway's command-line token (sent as `Authorization: Bearer <token>`) as well as to a signed-in session; without either it answers 401.
+From a script, `GET /api/v1/mcp-servers` answers to the gateway's command-line token (sent as `Authorization: Bearer <token>`) as well as to a signed-in session; without either it answers 401. `PUT /api/v1/config` refuses a `tools.mcp` section that leaves out a service you have added, also one that is switched off, and then saves nothing: send all services along, or leave `mcp` out. To remove a service, use `DELETE /api/v1/mcp-servers/{id}`.
 
 ### Loaded tools stay with the conversation
 

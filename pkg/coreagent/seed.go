@@ -88,6 +88,7 @@ var allStaticToolNames = []string{
 	// and custom agents, explicit Deny for Omnipus and the hidden system
 	// agents. Lands with the ceiling entry in pkg/config/defaults.go.
 	"preview_document",
+	"create_image",
 	// request_mount (ADR-063 FR-7.2): seeded "ask" everywhere — the whole
 	// point is that the operator approves each folder.
 	"request_mount",
@@ -186,11 +187,6 @@ var allStaticToolNames = []string{
 	// Landing this line alone ships tools that are registered, listed in the
 	// catalog, and refuse every call on every agent, with no signal anywhere.
 	// See the capability spec §2.5.
-	//
-	// browser_upload_file's NAME is here while its REGISTRATION is held by
-	// FR-029 (issue #659). Held means unregistered, not unseeded: the catalog
-	// drift test compares this literal against the metadata catalog, and a
-	// seeded name with no registration is inert.
 	"browser_select_option", "browser_press_key", "browser_hover",
 	"browser_snapshot", "browser_upload_file",
 	// ADR-075 D2 Stream C — the dialog recovery verb. Same one-commit rule as
@@ -202,14 +198,17 @@ var allStaticToolNames = []string{
 	// and the tool whose entire job is to un-wedge a tab is the worst possible
 	// one to ship silently inert.
 	"browser_handle_dialog",
-	// browser_handover (ADR-085 BROWSER-FR-046/FR-051, C-70): the agent's own
-	// stand-down verb — defers its own browser calls and hands the wheel to
-	// the operator. Registered here, in Mia/Jim/Ava's role defaults and in
+	// browser_handover (ADR-085 BROWSER-FR-046/FR-051, C-70): the agent asks
+	// the person to do something in the browser. Registered here, in Mia/Jim/Ava's role defaults and in
 	// pkg/config/defaults.go's ceiling, all in one commit — the same
 	// one-commit rule as the block above: an unnamed override key here
 	// PANICS validateOverrideKeys at boot, and landing this name alone ships
 	// a tool that resolves deny on every agent with no signal anywhere.
 	"browser_handover",
+	// Website logins, and several browser steps in one call. Same one-commit
+	// rule as above: the ceiling, the role defaults and the gateway's
+	// known-tool set name them too.
+	"browser_login", "browser_steps",
 
 	// Sysagent management tools.
 	"create_workspace", "update_workspace", "delete_workspace", "list_workspaces", "get_workspace",
@@ -971,8 +970,8 @@ func NewCustomAgentToolsCfg() *config.AgentToolsCfg {
 				"edit_skill":  ask,
 				"search_web":  allow,
 				"fetch_url":   allow,
-				// A browsing agent can also recover dialogs and hand over
-				// the browser. Upload alone keeps its consent gate.
+				// A browsing agent can also recover dialogs and ask the
+				// person for help in the browser. Upload and website logins ask.
 				"browser_navigate":      allow,
 				"browser_click":         allow,
 				"browser_type":          allow,
@@ -991,6 +990,8 @@ func NewCustomAgentToolsCfg() *config.AgentToolsCfg {
 				"browser_handle_dialog": allow,
 				"browser_handover":      allow,
 				"browser_upload_file":   ask,
+				"browser_login":         ask,
+				"browser_steps":         allow,
 				"read_file":             allow,
 				"preview_document":      allow,
 				"list_directory":        allow,
@@ -1004,6 +1005,7 @@ func NewCustomAgentToolsCfg() *config.AgentToolsCfg {
 				"edit_file":     allow,
 				"append_file":   allow,
 				"send_file":     allow,
+				"create_image":  allow,
 				"show_to_user":  allow,
 				"request_mount": ask,
 				"serve_web":     allow,

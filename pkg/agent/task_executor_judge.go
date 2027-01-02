@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
@@ -177,6 +179,13 @@ func (te *TaskExecutor) writeJudgeVerdictTranscript(t *task.Task, taskSessionID 
 	te.agentLoop.deliverGoalVerdictUpward(context.Background(), taskSessionID, verdict)
 }
 
+// runEndReason says why a run ended besides its result, for the two endings that
+// need it.
+type runEndReason struct {
+	cancel task.CancelReason // a person stopped the run
+	agent  string            // the agent itself reported that it cannot go on: its reason
+}
+
 // completeTaskWithResult marks task t terminal — Done when success is true,
 // Failed otherwise — with the given result text, archives its session (if
 // any), and runs the shared post-completion hooks (status-changed event,
@@ -210,13 +219,18 @@ func (te *TaskExecutor) writeJudgeVerdictTranscript(t *task.Task, taskSessionID 
 // (belt-and-suspenders) rather than relying solely on that earlier,
 // separately-timed re-check. Returns whether the write actually landed.
 //
-// cancelReason is optional and used only by a person's Stop of the run
-// (endTaskStoppedTurn, #2181 F1): a non-empty first value is written in the
-// same terminal write; any further values are ignored.
+// because is optional; any further values are ignored. Its cancel reason, used
+// only by a person's Stop of the run (endTaskStoppedTurn), is written
+// in the same terminal write. Its agent reason is only passed on to the
+// notification (publishTaskOutcome).
 func (te *TaskExecutor) completeTaskWithResult(
 	t *task.Task, taskSessionID string, expected task.Status, success bool, result string, run *activeRun,
-	cancelReason ...task.CancelReason,
+	because ...runEndReason,
 ) (applied bool) {
+	var why runEndReason
+	if len(because) > 0 {
+		why = because[0]
+	}
 	status := task.StatusDone
 	if !success {
 		status = task.StatusFailed
@@ -232,8 +246,8 @@ func (te *TaskExecutor) completeTaskWithResult(
 		Result:      &result,
 		CompletedAt: &now,
 	}
-	if len(cancelReason) > 0 && cancelReason[0] != "" {
-		patch.CancelReason = &cancelReason[0]
+	if why.cancel != "" {
+		patch.CancelReason = &why.cancel
 	}
 	final, uerr := te.store.UpdateIfStatus(t.ID, expected, patch)
 	if uerr != nil {
@@ -311,7 +325,7 @@ func (te *TaskExecutor) completeTaskWithResult(
 	te.recordEvidenceBoundary(final)
 	te.onTaskCompleteAfterUpwardDelivery(final)
 	te.notifySourceChannel(final)
-	te.publishTaskOutcome(final, result)
+	te.publishTaskOutcomeForRun(final, result, run, why.agent)
 	return true
 }
 
@@ -535,9 +549,13 @@ func (te *TaskExecutor) deliverTaskCompletionUpward(ctx context.Context, t *task
 			}
 			break
 		}
+		text := header + "\n\n" + t.Result
+		if outcome == steer.OutcomeFailed && te.isCalendarRun(t, run) {
+			text = scheduledFailureNotice(t.Title, t.Result)
+		}
 		if err := sm.FromSessionMessageError(generated.SessionMessageError{
 			MessageId: t.ID, SessionId: t.SessionID, CreatedAt: now, Depth: 1,
-			SenderIdentity: t.AgentID, Fatal: true, Text: header + "\n\n" + t.Result,
+			SenderIdentity: t.AgentID, Fatal: true, Text: text,
 		}); err != nil {
 			te.recordNoticeLossAll(t, run, "the notice could not be encoded: "+err.Error())
 			return
@@ -567,6 +585,29 @@ func (te *TaskExecutor) deliverTaskCompletionUpward(ctx context.Context, t *task
 		}
 		reportUndeliveredWake("steer: task completion", event, recipient, generation, delivery)
 	}
+}
+
+// isCalendarRun uses the run's captured trigger, not the task's current schedule.
+func (te *TaskExecutor) isCalendarRun(t *task.Task, run *activeRun) bool {
+	te.origins.mu.Lock()
+	origin := te.origins.m[t.ID]
+	te.origins.mu.Unlock()
+	return origin.calendar() && origin.sessionID == t.SessionID && origin.runID == run.runID
+}
+
+const scheduledFailureNoticePrefix = "Notice from Omnipus, not from the person: the scheduled task "
+
+func scheduledFailureNotice(title, reason string) string {
+	// Like the title, quote and escape reasons that can break out of the
+	// sentence. Keep a plain, single-sentence reason as written.
+	plain := strings.TrimSuffix(reason, ".")
+	if plain == "" || strings.IndexFunc(plain, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r) && !strings.ContainsRune(" ,:'_-", r)
+	}) >= 0 {
+		plain = strconv.Quote(reason)
+	}
+	return fmt.Sprintf("%s%q failed: %s. Tell the person what happened. Don't do the task again unless they ask.",
+		scheduledFailureNoticePrefix, title, plain)
 }
 
 // recipientStillVisible re-checks, at send time, that a captured recipient is

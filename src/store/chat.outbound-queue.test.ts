@@ -249,20 +249,10 @@ describe('outboundQueue — drainOutboundQueue', () => {
   })
 
   it('preserves send order across TWO consecutive disconnects mid-drain (ordering regression, not the BUG 1 loss regression)', () => {
-    // Regression: a prior fix (BUG 1 above) stopped messages from being
-    // silently DROPPED on a mid-drain disconnect, but a follow-up review
-    // found it introduced silent REORDERING instead. Trace: A, B, C queued
-    // offline. Reconnect drains them — A is sent, leaving
-    // pendingDrainQueue=[B,C]. While A is in flight the connection drops
-    // again; the WS-close handler (`clearStreamingState`) sweeps streaming
-    // state and calls `maybeDrainNext()`, which pops B and hands it to
-    // `sendMessage` — but the connection is down, so sendMessage's
-    // disconnected-WS branch bounces B back onto `outboundQueue`, leaving
-    // pendingDrainQueue=[C]. On the NEXT reconnect, `drainOutboundQueue()`
-    // must merge the bounced-back `outboundQueue=[B]` back in FRONT of
-    // pendingDrainQueue=[C] (B is chronologically earlier — it was queued
-    // before C in the original batch) so the final wire order is A, B, C —
-    // not A, C, B.
+    // A, B and C are queued while offline. The first reconnect sends A.
+    // If the connection drops during A's answer, B and C must stay waiting
+    // in place instead of moving between lists. The next reconnect sends B,
+    // and only the end of B's answer releases C.
     const send = connectWithSendSpy()
     act(() => {
       useChatStore.setState({ outboundQueue: [queuedMessage('A'), queuedMessage('B'), queuedMessage('C')] })
@@ -277,10 +267,8 @@ describe('outboundQueue — drainOutboundQueue', () => {
     expect(textsOf(useChatStore.getState().pendingDrainQueue)).toEqual(['B', 'C'])
     expect(useChatStore.getState().isStreaming).toBe(true)
 
-    // Mid-flight disconnect while A is in flight. The real WS-close handler
-    // calls clearStreamingState(), which sweeps isStreaming and tries to
-    // release the next queued message via maybeDrainNext(). The connection
-    // is down, so B bounces back onto outboundQueue instead of being sent.
+    // The connection drops during A's answer. Clearing the answer state
+    // must not remove any waiting message while the socket is down.
     act(() => {
       useConnectionStore.setState({ isConnected: false })
     })
@@ -288,12 +276,10 @@ describe('outboundQueue — drainOutboundQueue', () => {
       useChatStore.getState().clearStreamingState()
     })
     expect(send).toHaveBeenCalledTimes(1) // B did NOT reach the wire
-    expect(outboundQueueContents()).toEqual(['B'])
-    expect(textsOf(useChatStore.getState().pendingDrainQueue)).toEqual(['C'])
+    expect(outboundQueueContents()).toEqual([])
+    expect(textsOf(useChatStore.getState().pendingDrainQueue)).toEqual(['B', 'C'])
 
-    // Second reconnect: drainOutboundQueue must merge the bounced-back
-    // queue BACK IN FRONT of what's still parked, then immediately try to
-    // send the new head via its own maybeDrainNext() call.
+    // The second reconnect sends the first waiting message, B.
     act(() => {
       useConnectionStore.setState({ isConnected: true })
     })
@@ -318,6 +304,31 @@ describe('outboundQueue — drainOutboundQueue', () => {
       'B',
       'C',
     ])
+  })
+
+  it('sends a held message before a waiting message when both lists are drained', () => {
+    const send = connectWithSendSpy()
+    act(() => {
+      useChatStore.setState({ outboundQueue: [queuedMessage('B')], pendingDrainQueue: [queuedMessage('C')] })
+    })
+    expect(useChatStore.getState().isStreaming).toBe(false)
+    expect(send).not.toHaveBeenCalled()
+
+    act(() => {
+      useChatStore.getState().drainOutboundQueue()
+    })
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send).toHaveBeenNthCalledWith(1, expect.objectContaining({ type: 'message', content: 'B', origin: CHAT_ORIGIN }))
+    expect(textsOf(useChatStore.getState().pendingDrainQueue)).toEqual(['C'])
+    expect(outboundQueueContents()).toEqual([])
+
+    act(() => {
+      useChatStore.getState().handleFrame({ type: 'done', session_id: 'test-session', stats: { tokens: 1, cost: 0 } })
+    })
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(send).toHaveBeenNthCalledWith(2, expect.objectContaining({ type: 'message', content: 'C', origin: CHAT_ORIGIN }))
+    expect(useChatStore.getState().pendingDrainQueue).toEqual([])
+    expect(outboundQueueContents()).toEqual([])
   })
 
   it('queue is empty after drain even when sendMessage re-enqueues (connection still down)', () => {

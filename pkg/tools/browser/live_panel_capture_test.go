@@ -5,7 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/chromedp"
+	"github.com/chromedp/cdproto/input"
+	"github.com/stretchr/testify/require"
 )
 
 func newPanelPicture(t *testing.T, lv *LiveView, panel, targetID string) (*CaptureSession, *fakeRelay, CaptureFrameState) {
@@ -27,30 +28,44 @@ func newPanelPicture(t *testing.T, lv *LiveView, panel, targetID string) (*Captu
 }
 
 func TestLivePanelInputUsesOnlyOwnPicture(t *testing.T) {
-	for _, scenario := range []string{"own picture", "foreign picture", "only foreign capture", "no capture"} {
-		t.Run(scenario, func(t *testing.T) {
-			calls := 0
-			lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error { calls++; return nil })
-			lv.mgr.sessions[lv.sessionID] = &sessionEntry{tabs: []*tabEntry{{ctx: lv.tabCtx, targetID: "target-panel"}}}
-			_, _, own := newPanelPicture(t, lv, lv.sessionID, "target-panel")
-			_, _, foreign := newPanelPicture(t, lv, lv.mgr.OperatorSessionID(), "target-operator")
-			proof := own
-			switch scenario {
-			case "foreign picture":
-				proof = foreign
-			case "only foreign capture":
-				delete(lv.mgr.captures, lv.sessionID)
-			case "no capture":
-				clear(lv.mgr.captures)
-			}
-			err := lv.dispatchInput("viewer", LiveInput{Kind: "text", Text: "panel text", CaptureID: proof.CaptureID, CaptureGeneration: proof.Generation})
-			if scenario == "own picture" {
-				if err != nil || calls != 1 {
-					t.Fatalf("own panel must dispatch exactly once: calls=%d err=%v", calls, err)
+	for _, scenario := range []struct {
+		name        string
+		panelTarget string
+		own, other  bool
+	}{
+		{"own picture", "target-panel", true, false},
+		{"foreign picture", "target-operator", true, true},
+		{"only foreign capture", "", false, true},
+		{"no capture", "", false, false},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			type tabKey struct{}
+			type delivery struct{ tab, text string }
+			var deliveries []delivery
+			lv := newNavigateTestLiveView(t, func(ctx context.Context, _ time.Duration, actions ...tabAction) error {
+				for _, action := range actions {
+					params, ok := commandParams[input.InsertTextParams](action)
+					if !ok {
+						t.Errorf("unexpected Chrome command %T", action)
+						continue
+					}
+					tab, _ := ctx.Value(tabKey{}).(string)
+					deliveries = append(deliveries, delivery{tab, params.Text})
 				}
-			} else if err == nil || !IsBenignLiveInputError(err) || calls != 0 {
-				t.Fatalf("unproven panel must reject before browser delivery: calls=%d err=%v", calls, err)
+				return nil
+			})
+			other := lv.mgr.OperatorSessionID()
+			lv.tabCtx = context.WithValue(lv.tabCtx, tabKey{}, "target-panel")
+			lv.mgr.sessions[lv.sessionID] = &sessionEntry{tabs: []*tabEntry{{ctx: lv.tabCtx, targetID: "target-panel"}}}
+			lv.mgr.sessions[other] = &sessionEntry{tabs: []*tabEntry{{ctx: context.WithValue(context.Background(), tabKey{}, "target-operator"), targetID: "target-operator"}}}
+			if scenario.own {
+				newPanelPicture(t, lv, lv.sessionID, scenario.panelTarget)
 			}
+			if scenario.other {
+				newPanelPicture(t, lv, other, "target-operator")
+			}
+			require.NoError(t, lv.dispatchInput("viewer", LiveInput{Kind: "text", Text: "panel text"}))
+			require.Equal(t, []delivery{{"target-panel", "panel text"}}, deliveries, "input must reach only the panel's own tab")
 		})
 	}
 }
@@ -124,10 +139,4 @@ func installInputTestPicture(t *testing.T, lv *LiveView) CaptureFrameState {
 	lv.mgr.sessions[lv.sessionID] = &sessionEntry{tabs: []*tabEntry{{ctx: lv.tabCtx, targetID: "input-fixture-target"}}}
 	_, _, frame := newPanelPicture(t, lv, lv.sessionID, "input-fixture-target")
 	return frame
-}
-
-func inputWithTestPicture(frame CaptureFrameState, in LiveInput) LiveInput {
-	in.CaptureID = frame.CaptureID
-	in.CaptureGeneration = frame.Generation
-	return in
 }

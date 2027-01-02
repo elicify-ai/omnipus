@@ -2,37 +2,17 @@
 // directly (#2162; see tests/e2e/effort.spec.ts S-07/S-08, "effort-chip never
 // appears").
 //
-// Behaviour under test: whatever order the session, agents and providers/catalog
-// answers arrive in, the composer ends in the SAME seeded state as the normal
-// order, and a late arrival never overwrites a choice the person already made.
-//
-// Specification source (expected values, NOT the implementation):
-//   - What must be true:
-//     1 the control appears once agents + catalogue are there, in any arrival
-//       order; 2 the seeded value is the chat's stored choice first, then the
-//       last model in the chat, then the agent's model WITH its provider;
-//       3 a pre-arrival pick (model AND effort) is never overwritten;
-//       4 an agent without a model or gone from the list sets nothing, writes
-//       repeatedly never; 5 once set, new messages and a reloaded agent list do
-//       not change it; 6 the "__pending" and first-message rules stay.
-//   - Rows (all with the agents list late): the control appears; a pre-arrival
-//     pick stays — the naive "write lastSeedKey later" repair must fail this
-//     row; a stored choice wins; after switching chats the RIGHT agent's
-//     default; messages arriving late have their own row.
-//   - Contracts the oracles cite inside the code (read, not invented): #1436
-//     stored-choice precedence; FR-055 effort lives with the model choice;
-//     an agent-default seed carries the agent's own provider; S-41 a
-//     fresh conversation starts effort Not set.
+// Whatever order agents, catalogue and history arrive in, a chat without a
+// model pick shows its current agent's model without storing a model/provider
+// choice. Its effort control uses that model's capabilities. An explicit pick
+// and its effort are not overwritten by late data; the first-message routing
+// still distinguishes ordinary new chats from other pending paths.
 //
 // Unit boundary: REAL ModelPicker, ComposerEffortChip, ModelSelector,
 // EffortControl, zustand stores, TanStack Query, localStorage model-choice
 // store. Substituted ONLY the HTTP edge (@/lib/api fetchers) with answers the
 // test can hold back — the fault IS an arrival order, so the edge must be
 // controllable. No application mocks.
-//
-// Rows on the pre-change code: marked RED where they fail there; the others
-// are guards (they pass on the pre-change code and must stay green after the
-// repair).
 //
 // Mechanics: every chat open and switch runs the REAL setActiveSession
 // (src/store/session.ts) through the openChat helper — it also runs
@@ -45,34 +25,11 @@
 // with the release. The "__pending" rows use setActiveSession('__pending') —
 // the real mint path (sendMessage's pending session calls it); only the
 // unconfirmed record is planted, a real one needs a live server ack. The one
-// remaining useChatStore.setState({ messages }) is the live-message freeze
-// row's another-model step, put there deliberately: no REAL live path carries a
-// model (token frames never set .model), and a page load would conflate the
-// step with the "once per chat" rule.
-//
-// History rows drive the REAL paths: loadLatestHistory/retryHistory/
-// loadOlderHistory/loadNewerHistory over a staged fetchSessionMessages seam,
-// and live/attach traffic through the REAL handleFrame. Precedence everywhere:
-// own pick, stored choice, last model used in the chat, default of the agent;
-// "once" applies per chat, not per page.
-//
-// Mutation notes (failability, verified later):
-//   - the naive repair (write lastSeedKey only when the seed lands) must fail
-//     the pre-arrival pick rows and must NOT fail the late-control, switched-
-//     chat or materialized rows;
-//   - dropping the late fill fails the late-control rows; filling from the
-//     WRONG agent fails the switched-chat row; filling while a user pick is in
-//     force fails the pick rows; restoring a stored choice only after the
-//     agents answer fails the stored-choice row's "at once" half;
-//   - a repair that re-seeds on ANY historyLoaded flip or any page load fails
-//     (c) and the per-chat rows; one that ignores historyLoaded entirely and
-//     re-seeds on every message change fails the freeze rows.
-//
-// Known gaps (deliberate): providers/catalogue-late orders are only covered by
-// the browser row (tests/e2e/effort.spec.ts) and EffortControl's own loading
-// tests; session-arrives-last is the ordinary navigation path already covered
-// by ModelPicker.test.tsx. historyLoaded separates the first load (may re-seed
-// a default-seeded chat) from later messages, pages and catch-ups (never).
+// remaining useChatStore.setState({ messages }) supplies an extra assistant
+// row with a different model: live token frames do not set that field.
+// History reads, retries, pagination and live/attach frames use the real store
+// actions. The composer-agreement suite covers all six agents/catalogue/history
+// delivery orders and captures the real outgoing composer frame.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -171,8 +128,7 @@ const AGENT_JIM = {
   status: 'idle', description: 'Orchestrator', // no model — point 4's agent without one
 }
 const DEFAULT_AGENTS = [AGENT_MIA, AGENT_REX, AGENT_JIM]
-// The reloaded list's mia default is deliberately DIFFERENT — row 10 must keep
-// the seeded value anyway ("as today").
+// The refreshed list changes Mia's model, independently of the models in her history.
 const RELOADED_AGENTS = [
   { ...AGENT_MIA, model: 'x-ai/renamed-default' },
   AGENT_REX,
@@ -414,7 +370,7 @@ async function stageEmptyModelListLateAgents(client: QueryClient) {
   return agents
 }
 
-/** The worst case for row 6: nothing has arrived yet. Returns the held
+/** The worst case, nothing has arrived yet: returns the held
  *  answers so the test releases them in its own order. A later-mounted
  *  EffortControl refetches the catalogue on mount ('always'), so the catalogue
  *  gets a second staged answer for that moment. */
@@ -488,15 +444,26 @@ async function waitForLoadedTrigger(): Promise<HTMLElement> {
   return screen.getByTestId('composer-model-selector')
 }
 
-/** Opens the free-text model field from the empty-catalogue state the way a
- *  person does: click "Enter manually", then find the "Model slug" box. */
+/** A connected provider with no model rows offers manual entry inside the
+ *  open picker. With no provider the same action is already shown inline. */
 async function openManualModelField(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
+  if (!screen.queryByRole('button', { name: 'Enter manually' })) {
+    const trigger = await screen.findByRole('combobox', { name: /^Model selector/ })
+    if (trigger.getAttribute('aria-expanded') !== 'true') await user.click(trigger)
+  }
   await user.click(await screen.findByRole('button', { name: 'Enter manually' }))
   return screen.getByRole('textbox', { name: 'Model slug' })
 }
 
 function expectRevertedToast(): void {
   expect(useUiStore.getState().toasts.some((t) => t.message === 'Reverted to agent default for next message')).toBe(true)
+}
+
+function expectNoRevertedToast(when: string): void {
+  expect(
+    useUiStore.getState().toasts.some((t) => t.message === 'Reverted to agent default for next message'),
+    `no reverted notice appears ${when}`,
+  ).toBe(false)
 }
 
 function expectClearedChoice(sessionId: string, placeholder: string): void {
@@ -532,9 +499,24 @@ afterEach(() => {
   for (const client of clients.splice(0)) client.clear()
 })
 
-// ── Row 1: effort control appears once agents land — RED on pre-change code ──
+// ── Effort control appears once agents land — RED on pre-change code ─────────
 
 describe('ModelPicker — the agents answer arrives last', () => {
+  it('shows that the agent model is loading, then shows the model without a click', async () => {
+    const client = makeClient()
+    const lateAgents = await stageLateAgents(client)
+    openChat('sess-waiting-for-agent-model')
+    renderPicker(client)
+    await vi.waitFor(() => expect(client.getQueryState(['agents'])?.fetchStatus).toBe('fetching'))
+    expect.soft(screen.getByTestId('composer-model-selector'), 'the model is not known while the agents response is held').toHaveTextContent(/^Loading model…$/)
+
+    await act(async () => { lateAgents.resolve(DEFAULT_AGENTS) })
+    await vi.waitFor(() => expect(client.getQueryState(['agents'])?.status).toBe('success'))
+    await vi.waitFor(() => expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2'))
+    expect(useChatStore.getState().nextModel, 'the arriving list is not a user pick').toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
+  })
+
   it('the effort control appears with the agent\'s model and its provider once the list lands', async () => {
     const client = makeClient()
     const lateAgents = await stageLateAgents(client)
@@ -545,42 +527,38 @@ describe('ModelPicker — the agents answer arrives last', () => {
     expect(useChatStore.getState().nextModel).toBeNull()
     expect(screen.queryByTestId('effort-chip')).not.toBeInTheDocument()
 
-    // The agents answer lands — from here the state must equal the normal
-    // order: the agent's model WITH its provider, effort Not set (S-41), and
-    // with the model the effort chip.
+    // The agents answer supplies the displayed model and enables effort without any pick.
     await act(async () => { lateAgents.resolve(DEFAULT_AGENTS) })
     await settleWithinAct()
     await waitForChip()
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
-    expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
     expect(useChatStore.getState().nextEffort).toBe('')
     expect(screen.getByTestId('composer-model-selector').getAttribute('aria-label')).toBe(
-      'Model selector, currently z-ai/glm-5.2',
+      'Model selector, z-ai/glm-5.2',
     )
   })
 
-  // Guard: control row for row 1: the SAME assertions in the normal order
-  // (cache warm at mount). Red would mean the harness or fixtures are broken,
-  // not the code.
-  it('the normal order (cache warm at mount) reaches the same state — control row', async () => {
+  // Guard: control case for the late arrival: the SAME assertions in the normal
+  // order (cache warm at mount). Red would mean the harness or fixtures are
+  // broken, not the code.
+  it('the normal order (cache warm at mount) reaches the same state — control case', async () => {
     const client = makeClient()
     await stageWarmCache(client)
     openChat('sess-warm-open')
     renderPicker(client)
 
     await waitForChip()
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
-    expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
     expect(useChatStore.getState().nextEffort).toBe('')
     expect(screen.getByTestId('composer-model-selector').getAttribute('aria-label')).toBe(
-      'Model selector, currently z-ai/glm-5.2',
+      'Model selector, z-ai/glm-5.2',
     )
   })
 
-  // Guard: point 2's transcript clause under the late order: the chat's last
-  // model beats the agent default and seeds WITHOUT the agents answer,
-  // provider-less (a transcript seed genuinely has none).
-  it('with a transcript already read, the value stays the chat\'s last model with no provider row', async () => {
+  // A loaded transcript must not stand in for the agent response.
+  it('a loaded transcript does not fill the box before or after a late agents response', async () => {
     const client = makeClient()
     const lateAgents = await stageLateAgents(client)
     openChat('sess-late-transcript')
@@ -592,12 +570,15 @@ describe('ModelPicker — the agents answer arrives last', () => {
     await settleWithinAct()
     renderPicker(client)
 
-    await waitForChip()
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(screen.queryByTestId('effort-chip')).not.toBeInTheDocument()
     await act(async () => { lateAgents.resolve(DEFAULT_AGENTS) })
     await settleWithinAct()
-    // The list landing must not flip the transcript seed to the agent default.
+    // The agent response makes its model and effort available; history never sets a pick.
+    await waitForChip()
     await vi.waitFor(() => {
-      expect(useChatStore.getState().nextModel).toBe('openai/gpt-4o')
+      expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+      expect(useChatStore.getState().nextModel).toBeNull()
     })
     expect(useChatStore.getState().nextModelProvider).toBeNull()
     expect(screen.getByTestId('effort-chip')).toBeInTheDocument()
@@ -726,12 +707,12 @@ describe('ModelPicker — navigation while the agents answer is outstanding', ()
     await settleWithinAct()
 
     await waitForChip()
-    // rex's default with rex's provider — not mia's model (the RIGHT agent).
-    expect(useChatStore.getState().nextModel).toBe('openai/gpt-4o')
-    expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
+    // The visible default follows Rex, without a model or provider override.
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
     expect(useChatStore.getState().nextEffort).toBe('')
     expect(screen.getByTestId('composer-model-selector').getAttribute('aria-label')).toBe(
-      'Model selector, currently openai/gpt-4o',
+      'Model selector, openai/gpt-4o',
     )
   })
 })
@@ -781,16 +762,9 @@ describe('ModelPicker — an agent the seed cannot resolve', () => {
   })
 })
 
-// ── Point 5: once set, later data does not change it — RED on pre-change code ──
-//
-// RED on the pre-change code (first-load half). This row and the history-loads
-// row below set up near-identical message arrays with opposite expectations —
-// the chat can tell them apart ONLY by history.historyLoaded (set by
-// history-merge.ts). Here the history is loaded FIRST (historyLoaded true),
-// and the later message is LIVE traffic; the seeded value stays whatever the
-// load produced (guard halves: the later steps must stay green).
-describe('ModelPicker — the value is set once per chat', () => {
-  it('a live message after the history is loaded, and a reloaded agent list, leave the seeded value alone', async () => {
+// ── Only agent settings change the model shown for an unpicked chat ──────────
+describe('ModelPicker — current agent model in a chat without a pick', () => {
+  it('live and historical answers do not change the box, but refreshed agent settings do', async () => {
     const client = makeClient()
     await stageWarmCache(client)
     openChat('sess-frozen')
@@ -802,40 +776,46 @@ describe('ModelPicker — the value is set once per chat', () => {
     await act(async () => { await useChatStore.getState().loadLatestHistory('sess-frozen') })
     await settleWithinAct()
     expect(historyLoaded('sess-frozen'), 'instrument: the history really loaded').toBe(true)
-    // Exact values: the first load must show the chat's last model, provider
-    // unset. RED on the pre-change code — the seed-key guard keeps the agent
-    // default in place ('z-ai/glm-5.2' with provider 'openrouter').
-    expect(useChatStore.getState().nextModel).toBe('openai/gpt-4o')
+    // The first read does not replace the agent model with the historical one.
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
     expect(useChatStore.getState().nextModelProvider).toBeNull()
 
     // A live message arrives — model-less by design (the 'token' case never
     // sets .model; only replay/history rows carry one).
     act(() => { useChatStore.getState().handleFrame(tokenFrame('sess-frozen', 'live answer ')) })
     await settleWithinAct()
-    expect(useChatStore.getState().nextModel).toBe('openai/gpt-4o')
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
     expect(useChatStore.getState().nextModelProvider).toBeNull()
 
-    // A message with ANOTHER model joins the chat while historyLoaded is true —
-    // the transcript's last model changes and the value must still not follow
-    // it: the freeze holds for any later message, not just model-less frames.
+    // Even a live message naming another model does not set a choice.
     act(() => {
       useChatStore.setState({
         messages: [...useChatStore.getState().messages, assistantMsg('m-other', 'x-ai/another-model')],
       })
     })
     await settleWithinAct()
-    expect(useChatStore.getState().nextModel).toBe('openai/gpt-4o')
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
     expect(useChatStore.getState().nextModelProvider).toBeNull()
 
     // The agents list reloads — mia's default itself has changed.
     const reloaded = gates.stage('agents')
     await act(async () => {
+      // Keep the new agent model's effort controls available in this row.
+      client.setQueryData(['providers', 'catalog'], makeCatalog({
+        'z-ai/glm-5.2': { levels: ['low', 'high'], switch: false },
+        'openai/gpt-4o': { levels: ['low', 'high'], switch: false },
+        'x-ai/renamed-default': { levels: ['low', 'high'], switch: false },
+      }))
       const refetch = client.refetchQueries({ queryKey: ['agents'] })
       reloaded.resolve(RELOADED_AGENTS)
       await refetch
     })
     await settleWithinAct()
-    expect(useChatStore.getState().nextModel).toBe('openai/gpt-4o')
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, x-ai/renamed-default')
+    expect(useChatStore.getState().nextModel).toBeNull()
     expect(useChatStore.getState().nextModelProvider).toBeNull()
     expect(screen.getByTestId('effort-chip')).toBeInTheDocument()
   })
@@ -866,7 +846,7 @@ describe('ModelPicker — the __pending first-send rules under late answers', ()
   })
 
   // RED on the pre-change code.
-  it('a materialized first-send chat fills the agent default when the list arrives late', async () => {
+  it('a materialized first-send chat shows the agent model when the list arrives late', async () => {
     const client = makeClient()
     const lateAgents = await stageLateAgents(client)
     openChat('sess-pending-seed')
@@ -881,29 +861,25 @@ describe('ModelPicker — the __pending first-send rules under late answers', ()
     await settleWithinAct()
 
     await waitForChip()
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
-    expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
   })
 })
 
-// ── The chat's history arrives after the seed — RED on the pre-change code ────
-//
-// Messages arriving late must not leave the agent default showing instead of
-// the last model used in the chat. The load runs through the REAL read path
-// (historyLoaded false -> true, history-merge.ts), which is exactly what
-// distinguishes this row from the live-message freeze row above. RED on the
-// pre-change code: the value stays the default because the seed effect's
-// seed-key guard returns before looking at the transcript.
-describe('ModelPicker — the chat history arrives after the seed', () => {
-  it('the history load replaces the agent default with the chat\'s last model', async () => {
+// ── The chat's history arrives after the agent response ───────────────────────
+// The real read changes historyLoaded but must not establish a model choice.
+describe('ModelPicker — history arrives after the agent response', () => {
+  it('the first history load leaves the current agent model in the box without a pick', async () => {
     const client = makeClient()
     await stageWarmCache(client)
     openChat('sess-history-late')
     renderPicker(client)
 
-    // No stored choice, no history: the agent default is the interim seed.
+    // The agent model is shown before history without setting a choice.
     await waitForChip()
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
 
     // The chat's own history lands — real read path, first load, last model.
     gates.stageResolved('history', stagedPage('sess-history-late', [
@@ -914,11 +890,11 @@ describe('ModelPicker — the chat history arrives after the seed', () => {
     expect(historyLoaded('sess-history-late'), 'instrument: the history really loaded').toBe(true)
 
     await vi.waitFor(() => {
-      expect(useChatStore.getState().nextModel).toBe('openai/gpt-4o')
+      expect(useChatStore.getState().nextModel).toBeNull()
     })
     expect(useChatStore.getState().nextModelProvider).toBeNull()
     expect(screen.getByTestId('composer-model-selector').getAttribute('aria-label')).toBe(
-      'Model selector, currently openai/gpt-4o',
+      'Model selector, z-ai/glm-5.2',
     )
     expect(screen.getByTestId('effort-chip')).toBeInTheDocument()
   })
@@ -947,9 +923,11 @@ describe('ModelPicker — back to the agent default while the history is loading
     const field = await openManualModelField(user)
     await user.clear(field)
     await user.type(field, 'typing/initial')
+    await user.keyboard('{Enter}')
     await settleWithinAct()
     expect(useChatStore.getState().nextModel).toBe('typing/initial')
     await user.clear(field)
+    await user.keyboard('{Enter}')
     await settleWithinAct()
 
     expectRevertedToast()
@@ -998,9 +976,11 @@ describe('ModelPicker — back to the agent default while the history is loading
 
     const field = await openManualModelField(user)
     await user.type(field, 'typing/before-list')
+    await user.keyboard('{Enter}')
     await settleWithinAct()
     expect(useChatStore.getState().nextModel).toBe('typing/before-list')
     await user.clear(field)
+    await user.keyboard('{Enter}')
     await settleWithinAct()
     expectRevertedToast()
     expect(screen.getByRole('textbox', { name: 'Model slug' })).toHaveValue('')
@@ -1040,8 +1020,10 @@ describe('ModelPicker — back to the agent default while the history is loading
     const field = await openManualModelField(user)
     await user.clear(field)
     await user.type(field, 'typing/first')
+    await user.keyboard('{Enter}')
     await settleWithinAct()
     await user.clear(field)
+    await user.keyboard('{Enter}')
     await settleWithinAct()
     expect(useChatStore.getState().nextModel).toBeNull()
 
@@ -1050,15 +1032,21 @@ describe('ModelPicker — back to the agent default while the history is loading
       await user.type(field, typed[i])
       await settleWithinAct()
       expect(field).toHaveValue(typed.slice(0, i + 1))
-      expect(useChatStore.getState().nextModel).toBe(typed.slice(0, i + 1))
+      expect.soft(useChatStore.getState().nextModel, `character ${i + 1} is not a confirmed pick`).toBeNull()
+      const unconfirmed = JSON.parse(localStorage.getItem('omnipus.sessionModelChoice.v1') ?? '{}') as Record<string, unknown>
+      expect.soft(unconfirmed['sess-clear-then-type'], `character ${i + 1} must not create a saved pick`).toBeUndefined()
     }
-    const storedAfterTyping = JSON.parse(localStorage.getItem('omnipus.sessionModelChoice.v1') ?? '{}') as Record<string, { model?: string }>
-    expect(storedAfterTyping['sess-clear-then-type']?.model).toBe(typed)
 
     gates.stageResolved('history', stagedPage('sess-clear-then-type', [{ rank: 1, model: 'openai/gpt-4o' }]))
     await act(async () => { await useChatStore.getState().loadLatestHistory('sess-clear-then-type') })
     await settleWithinAct()
     expect(historyLoaded('sess-clear-then-type'), 'instrument: the history really loaded').toBe(true)
+    expect(field, 'arriving history does not replace the unconfirmed text').toHaveValue(typed)
+    expect.soft(useChatStore.getState().nextModel, 'history does not confirm the manual edit').toBeNull()
+    await user.keyboard('{Enter}')
+    await settleWithinAct()
+    const storedAfterTyping = JSON.parse(localStorage.getItem('omnipus.sessionModelChoice.v1') ?? '{}') as Record<string, { model?: string }>
+    expect(storedAfterTyping['sess-clear-then-type']?.model).toBe(typed)
 
     expect(useChatStore.getState().nextModel).toBe(typed)
     expect(field).toHaveValue(typed)
@@ -1067,13 +1055,151 @@ describe('ModelPicker — back to the agent default while the history is loading
   })
 })
 
+// ── Emptying the model field ──────────────────────────────────────────────────
+//
+// Sources of the expected values (not the implementation):
+//   - docs/using-omnipus-ui.md, "Choosing a model and its effort": the chat's
+//     effort choice is kept per chat together with the chat's model choice and
+//     starts again at Not set; docs/providers-and-models.md, "The model a chat
+//     keeps": returning to the agent's default is how a chat stops using a
+//     picked model.
+//   - The screen requirements for the model/effort picker: emptying the field
+//     clears the chosen model and effort, shows the notice "Reverted to agent
+//     default for next message", and makes the next message carry no model
+//     choice. The notice must not appear without a clear: opening a chat where
+//     nothing was picked, or emptying an already-empty field, shows no notice.
+describe('ModelPicker — emptying the model field', () => {
+  it('drops the chosen effort and the model, so the next message carries neither', async () => {
+    const user = userEvent.setup()
+    const client = makeClient()
+    await stageWarmEmptyModelList(client)
+    openChat('sess-empty-drops-effort')
+    renderPicker(client)
+    await settleWithinAct()
+
+    // Choose a model by its full name (the list is empty, so the manual text
+    // field is the way in) and choose effort High.
+    const field = await openManualModelField(user)
+    await user.clear(field)
+    await user.type(field, 'openai/gpt-4o')
+    await user.keyboard('{Enter}')
+    await settleWithinAct()
+    expect(useChatStore.getState().nextModel, 'instrument: the typed model is set').toBe('openai/gpt-4o')
+    const chip = await waitForChip()
+    await user.click(chip)
+    await user.click(screen.getByRole('radio', { name: 'High' }))
+    await vi.waitFor(() => expect(useChatStore.getState().nextEffort).toBe('high'))
+    expect(useChatStore.getState().nextEffortByCommand).toBe(false)
+    expect(screen.getByTestId('effort-chip').textContent).toBe('High')
+
+    // Empty the field.
+    await user.clear(field)
+    await user.keyboard('{Enter}')
+    await settleWithinAct()
+    expect(screen.getByRole('textbox', { name: 'Model slug' })).toHaveValue('')
+    expect(useChatStore.getState().nextModel, 'the model is cleared').toBeNull()
+    expect(useChatStore.getState().nextModelProvider, 'the model provider is cleared').toBeNull()
+    expect(useChatStore.getState().nextEffort, 'the chosen effort is cleared with the model').toBe('')
+    expect(useChatStore.getState().nextEffortByCommand, 'no command-set effort is left behind').toBe(false)
+    expect(screen.getByTestId('effort-chip')).toHaveAttribute('data-effort-inherited', 'true')
+
+    // Send: the request carries no model and no effort.
+    const sent: ClientFrame[] = []
+    act(() => { useConnectionStore.setState({ connection: fakeConnection(sent), isConnected: true }) })
+    act(() => { useChatStore.getState().sendMessage('message after emptying the field', modelChoiceNow()) })
+    const messages = recordedMessages(sent)
+    expect(messages, 'instrument: the message really went out').toHaveLength(1)
+    expect(messages[0].content).toBe('message after emptying the field')
+    expect(messages[0].metadata?.model_name, 'the next message names no model').toBeUndefined()
+    expect(messages[0].metadata?.provider, 'the next message names no provider').toBeUndefined()
+    expect(messages[0].metadata?.reasoning_effort, 'the next message carries no effort').toBeUndefined()
+  })
+
+  it('shows the reverted notice and names no model on the next request after a send and emptying the field', async () => {
+    const user = userEvent.setup()
+    const client = makeClient()
+    await stageWarmEmptyModelList(client)
+    openChat('sess-empty-after-send')
+    renderPicker(client)
+    await settleWithinAct()
+
+    // Pick another model than the agent's default and send with it.
+    const field = await openManualModelField(user)
+    await user.clear(field)
+    await user.type(field, 'openai/gpt-4o')
+    await user.keyboard('{Enter}')
+    await settleWithinAct()
+    expect(useChatStore.getState().nextModel, 'instrument: another model is chosen').toBe('openai/gpt-4o')
+    const sent: ClientFrame[] = []
+    act(() => { useConnectionStore.setState({ connection: fakeConnection(sent), isConnected: true }) })
+    act(() => { useChatStore.getState().sendMessage('first message with another model', modelChoiceNow()) })
+    const firstMessages = recordedMessages(sent)
+    expect(firstMessages, 'instrument: the first message really went out').toHaveLength(1)
+    expect(firstMessages[0].metadata?.model_name, 'instrument: the first request names the chosen model').toBe('openai/gpt-4o')
+
+    // Clear earlier toasts so the check below proves this empty step adds the notice.
+    act(() => { useUiStore.setState({ toasts: [] }) })
+
+    await user.clear(field)
+    await user.keyboard('{Enter}')
+    await settleWithinAct()
+    expectRevertedToast()
+    expect(useChatStore.getState().nextModel, 'the model is cleared').toBeNull()
+    expect(screen.getByRole('textbox', { name: 'Model slug' })).toHaveValue('')
+
+    // The next request names no model.
+    const nextSent: ClientFrame[] = []
+    act(() => { useConnectionStore.setState({ connection: fakeConnection(nextSent), isConnected: true }) })
+    act(() => { useChatStore.getState().sendMessage('next message after the notice', modelChoiceNow()) })
+    const nextMessages = recordedMessages(nextSent)
+    expect(nextMessages, 'instrument: the next message really went out').toHaveLength(1)
+    expect(nextMessages[0].content).toBe('next message after the notice')
+    expect(nextMessages[0].metadata?.model_name, 'the next request names no model').toBeUndefined()
+    expect(nextMessages[0].metadata?.reasoning_effort, 'the next request carries no effort').toBeUndefined()
+  })
+
+  it('shows no reverted notice when a chat opens with nothing picked or when an already-empty field is emptied', async () => {
+    const user = userEvent.setup()
+    const client = makeClient()
+    await stageWarmEmptyModelList(client)
+
+    // No pick was made, so the agent model is shown without a reverted notice.
+    openChat('sess-no-reverted-open')
+    renderPicker(client)
+    await settleWithinAct()
+    expect(useChatStore.getState().nextModel, 'instrument: the chat opened without an own pick').toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
+    const initialField = await openManualModelField(user)
+    expect(initialField).toHaveValue('')
+    expect(initialField).toHaveAttribute('placeholder', 'z-ai/glm-5.2')
+    await user.click(screen.getByTestId('composer-model-selector-use-catalog'))
+    expectNoRevertedToast('when a chat with nothing picked opens')
+
+    // Open a chat whose agent has no model so the manual field starts empty.
+    openChat('sess-no-reverted-empty', 'jim')
+    await settleWithinAct()
+    expect(useChatStore.getState().nextModel, 'instrument: this chat has no model').toBeNull()
+    expectNoRevertedToast('when a chat with no model opens')
+
+    const field = await openManualModelField(user)
+    expect(field, 'instrument: the field is already empty').toHaveValue('')
+    expectNoRevertedToast('when the already-empty field is shown')
+
+    // Emptying a field that is already empty changes nothing and shows no notice.
+    await user.clear(field)
+    await user.keyboard('{Enter}')
+    await settleWithinAct()
+    expect(field, 'the field is still empty').toHaveValue('')
+    expect(useChatStore.getState().nextModel, 'still no model').toBeNull()
+    expectNoRevertedToast('when an already-empty field is emptied')
+  })
+})
+
 // ── The history-load rule set ─────────────────────────────────────────────────
 //
-// Precedence everywhere: own pick, stored choice, last model used in the chat,
-// default of the agent. "Once" applies per chat — only the FIRST successful
-// history load may re-seed a default-seeded chat; pages, catch-ups, live
-// traffic and picks never do.
-describe('ModelPicker — the history-load rule set', () => {
+// An own model pick belongs to the chat. Without one, the box follows the
+// agent; history reads, catch-ups and live frames do not create a pick.
+describe('ModelPicker — model choice during the first history load', () => {
   // Guard: passes on the pre-change code and must stay green.
   it('(a) a history that loads empty keeps the agent default', async () => {
     const client = makeClient()
@@ -1087,8 +1213,9 @@ describe('ModelPicker — the history-load rule set', () => {
     await settleWithinAct()
     expect(historyLoaded('sess-empty-history'), 'instrument: the empty history really loaded').toBe(true)
 
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
-    expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
     expect(screen.getByTestId('effort-chip')).toBeInTheDocument()
   })
 
@@ -1109,17 +1236,19 @@ describe('ModelPicker — the history-load rule set', () => {
     })
     expect(useChatStore.getState().sessionsById['sess-unavailable']?.history.serverState?.status).toBe('unavailable')
     expect(historyLoaded('sess-unavailable')).toBe(false)
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
     expect(screen.getByTestId('effort-chip')).toBeInTheDocument()
 
     // Live traffic in that state changes nothing.
     act(() => { useChatStore.getState().handleFrame(tokenFrame('sess-unavailable', 'live answer ')) })
     await settleWithinAct()
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
   })
 
   // RED on the pre-change code (the first load must bring 'openai/gpt-4o').
-  it('(c) a catch-up snapshot after a reconnect does not re-seed again', async () => {
+  it('(c) first history and reconnect catch-up cannot turn a historical model into a pick', async () => {
     const client = makeClient()
     await stageWarmCache(client)
     openChat('sess-catchup')
@@ -1130,9 +1259,9 @@ describe('ModelPicker — the history-load rule set', () => {
     gates.stageResolved('history', stagedPage('sess-catchup', [{ rank: 4, model: 'openai/gpt-4o' }]))
     await act(async () => { await useChatStore.getState().loadLatestHistory('sess-catchup') })
     await settleWithinAct()
-    // Exact values: the first load shows the chat's last model, provider unset.
-    // RED on the pre-change code — the guard keeps the agent default ('z-ai/glm-5.2').
-    expect(useChatStore.getState().nextModel).toBe('openai/gpt-4o')
+    // The first load does not pick the model of the last answer.
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
     expect(useChatStore.getState().nextModelProvider).toBeNull()
 
     // Reconnect catch-up: a SECOND snapshot (new boot) whose transcript ends on
@@ -1140,8 +1269,9 @@ describe('ModelPicker — the history-load rule set', () => {
     deliverHistorySnapshot('sess-catchup', [{ rank: 8, model: 'z-ai/glm-5.2' }], 200, 'boot-second')
     await settleWithinAct()
     expect(historyLoaded('sess-catchup'), 'instrument: the catch-up history really loaded').toBe(true)
-    // "Once" holds: the catch-up never re-seeds, not even onto its own last model.
-    expect(useChatStore.getState().nextModel).toBe('openai/gpt-4o')
+    // The caught-up history also does not set a choice.
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
     expect(useChatStore.getState().nextModelProvider).toBeNull()
   })
 
@@ -1176,33 +1306,39 @@ describe('ModelPicker — the history-load rule set', () => {
     renderPicker(client)
     await waitForChip()
     expect(historyLoaded('sess-live-early')).toBe(false)
-    // Exact values: before the first load the chat sits on the agent default.
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
-    expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
+    // Before the first load it shows the agent model, without a pick.
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
 
     act(() => { useChatStore.getState().handleFrame(tokenFrame('sess-live-early', 'live answer ')) })
     await settleWithinAct()
     // The live frame changes nothing while the history is still outstanding.
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
-    expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
     expect(historyLoaded('sess-live-early')).toBe(false)
   })
 
   // Guard: passes on the pre-change code and must stay green.
-  it('a message sent before the history is in counts as a choice — the load does not re-seed', async () => {
+  it('a message sent before history uses the agent and does not create a pick', async () => {
     const client = makeClient()
     await stageWarmCache(client)
     openChat('sess-sent-first')
     renderPicker(client)
     await waitForChip()
-    const sentModel = useChatStore.getState().nextModel
-    expect(sentModel).toBe('z-ai/glm-5.2')
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
 
     // The person sends while the history is still outstanding (real send path).
     const sent: ClientFrame[] = []
     act(() => { useConnectionStore.setState({ connection: fakeConnection(sent), isConnected: true }) })
-    act(() => { useChatStore.getState().sendMessage('first message before history', { model_name: sentModel! }) })
+    act(() => { useChatStore.getState().sendMessage('first message before history', modelChoiceNow()) })
     expect(sent.some((frame) => (frame as { type?: string }).type === 'message'), 'instrument: the send really went out').toBe(true)
+
+    expect(recordedMessages(sent)).toHaveLength(1)
+    expect(recordedMessages(sent)[0].metadata?.model_name).toBeUndefined()
+    expect(recordedMessages(sent)[0].metadata?.provider).toBeUndefined()
 
     // The history then lands, ending on a DIFFERENT model.
     gates.stageResolved('history', stagedPage('sess-sent-first', [{ rank: 7, model: 'openai/gpt-4o' }]))
@@ -1210,23 +1346,23 @@ describe('ModelPicker — the history-load rule set', () => {
     await settleWithinAct()
     expect(historyLoaded('sess-sent-first'), 'instrument: the history really loaded').toBe(true)
 
-    // The send counts as a choice: the loaded history must not change the chat.
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
-    expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
+    // Neither an ordinary send nor a history read creates an own pick.
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
   })
+})
 
+describe('ModelPicker — model choice through history retries, paging and re-entry', () => {
   // RED on the pre-change code (the provider is not cleared on the first load).
-  it('returning to a loaded chat re-derives its last model — the transcript, not the default, comes back', async () => {
+  it('both chats without picks show the agent model on navigation and on history reload', async () => {
     const client = makeClient()
     await stageWarmCache(client)
     openChat('sess-back-a')
     renderPicker(client)
     await waitForChip()
 
-    // Both chats' histories are loaded BEFORE any navigation. A's transcript
-    // ends on the default slug deliberately: the MODEL alone cannot tell a
-    // transcript seed from a default seed, the PROVIDER can (transcript seeds
-    // have none) — that is this row's oracle on the way back.
+    // Load both histories before switching. Their different answers are not choices.
     gates.stageResolved('history', stagedPage('sess-back-a', [{ rank: 11, model: 'z-ai/glm-5.2' }]))
     gates.stageResolved('history', stagedPage('sess-back-b', [{ rank: 12, model: 'openai/gpt-4o' }]))
     await act(async () => {
@@ -1237,31 +1373,29 @@ describe('ModelPicker — the history-load rule set', () => {
     expect(historyLoaded('sess-back-a')).toBe(true)
     expect(historyLoaded('sess-back-b')).toBe(true)
 
-    // On A: A's last model, provider-less (transcript-derived).
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
+    // The agent remains the same on A and B; neither has a pick.
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
     expect(useChatStore.getState().nextModelProvider).toBeNull()
-    // Navigate to B: B's last model, at once (synchronous — no waiting).
+    // Navigate to B: its history does not set a model.
     openChat('sess-back-b')
-    expect(useChatStore.getState().nextModel).toBe('openai/gpt-4o')
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
     expect(useChatStore.getState().nextModelProvider).toBeNull()
 
-    // Back to A. The real action RELEASED A's history on leaving (the app
-    // always does), so the transcript is gone until the return's own read
-    // lands — the same read a real re-entry drives. A's last model must come
-    // back from that read, provider-less — NOT the agent default (whose
-    // provider would betray it), and never a value frozen from before.
+    // On return the chat’s history really reloads, but never changes the model choice.
     openChat('sess-back-a')
     gates.stageResolved('history', stagedPage('sess-back-a', [{ rank: 15, model: 'z-ai/glm-5.2' }]))
     await act(async () => { await useChatStore.getState().loadLatestHistory('sess-back-a') })
     await settleWithinAct()
     expect(historyLoaded('sess-back-a'), 'instrument: the return really re-read the history').toBe(true)
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
-    // Provider null is the oracle: the default seed would carry 'openrouter'.
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
     expect(useChatStore.getState().nextModelProvider).toBeNull()
   })
 
   // RED on the pre-change code (the retry's last model never applies).
-  it('a failed history leaves the default usable; the successful retry brings the last model', async () => {
+  it('the agent model stays usable through a history failure and a successful retry', async () => {
     const client = makeClient()
     await stageWarmCache(client)
     openChat('sess-retry')
@@ -1278,7 +1412,8 @@ describe('ModelPicker — the history-load rule set', () => {
     await settleWithinAct()
     expect(useChatStore.getState().sessionsById['sess-retry']?.history.requests.latest.status).toBe('error')
     expect(historyLoaded('sess-retry')).toBe(false)
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
     // The default stays and can be used: the chip is present and enabled.
     const chip = screen.getByTestId('effort-chip')
     expect(chip).toBeEnabled()
@@ -1291,12 +1426,13 @@ describe('ModelPicker — the history-load rule set', () => {
     expect(historyLoaded('sess-retry'), 'instrument: the retry really loaded').toBe(true)
 
     await vi.waitFor(() => {
-      expect(useChatStore.getState().nextModel).toBe('openai/gpt-4o')
+      expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+      expect(useChatStore.getState().nextModel).toBeNull()
     })
   })
 
   // RED on the pre-change code (the first load's last model never applies).
-  it('"once" is per chat, not per page — pages never re-seed; a return re-derives the last model', async () => {
+  it('history pagination and re-entry do not replace the agent model with a saved answer model', async () => {
     const client = makeClient()
     await stageWarmCache(client)
     openChat('sess-pages')
@@ -1307,41 +1443,38 @@ describe('ModelPicker — the history-load rule set', () => {
     gates.stageResolved('history', stagedPage('sess-pages', [{ rank: 5, model: 'openai/gpt-4o' }], { earlier: true, later: true }))
     await act(async () => { await useChatStore.getState().loadLatestHistory('sess-pages') })
     await settleWithinAct()
-    // Exact values: the first load shows the chat's last model, provider unset.
-    // RED on the pre-change code — the guard keeps the agent default ('z-ai/glm-5.2').
-    expect(useChatStore.getState().nextModel).toBe('openai/gpt-4o')
+    // Initial load presents history, not a model pick.
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
     expect(useChatStore.getState().nextModelProvider).toBeNull()
 
     // An OLDER page (its rows are earlier — the transcript's last model is unchanged).
     gates.stageResolved('history', stagedPage('sess-pages', [{ rank: 2, model: 'z-ai/glm-5.2' }], { mode: 'older' }))
     await act(async () => { await useChatStore.getState().loadOlderHistory('sess-pages') })
     await settleWithinAct()
-    expect(useChatStore.getState().nextModel).toBe('openai/gpt-4o')
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
     expect(useChatStore.getState().nextModelProvider).toBeNull()
 
-    // A NEWER page whose row ends on a DIFFERENT model: the transcript's last
-    // model changes, the seeded value must not follow it.
+    // A newer page ends on a different model; that still does not select it.
     gates.stageResolved('history', stagedPage('sess-pages', [{ rank: 9, model: 'x-ai/newer-model' }], { mode: 'newer' }))
     await act(async () => { await useChatStore.getState().loadNewerHistory('sess-pages') })
     await settleWithinAct()
     const newest = useChatStore.getState().messages.at(-1) as { model?: string } | undefined
     expect(newest?.model, 'instrument: the newer page really landed').toBe('x-ai/newer-model')
-    expect(useChatStore.getState().nextModel).toBe('openai/gpt-4o')
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
     expect(useChatStore.getState().nextModelProvider).toBeNull()
 
-    // Leaving and coming back: the real action released this chat's history on
-    // leaving, so the return drives its own re-read (what a real re-entry
-    // does). The re-derived value follows the transcript's last model — the
-    // newer page's 'x-ai/newer-model' — never the agent default, never a
-    // value frozen from before the leave. (A released chat's read is a FIRST
-    // load again: the once-rule must not swallow it.)
+    // Leaving releases history; on return the actual re-read must not create a pick either.
     openChat('sess-pages-other')
     openChat('sess-pages')
     gates.stageResolved('history', stagedPage('sess-pages', [{ rank: 9, model: 'x-ai/newer-model' }]))
     await act(async () => { await useChatStore.getState().loadLatestHistory('sess-pages') })
     await settleWithinAct()
     expect(historyLoaded('sess-pages'), 'instrument: the return really re-read the history').toBe(true)
-    expect(useChatStore.getState().nextModel).toBe('x-ai/newer-model')
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
     expect(useChatStore.getState().nextModelProvider).toBeNull()
   })
 
@@ -1363,7 +1496,7 @@ describe('ModelPicker — the history-load rule set', () => {
     await vi.waitFor(() => expect(useChatStore.getState().nextEffort).toBe('high'))
 
     // The chat's own history lands before the leave, ending on a DIFFERENT
-    // model than the pick — a load must not touch an explicit pick (row d).
+    // model than the pick — a load must not touch an explicit pick.
     gates.stageResolved('history', stagedPage('sess-return-pick', [{ rank: 14, model: 'z-ai/glm-5.2' }]))
     await act(async () => { await useChatStore.getState().loadLatestHistory('sess-return-pick') })
     await settleWithinAct()
@@ -1401,14 +1534,13 @@ describe('ModelPicker — the history-load rule set', () => {
 // Behaviour under test (source: docs/providers-and-models.md, "The model a chat
 // keeps"): a model or effort chosen while the chat's messages are loading is
 // kept after the history arrives.
-//   Row 1: a model chosen via `/model` before the chat's history loads stays X
-//     after a history with another model arrives — in the field and on the next
-//     message sent. "A model or effort you choose, or a model you send a
-//     message with, while those messages are loading is kept instead."
-//   Row 2: `/effort high` or the effort field used alone before the history
-//     loads keeps High after the history arrives, if the model allows it.
-//   Row 4: a message sent with model X, then only the agent changes in the same
-//     chat — X stays.
+//   A model chosen via `/model` before the chat's history loads stays X after a
+//     history with another model arrives — in the field and on the next message
+//     sent. "A model or effort you choose, or a model you send a message with,
+//     while those messages are loading is kept instead."
+//   `/effort high` or the effort field used alone before the history loads
+//     keeps High after the history arrives, if the model allows it.
+//   An ordinary send without a pick does not prevent the box from following a later agent change.
 //
 // Action paths: `/model` in the web composer is a client command that opens
 // the composer selector (setModelSelectorOpen(true)); the person then picks X.
@@ -1417,8 +1549,8 @@ describe('ModelPicker — the history-load rule set', () => {
 // aria-label/text, or exact wire field value.
 
 describe('ModelPicker: the model and effort fields', () => {
-  // Row 1 (guard): passes on today's product and must stay green.
-  it('row 1 (guard): the model chosen via /model before the history loads stays X in the field and on the next message', async () => {
+  // Guard: passes on today's product and must stay green.
+  it('the model chosen via /model before the history loads stays X in the field and on the next message', async () => {
     const client = makeClient()
     await stageWarmCache(client)
     const sid = 'sess-row1-model-before-history'
@@ -1426,8 +1558,9 @@ describe('ModelPicker: the model and effort fields', () => {
     renderPicker(client)
     await waitForLoadedTrigger()
     expect(historyLoaded(sid), 'instrument: the history has not loaded yet').toBe(false)
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
-    expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
 
     // `/model` opens the composer selector; the person picks X = openai/gpt-4o.
     act(() => { useUiStore.getState().setModelSelectorOpen(true) })
@@ -1456,8 +1589,8 @@ describe('ModelPicker: the model and effort fields', () => {
     expect(messages[0].metadata?.model_name).toBe('openai/gpt-4o')
   })
 
-  // Row 2 (chip alone): High chosen before the history loads stays High.
-  it('row 2 (chip alone): High chosen with the effort chip before the history loads stays High after another model\'s history arrives', async () => {
+  // Effort chip alone: High chosen before the history loads stays High.
+  it('High chosen with the effort chip before the history loads stays High after another model\'s history arrives', async () => {
     const user = userEvent.setup()
     const client = makeClient()
     await stageWarmCache(client)
@@ -1466,7 +1599,9 @@ describe('ModelPicker: the model and effort fields', () => {
     renderPicker(client)
     await waitForChip()
     expect(historyLoaded(sid), 'instrument: the history has not loaded yet').toBe(false)
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
     expect(useChatStore.getState().nextEffort).toBe('')
 
     await user.click(await waitForChip())
@@ -1498,8 +1633,8 @@ describe('ModelPicker: the model and effort fields', () => {
     expect(messages[0].metadata?.reasoning_effort).toBe('high')
   })
 
-  // Row 2 (/effort command): `/effort high` before the history loads stays High.
-  it('row 2 (/effort command): /effort high before the history loads stays High after another model\'s history arrives', async () => {
+  // /effort command: `/effort high` before the history loads stays High.
+  it('/effort high before the history loads stays High after another model\'s history arrives', async () => {
     const client = makeClient()
     await stageWarmCache(client)
     const sid = 'sess-row2-effort-command-before-history'
@@ -1507,11 +1642,13 @@ describe('ModelPicker: the model and effort fields', () => {
     renderPicker(client)
     await waitForChip()
     expect(historyLoaded(sid), 'instrument: the history has not loaded yet').toBe(false)
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
     expect(useChatStore.getState().nextEffort).toBe('')
 
-    // The global query cache the web `/effort` command reads (catalog only;
-    // the agent setting is unset here, which does not change High on this model).
+    // The web `/effort` handler reads the agent and catalogue from the global cache.
+    queryClient.setQueryData(['agents'], DEFAULT_AGENTS)
     queryClient.setQueryData<ProvidersCatalog>(PROVIDERS_CATALOG_QUERY_KEY, CATALOG)
     try {
       const replies: ChatMessage[] = []
@@ -1550,8 +1687,8 @@ describe('ModelPicker: the model and effort fields', () => {
     }
   })
 
-  // Row 4 (guard): a message sent with X keeps X when only the agent changes.
-  it('row 4: a message sent with X, then only the agent changes in the same chat — X stays in the field and on the next message', async () => {
+  // Neither ordinary send selects a model, before or after changing agent.
+  it('an ordinary message does not pin the old agent model after changing agent', async () => {
     const client = makeClient()
     await stageWarmCache(client)
     const sid = 'sess-row4-sent-agent-switch'
@@ -1559,15 +1696,17 @@ describe('ModelPicker: the model and effort fields', () => {
     renderPicker(client)
     await waitForChip()
     expect(historyLoaded(sid), 'instrument: no history loaded yet').toBe(false)
-    expect(useChatStore.getState().nextModel, 'instrument: X is the seeded model').toBe('z-ai/glm-5.2')
+    expect(screen.getByTestId('composer-model-selector')).toHaveAttribute('aria-label', 'Model selector, z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModel).toBeNull()
 
     const sent: ClientFrame[] = []
     act(() => { useConnectionStore.setState({ connection: fakeConnection(sent), isConnected: true }) })
-    act(() => { useChatStore.getState().sendMessage('row 4 sent with X', modelChoiceNow()) })
+    act(() => { useChatStore.getState().sendMessage('row 4 sent before the agent changed', modelChoiceNow()) })
     const firstMessages = recordedMessages(sent)
     expect(firstMessages).toHaveLength(1)
-    expect(firstMessages[0].content).toBe('row 4 sent with X')
-    expect(firstMessages[0].metadata?.model_name).toBe('z-ai/glm-5.2')
+    expect(firstMessages[0].content).toBe('row 4 sent before the agent changed')
+    expect(firstMessages[0].metadata?.model_name).toBeUndefined()
+    expect(firstMessages[0].metadata?.provider).toBeUndefined()
     expect(typeof useChatStore.getState().sessionsById[sid]?.lastUserMessageAt, 'instrument: the send timestamp landed').toBe('number')
     await settleWithinAct()
 
@@ -1577,11 +1716,11 @@ describe('ModelPicker: the model and effort fields', () => {
     expect(useSessionStore.getState().activeSessionId, 'instrument: same chat').toBe(sid)
     await settleWithinAct()
 
-    // X = z-ai/glm-5.2 stays — not the new agent default openai/gpt-4o.
-    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
+    // The next message follows the new agent; the earlier send did not pick a model.
+    expect(useChatStore.getState().nextModel).toBeNull()
     const trigger = screen.getByTestId('composer-model-selector')
-    expect(trigger.getAttribute('aria-label')).toBe('Model selector, currently z-ai/glm-5.2')
-    expect(trigger.textContent).toBe('z-ai/glm-5.2')
+    expect(trigger.getAttribute('aria-label')).toBe('Model selector, openai/gpt-4o')
+    expect(trigger.textContent).toBe('openai/gpt-4o')
 
     const nextSent: ClientFrame[] = []
     act(() => { useConnectionStore.setState({ connection: fakeConnection(nextSent), isConnected: true }) })
@@ -1589,7 +1728,8 @@ describe('ModelPicker: the model and effort fields', () => {
     const nextMessages = recordedMessages(nextSent)
     expect(nextMessages).toHaveLength(1)
     expect(nextMessages[0].content).toBe('row 4 next message')
-    expect(nextMessages[0].metadata?.model_name).toBe('z-ai/glm-5.2')
+    expect(nextMessages[0].metadata?.model_name).toBeUndefined()
+    expect(nextMessages[0].metadata?.provider).toBeUndefined()
   })
 })
 
@@ -1634,6 +1774,7 @@ describe('ModelPicker — opening another agent\'s chat after clearing the model
     expect(useChatStore.getState().nextModel, 'instrument: A saved choice is seeded').toBe(A_CHOICE)
     expect(field).toHaveValue(A_CHOICE)
     await user.clear(field)
+    await user.keyboard('{Enter}')
     await settleWithinAct()
     expectRevertedToast()
     expectClearedChoice(A_SID, A_DEFAULT)
@@ -1660,16 +1801,26 @@ describe('ModelPicker — opening another agent\'s chat after clearing the model
 
     // B's own default (no stored choice, no history) — nothing from A.
     await vi.waitFor(() => {
-      expect(useChatStore.getState().nextModel, 'B state shows B own default openai/gpt-4o').toBe(B_DEFAULT)
+      expect(useChatStore.getState().nextModel, 'B has no own pick').toBeNull()
     })
-    expect(useChatStore.getState().nextModelProvider, 'B default carries B provider').toBe('openrouter')
-    const bField = screen.getByRole('textbox', { name: 'Model slug' })
-    expect(bField, 'B field shows B own default openai/gpt-4o').toHaveValue(B_DEFAULT)
-    expect(bField, 'B placeholder is B own default openai/gpt-4o').toHaveAttribute('placeholder', B_DEFAULT)
-    expect(bField, 'nothing from A previous saved choice').not.toHaveValue(A_CHOICE)
-    expect(bField, 'nothing from A old agent default').not.toHaveValue(A_DEFAULT)
+    expect(useChatStore.getState().nextModelProvider, 'B does not set a provider override').toBeNull()
+    expect(screen.queryByRole('textbox', { name: 'Model slug' }), 'B does not inherit A’s manual field').not.toBeInTheDocument()
+    const bBox = screen.getByRole('combobox', { name: `Model selector, ${B_DEFAULT}` })
+    expect(bBox, 'B box shows the unpicked agent default openai/gpt-4o').toHaveTextContent(B_DEFAULT)
+    expect(bBox, 'nothing from A previous saved choice').not.toHaveTextContent(A_CHOICE)
+    expect(bBox, 'nothing from A old agent default').not.toHaveTextContent(A_DEFAULT)
     expect(useChatStore.getState().nextModel).not.toBe(A_CHOICE)
     expect(useChatStore.getState().nextModel).not.toBe(A_DEFAULT)
+
+    // B's manual entry, opened as a person opens it: empty, with B's own default.
+    const bField = await openManualModelField(user)
+    expect(bField, 'the manual field of B is empty').toHaveValue('')
+    expect(bField).toHaveAttribute('placeholder', B_DEFAULT)
+    expect(bField).not.toHaveAttribute('placeholder', A_CHOICE)
+    expect(bField).not.toHaveAttribute('placeholder', A_DEFAULT)
+    await user.click(screen.getByRole('button', { name: /Back to catalogue picker/ }))
+    await settleWithinAct()
+    expect(screen.queryByRole('textbox', { name: 'Model slug' }), 'manual entry is left without a choice').not.toBeInTheDocument()
 
     // A's saved choice stays cleared; B has no saved choice of its own.
     const stored = JSON.parse(localStorage.getItem('omnipus.sessionModelChoice.v1') ?? '{}') as Record<string, unknown>
@@ -1683,6 +1834,7 @@ describe('ModelPicker — opening another agent\'s chat after clearing the model
     const messages = recordedMessages(nextSent)
     expect(messages).toHaveLength(1)
     expect(messages[0].content).toBe('opening B next message')
-    expect(messages[0].metadata?.model_name).toBe(B_DEFAULT)
+    expect(messages[0].metadata?.model_name).toBeUndefined()
+    expect(messages[0].metadata?.provider).toBeUndefined()
   })
 })

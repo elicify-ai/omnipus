@@ -133,21 +133,14 @@ func (pm *agentLoopProcessMessage) prepareTurn() {
 		// Carry inbound metadata so runTurn can detect a per-thread model
 		// switch (FR-011). The map is copied by reference — the turn flow
 		// only reads from it.
-		Metadata: pm.msg.Metadata,
+		Metadata:      pm.msg.Metadata,
+		continuesChat: pm.msg.ContinuesChat,
 		// Spec §6.18: a turn started by a channel person or a peer agent's
 		// request labels its approval cards with that origin.
 		approvalOrigin: pm.al.turnApprovalOrigin(pm.msg, pm.transcriptSessionID),
 	}
 
-	// ADR-085 BROWSER-FR-029: release a held browser wheel BEFORE this turn
-	// begins, if and only if msg.OperatorPrompt is true (set ONLY at the
-	// three operator-originated publish sites: websocket.go, sse.go,
-	// channels/base.go::HandleMessage — never here, never by the bus, never
-	// by the async notifier or a goal-loop follow-up). A nil hook (no
-	// gateway wired — headless/test builds) is a silent no-op. See
-	// browser_deferral.go for the hook's registration and the fail-closed
-	// contract on OperatorPrompt itself.
-	invokeBrowserWheelReleaseHookIfOperatorPrompt(pm.ctx, pm.msg, pm.transcriptSessionID)
+	pm.al.tellSignInCards(pm.msg, pm.transcriptSessionID)
 }
 
 // transcribeAudioInMessageUnlessDone is the turn's transcription step. A message

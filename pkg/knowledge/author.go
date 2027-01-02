@@ -625,6 +625,9 @@ type NoteEdit func(src []byte) ([]byte, error)
 
 // EditNoteRequest describes one in-place edit.
 type EditNoteRequest struct {
+	// Context, when supplied, fences a cancelled edit before its write.
+	Context context.Context
+
 	// RelPath is the note's collection-relative path. NO name-shape rule is
 	// applied: the file already exists, and FR-0001 says its name is the
 	// operator's business.
@@ -844,6 +847,11 @@ func EditNote(fsys LinkFS, c *Collection, req EditNoteRequest) (EditNoteResult, 
 		// just as happily against an implementation with no lock at all.
 		if hookBeforeApplyWrite != nil {
 			hookBeforeApplyWrite()
+		}
+		if req.Context != nil {
+			if err := req.Context.Err(); err != nil {
+				return err
+			}
 		}
 		if werr := fileutil.WriteFileAtomic(abs, after, fi.Mode().Perm()); werr != nil {
 			return fmt.Errorf("knowledge: write %q: %w", rel, werr)
