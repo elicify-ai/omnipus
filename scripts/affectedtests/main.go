@@ -57,9 +57,11 @@ Where it runs
 Exit codes
   0  every picked test ran, and none failed
   1  red: a test failed, a package did not compile, or a picked test did not run
-  2  it could not do its work (git, a file that does not parse, no runner),
-     or "heavy" found no build machine (its exit 75): no result, run it again
-  3  no test was found, or every one was skipped. This is NOT a pass.
+  2  it could not do its work (git, a file that does not parse, no runner), or
+     there is no result, run it again: the job ended before any part reported,
+     or the runner could not bring back or confirm the result (its exit 75)
+  3  no test was found, every one was skipped, or a picked screen test was
+     skipped. This is NOT a pass.
 
 What it cannot see
   - Effects on OTHER Go packages, and on screens that use the change through
@@ -142,8 +144,9 @@ type plan struct {
 	packages         []goPick
 	screens          []string // changed screen files
 	screenTests      []string // the vitest files to run for them, sorted
+	untestedScreens  []string // changed screen files without such a test
 	unnamed          []string // changes no test can name
-	others           int      // changed files that are neither Go nor screens
+	others           []string // changed files that are neither Go nor screens
 }
 
 func (p *plan) empty() bool { return p.testCount() == 0 && len(p.screenTests) == 0 }
@@ -174,10 +177,10 @@ func makePlan(baseRef string) (*plan, error) {
 		case isScreenFile(c.path):
 			p.screens = append(p.screens, c.path)
 		default:
-			p.others++
+			p.others = append(p.others, c.path)
 		}
 	}
-	if p.screenTests, err = pickScreenTests(p.screens); err != nil {
+	if p.screenTests, p.untestedScreens, err = pickScreenTests(p.screens); err != nil {
 		return nil, err
 	}
 	dirs := make([]string, 0, len(goDirs))
@@ -291,16 +294,34 @@ func (p *plan) print(names bool) {
 				fmt.Printf("      %s\n", f)
 			}
 		}
+		for _, f := range p.untestedScreens {
+			fmt.Printf("      no test imports it directly: %s\n", f)
+		}
 		fmt.Println("      screen tests further away only run in the full run")
 	}
 	for _, u := range p.unnamed {
 		fmt.Printf("  no test can name this change, only the full run covers it: %s\n", u)
 	}
-	if p.others > 0 {
-		fmt.Printf("  not looked at: %d changed files that are neither Go nor screens\n", p.others)
+	for _, f := range p.others {
+		fmt.Printf("  not looked at, neither Go nor screens: %s\n", f)
 	}
-	fmt.Printf("affected-tests: picked %d Go tests and %d screen test files. Effects on other packages and screens only show up in the full run.\n",
-		p.testCount(), len(p.screenTests))
+	fmt.Printf("affected-tests: picked %d Go tests and %d screen test files.%s Effects on other packages and screens only show up in the full run.\n",
+		p.testCount(), len(p.screenTests), p.untested())
+}
+
+// untested says for the last line which changes have no test in this run.
+func (p *plan) untested() string {
+	packages := 0
+	for _, g := range p.packages {
+		if len(g.tests) == 0 {
+			packages++
+		}
+	}
+	if packages+len(p.untestedScreens)+len(p.others) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" NO TEST for %d changed Go packages, %d changed screen files and %d other changed files, named above.",
+		packages, len(p.untestedScreens), len(p.others))
 }
 
 func git(args ...string) (string, error) {

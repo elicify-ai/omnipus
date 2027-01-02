@@ -22,93 +22,104 @@ var (
 )
 
 // pickScreenTests returns the vitest files that changed or that import a changed
-// file directly. It works on paths only, so a deleted file is found as well.
-func pickScreenTests(changed []string) ([]string, error) {
+// file directly, and the changed files without any of them. It works on paths
+// only, so a deleted file is found as well.
+func pickScreenTests(changed []string) (tests, untested []string, err error) {
 	if len(changed) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	out, err := git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "src", "packages", "tests")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	files := strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
 	slices.Sort(files)
 	files = slices.Compact(files)
 
-	wanted := map[string]bool{}
+	wanted := importNames{}
 	for _, name := range changed {
-		addImportNames(wanted, name)
+		wanted.add(name, name)
 	}
 	// Collected first and added after: an index file of an index file is a chain.
-	var indexes []string
+	indexes := map[string][]string{}
 	for _, name := range files {
-		if !indexFile.MatchString(name) {
-			continue
-		}
-		hit, err := importsOne(name, exportFrom, wanted)
-		if err != nil {
-			return nil, err
-		}
-		if hit {
-			indexes = append(indexes, name)
+		if indexFile.MatchString(name) {
+			if indexes[name], err = wanted.in(name, exportFrom); err != nil {
+				return nil, nil, err
+			}
 		}
 	}
-	for _, name := range indexes {
-		addImportNames(wanted, name)
+	for name, exported := range indexes {
+		wanted.add(name, exported...)
 	}
 
-	var tests []string
+	tested := map[string]bool{}
 	for _, name := range files {
 		if !vitestFile.MatchString(name) {
 			continue
 		}
-		if _, err := os.Stat(filepath.FromSlash(name)); os.IsNotExist(err) { // a deleted test
+		if _, statErr := os.Stat(filepath.FromSlash(name)); os.IsNotExist(statErr) { // a deleted test
 			continue
+		}
+		hits, err := wanted.in(name, importPath)
+		if err != nil {
+			return nil, nil, err
 		}
 		if slices.Contains(changed, name) {
-			tests = append(tests, name)
-			continue
+			hits = append(hits, name)
 		}
-		hit, err := importsOne(name, importPath, wanted)
-		if err != nil {
-			return nil, err
-		}
-		if hit {
+		if len(hits) > 0 {
 			tests = append(tests, name)
+		}
+		for _, hit := range hits {
+			tested[hit] = true
 		}
 	}
-	return tests, nil
+	for _, name := range changed {
+		if !tested[name] {
+			untested = append(untested, name)
+		}
+	}
+	return tests, untested, nil
 }
 
-// addImportNames adds the paths under which an import can name the file: with its
-// ending, without it, with the ".js" of a ".ts" file, and the folder of an index.
-func addImportNames(wanted map[string]bool, name string) {
-	wanted[name] = true
-	ext := path.Ext(name)
-	bare := strings.TrimSuffix(name, ext)
-	switch ext {
-	case ".ts", ".tsx":
-		wanted[bare+".js"], wanted[bare+".jsx"] = true, true
-	case ".js", ".jsx", ".mjs":
-	default: // styles, data and pictures are always imported with their ending
+// importNames maps a path as an import can write it to the changed files behind it.
+type importNames map[string][]string
+
+// add notes the paths under which an import can name the file: with its ending,
+// without it, with the ".js" of a ".ts" file, and the folder of an index.
+func (w importNames) add(name string, changed ...string) {
+	if len(changed) == 0 {
 		return
 	}
-	wanted[bare] = true
-	if path.Base(bare) == "index" {
-		wanted[path.Dir(bare)] = true
+	ext := path.Ext(name)
+	bare := strings.TrimSuffix(name, ext)
+	paths := []string{name}
+	switch ext { // styles, data and pictures are always imported with their ending
+	case ".ts", ".tsx":
+		paths = append(paths, bare, bare+".js", bare+".jsx")
+	case ".js", ".jsx", ".mjs":
+		paths = append(paths, bare)
+	}
+	if len(paths) > 1 && path.Base(bare) == "index" {
+		paths = append(paths, path.Dir(bare))
+	}
+	for _, p := range paths {
+		w[p] = append(w[p], changed...)
 	}
 }
 
-// importsOne reports that the file holds one of the wanted paths. The first group
-// of form is the path as written.
-func importsOne(name string, form *regexp.Regexp, wanted map[string]bool) (bool, error) {
+// in returns the changed files that the file names. The first group of form is
+// the path as written.
+func (w importNames) in(name string, form *regexp.Regexp) ([]string, error) {
 	src, err := os.ReadFile(filepath.FromSlash(name))
 	if os.IsNotExist(err) { // deleted, but still in the index
-		return false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, err
 	}
+	var hits []string
 	for _, m := range form.FindAllSubmatch(src, -1) {
 		spec, _, _ := strings.Cut(string(m[1]), "?") // "./icon.svg?raw"
 		if rest, ok := strings.CutPrefix(spec, "@/"); ok {
@@ -116,9 +127,7 @@ func importsOne(name string, form *regexp.Regexp, wanted map[string]bool) (bool,
 		} else {
 			spec = path.Join(path.Dir(name), spec)
 		}
-		if wanted[spec] {
-			return true, nil
-		}
+		hits = append(hits, w[spec]...)
 	}
-	return false, nil
+	return hits, nil
 }

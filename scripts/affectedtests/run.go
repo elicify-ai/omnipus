@@ -61,9 +61,9 @@ func runnerCommand(logFile string, job []string) (cmd *exec.Cmd, readLog bool, e
 	return exec.Command("bash", append([]string{script, "affected-tests", logFile}, job...)...), true, nil
 }
 
-// noMachine is the exit code of "heavy" when there is no build machine. The job
-// itself only ends with 0 or 1, so it cannot be a test result.
-const noMachine = 75
+// incomplete is the exit code of a runner that could not bring back or confirm
+// the result of a job. The job itself only ends with 0 or 1.
+const incomplete = 75
 
 // execute runs the plan in one job and judges the result from what really ran.
 func (p *plan) execute() (int, error) {
@@ -104,18 +104,22 @@ func (p *plan) execute() (int, error) {
 	if runErr != nil && !errors.As(runErr, &exit) {
 		return 0, fmt.Errorf("the job could not be started: %w", runErr)
 	}
-	if exit != nil && !readLog && exit.ExitCode() == noMachine {
-		return 0, fmt.Errorf("no result, run it again: heavy ended with exit %d, there is no build machine", noMachine)
-	}
 	if readLog {
 		text, readErr := os.ReadFile(logFile)
 		if readErr != nil {
-			return 0, fmt.Errorf("the job ended with exit %d, but its log cannot be read: %w", cmd.ProcessState.ExitCode(), readErr)
+			return 0, fmt.Errorf("no result, run it again: the job ended with exit %d, and its log cannot be read: %w", cmd.ProcessState.ExitCode(), readErr)
 		}
 		output.Write(text)
 		os.Stdout.Write(text)
 	}
-	return p.judge(output.String(), cmd.ProcessState.ExitCode()), nil
+	code := cmd.ProcessState.ExitCode()
+	if code == incomplete {
+		return 0, fmt.Errorf("no result, run it again: the runner could not bring back or confirm the result (exit %d)", code)
+	}
+	if !partEnd.MatchString(output.String()) {
+		return 0, fmt.Errorf("no result, run it again: the job ended with exit %d before any part reported", code)
+	}
+	return p.judge(output.String(), code), nil
 }
 
 var (
@@ -125,6 +129,7 @@ var (
 	colour     = regexp.MustCompile("\x1b\\[[0-9;]*m")
 	vitestSum  = regexp.MustCompile(`(?m)^\s*Tests\s+(.*\S)\s*$`)
 	vitestPass = regexp.MustCompile(`(\d+) passed`)
+	vitestSkip = regexp.MustCompile(`\d+ (?:skipped|todo)`)
 	// "Test Files  1 failed | 2 passed (3)": the last number is all of them.
 	vitestFiles = regexp.MustCompile(`(?m)^\s*Test Files\s.*\((\d+)\)\s*$`)
 )
@@ -147,7 +152,7 @@ func (p *plan) judge(output string, jobExit int) int {
 	}
 
 	fmt.Println("affected-tests: RESULT")
-	red, reallyRan := false, 0
+	red, skippedScreens, reallyRan := false, false, 0
 	for _, g := range p.packages {
 		if len(g.tests) == 0 {
 			fmt.Printf("  %s: 0 tests, nothing tested\n", g.dir)
@@ -197,7 +202,12 @@ func (p *plan) judge(output string, jobExit int) int {
 			fmt.Printf("  screens: RED, %d test files picked, but only %d ran\n", len(p.screenTests), files)
 			red = true
 		default:
-			fmt.Printf("  screens: ok, exit 0, %d test files, tests: %s\n", files, sum[1])
+			// A file that was skipped whole has its tests in this line too.
+			word := "ok"
+			if vitestSkip.MatchString(sum[1]) {
+				word, skippedScreens = "NOT COMPLETE", true
+			}
+			fmt.Printf("  screens: %s, exit 0, %d test files, tests: %s\n", word, files, sum[1])
 			if n := vitestPass.FindStringSubmatch(sum[1]); n != nil {
 				count, _ := strconv.Atoi(n[1]) // only digits match
 				reallyRan += count
@@ -216,8 +226,11 @@ func (p *plan) judge(output string, jobExit int) int {
 	case reallyRan == 0:
 		fmt.Println("affected-tests: NO TEST RAN. This is not a pass: nothing was tested.")
 		return exitNoTests
+	case skippedScreens:
+		fmt.Println("affected-tests: NOT COMPLETE, picked screen tests were skipped. This is not a pass.")
+		return exitNoTests
 	}
-	fmt.Printf("affected-tests: PASSED, %d tests ran. Effects on other packages and screens only show up in the full run.\n", reallyRan)
+	fmt.Printf("affected-tests: PASSED, %d tests ran.%s Effects on other packages and screens only show up in the full run.\n", reallyRan, p.untested())
 	return exitPassed
 }
 
