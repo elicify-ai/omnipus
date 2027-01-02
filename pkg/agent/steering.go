@@ -2049,8 +2049,12 @@ func (al *AgentLoop) continueWithConsumedSteering(
 		transcriptSessionID, transcriptStore = al.continuationTranscript(sessionKey)
 	}
 	origin := noApprovalOrigin
+	savedInputID := ""
 	for _, consumed := range consumedOrigins {
 		origin = mergeApprovalOrigin(origin, consumed.approvalFor(al))
+		if consumed.savedInputID != "" {
+			savedInputID = consumed.savedInputID
+		}
 	}
 	resp, err := al.runAgentLoop(ctx, agent, processOptions{
 		approvalOrigin:                origin,
@@ -2065,6 +2069,7 @@ func (al *AgentLoop) continueWithConsumedSteering(
 		InitialSteeringCorrelationIDs: steeringCorrelationIDs,
 		SkipInitialSteeringPoll:       true,
 		ConsumedInputOrigins:          consumedOrigins,
+		ordinarySavedInputID:          savedInputID,
 		executionDisposition:          ordinaryDispositionFromContext(ctx),
 		// The person's message left over from the last turn saved its pick when
 		// it was queued.

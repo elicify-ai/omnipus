@@ -24,6 +24,9 @@ type inputOrigin struct {
 	gatewayUser   string // the signed-in person who sent it (bus.InboundMessage.GatewayUserID)
 	channel       string // the inbound message's channel, for an error reply (#2181 2(b))
 	chatID        string // the inbound message's chat, for an error reply (#2181 2(b))
+	// savedInputID is the saved entry of a person's web message, so that a turn
+	// started from queued input ends like one started from the message itself.
+	savedInputID string
 	// Also travels with queued web input into the request that consumes it.
 	secretCardWriter secretCardWriter
 	// approval retains the ranked room-aware approval provenance alongside
@@ -48,6 +51,7 @@ func inboundInputOrigin(msg bus.InboundMessage) inputOrigin {
 	}
 	if msg.Channel == "webchat" && msg.OperatorPrompt {
 		o.secretCardWriter = secretCardWriter{owner: msg.GatewayUserID, present: true}
+		o.savedInputID = msg.TranscriptEntryID
 	}
 	if conn := strings.TrimSpace(msg.InstanceID); conn != "" {
 		o.connection = conn
