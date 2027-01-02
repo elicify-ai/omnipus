@@ -766,18 +766,6 @@ describe('#1832 review coverage: late returns and new chats when a chat is delet
       'the Deleted chat row has no Open button').toBeNull()
   }
 
-  async function deleteTypedDraftOfChatA(text: string) {
-    openChat(CHAT_B)
-    setDraftText(CHAT_A, text)
-    expect(getDraft(CHAT_A).text, 'fixture: chat A message box holds the typed text').toBe(text)
-    expect(getDraft(CHAT_B).text, 'fixture: chat B message box is empty').toBe('')
-    seedDescriptorForChatA()
-    renderScreen({ withNotice: true })
-    const user = await deleteChatAThroughModal()
-    await waitFor(() => expect(useSessionStore.getState().sessionByWorkspace[WORKSPACE_ID]).toBeNull())
-    return user
-  }
-
   it('counts and removes a message queued offline in a new chat after that chat gets its saved id', async () => {
     connectSender()
     let newChatKey = ''
@@ -920,6 +908,20 @@ describe('#1832 review coverage: late returns and new chats when a chat is delet
     await act(async () => { upload.reject(new Error('upload failed')) })
     await finishUploadAndCheckDeletedRow(sender, user)
   })
+})
+
+describe('#1832 review coverage: text in the message box when a chat is deleted', () => {
+  async function deleteTypedDraftOfChatA(text: string) {
+    openChat(CHAT_B)
+    setDraftText(CHAT_A, text)
+    expect(getDraft(CHAT_A).text, 'fixture: chat A message box holds the typed text').toBe(text)
+    expect(getDraft(CHAT_B).text, 'fixture: chat B message box is empty').toBe('')
+    seedDescriptorForChatA()
+    renderScreen({ withNotice: true })
+    const user = await deleteChatAThroughModal()
+    await waitFor(() => expect(useSessionStore.getState().sessionByWorkspace[WORKSPACE_ID]).toBeNull())
+    return user
+  }
 
   it('guard: when the delete of chat A fails, its typed draft stays in the box and no Deleted chat row appears', async () => {
     openChat(CHAT_A)
@@ -1084,7 +1086,9 @@ describe('#1832 review coverage: late returns and new chats when a chat is delet
     expect(afterDraft.libraryPicks, 'chat B draft library picks are unchanged').toStrictEqual([])
     expect(useDraftStore.getState().unsent, 'no row was made for chat B\'s draft').toStrictEqual([])
   })
+})
 
+describe('#1832 review coverage: other chats, Cancel and a refused delete', () => {
   it('guard: another chat\'s Not sent row keeps its kind and its Open button when chat A is deleted', async () => {
     createUnsentNotSentRowFor(CHAT_A, UNSENT_TEXT, CHAT_B)
     createUnsentNotSentRowFor(CHAT_B, OTHER_CHAT_UNSENT_TEXT, CHAT_A)
@@ -1154,7 +1158,9 @@ describe('#1832 review coverage: late returns and new chats when a chat is delet
     expect(alert).toHaveTextContent('Delete failed')
     expect(apiMocks.deleteSession).toHaveBeenCalledWith(CHAT_A)
   })
+})
 
+describe('#1832 review coverage: a pending first message when its chat is deleted', () => {
   // Point 12 (lead, 2 January 2027): a pending first message (checking_chat or
   // check_failed) of a brand new chat whose saved chat already exists and is
   // listed must become one Deleted chat row on a successful delete, leaving no
