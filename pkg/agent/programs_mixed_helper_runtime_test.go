@@ -32,10 +32,10 @@ func TestProgramProvenance_ActualMixedHelperSteering(t *testing.T) {
 			require.Equal(t, "16", positive, "instrument: actual connected Dev/web command is usable before launching the helper")
 			require.NotContains(t, result, "Connected programs were not used for this command:")
 			launchInput, steerInput := programsWebInput(), programsConnectorInput()
-			initialOrigin, wantCount := joborigin.Web, "16"
+			initialOrigin, instructionOrigin, wantCount := joborigin.Web, joborigin.Connector("telegram"), "0"
 			if !row.webFirst {
 				launchInput, steerInput = steerInput, launchInput
-				initialOrigin, wantCount = joborigin.Connector("telegram"), "0"
+				initialOrigin, instructionOrigin, wantCount = joborigin.Connector("telegram"), joborigin.Web, "16"
 			}
 			child := programsDelegateFromInput(t, x.f, x.parent, row.name+"-launch", launchInput)
 			before, err := x.f.al.GetSessionLifecycleStore().Load(child)
@@ -68,9 +68,9 @@ func TestProgramProvenance_ActualMixedHelperSteering(t *testing.T) {
 			after, err := x.f.al.GetSessionLifecycleStore().Load(child)
 			require.NoError(t, err)
 			require.Equal(t, child, after.SessionID)
-			assert.Equal(t, initialOrigin, after.Provenance, "the latest steer does not replace the helper's launch origin")
-			assert.Equal(t, wantCount, strings.TrimSpace(string(raw)), "the real child sees the launch origin's eligibility")
-			if row.webFirst {
+			assert.Equal(t, instructionOrigin, after.Provenance, "the lead's instruction replaces the helper's copy with the instruction's origin")
+			assert.Equal(t, wantCount, strings.TrimSpace(string(raw)), "the real child sees the instruction origin's eligibility")
+			if instructionOrigin == joborigin.Web {
 				assert.NotContains(t, result, "Connected programs were not used for this command:")
 			} else {
 				assert.Contains(t, result, programsTelegramNotice)
@@ -78,7 +78,7 @@ func TestProgramProvenance_ActualMixedHelperSteering(t *testing.T) {
 			actual := x.observer.observed(child)[observedBefore:]
 			require.GreaterOrEqual(t, len(actual), 2)
 			for _, origin := range actual[:2] {
-				assert.Equal(t, initialOrigin, origin, "S123: exact real receiving command/result provenance, not a test-joined carrier")
+				assert.Equal(t, instructionOrigin, origin, "S123: exact real receiving command/result provenance, not a test-joined carrier")
 			}
 			t.Logf("actual mixed helper web_first=%t restart_before_steer=%t command_ran=true count=%s before=%v after=%v receiving=%v", row.webFirst, row.doRestart, strings.TrimSpace(string(raw)), before.Provenance, after.Provenance, actual[:2])
 		})

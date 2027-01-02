@@ -49,8 +49,8 @@ func TestProgramProvenance_ActualExistingHelperSteer(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, child, after.SessionID, "steering keeps the actual child identity")
 		t.Logf("actual steered helper child_ran=true count=%s before=%v after=%v", strings.TrimSpace(string(count)), before.Provenance, after.Provenance)
-		assert.Equal(t, joborigin.Web, after.Provenance, "the steer does not change the helper's launch origin")
-		assert.Equal(t, "16", strings.TrimSpace(string(count)), "the real helper still runs with its web launch origin")
-		assert.NotContains(t, result, "Connected programs were not used for this command:")
+		assert.Equal(t, joborigin.Connector("telegram"), after.Provenance, "the lead's instruction replaces the helper's copy with the lead's current job origin")
+		assert.Equal(t, "0", strings.TrimSpace(string(count)), "the real helper runs with the instruction's connection origin")
+		assert.Contains(t, result, programsTelegramNotice, "the notice names the connection the instruction came from")
 	})
 }

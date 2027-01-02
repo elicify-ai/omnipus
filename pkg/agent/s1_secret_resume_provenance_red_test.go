@@ -148,7 +148,7 @@ func TestS1ResumeProvenance_RecordWithoutFieldStaysUnresolved(t *testing.T) {
 	require.Empty(t, wake.Provenance, "a missing field does not invent an origin")
 	count, result := s1ResumeRunWake(t, f, sid, wake)
 	require.Equal(t, "0", count)
-	require.NotContains(t, result, programsDamagedOriginNotice, "missing is not damaged storage")
+	require.Contains(t, result, programsDamagedOriginNotice, "a missing stored origin reports the unreadable-origin notice")
 }
 
 // The stored field survives a registry save/load, and the post-restart
