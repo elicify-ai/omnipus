@@ -4619,6 +4619,7 @@ jobs:
         run: |
           echo "Small run, not enough for landing. Mark the pull request as ready to start the full run." >> "$GITHUB_STEP_SUMMARY"
       - name: Refuse a full run that left out the big jobs
+        id: refuse
         # The name of this job comes from the event, the big jobs follow the output
         # `full`. If the two disagree, "CI" would be green without the big jobs.
         if: always()
@@ -4631,11 +4632,34 @@ jobs:
           BROWSER_RESULTS: >-
             ${{ needs.e2e-plan.result }} ${{ needs.history-e2e-fixtures.result }} ${{ needs.playwright.result }}
             ${{ needs.browser-e2e.result }} ${{ needs.browser-e2e-outside.result }}
+          # The big jobs that no other job collects: name, result, and the path
+          # answers of their `if`. A job is due unless one of the answers is false.
+          BIG_JOBS: |-
+            hermetic-build ${{ needs.hermetic-build.result }}
+            chat-history-core ${{ needs.chat-history-core.result }}
+            vitest ${{ needs.vitest.result }} ${{ needs.changes.outputs.code }} ${{ needs.changes.outputs.spa }}
+            history-measurement ${{ needs.history-measurement.result }} ${{ needs.changes.outputs.code }}
+            office-preview-real ${{ needs.office-preview-real.result }} ${{ needs.changes.outputs.code }} ${{ needs.changes.outputs.go }}
+            perf-smoke ${{ needs.perf-smoke.result }} ${{ needs.changes.outputs.code }} ${{ needs.changes.outputs.go }}
         run: |
           set -euo pipefail
           if [ "${FULL_DUE:-}" != "false" ] && [ "${FULL:-}" != "true" ]; then
             echo "::error::A full run is due (FULL_DUE='${FULL_DUE:-}'), but the big jobs were left out (full='${FULL:-}')." >&2
             exit 1
+          fi
+          # The last step counts a skip as passed, so a due big job is checked here.
+          if [ "${FULL:-}" = "true" ]; then
+            left_out=""
+            while read -r job result paths; do
+              case "$result:$paths" in
+                success:* | failure:* | cancelled:* | skipped:*false*) ;;
+                *) left_out+=" $job" ;;
+              esac
+            done <<< "$BIG_JOBS"
+            if [ -n "$left_out" ]; then
+              echo "::error::Due in this full run, but did not run (or a job they need failed):$left_out." >&2
+              exit 1
+            fi
           fi
           # After merging nothing may be left out, whatever the switch in `changes` says.
           if [ "${EVENT_NAME:-}" = "push" ]; then
@@ -4695,7 +4719,8 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Require every gate to pass except evidenced open-issue quarantines
-        if: always()
+        # Not after a refusal: its summary would call the skipped jobs legitimate.
+        if: always() && steps.refuse.outcome == 'success'
         env:
           RESULTS: ${{ toJSON(needs) }}
           GH_TOKEN: ${{ github.token }}
