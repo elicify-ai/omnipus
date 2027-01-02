@@ -674,8 +674,9 @@ func TestToolSource_MCPServerRemovalLeavesSourceTool(t *testing.T) {
 }
 
 // The ToolSource doc's policy claims hold for a tool like a source's: no
-// entry means deny, a stored global allow keeps it, and under God Mode only
-// the agent's own deny still applies.
+// entry means deny, God Mode lifts only the global layer, and a global allow
+// keeps it. This pins the doc against the policy filter, which the seam does
+// not change.
 func TestToolSourceDoc_PolicyClaimsHold(t *testing.T) {
 	tool := &toolSourceTestTool{name: "ext_policy"}
 	filter := func(cfg *tools.ToolPolicyCfg) bool {
@@ -700,13 +701,12 @@ func TestToolSourceDoc_PolicyClaimsHold(t *testing.T) {
 		GodMode:  true,
 		Policies: map[string]config.ToolPolicy{tool.Name(): config.ToolPolicyDeny},
 	}, tool.Name()), "God Mode does not lift a per-agent deny")
-	cfg := &tools.ToolPolicyCfg{
-		GlobalPolicies: map[string]config.ToolPolicy{tool.Name(): config.ToolPolicyAllow},
-		Policies:       map[string]config.ToolPolicy{tool.Name(): config.ToolPolicyAsk},
-	}
-	require.Equal(t, ask, tools.ResolveEffectivePolicy(cfg, tool.Name()), "a source tool on own Ask still asks without God Mode")
-	cfg.GodMode = true
-	require.Equal(t, allow, tools.ResolveEffectivePolicy(cfg, tool.Name()), "active God Mode lifts own Ask for a source tool")
+	require.NotEmpty(t, tools.AlwaysAskTools)
+	alwaysAsk := tools.AlwaysAskTools[0]
+	require.Equal(t, ask, tools.ResolveEffectivePolicy(&tools.ToolPolicyCfg{
+		GodMode:        true,
+		GlobalPolicies: map[string]config.ToolPolicy{alwaysAsk: config.ToolPolicyAllow},
+	}, alwaysAsk), "an always-ask tool still asks under God Mode")
 
 	// A wildcard entry covers a source tool named under it, as it does an MCP tool.
 	named := "mcp_src_k3f9_send"

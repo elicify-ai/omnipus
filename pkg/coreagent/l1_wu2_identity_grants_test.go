@@ -132,7 +132,12 @@ func TestL1WU2OmnipusPolicies_ExactSupportSetAndNoPerAgentAsk(t *testing.T) {
 			if slices.Contains(support, name) {
 				godWant = "allow"
 			}
-			assert.Equal(t, godWant, tools.ResolveEffectivePolicy(pc, name), "FR-023 plus channels FR-036: active God Mode lifts ordinary Ask for supported tools; only Deny stays")
+			// Channels FR-033/036, Q22 B: this single tool bypasses the floor;
+			// all previously supported tools retain their original God Mode oracle.
+			if name == "set_channel_outbound" {
+				godWant = "ask"
+			}
+			assert.Equal(t, godWant, tools.ResolveEffectivePolicy(pc, name), "FR-023 plus channels FR-036: only set_channel_outbound always asks")
 			pc.GodMode = false
 		})
 	}

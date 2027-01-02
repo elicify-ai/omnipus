@@ -63,13 +63,9 @@ func TestOfficeUAT_B10(t *testing.T) {
 				requests := approver.requests()
 				mounts, _ := workspace.LoadMounts(home, "office-uat")
 				if row == "control" {
-					if auto {
-						assert.Empty(t, requests, "Auto connects the ordinary folder without a card")
-					} else {
-						require.Len(t, requests, 1, "instrument: an ordinary request really reaches the person")
-						assert.Equal(t, "request_mount", requests[0].ToolName)
-						assert.Equal(t, args, requests[0].Args)
-					}
+					require.Len(t, requests, 1, "instrument: an ordinary request really reaches the person")
+					assert.Equal(t, "request_mount", requests[0].ToolName)
+					assert.Equal(t, args, requests[0].Args)
 					require.Len(t, mounts, 1)
 					assert.Equal(t, resolved, mounts[0].HostPath)
 					assert.Contains(t, result, "Mounted")

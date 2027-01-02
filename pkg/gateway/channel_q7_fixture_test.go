@@ -18,6 +18,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const q7AlwaysAskText = "set_channel_outbound always asks for approval; it can be set to ask or deny, not allow"
+
 func q7RequireOutboundTool(t *testing.T) {
 	t.Helper()
 	var target, control int
