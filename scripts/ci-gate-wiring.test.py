@@ -21,6 +21,10 @@ import unittest
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
+# The workflow tree under audit. CI_TEST_WORKFLOW_DIR points the suite at a
+# saved snapshot of the pre-change workflows (efa91322d1) for the RED proof;
+# by default this checkout's own .github/workflows is audited.
+WORKFLOW_DIR = Path(os.environ.get('CI_TEST_WORKFLOW_DIR', str(ROOT / '.github/workflows')))
 spec = importlib.util.spec_from_file_location('quarantine_fixtures', ROOT / 'scripts/ci-quarantine.test.py')
 fixtures = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixtures)
@@ -89,7 +93,7 @@ class WiringTest(unittest.TestCase):
 
     def test_each_evidence_download_retries_once_and_fails_closed(self):
         found = []
-        for path in sorted((ROOT / '.github/workflows').glob('*.yml')):
+        for path in sorted(WORKFLOW_DIR.glob('*.yml')):
             workflow = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
             for job_id, job in workflow.get('jobs', {}).items():
                 for i, first in enumerate(job.get('steps', [])):
@@ -115,7 +119,7 @@ class WiringTest(unittest.TestCase):
         self.assertEqual(found, [('pr.yml', 'design-system-audit')])
 
     def test_hermetic_failure_reaches_actual_required_aggregate(self):
-        workflow = yaml.load((ROOT / '.github/workflows/pr.yml').read_text(), Loader=yaml.BaseLoader)
+        workflow = yaml.load((WORKFLOW_DIR / 'pr.yml').read_text(), Loader=yaml.BaseLoader)
         upstream = {name: {'result': 'success'} for name in workflow['jobs']}
         upstream['hermetic-build'] = {'result': 'failure'}
         # GitHub exposes only declared needs in toJSON(needs). Do not inject
@@ -153,7 +157,7 @@ class RaceHalvesCase(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(prefix='race-halves-')
         self.addCleanup(temp.cleanup)
         self.dir = Path(temp.name)
-        workflow = yaml.load((ROOT / '.github/workflows/pr.yml').read_text(), Loader=yaml.BaseLoader)
+        workflow = yaml.load((WORKFLOW_DIR / 'pr.yml').read_text(), Loader=yaml.BaseLoader)
         self.jobs = workflow['jobs']
         self.steps = {s.get('name'): s for s in self.jobs[self.JOB]['steps']}
         (self.dir / 'scripts').mkdir()
@@ -516,7 +520,7 @@ class ChromeTestsOutsideBrowserTest(unittest.TestCase):
     SCRIPT = 'scripts/chrome-tests-outside-browser.py'
 
     def uses(self, workflow):
-        jobs = yaml.safe_load((ROOT / '.github/workflows' / workflow).read_text(encoding='utf-8'))['jobs']
+        jobs = yaml.safe_load((WORKFLOW_DIR / workflow).read_text(encoding='utf-8'))['jobs']
         return jobs, [(name, step) for name, job in jobs.items() for step in job.get('steps', ())
                       if self.SCRIPT in step.get('run', '')]
 
@@ -538,11 +542,16 @@ class ChromeTestsOutsideBrowserTest(unittest.TestCase):
         jobs, _ = self.uses('pr.yml')
         shard, chrome = jobs['test-shards'], jobs['browser-e2e-outside']
         self.assertEqual(shard['needs'], ['changes', 'setup', 'go-test-plan'])
-        self.assertEqual(shard['if'], "success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.go == 'true'")
+        # CHANGE 2 C (sprint-20270102/small-run/SPEC.md): a small run leaves out
+        # ALL Go test suites, so the Go test shards run only when full is true.
+        self.assertEqual(shard['if'], "success() && needs.changes.outputs.code == 'true' && "
+                                      "needs.changes.outputs.go == 'true' && needs.changes.outputs.full == 'true'")
         self.assertEqual(chrome['needs'], ['changes', 'fast-tier'])
-        # The Go condition must be sufficient even after an unrelated fast-tier failure.
+        # CHANGE B (same spec): the browser jobs switch on the browser output,
+        # not on full; the added term may only ever tighten this gate.
         self.assertEqual(' '.join(chrome['if'].split()),
-                         "!cancelled() && needs.changes.outputs.code == 'true' && needs.changes.result == 'success' && "
+                         "!cancelled() && needs.changes.outputs.code == 'true' && needs.changes.outputs.browser == 'true' && "
+                         "needs.changes.result == 'success' && "
                          "(needs.changes.outputs.go == 'true' || needs.fast-tier.result == 'success')")
 
     def test_failed_cancelled_or_missing_chrome_job_blocks_both_summaries(self):
@@ -657,7 +666,7 @@ class BrowserPartsTest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(prefix='browser-parts-')
         self.addCleanup(temp.cleanup)
         self.dir = Path(temp.name)
-        self.jobs = yaml.load((ROOT / '.github/workflows/pr.yml').read_text(), Loader=yaml.BaseLoader)['jobs']
+        self.jobs = yaml.load((WORKFLOW_DIR / 'pr.yml').read_text(), Loader=yaml.BaseLoader)['jobs']
         self.gate = {s['name']: s for s in self.jobs['browser-e2e']['steps']}
 
     def run_step(self, body, env=None):
@@ -709,7 +718,10 @@ class BrowserPartsTest(unittest.TestCase):
 
     def test_gate_needs_the_parts_and_is_required(self):
         job = self.jobs['browser-e2e']
-        self.assertEqual((job['needs'], job['if']), (['changes', 'browser-e2e-parts'], 'always()'))
+        # CHANGE B (sprint-20270102/small-run/SPEC.md): the judge job of the
+        # real-Chrome parts is gated by the browser output on top of always().
+        self.assertEqual(job['needs'], ['changes', 'browser-e2e-parts'])
+        self.assertEqual(job['if'], "always() && needs.changes.outputs.browser == 'true'")
         self.assertIn('browser-e2e', self.jobs['ci-required']['needs'])
         step = self.gate['Require every real-Chrome part to succeed']
         for changes, code, parts, green in (
@@ -778,6 +790,738 @@ class BrowserPartsTest(unittest.TestCase):
                 logs = self.logs()
                 del logs[missing]
                 self.assertNotEqual(self.judge(logs).returncode, 0)
+
+
+
+# ---------------------------------------------------------------------------
+# Small draft runs (coordination sprint-20270102/small-run/SPEC.md; CHANGE A/B
+# and CHANGE 2 C/D win over the numbered items). Every expected value below is
+# derived from the SPEC text, never from the built workflow.
+# ---------------------------------------------------------------------------
+
+FULL_CHECK_NAME = 'CI'
+SMALL_CHECK_NAME = 'CI small run, not enough for landing'
+SMALL_RUN_SUMMARY = ('Small run, not enough for landing. '
+                     'Mark the pull request as ready to start the full run.')
+
+# The four run kinds of CHANGE B's test note. The label run-e2e is no input of
+# any decision any more (CHANGE A); the labelled draft kind exists to prove it.
+RUN_KINDS = (
+    ('draft', 'pull_request', 'true'),
+    ('draft-with-run-e2e-label', 'pull_request', 'true'),
+    ('ready', 'pull_request', 'false'),
+    ('push', 'push', ''),
+)
+
+# SPEC 3, as amended. CHANGE B: the six browser jobs switch on `browser`, all
+# other big jobs on `full`. CHANGE 2 C: a small run leaves out ALL Go test
+# suites and ALL vitest suites — this supersedes SPEC 3's "only the Windows
+# leg" note for chat-history-core, whose steps run Go tests, so the whole job
+# is full-gated. Jobs kept on a draft: types, linters, contracts, guards,
+# security checks, the CGO gate — and, per SPEC 3's keep list which CHANGE 2 C
+# does not retract, design-system-locks, browser-tests-gated, e2e-shard-check.
+BIG_FULL_JOBS = (
+    'design-system', 'design-system-browser', 'design-system-screenshot',
+    'design-system-audit', 'test-race-shards', 'history-measurement',
+    'hermetic-build', 'office-preview-real', 'perf-smoke',
+    'test-shards', 'vitest', 'chat-history-core')
+BIG_BROWSER_JOBS = (
+    'e2e-plan', 'history-e2e-fixtures', 'playwright',
+    'browser-e2e-parts', 'browser-e2e', 'browser-e2e-outside')
+KEEP_ON_DRAFT_JOBS = (
+    'typecheck', 'lint-spa', 'lint', 'wire-types-lint', 'tool-error-status-lint',
+    'verify-contracts', 'cli-verb-guard', 'browser-tests-gated', 'e2e-shard-check',
+    'vuln_check', 'security', 'cgo-gate', 'design-system-locks')
+COLLECTING_JOBS = ('design-system-audit-summary', 'test', 'test-race')
+# SPEC names neither big nor keep for these four; no small-run constraint is
+# derived for them, but they are listed so a new job cannot hide among them.
+UNLISTED_INFRA_JOBS = ('changes', 'setup', 'fast-tier', 'go-test-plan')
+
+
+def spec_full(event_name, is_draft):
+    """CHANGE A: 'false' only if EVENT_NAME is pull_request AND IS_DRAFT is
+    exactly 'true'. Any other or empty value gives 'true' (SPEC 2)."""
+    return 'false' if event_name == 'pull_request' and is_draft == 'true' else 'true'
+
+
+def spec_browser(event_name, is_draft, constant):
+    """CHANGE B: a small run gives 'false'; a push always 'true'; a ready pull
+    request 'true' unless the constant is exactly 'false'; in doubt 'true'
+    (SPEC 2's tie-breaker, applied to every value that is not exactly one of
+    the three ruled kinds)."""
+    if event_name == 'pull_request' and is_draft == 'true':
+        return 'false'
+    if event_name == 'push':
+        return 'true'
+    if event_name == 'pull_request' and is_draft == 'false':
+        return 'false' if constant == 'false' else 'true'
+    return 'true'
+
+
+TOKEN = re.compile(r"\s*(\(|\)|&&|\|\||==|!=|!|'[^']*'|[A-Za-z_][A-Za-z0-9_.-]*)")
+FUNCTIONS = {'always': True, 'success': True, 'cancelled': False, 'failure': False}
+
+
+def truthy(value):
+    """GitHub Actions truthiness: null, false, '' and 0 are falsy."""
+    return value not in (None, False, '', 0)
+
+
+def tokenize(expression):
+    tokens, rest = [], expression
+    while rest.strip():
+        match = TOKEN.match(rest)
+        if not match:
+            raise ValueError('unmodelled expression near: ' + rest.strip()[:40])
+        tokens.append(match[1])
+        rest = rest[match.end():]
+    return tokens
+
+
+class _Parser:
+    """A documented Actions-expression subset; anything unmodelled raises
+    instead of defaulting, so a silently wrong verdict is impossible."""
+
+    def __init__(self, tokens, facts):
+        self.tokens, self.pos, self.facts = tokens, 0, facts
+
+    def take(self):
+        token = self.tokens[self.pos]
+        self.pos += 1
+        return token
+
+    def peek(self):
+        return self.tokens[self.pos] if self.pos < len(self.tokens) else None
+
+    def parse(self):
+        value = self.or_expr()
+        if self.peek() is not None:
+            raise ValueError('unmodelled expression near: ' + self.peek())
+        return value
+
+    def or_expr(self):
+        value = self.and_expr()
+        while self.peek() == '||':
+            self.take()
+            other = self.and_expr()
+            value = other if not truthy(value) else value
+        return value
+
+    def and_expr(self):
+        value = self.eq_expr()
+        while self.peek() == '&&':
+            self.take()
+            other = self.eq_expr()
+            value = other if truthy(value) else value
+        return value
+
+    def eq_expr(self):
+        value = self.unary()
+        while self.peek() in ('==', '!='):
+            op = self.take()
+            other = self.unary()
+            equal = value == other
+            value = equal if op == '==' else not equal
+        return value
+
+    def unary(self):
+        if self.peek() == '!':
+            self.take()
+            return not truthy(self.unary())
+        return self.primary()
+
+    def primary(self):
+        token = self.take()
+        if token == '(':
+            value = self.or_expr()
+            if self.take() != ')':
+                raise ValueError('unmodelled expression: missing )')
+            return value
+        if token.startswith("'"):
+            return token[1:-1]
+        if token in ('true', 'false'):
+            return token == 'true'
+        if token == 'null':
+            return None
+        if self.peek() == '(':
+            self.take()
+            if self.take() != ')':
+                raise ValueError('unmodelled function arguments: ' + token)
+            if token not in FUNCTIONS:
+                raise ValueError('unmodelled function: ' + token)
+            return FUNCTIONS[token]
+        if token in self.facts:
+            return self.facts[token]
+        raise ValueError('unknown fact or literal: ' + token)
+
+
+def evaluate(expression, facts):
+    return _Parser(tokenize(expression), facts).parse()
+
+
+EXPRESSION_SPAN = re.compile(r'\$\{\{(.*?)\}\}')
+
+
+def render(template, facts):
+    """Render an Actions expression template the way GitHub renders it into a
+    string (env values, job names): booleans become 'true'/'false', null ''."""
+    parts = EXPRESSION_SPAN.split(template)
+    for index in range(1, len(parts), 2):
+        value = evaluate(parts[index], facts)
+        parts[index] = {True: 'true', False: 'false', None: ''}.get(value, str(value))
+    return ''.join(parts)
+
+
+NEEDS_RESULT_SPAN = re.compile(r"\$\{\{\s*needs\.([A-Za-z0-9_-]+)\.result\s*\}\}")
+NEEDS_OUTPUT_SPAN = re.compile(r"\$\{\{\s*needs\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_]+)\s*\}\}")
+
+
+def interpolate_needs(text, results, outputs):
+    """Fill needs results and changes outputs into a step's env value or bash
+    body; any remaining expression raises instead of being guessed."""
+    def result(match):
+        if match[1] not in results:
+            raise ValueError('unmodelled needs result: ' + match[1])
+        return results[match[1]]
+
+    def output(match):
+        if match[1] not in outputs or match[2] not in outputs[match[1]]:
+            raise ValueError('unmodelled needs output: ' + match[1] + '.' + match[2])
+        return outputs[match[1]][match[2]]
+
+    text = NEEDS_RESULT_SPAN.sub(result, text)
+    text = NEEDS_OUTPUT_SPAN.sub(output, text)
+    if '${{' in text:
+        raise ValueError('unmodelled expression remains near: ' + text[text.index('${{'):][:60])
+    return text
+
+
+class EvaluatorControlTest(unittest.TestCase):
+    """The instrument: the evaluator decides both ways and rejects everything
+    it cannot model (the brief's required control test for the extension)."""
+
+    def test_both_branches_and_value_semantics(self):
+        facts = {'github.event_name': 'pull_request', 'github.event.pull_request.draft': True,
+                 'needs.changes.outputs.full': 'false'}
+        self.assertFalse(evaluate("needs.changes.outputs.full == 'true'", facts))
+        self.assertTrue(evaluate("needs.changes.outputs.full != 'true'", facts))
+        self.assertEqual(evaluate("github.event_name != 'pull_request' || "
+                                  "github.event.pull_request.draft != true", facts), False)
+        self.assertEqual(evaluate("github.event.pull_request.draft && '-draft' || ''", facts), '-draft')
+        self.assertEqual(evaluate("github.event.pull_request.draft && '-draft' || ''",
+                                  {'github.event.pull_request.draft': False}), '')
+        self.assertEqual(evaluate("(github.event_name != 'pull_request' || "
+                                  "github.event.pull_request.draft != true) && 'CI' || 'small'",
+                                  {'github.event_name': 'push', 'github.event.pull_request.draft': None}), 'CI')
+        self.assertEqual(evaluate("(github.event_name != 'pull_request' || "
+                                  "github.event.pull_request.draft != true) && 'CI' || 'small'",
+                                  {'github.event_name': 'pull_request', 'github.event.pull_request.draft': True}),
+                         'small')
+        self.assertIs(evaluate('always()', facts), True)
+        self.assertIs(evaluate('!cancelled()', facts), True)
+        self.assertIs(truthy('false'), True)      # a non-empty string is truthy
+        self.assertIs(truthy(''), False)
+
+    def test_unmodelled_constructs_raise(self):
+        for expression, facts in (
+                ('unexpected()', {}),
+                ("contains(github.event.pull_request.labels.*.name, 'run-e2e')", {}),  # CHANGE A: no label facts
+                ('github.unknown.fact', {}),
+                ("needs.changes.outputs.full == 'true'", {}),   # a fact without a value
+                ("matrix.os == 'windows-latest'", {}),
+                ("needs.fast-tier.result == 'success'", {})):
+            with self.subTest(expression=expression):
+                with self.assertRaisesRegex(ValueError, '^(unmodelled|unknown)'):
+                    evaluate(expression, facts)
+
+    def test_render_and_interpolate_raise_on_leftovers(self):
+        self.assertEqual(render('pr-${{ github.ref }}', {'github.ref': 'r'}), 'pr-r')
+        with self.assertRaisesRegex(ValueError, '(unmodelled|unknown)'):
+            render('pr-${{ github.workflow }}', {})
+        with self.assertRaisesRegex(ValueError, 'unmodelled'):
+            interpolate_needs('x=${{ matrix.shard }}', {}, {})
+
+
+class FullRunDecisionTest(unittest.TestCase):
+    """SPEC 2 as amended by CHANGE A/B: the one `full` step of job `changes`
+    decides both outputs from the two event facts plus the browser constant."""
+
+    def changes_job(self):
+        doc = yaml.load((WORKFLOW_DIR / 'pr.yml').read_text(), Loader=yaml.BaseLoader)
+        return doc['jobs']['changes']
+
+    def decision_step(self):
+        steps = [s for s in self.changes_job()['steps'] if s.get('id') == 'full']
+        self.assertEqual(len(steps), 1,
+                         'SPEC 2: exactly ONE new step with id: full (found %d)' % len(steps))
+        [step] = steps
+        self.assertEqual(step['if'], 'always()', 'SPEC 2: the step runs with if: always()')
+        return step
+
+    def drive(self, event_name, is_draft, constant):
+        step = self.decision_step()
+        temp = tempfile.TemporaryDirectory(prefix='full-decision-')
+        self.addCleanup(temp.cleanup)
+        github_output = Path(temp.name) / 'github_output'
+        result = bounded.run(
+            ['bash', '-e', '-o', 'pipefail', '-c', step['run']], 120, 'the full step',
+            cwd=ROOT, env=dict(os.environ, EVENT_NAME=event_name, IS_DRAFT=is_draft,
+                               BROWSER_TESTS_BEFORE_LANDING=constant,
+                               GITHUB_OUTPUT=str(github_output)))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        written = dict(line.split('=', 1) for line in github_output.read_text().splitlines())
+        return written
+
+    def test_the_step_reads_only_the_two_facts_and_the_constant(self):
+        # CHANGE A drops the label fact: the label is no way to a full run.
+        self.assertEqual(self.decision_step()['env'], {
+            'EVENT_NAME': '${{ github.event_name }}',
+            'IS_DRAFT': '${{ github.event.pull_request.draft }}',
+            'BROWSER_TESTS_BEFORE_LANDING': 'true'})
+        outputs = self.changes_job().get('outputs') or {}
+        self.assertEqual(outputs['full'], '${{ steps.full.outputs.full }}',
+                         'SPEC 2: the output must be wired from the new step')
+        self.assertEqual(outputs['browser'], '${{ steps.full.outputs.browser }}',
+                         'CHANGE B: the second output must be wired from the same step')
+
+    def test_full_is_false_only_for_an_exactly_true_draft(self):
+        # CHANGE A: any other or empty value gives 'true' (in doubt everything runs).
+        for event_name, is_draft, expected in (
+                ('pull_request', 'true', 'false'),     # the one small run
+                ('pull_request', 'false', 'true'),
+                ('pull_request', '', 'true'), ('pull_request', 'TRUE', 'true'),
+                ('pull_request', 'yes', 'true'),
+                ('push', '', 'true'), ('push', 'true', 'true'),
+                ('', 'true', 'true'), ('workflow_dispatch', '', 'true')):
+            with self.subTest(event=event_name, draft=is_draft):
+                self.assertEqual(self.drive(event_name, is_draft, 'true')['full'], expected)
+
+    def test_browser_follows_the_constant_rule(self):
+        # CHANGE B, both constants: the shipped 'true' and the founder's
+        # pending 'false' switch. In doubt stays true whatever the constant.
+        for constant in ('true', 'false'):
+            for event_name, is_draft, expected in (
+                    ('pull_request', 'true', 'false'),
+                    ('pull_request', 'false', 'false' if constant == 'false' else 'true'),
+                    ('push', '', 'true'),
+                    ('pull_request', '', 'true'),
+                    ('', 'true', 'true')):
+                with self.subTest(constant=constant, event=event_name, draft=is_draft):
+                    self.assertEqual(self.drive(event_name, is_draft, constant)['browser'], expected)
+
+    def test_a_draft_with_the_run_e2e_label_is_still_a_small_run(self):
+        # CHANGE A: "A draft WITH the label stays a small run."
+        for constant in ('true', 'false'):
+            with self.subTest(constant=constant):
+                written = self.drive('pull_request', 'true', constant)
+                self.assertEqual((written['full'], written['browser']), ('false', 'false'))
+
+
+class DraftRunJobGatingTest(unittest.TestCase):
+    """SPEC 3 as amended: which jobs run in the four run kinds, evaluated from
+    the parsed conditions with the spec's own decision rule."""
+
+    def setUp(self):
+        doc = yaml.load((WORKFLOW_DIR / 'pr.yml').read_text(), Loader=yaml.BaseLoader)
+        self.jobs = doc['jobs']
+
+    def runs(self, job_id, kind, constant='true'):
+        _, event_name, is_draft = [(k, e, d) for k, e, d in RUN_KINDS if k == kind][0]
+        outputs = {'full': spec_full(event_name, is_draft),
+                   'browser': spec_browser(event_name, is_draft, constant)}
+        facts = {'github.event_name': event_name,
+                 'github.event.pull_request.draft': {'true': True, 'false': False}.get(is_draft),
+                 'needs.changes.outputs.code': 'true', 'needs.changes.outputs.go': 'true',
+                 'needs.changes.outputs.spa': 'true', 'needs.changes.outputs.dispatcher': 'true'}
+        facts.update({'needs.changes.outputs.' + key: value for key, value in outputs.items()})
+        for needed in self.jobs[job_id].get('needs', []):
+            facts['needs.%s.result' % needed] = 'success'
+        condition = self.jobs[job_id].get('if')
+        if condition is None:
+            return True  # an unconditional job runs wherever its needs ran
+        return truthy(evaluate(condition, facts))
+
+    def test_every_pr_job_is_classified(self):
+        classified = (set(BIG_FULL_JOBS) | set(BIG_BROWSER_JOBS) | set(KEEP_ON_DRAFT_JOBS) |
+                      set(COLLECTING_JOBS) | set(UNLISTED_INFRA_JOBS) | {'ci-required'})
+        self.assertEqual(set(self.jobs), classified,
+                         'a job in neither list of the spec was added without a decision')
+
+    def test_big_full_jobs_run_only_on_a_full_run(self):
+        for job_id in BIG_FULL_JOBS:
+            with self.subTest(job=job_id):
+                self.assertNotIn('needs.changes.outputs.browser', self.jobs[job_id].get('if') or '',
+                                 'CHANGE B: only the six browser jobs switch on browser')
+                for kind, _, _ in RUN_KINDS:
+                    self.assertEqual(self.runs(job_id, kind), kind in ('ready', 'push'), kind)
+
+    def test_browser_jobs_switch_on_browser_in_both_constants(self):
+        for job_id in BIG_BROWSER_JOBS:
+            with self.subTest(job=job_id):
+                condition = self.jobs[job_id].get('if') or ''
+                self.assertNotIn('needs.changes.outputs.full', condition,
+                                 'CHANGE B: the six browser jobs use browser, not full')
+                for constant in ('true', 'false'):
+                    for kind, _, _ in RUN_KINDS:
+                        expected = kind == 'push' or (kind == 'ready' and constant == 'true')
+                        self.assertEqual(self.runs(job_id, kind, constant), expected,
+                                         kind + ', constant ' + constant)
+
+    def test_keep_on_draft_jobs_still_run_on_a_draft(self):
+        for job_id in KEEP_ON_DRAFT_JOBS:
+            with self.subTest(job=job_id):
+                condition = self.jobs[job_id].get('if') or ''
+                self.assertNotIn('needs.changes.outputs.full', condition)
+                self.assertNotIn('needs.changes.outputs.browser', condition)
+                for kind, _, _ in RUN_KINDS:
+                    self.assertTrue(self.runs(job_id, kind), kind)
+
+    def test_the_collecting_jobs_run_in_both_kinds(self):
+        for job_id in COLLECTING_JOBS:
+            self.assertEqual(self.jobs[job_id]['if'], 'always()',
+                             job_id + ': SPEC 3, the collectors must never be skipped')
+
+
+class CollectingJobsSmallRunTest(unittest.TestCase):
+    """SPEC 3 as amended by CHANGE 2 C: the three collecting jobs must be green
+    on a small run with the big jobs skipped, and as strict as today on a full
+    run. Their real checked-in step bodies are executed."""
+
+    def setUp(self):
+        doc = yaml.load((WORKFLOW_DIR / 'pr.yml').read_text(), Loader=yaml.BaseLoader)
+        self.jobs = doc['jobs']
+
+    def step(self, job_id, name_prefix):
+        found = [s for s in self.jobs[job_id]['steps']
+                 if (s.get('name') or '').startswith(name_prefix)]
+        self.assertEqual(len(found), 1, '%s: step %r' % (job_id, name_prefix))
+        return found[0]
+
+    def race_plan(self):
+        [plan] = [s for s in self.jobs['go-test-plan']['steps'] if s.get('id') == 'plan']
+        output = Path(tempfile.mkdtemp(prefix='race-plan-')) / 'out'
+        result = bounded.run(['bash', '-e', '-c', plan['run']], 120, 'the race plan', cwd=ROOT,
+                             env=dict(os.environ, GITHUB_OUTPUT=str(output)))
+        result.check_returncode()
+        return dict(line.split('=', 1) for line in output.read_text().splitlines())['race_shards']
+
+    def results(self, **overrides):
+        results = {'changes': 'success', 'test-shards': 'skipped',
+                   'browser-e2e-outside': 'skipped', 'design-system-locks': 'success',
+                   'design-system-audit': 'skipped', 'test-race-shards': 'skipped',
+                   'go-test-plan': 'skipped'}
+        results.update(overrides)
+        return results
+
+    def outputs(self, full, browser, race_shards=None):
+        outputs = {'changes': {'code': 'true', 'go': 'true', 'spa': 'true',
+                               'dispatcher': 'true', 'full': full, 'browser': browser}}
+        if race_shards is not None:
+            outputs['go-test-plan'] = {'race_shards': race_shards}
+        return outputs
+
+    def drive(self, job_id, step, results, outputs):
+        env = {key: interpolate_needs(value, results, outputs)
+               for key, value in (step.get('env') or {}).items()}
+        body = interpolate_needs(step.get('run') or '', results, outputs)
+        result = bounded.run(['bash', '-e', '-o', 'pipefail', '-c', body], 120, job_id,
+                             cwd=ROOT, env=dict(os.environ, **env))
+        return result.returncode, result.stdout + result.stderr
+
+    def test_test_job_is_green_on_a_small_run_and_strict_on_a_full_run(self):
+        step = self.step('test', 'Require every Go test shard')
+        for kind in ('draft', 'draft-with-run-e2e-label'):
+            with self.subTest(kind=kind):   # CHANGE 2 C: the Go suites are left out
+                code, log = self.drive('test', step, self.results(), self.outputs('false', 'false'))
+                self.assertEqual(code, 0, log)
+        for full, browser, shards, chrome in (
+                ('true', 'true', 'success', 'success'),      # ready, constant true
+                ('true', 'false', 'success', 'skipped'),     # CHANGE B: green without browser jobs
+                ('true', 'true', 'success', 'success')):     # push
+            code, log = self.drive('test', step,
+                                   self.results(test_shards=shards, browser_e2e_outside=chrome),
+                                   self.outputs(full, browser))
+            self.assertEqual(code, 0, log)
+        for result in ('skipped', 'failure', 'cancelled'):   # strict as today
+            with self.subTest(full_run_result=result):
+                code, log = self.drive('test', step, self.results(test_shards=result),
+                                       self.outputs('true', 'true'))
+                self.assertNotEqual(code, 0, log)
+        for result in ('failure', 'cancelled'):              # a failed small job is red in both
+            with self.subTest(small_run_result=result):
+                code, log = self.drive('test', step, self.results(test_shards=result),
+                                       self.outputs('false', 'false'))
+                self.assertNotEqual(code, 0, log)
+        code, log = self.drive('test', step, self.results(browser_e2e_outside='failure'),
+                               self.outputs('false', 'false'))
+        self.assertNotEqual(code, 0, log)                    # a failure is never excused
+
+    def test_test_race_is_green_on_a_small_run_and_strict_on_a_full_run(self):
+        step = self.step('test-race', 'Require every Go race shard')
+        plan = self.race_plan()
+        for kind in ('draft', 'draft-with-run-e2e-label'):
+            for planned in ('', plan):
+                with self.subTest(kind=kind, plan='present' if planned else 'absent'):
+                    code, log = self.drive('test-race', step, self.results(),
+                                           self.outputs('false', 'false', planned))
+                    self.assertEqual(code, 0, log)
+        for full, browser in (('true', 'true'), ('true', 'true')):
+            code, log = self.drive('test-race', step,
+                                   self.results(test_race_shards='success', go_test_plan='success'),
+                                   self.outputs(full, browser, plan))
+            self.assertEqual(code, 0, log)                   # ready, constant true / push
+        for result in ('skipped', 'failure', 'cancelled'):
+            with self.subTest(full_run_result=result):
+                code, log = self.drive('test-race', step, self.results(test_race_shards=result),
+                                       self.outputs('true', 'true', plan))
+                self.assertNotEqual(code, 0, log)
+        for result in ('failure', 'cancelled'):
+            with self.subTest(small_run_result=result):
+                code, log = self.drive('test-race', step, self.results(test_race_shards=result),
+                                       self.outputs('false', 'false', plan))
+                self.assertNotEqual(code, 0, log)
+
+    def test_design_system_summary_is_green_on_a_small_run_and_strict_on_a_full_run(self):
+        [step] = self.jobs['design-system-audit-summary']['steps']
+        for kind in ('draft', 'draft-with-run-e2e-label'):
+            with self.subTest(kind=kind):   # locks stay in a small run; the audit is left out
+                code, log = self.drive('design-system-audit-summary', step,
+                                       self.results(), self.outputs('false', 'false'))
+                self.assertEqual(code, 0, log)
+        for full, browser in (('true', 'true'), ('true', 'false'), ('true', 'true')):
+            code, log = self.drive('design-system-audit-summary', step,
+                                   self.results(design_system_audit='success'),
+                                   self.outputs(full, browser))
+            self.assertEqual(code, 0, log)   # ready both constants / push: the audit is a full job
+        for result in ('skipped', 'failure', 'cancelled'):
+            with self.subTest(full_run_result=result):
+                code, log = self.drive('design-system-audit-summary', step,
+                                       self.results(design_system_audit=result),
+                                       self.outputs('true', 'true'))
+                self.assertNotEqual(code, 0, log)
+        code, log = self.drive('design-system-audit-summary', step,
+                               self.results(design_system_locks='failure'),
+                               self.outputs('false', 'false'))
+        self.assertNotEqual(code, 0, log)    # a failed small job is red in both
+        outputs = self.outputs('true', 'true')
+        outputs['changes']['code'] = outputs['changes']['spa'] = 'false'
+        code, log = self.drive('design-system-audit-summary', step, self.results(), outputs)
+        self.assertEqual(code, 0, log)       # no SPA change: skipped on purpose, as today
+
+
+class CiRequiredCheckTest(unittest.TestCase):
+    """SPEC 4 + CHANGE A/B: the name of the check, the refusal guard and the
+    small-run summary, all decided from the same two event facts."""
+
+    def setUp(self):
+        doc = yaml.load((WORKFLOW_DIR / 'pr.yml').read_text(), Loader=yaml.BaseLoader)
+        self.ci = doc['jobs']['ci-required']
+
+    def event_facts(self, event_name, is_draft):
+        """Exactly the two facts of CHANGE A; any third fact raises."""
+        return {'github.event_name': event_name,
+                'github.event.pull_request.draft': {'true': True, 'false': False}.get(is_draft)}
+
+    def facts(self, event_name, is_draft):
+        facts = self.event_facts(event_name, is_draft)
+        facts['needs.changes.outputs.full'] = spec_full(event_name, is_draft)
+        return facts
+
+    def rendered_name(self, event_name, is_draft):
+        return render(self.ci['name'], self.event_facts(event_name, is_draft))
+
+    def test_the_name_depends_only_on_the_two_event_facts(self):
+        # CHANGE A: the label is no way to a full run, so no label fact may appear.
+        name = self.ci['name']
+        self.assertNotIn('run-e2e', name)
+        self.assertNotIn('labels', name)
+        for kind, event, draft in RUN_KINDS:
+            expected = FULL_CHECK_NAME if kind in ('ready', 'push') else SMALL_CHECK_NAME
+            with self.subTest(kind=kind):
+                self.assertEqual(self.rendered_name(event, draft), expected)
+        for event, draft in (('pull_request', ''), ('pull_request', 'TRUE')):
+            with self.subTest(event=event, draft=draft):   # in doubt: a full run, called CI
+                self.assertEqual(self.rendered_name(event, draft), FULL_CHECK_NAME)
+
+    def test_the_check_is_never_skipped(self):
+        self.assertEqual(self.ci['if'], 'always()',
+                         'SPEC 4: GitHub counts a skipped job as Success, so it always runs')
+
+    def refusal_step(self):
+        steps = [s for s in self.ci['steps']
+                 if s.get('name') == 'Refuse a full run that left out the big jobs']
+        self.assertEqual(len(steps), 1,
+                         'SPEC 4: the guard step must exist (found %d)' % len(steps))
+        [step] = steps
+        self.assertEqual(step['if'], 'always()', 'SPEC 4: it must run with if: always()')
+        return step
+
+    def test_full_due_is_decided_by_the_name_condition(self):
+        step = self.refusal_step()
+        self.assertIn('FULL_DUE', step['env'])
+        self.assertEqual(step['env']['FULL'], '${{ needs.changes.outputs.full }}',
+                         'SPEC 4: FULL is needs.changes.outputs.full')
+        for kind, event, draft in RUN_KINDS:
+            with self.subTest(kind=kind):
+                due = truthy(evaluate(step['env']['FULL_DUE'], self.event_facts(event, draft)))
+                self.assertEqual(due, self.rendered_name(event, draft) == FULL_CHECK_NAME,
+                                 'SPEC 4: FULL_DUE is the same expression as for the name')
+
+    def drive_refusal(self, kind, constant='true', full=None, browser=None, browser_results=None):
+        step = self.refusal_step()
+        _, event, draft = [(k, e, d) for k, e, d in RUN_KINDS if k == kind][0]
+        full = spec_full(event, draft) if full is None else full
+        browser = spec_browser(event, draft, constant) if browser is None else browser
+        uniform = 'success' if browser == 'true' else 'skipped'
+        results = {name: uniform for name in BIG_BROWSER_JOBS}
+        if browser_results is not None:
+            results.update(browser_results)
+        outputs = {'changes': {'full': full, 'browser': browser}}
+        env = {}
+        for key, value in (step.get('env') or {}).items():
+            value = interpolate_needs(value, results, outputs)
+            if '${{' in value:
+                value = render(value, self.event_facts(event, draft))
+            env[key] = value
+        result = bounded.run(['bash', '-e', '-o', 'pipefail', '-c', step['run']], 120,
+                             'the refusal step', cwd=ROOT, env=dict(os.environ, **env))
+        return result.returncode, result.stdout + result.stderr
+
+    def test_a_small_run_is_never_refused(self):
+        for kind in ('draft', 'draft-with-run-e2e-label'):
+            with self.subTest(kind=kind):
+                code, log = self.drive_refusal(kind)
+                self.assertEqual(code, 0, log)
+
+    def test_a_ready_run_is_not_refused_with_or_without_the_browser_jobs(self):
+        code, log = self.drive_refusal('ready')                        # constant true
+        self.assertEqual(code, 0, log)
+        code, log = self.drive_refusal('ready', constant='false')      # CHANGE B: green without them
+        self.assertEqual(code, 0, log)
+
+    def test_a_push_that_ran_everything_is_not_refused(self):
+        code, log = self.drive_refusal('push')
+        self.assertEqual(code, 0, log)
+
+    def test_a_full_run_due_with_the_big_jobs_left_out_is_refused(self):
+        # SPEC 4: it fails if FULL_DUE is not exactly 'false' and FULL is not exactly 'true'.
+        for kind in ('ready', 'push'):
+            for left_out in ('false', ''):
+                with self.subTest(kind=kind, full=left_out):
+                    code, log = self.drive_refusal(kind, full=left_out)
+                    self.assertNotEqual(code, 0, log)
+
+    def test_a_push_still_refuses_left_out_browser_tests(self):
+        # CHANGE B: on a push browser must be 'true' and none of the browser
+        # jobs may be skipped, whatever the constant says.
+        code, log = self.drive_refusal('push', browser='false')
+        self.assertNotEqual(code, 0, log)
+        code, log = self.drive_refusal('push', browser_results={'playwright': 'skipped'})
+        self.assertNotEqual(code, 0, log)
+
+    def test_a_small_run_says_why_in_one_summary_line(self):
+        lines = [s for s in self.ci['steps']
+                 if 'GITHUB_STEP_SUMMARY' in (s.get('run') or '')
+                 and SMALL_RUN_SUMMARY in (s.get('run') or '')]
+        self.assertTrue(lines,
+                        'SPEC 4/CHANGE A: a ci-required step must write the small-run summary line')
+        [step] = lines
+        small_kinds = ('draft', 'draft-with-run-e2e-label')
+        for kind, event, draft in RUN_KINDS:
+            with self.subTest(kind=kind):
+                self.assertEqual(truthy(evaluate(step['if'], self.facts(event, draft))),
+                                 kind in small_kinds,
+                                 'the summary step must be gated to the small runs')
+        temp = tempfile.TemporaryDirectory(prefix='small-summary-')
+        self.addCleanup(temp.cleanup)
+        summary = Path(temp.name) / 'summary'
+        env = {key: interpolate_needs(value, self.results_for_summary(), {'changes': {'full': 'false'}})
+               for key, value in (step.get('env') or {}).items()}
+        body = interpolate_needs(step.get('run') or '', self.results_for_summary(),
+                                 {'changes': {'full': 'false'}})
+        result = bounded.run(['bash', '-e', '-o', 'pipefail', '-c', body], 120, 'the summary step',
+                             cwd=ROOT, env=dict(os.environ, GITHUB_STEP_SUMMARY=str(summary), **env))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(summary.read_text().strip(), SMALL_RUN_SUMMARY,
+                         'SPEC 4: the summary says it in exactly one line')
+
+    def results_for_summary(self):
+        return {name: 'skipped' if name in BIG_FULL_JOBS + BIG_BROWSER_JOBS else 'success'
+                for name in self.ci['needs']}
+
+    def test_the_aggregate_stays_red_for_a_failed_small_job(self):
+        case = fixtures.QuarantineTest('test_unlisted_job_failure_blocks_alongside_quarantine')
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        case.needs = self.results_for_summary()
+        self.assertEqual(case.invoke(), 0, case.output)   # a small run is green
+        case.needs['lint'] = 'failure'                    # a failed small job is red
+        self.assertEqual(case.invoke(), 1, case.output)
+
+
+class OtherWorkflowsSmallRunTest(unittest.TestCase):
+    """SPEC 5 + CHANGE 2 D: build.yml and cross-platform.yml skip every job on
+    a small run with a job-level if on the two facts; CodeQL and Shellcheck
+    stay unchanged; only pr.yml's concurrency group knows the draft state."""
+
+    def load(self, name):
+        return yaml.load((WORKFLOW_DIR / name).read_text(), Loader=yaml.BaseLoader)
+
+    def event_facts(self, event_name, draft_bool):
+        return {'github.event_name': event_name, 'github.event.pull_request.draft': draft_bool}
+
+    def test_every_job_of_build_and_cross_platform_skips_a_small_run(self):
+        for name in ('build.yml', 'cross-platform.yml'):
+            for job_id, job in self.load(name)['jobs'].items():
+                with self.subTest(workflow=name, job=job_id):
+                    condition = job.get('if')
+                    self.assertIsNotNone(condition, 'SPEC 5: a job-level if is required')
+                    # CHANGE A: the label is no way to a full run, here either.
+                    self.assertNotIn('run-e2e', condition)
+                    self.assertNotIn('labels', condition)
+                    for kind, event, draft in RUN_KINDS:
+                        runs = truthy(evaluate(condition, self.event_facts(
+                            event, {'true': True, 'false': False}.get(draft))))
+                        self.assertEqual(runs, kind in ('ready', 'push'), kind)
+
+    def test_codeql_and_shellcheck_stay_unchanged(self):
+        for name in ('codeql.yml', 'shellcheck.yml'):
+            for job_id, job in self.load(name)['jobs'].items():
+                condition = job.get('if') or ''
+                with self.subTest(workflow=name, job=job_id):
+                    self.assertNotIn('draft', condition)
+                    self.assertNotIn('needs.changes.outputs.full', condition)
+                    self.assertNotIn('needs.changes.outputs.browser', condition)
+
+    def test_only_pr_ymls_concurrency_knows_the_draft_state(self):
+        for name in ('build.yml', 'cross-platform.yml', 'codeql.yml', 'shellcheck.yml'):
+            block = str(self.load(name).get('concurrency') or {})
+            self.assertNotIn('draft', block, name + ': CHANGE 2 D touches pr.yml only')
+        group = self.load('pr.yml')['concurrency']['group']
+        self.assertIn('github.event.pull_request.draft', group,
+                      'CHANGE 2 D: the draft state is part of the concurrency group')
+
+    def test_the_concurrency_group_differs_between_draft_and_ready(self):
+        doc = self.load('pr.yml')
+        # CHANGE 2 D: pushes to the same pull request still cancel the older
+        # run of the same kind, so cancelling within a group stays on.
+        self.assertEqual(doc['concurrency']['cancel-in-progress'], 'true')
+        group = doc['concurrency']['group']
+        facts = {'github.event_name': 'pull_request', 'github.event.pull_request.draft': True,
+                 'github.event.pull_request.number': '42', 'github.ref': 'refs/heads/work/lane'}
+        draft_group = render(group, facts)
+        facts['github.event.pull_request.draft'] = False
+        ready_group = render(group, facts)
+        self.assertNotEqual(draft_group, ready_group,
+                            'CHANGE 2 D: ready must no longer cancel a running small run')
+        facts['github.event.pull_request.draft'] = True
+        self.assertEqual(draft_group, render(group, facts), 'two draft runs share the group')
+        facts['github.event.pull_request.draft'] = False
+        self.assertEqual(ready_group, render(group, facts), 'two ready runs share the group')
+        push_facts = {'github.event_name': 'push', 'github.event.pull_request.draft': None,
+                      'github.event.pull_request.number': None, 'github.ref': 'refs/heads/work/lane'}
+        self.assertEqual(render(group, push_facts), render(group, push_facts),
+                         'two pushes of the same draft share their own group')
 
 
 if __name__ == '__main__':
