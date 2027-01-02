@@ -4,6 +4,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sync/atomic"
@@ -63,7 +64,7 @@ func checkNaturalPreviewExit(t *testing.T, observeSignals bool) {
 	defer cancel()
 	require.NoError(t, previewprocess.Until(ctx, func() bool {
 		_, statErr := os.Stat(statusPath)
-		return child.Exited() && os.IsNotExist(statErr)
+		return child.Exited() && errors.Is(statErr, os.ErrNotExist)
 	}), "the group must end and the leader must be collected")
 	require.NoError(t, previewprocess.BindError(p.port), "the dead preview's listening port must be reusable")
 	reg.Close()

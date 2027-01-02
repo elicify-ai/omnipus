@@ -224,7 +224,11 @@ func serveAfterLeaderThreadEnds(dir, port, body string) error {
 		return err
 	case <-listening:
 		// Linux exit ends this thread, not the process or its listening thread.
-		unix.RawSyscall(unix.SYS_EXIT, 0, 0, 0)
+		// Syscall, not RawSyscall: it tells the Go runtime that this thread
+		// leaves Go code. Otherwise the ended thread keeps its scheduler slot
+		// (P) and the next garbage collection waits for it forever, and the
+		// server with it.
+		unix.Syscall(unix.SYS_EXIT, 0, 0, 0)
 		return errors.New("thread exit returned")
 	}
 }
@@ -364,7 +368,17 @@ func (f *Fixture) Ready(role string) *Process {
 
 func (f *Fixture) Port() int32 {
 	f.t.Helper()
-	return int32(f.awaitNumber("port"))
+	ctx, cancel := context.WithTimeout(f.t.Context(), SetupLimit)
+	defer cancel()
+	var text string
+	if err := Until(ctx, func() bool { text = f.published("port"); return text != "" }); err != nil {
+		f.t.Fatalf("fixture did not publish port: %v", err)
+	}
+	port, err := strconv.ParseUint(text, 10, 16)
+	if err != nil || port == 0 {
+		f.t.Fatalf("fixture published %q as its port, want a number from 1 to 65535", text)
+	}
+	return int32(port)
 }
 
 // OutputPID identifies the fixture process after it writes its diagnostic text.
@@ -391,12 +405,17 @@ func (f *Fixture) awaitNumber(name string) int {
 }
 
 func (f *Fixture) number(name string) int {
+	n, _ := strconv.Atoi(f.published(name))
+	return n
+}
+
+// published returns a completely written fixture value, or "" before that.
+func (f *Fixture) published(name string) string {
 	data, err := os.ReadFile(filepath.Join(f.dir, name))
 	if err != nil || !bytes.HasSuffix(data, []byte("\n")) {
-		return 0
+		return ""
 	}
-	n, _ := strconv.Atoi(strings.TrimSpace(string(data)))
-	return n
+	return strings.TrimSpace(string(data))
 }
 
 func (f *Fixture) remember(role string, pid int) *Process {
