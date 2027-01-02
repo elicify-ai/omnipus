@@ -41,6 +41,8 @@ type agentLoopRunTurnToolsExecute struct {
 	recordArgs     map[string]any
 	ledgerToolName string
 	toctouPolicy   string
+
+	activityDescription string // Separate from tool arguments and approval inputs.
 	// skillWriteKey is the skill key a file-tool write into a skill folder
 	// targets (skills spec r15 §10.1), set by enforceExecutionPolicy's
 	// composition step; it rides the tool's context as the backstop marker
@@ -201,6 +203,11 @@ func (ex *agentLoopRunTurnToolsExecute) validateCall(i int, tc providers.ToolCal
 	if i < len(ex.rx.rr.recordToolArgs) {
 		ex.recordArgs = cloneStringAnyMap(ex.rx.rr.recordToolArgs[i])
 	}
+	// The sanitized activity description for this call's response index is
+	// looked up before every refusal that can announce the call, so a start
+	// event, its receipt and its terminal publication all carry the model's
+	// description (started_tool_outcome.go::reserveStartedTool).
+	ex.activityDescription = ex.rx.rr.activityDescriptions.forCall(ex.rx.rr.rq.ri.rf.response, i)
 
 	// pkg/agent/verifier_budget.go::VerifierBudget (JUDGE-FR-051/
 	// FR-052): once a verifier adjudication's tool-call or byte cap
@@ -438,6 +445,7 @@ func (ex *agentLoopRunTurnToolsExecute) applyQuarantineAndHooks(tc providers.Too
 		switch decision.normalizedAction() {
 		case HookActionContinue, HookActionModify:
 			if toolReq != nil {
+				ex.retainActivityDescriptionAfterToolHook(toolReq)
 				ex.toolName = toolReq.Tool
 				ex.toolArgs = toolReq.Arguments
 				if refusal := ex.recordArgsAfterHook(); refusal != nil {
@@ -1094,6 +1102,7 @@ func (ex *agentLoopRunTurnToolsExecute) announceCall(tc providers.ToolCall) {
 // browser, so it is never called with a lock held.
 func (ex *agentLoopRunTurnToolsExecute) announceStart(tc providers.ToolCall) {
 	toolExecSID := u9ToolExecSessionIDs(ex.rx.rr.rq.ri.rf.rt.ts)
+	startedAt, description := ex.startedToolDisplayMetadata()
 	ex.rx.rr.rq.ri.rf.rt.al.emitEvent(
 		EventKindToolExecStart,
 		ex.rx.rr.rq.ri.rf.rt.ts.eventMeta("runTurn", "turn.tool.start"),
@@ -1104,11 +1113,13 @@ func (ex *agentLoopRunTurnToolsExecute) announceStart(tc providers.ToolCall) {
 			// and ToolExecStartPayload.SessionID's doc comments (events.go,
 			// U23) for the full rationale. The session ID is always the
 			// tool-producing session's own transcript identity.
-			SessionID:         toolExecSID,
-			Tool:              ex.toolName,
-			Arguments:         cloneEventArguments(ex.recordArgs),
-			ParentSpawnCallID: session.ToolCallID(ex.rx.rr.rq.ri.rf.rt.ts.parentSpawnCallID),
-			AgentID:           ex.rx.rr.rq.ri.rf.rt.ts.resolveActiveAgentID(), // Bug 1: runtime-current agent
+			SessionID:           toolExecSID,
+			Tool:                ex.toolName,
+			Arguments:           cloneEventArguments(ex.recordArgs),
+			StartedAt:           startedAt,
+			ActivityDescription: description,
+			ParentSpawnCallID:   session.ToolCallID(ex.rx.rr.rq.ri.rf.rt.ts.parentSpawnCallID),
+			AgentID:             ex.rx.rr.rq.ri.rf.rt.ts.resolveActiveAgentID(), // Bug 1: runtime-current agent
 		},
 	)
 }

@@ -303,7 +303,7 @@ func TestPlanEngine_JudgeUnavailable_AbandonedRoundIsRetriedOnNextTick(t *testin
 // (processPlan itself refuses to start a round on a paused plan).
 func TestPlanEngine_JudgeUnavailable_AbandonClearsInRoundPause(t *testing.T) {
 	h := newAllTerminalPlanWithBrokenJudge(t, "turn timed out: context deadline exceeded")
-	h.pe.noteJudgeUnavailable("p1", "its model did not answer in time", 60*time.Second)
+	h.pe.noteJudgeUnavailable("p1", "its model did not answer in time", 60*time.Second, h.pe.planGeneration("p1"))
 	paused, err := h.plans.Get("p1")
 	if err != nil {
 		t.Fatal(err)

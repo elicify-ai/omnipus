@@ -251,6 +251,21 @@ beforeEach(() => {
   // jsdom's missing layout engine. Assertions below rely on rows being present.
 })
 
+/**
+ * The Normal Step disclosure toggle for a generic run. #2313: at Normal,
+ * adjacent generic calls (send_message is generic) group into ONE collapsed
+ * Step (ChatToolStep.tsx::groupToolSteps; spec AC-1/7/8); its grouped badges
+ * live in the collapsed body and are absent from the DOM until the Step is
+ * expanded.
+ */
+function stepToggle(container: HTMLElement): HTMLElement {
+  const step = Array.from(container.querySelectorAll<HTMLElement>('button[aria-expanded]')).find(
+    (button) => /^step\b/i.test((button.textContent ?? '').trim()),
+  )
+  expect(step, 'one collapsed Normal Step').toBeTruthy()
+  return step as HTMLElement
+}
+
 afterEach(() => {
   vi.unstubAllGlobals()
 })
@@ -432,6 +447,11 @@ describe('F17 (1) — the send_message chip paired with a reply bubble is hidden
 
   it('the send_message call whose reply_to matches the reply bubble disappears; unpaired stays', async () => {
     const { container } = await renderThread(replyPair)
+    // #2313 Normal: the two adjacent generic send_message calls group into one
+    // collapsed Step; the paired call is filtered out before grouping (F17
+    // (1)), so the collapsed body holds only the unpaired call.
+    expect(container.querySelectorAll('[data-testid="tool-call-badge"]')).toHaveLength(0)
+    fireEvent.click(stepToggle(container))
     const badges = [...container.querySelectorAll('[data-testid="tool-call-badge"]')]
     // Two send_message calls went in; only the UNPAIRED one may render.
     expect(badges).toHaveLength(1)
@@ -441,6 +461,9 @@ describe('F17 (1) — the send_message chip paired with a reply bubble is hidden
   it('without a reply bubble in the thread nothing is hidden (render-only, data untouched)', async () => {
     const onlyCalls = replyPair.slice(0, 1)
     const { container } = await renderThread(onlyCalls)
+    // #2313 Normal: both adjacent send_message calls group into one collapsed
+    // Step; expanding it reveals both (nothing was filtered).
+    fireEvent.click(stepToggle(container))
     expect(container.querySelectorAll('[data-testid="tool-call-badge"]')).toHaveLength(2)
   })
 })

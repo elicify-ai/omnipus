@@ -465,6 +465,10 @@ type ToolExecStartPayload struct {
 	SessionID string
 	Tool      string
 	Arguments map[string]any
+	// StartedAt is the admitted execution start, not the event timestamp.
+	StartedAt *time.Time `json:"started_at,omitempty"`
+	// ActivityDescription is sanitized display metadata, not a tool argument.
+	ActivityDescription string `json:"activity_description,omitempty"`
 	// ParentSpawnCallID is non-empty when this tool call fires inside a sub-turn.
 	// It equals the parent spawn tool call's ToolCall.ID (FR-H-002).
 	// The WebSocket forwarder propagates this as parent_call_id on outbound frames (FR-H-005).
@@ -491,6 +495,10 @@ type ToolExecEndPayload struct {
 	ForLLMLen  int
 	ForUserLen int
 	IsError    bool
+	// StartedAt and ActivityDescription carry the same admitted facts as the
+	// start event, so a result can be displayed without a preceding start.
+	StartedAt           *time.Time `json:"started_at,omitempty"`
+	ActivityDescription string     `json:"activity_description,omitempty"`
 	// Cancelled is a terminal display outcome for this call, not a turn Stop.
 	Cancelled bool
 	Async     bool

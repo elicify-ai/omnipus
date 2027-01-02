@@ -115,10 +115,14 @@ type attemptPresentation struct {
 type agentLoopRunTurnFallbacks struct {
 	rt               *agentLoopRunTurn
 	providerToolDefs []providers.ToolDefinition
-	callMessages     []providers.Message
-	callLLM          func(messagesForCall []providers.Message, toolDefsForCall []providers.ToolDefinition) (*providers.LLMResponse, error)
-	response         *providers.LLMResponse
-	err              error
+	// activityDescriptionTools is the set of model-facing tool names that
+	// advertiseActivityDescriptions changed for this request. It rides next
+	// to the list so the response can strip the field for exactly those.
+	activityDescriptionTools map[string]bool
+	callMessages             []providers.Message
+	callLLM                  func(messagesForCall []providers.Message, toolDefsForCall []providers.ToolDefinition) (*providers.LLMResponse, error)
+	response                 *providers.LLMResponse
+	err                      error
 }
 
 // agentLoopRunTurnIteration carries the shared state of runTurn across its stages.
@@ -183,6 +187,8 @@ type agentLoopRunTurnResponse struct {
 	recordToolArgs []map[string]any
 	ret0           turnResult
 	ret1           error
+
+	activityDescriptions toolActivityDescriptions
 }
 
 // agentLoopRunTurnTools carries the shared state of runTurn across its stages.
