@@ -40,10 +40,9 @@ const destructiveKind = "destructive"
 // maxTargetsOnCard is how many delete targets a card names one by one.
 const maxTargetsOnCard = 10
 
-// newFileOutsideRefusal answers a command that would create a file or folder
-// outside while the kernel sandbox is active on Linux: the sandbox can only
-// open what already exists.
-const newFileOutsideRefusal = "New files can't be created in this folder. Connect the folder to the workspace first; then it works."
+// writeOutsideRefusal answers a command that writes outside the workspace and
+// its connected folders.
+const writeOutsideRefusal = "This folder isn't connected. Connect the folder to the workspace first; then it works."
 
 // shellWord is one word of a command as the program receives it.
 type shellWord struct {
@@ -429,9 +428,9 @@ func (t *ExecTool) planAutoCommand(ctx context.Context, command string) (autoPla
 			return autoPlan{}, ErrorResult(msg)
 		}
 	}
-	opened := lockOpensForWriting(policy)
+	opened := openForWriting(policy, locked)
 	for _, d := range found.outside {
-		if (locked && d.program == "rm" && !opened(d.place)) || (d.glob && t.restrictToWorkspace) {
+		if (locked && d.program == "rm" && !opened(filepath.Dir(d.place))) || (d.glob && t.restrictToWorkspace) {
 			return autoPlan{}, deleteOutsideRefusal(d, locked)
 		}
 	}
@@ -441,9 +440,9 @@ func (t *ExecTool) planAutoCommand(ctx context.Context, command string) (autoPla
 				return autoPlan{}, dataFolderRefusal(d)
 			}
 		}
-		if namesNewFileOutside(policy, command, readConfined, opened) {
-			return autoPlan{}, ErrorResult(newFileOutsideRefusal)
-		}
+	}
+	if writesOutside(policy, command, readConfined, opened) {
+		return autoPlan{}, ErrorResult(writeOutsideRefusal)
 	}
 	return autoPlan{pathGrants: grants, question: destructiveNote(parts, found.ask, " outside the workspace")}, nil
 }
@@ -499,7 +498,8 @@ func sortDeletions(policy fspolicy.FSPolicy, targets []deleteTarget, locked, rea
 // oneCallGrants returns the running allowances in policy plus one exact
 // allowance, for this call only, for every path outside that the command names
 // and may not reach yet. Nothing is stored. Protected files and the folders of
-// the preview programs are refused.
+// the preview programs are refused. Write access outside only ever serves rm:
+// planAutoCommand refuses every other write there.
 func (t *ExecTool) oneCallGrants(policy fspolicy.FSPolicy, ops []PathOperation, readConfined bool) ([]fspolicy.PathGrant, *ToolResult) {
 	for _, op := range ops {
 		resolved := resolvePreflightPath(op.Path)
@@ -577,37 +577,31 @@ func dataFolderRefusal(d deleteTarget) *ToolResult {
 			"Connect a folder below it to the workspace; then deleting works there. Nothing was run.", d.written))
 }
 
-// namesNewFileOutside reports whether command would create a file or folder
-// outside that does not exist before it starts, in a place the kernel sandbox
-// does not open for writing. Only Linux needs this: its sandbox can open only
-// what already exists. Omnipus's data folder has rules of its own and is left
-// to them.
-func namesNewFileOutside(policy fspolicy.FSPolicy, command string, readConfined bool, opened func(string) bool) bool {
-	if runtime.GOOS != "linux" {
-		return false
-	}
-	home := resolvePreflightPath(config.OmnipusHomeDir())
-	for _, op := range creatingPathOperations(command) {
+// writesOutside reports whether command writes to a path outside that nothing
+// opens for writing. Deleting with rm is not meant.
+func writesOutside(policy fspolicy.FSPolicy, command string, readConfined bool, opened func(string) bool) bool {
+	return slices.ContainsFunc(writingPathOperations(command), func(op PathOperation) bool {
 		path := resolvePreflightPath(op.Path)
-		if safePaths[filepath.Clean(op.Path)] || isWithinWorkspace(path, home) ||
-			EvaluateFSPreflight(policy, path, op.Access, readConfined).Contained {
-			continue
-		}
-		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if !opened(path) {
-			return true
-		}
-	}
-	return false
+		return !safePaths[filepath.Clean(op.Path)] &&
+			!EvaluateFSPreflight(policy, path, fspolicy.PathGrantAccessWrite, readConfined).Contained &&
+			!opened(path)
+	})
 }
 
-// lockOpensForWriting returns a check whether the kernel sandbox opens the place of a
-// path for writing in this turn. The rules are derived once, at the first
-// question. If that fails, every place counts as open: the start of the
-// command derives the same rules and refuses with the error.
-func lockOpensForWriting(policy fspolicy.FSPolicy) func(path string) bool {
+// openForWriting returns a check whether a path outside is open for writing in
+// this turn: by a running allowance for it or a folder above it, or because
+// the kernel sandbox opens that place for every command. The sandbox rules
+// include the allowances and are derived once, at the first question. If that
+// fails, every place counts as open: the start of the command derives the same
+// rules and refuses with the error.
+func openForWriting(policy fspolicy.FSPolicy, locked bool) func(path string) bool {
+	if !locked {
+		return func(path string) bool {
+			return slices.ContainsFunc(policy.PathGrants, func(grant fspolicy.PathGrant) bool {
+				return grant.Access&fspolicy.PathGrantAccessWrite != 0 && fspolicy.CoversForGrant(filepath.Clean(grant.Path), path)
+			})
+		}
+	}
 	derive := sync.OnceValues(func() (*sandbox.SandboxPolicy, error) { return sandbox.KernelPolicyForTurn(policy) })
 	return func(path string) bool {
 		kernel, err := derive()
@@ -615,12 +609,12 @@ func lockOpensForWriting(policy fspolicy.FSPolicy) func(path string) bool {
 	}
 }
 
-// opensForWriting reports whether an existing folder above path is open for
-// writing. A rule for a path that does not exist opens nothing.
+// opensForWriting reports whether a rule opens path, or an existing folder
+// above it, for writing. A rule for a path that does not exist opens nothing.
 func opensForWriting(rules []sandbox.PathRule, path string) bool {
 	return slices.ContainsFunc(rules, func(rule sandbox.PathRule) bool {
 		root := filepath.Clean(rule.Path)
-		if rule.Access&sandbox.AccessWrite == 0 || root == path || !fspolicy.CoversForGrant(root, path) {
+		if rule.Access&sandbox.AccessWrite == 0 || !fspolicy.CoversForGrant(root, path) {
 			return false
 		}
 		_, err := os.Stat(root)

@@ -37,6 +37,7 @@ package tools
 import (
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
@@ -92,30 +93,28 @@ func ClassifyPathOperations(command string) ([]PathOperation, bool) {
 	return all, true
 }
 
-// creatingPathOperations lists the write targets that a command creates when
-// they do not exist. It leaves out what only changes or removes something that
-// is there (rm, chmod, chown, sed), a source that mv takes away, and the whole
-// command when it cannot be read. Redirections always create their target.
-func creatingPathOperations(command string) []PathOperation {
-	var creating []PathOperation
+// writingPathOperations lists what a command writes to by its full path. What
+// rm deletes is left out: deletions have rules of their own. A command that
+// cannot be read has an empty list.
+func writingPathOperations(command string) []PathOperation {
+	var writing []PathOperation
 	for _, segment := range splitShellSegments(command) {
-		ops, ok := classifySegmentPathOperations(strings.TrimSpace(segment))
+		segment = strings.TrimSpace(segment)
+		ops, ok := classifySegmentPathOperations(segment)
 		if !ok {
 			return nil
 		}
-		words, _ := tokenizeShellWords(strings.TrimSpace(segment))
-		head, args := resolveShellHead(words)
-		switch strings.ToLower(head) {
-		case "rm", "chmod", "chown", "sed":
+		words, _ := tokenizeShellWords(segment)
+		if head, args := resolveShellHead(words); strings.EqualFold(head, "rm") {
 			ops, _ = classifySegmentRedirections(args)
 		}
 		for _, op := range ops {
-			if op.Access == fspolicy.PathGrantAccessWrite {
-				creating = append(creating, op)
+			if op.Access&fspolicy.PathGrantAccessWrite != 0 {
+				writing = append(writing, op)
 			}
 		}
 	}
-	return creating
+	return writing
 }
 
 // classifySegmentPathOperations classifies ONE already-split segment
@@ -128,9 +127,8 @@ func creatingPathOperations(command string) []PathOperation {
 // filtered out by absShellPathArgs without a special case), rsync/scp
 // (write-capable family with a network shape — remote endpoints like
 // `user@host:/path` are not absolute local paths and are invisible to this
-// classifier by design, so a single surviving local path could be either
-// upload source or download destination and is treated as a write, the
-// safe direction), and sed (a write ONLY when an in-place flag, `-i` or
+// classifier by design, so a single surviving local path is a write unless a
+// remote endpoint follows it), and sed (a write ONLY when an in-place flag, `-i` or
 // `-i<suffix>`, is present — otherwise sed reads and writes stdout, not the
 // file). Everything else falls through to the default rule: a redirection
 // target (`>`, `>>`) is always a write, and any other bare absolute-path
@@ -185,16 +183,19 @@ func classifySegmentPathOperations(segment string) ([]PathOperation, bool) {
 	case "rsync", "scp":
 		// Remote endpoints (`user@host:/path`) never look like an absolute
 		// local path, so they are invisible here by design (network
-		// transfer is D8's concern). A single surviving local path could be
-		// either an upload's source or a download's destination — treated
-		// as a write, the safe direction (see this function's own doc
-		// comment).
+		// transfer is D8's concern). A single surviving local path is an
+		// upload's source when a remote endpoint follows it, and is
+		// treated as a write otherwise.
 		paths := absShellPathArgs(args, redirectTargets)
 		switch len(paths) {
 		case 0:
 			// no-op: nothing local to classify.
 		case 1:
-			ops = append(ops, PathOperation{Path: paths[0], Access: fspolicy.PathGrantAccessWrite})
+			access := fspolicy.PathGrantAccessWrite
+			if remoteSpecAfter(args, paths[0]) {
+				access = fspolicy.PathGrantAccessRead // an upload
+			}
+			ops = append(ops, PathOperation{Path: paths[0], Access: access})
 		default:
 			for _, p := range paths[:len(paths)-1] {
 				ops = append(ops, PathOperation{Path: p, Access: fspolicy.PathGrantAccessRead})
@@ -233,6 +234,15 @@ func classifySegmentPathOperations(segment string) ([]PathOperation, bool) {
 	}
 
 	return ops, true
+}
+
+// remoteSpecAfter reports whether a remote endpoint (`user@host:/path`) stands
+// behind path in args.
+func remoteSpecAfter(args []string, path string) bool {
+	return slices.ContainsFunc(args[slices.Index(args, path)+1:], func(arg string) bool {
+		_, remote := hostFromRemoteSpec(arg)
+		return remote
+	})
 }
 
 // classifySegmentRedirections records write targets before command-specific paths.
