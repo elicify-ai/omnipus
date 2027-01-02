@@ -75,3 +75,25 @@ func (al *AgentLoop) setJobOrigin(ts *turnState, v joborigin.Value) {
 	}
 	ts.origin.SetProgramOrigin(v)
 }
+
+// replaceSteeredOrigin saves an accepted instruction's origin on the steered
+// target's record: the instructing turn's current job origin replaces the
+// helper's saved copy, so every later entry path — dispatch, revival, wake,
+// post-turn drain — reads it. Best-effort by design: the instruction is
+// already accepted and queued when this runs, so a store failure is logged
+// and the prior origin stays until the next instruction.
+func (al *AgentLoop) replaceSteeredOrigin(sessionID string, origin joborigin.Value) {
+	store := al.GetSessionLifecycleStore()
+	if store == nil || sessionID == "" || origin == "" {
+		return
+	}
+	unchanged := errors.New("instruction origin unchanged")
+	if err := store.Mutate(sessionID, func(rec *session.LifecycleRecord) error {
+		if !rec.ReplaceSteeredOrigin(origin) {
+			return unchanged
+		}
+		return nil
+	}); err != nil && !errors.Is(err, unchanged) {
+		logger.WarnCF("agent", "could not save the instruction origin on the helper", map[string]any{"session_id": sessionID})
+	}
+}

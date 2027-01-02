@@ -13,11 +13,13 @@ import (
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/routing"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
+	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/google/uuid"
 )
 
@@ -96,6 +98,11 @@ type steeringQueueItem struct {
 	// origin is who this input came from (§6.18). A channel person's message
 	// consumed mid-turn makes the running turn channel-triggered.
 	origin inputOrigin
+	// leadInstruction marks a delegate steer/respond whose writer's current
+	// job origin rides in origin.provenance: consuming it applies that origin
+	// to the running steered turn, so its commands from here on run under the
+	// instructing turn's origin. Never set for a person's or a notice input.
+	leadInstruction bool
 	// secretRequestID is server-minted correlation for a reference-only
 	// continuation; claimed only when this admitted item is consumed.
 	secretRequestID string
@@ -907,7 +914,7 @@ func (al *AgentLoop) reviveInactiveInbound(route routing.ResolvedRoute, msg bus.
 		}
 		return savePersonModelPick(msg, store, sessionID)
 	}
-	revived, rerr := al.reviveStoppedSessionWith(secretCardRevivalContext(msg), sessionID, by, msg.Content, false, strings.TrimSpace(msg.TranscriptEntryID), "", savePick)
+	revived, rerr := al.reviveStoppedSessionWith(secretCardRevivalContext(msg), sessionID, by, msg.Content, false, strings.TrimSpace(msg.TranscriptEntryID), "", savePick, "")
 	if rerr != nil {
 		undoErr := undoPick()
 		// #1979 C-3 / S-1: the person sees the chat line, as written; no
@@ -942,14 +949,14 @@ func (al *AgentLoop) reviveInactiveInbound(route routing.ResolvedRoute, msg bus.
 // (pkg/tools/delegate_followup.go), so the reconstructed turn actually sees
 // it.
 func (al *AgentLoop) ReviveStoppedSession(ctx context.Context, sessionID string, by steer.Principal, instruction string) (bool, error) {
-	return al.reviveStoppedSession(ctx, sessionID, by, instruction, false)
+	return al.reviveStoppedSession(ctx, sessionID, by, instruction, false, tools.ToolJobOrigin(ctx))
 }
 
 // ReviveStoppedSessionAsRedirect is ReviveStoppedSession for a redirect: the
 // instruction is stored under the "redirect-" entry id. The delegate tool's
 // redirect of a stopped helper reaches it through the tools-side steerRedirecter.
 func (al *AgentLoop) ReviveStoppedSessionAsRedirect(ctx context.Context, sessionID string, by steer.Principal, instruction string) (bool, error) {
-	return al.reviveStoppedSession(ctx, sessionID, by, instruction, true)
+	return al.reviveStoppedSession(ctx, sessionID, by, instruction, true, tools.ToolJobOrigin(ctx))
 }
 
 // reviveAfterAvailabilityTestHook is a test-only seam fired right after the
@@ -989,8 +996,16 @@ var reviveRedirectAnswerHeldTestHook func(sessionID string, generation int)
 // redirect writes (stop_redirect_root.go::continueOrdinaryAfterStop), which
 // is what the SPA keys on to drop the "(interrupted)" marker of the redirected
 // turn after reload. Follow-ups, answers and steer completions pass false.
-func (al *AgentLoop) reviveStoppedSession(ctx context.Context, sessionID string, by steer.Principal, instruction string, asRedirect bool) (bool, error) {
-	return al.reviveStoppedSessionWith(ctx, sessionID, by, instruction, asRedirect, "", "", nil)
+// instructionOrigin is the instructing turn's current job origin when the
+// caller captured one from a turn context; a caller without one (a person's
+// own-chat revive, a task run feeding its end inputs back) passes none, which
+// never changes the target's saved origin.
+func (al *AgentLoop) reviveStoppedSession(ctx context.Context, sessionID string, by steer.Principal, instruction string, asRedirect bool, instructionOrigin ...joborigin.Value) (bool, error) {
+	origin := joborigin.Value("")
+	if len(instructionOrigin) > 0 {
+		origin = instructionOrigin[0]
+	}
+	return al.reviveStoppedSessionWith(ctx, sessionID, by, instruction, asRedirect, "", "", nil, origin)
 }
 
 // reviveStoppedSessionWith is reviveStoppedSession with storedEntryID: the id
@@ -999,7 +1014,7 @@ func (al *AgentLoop) reviveStoppedSession(ctx context.Context, sessionID string,
 // it. chatRowText is the text the new chat row shows; "" means the row shows
 // instruction itself. See appendSteeredInstructionWith. savePick saves the
 // model picked with the instruction, or is nil.
-func (al *AgentLoop) reviveStoppedSessionWith(ctx context.Context, sessionID string, by steer.Principal, instruction string, asRedirect bool, storedEntryID, chatRowText string, savePick func() error) (bool, error) {
+func (al *AgentLoop) reviveStoppedSessionWith(ctx context.Context, sessionID string, by steer.Principal, instruction string, asRedirect bool, storedEntryID, chatRowText string, savePick func() error, instructionOrigin joborigin.Value) (bool, error) {
 	if al == nil {
 		return false, fmt.Errorf("steer: revive %q: no AgentLoop wired", sessionID)
 	}
@@ -1162,12 +1177,19 @@ func (al *AgentLoop) reviveStoppedSessionWith(ctx context.Context, sessionID str
 	// #1979 FR-038: the removal mark is read inside the record change that
 	// starts the next round, so either this revival comes first and the run
 	// end step keeps the copy, or the mark comes first and this is refused.
+	// The instruction handover runs in the same record change: an accepted
+	// instruction replaces a steered target's saved origin with its writer's
+	// current origin before the revived turn can read the record, and a
+	// refused revival leaves the origin as it was.
 	newGeneration, rerr := al.steerCanceller().reviveWithExecution(ctx, sessionID, by, nil, nil,
-		func(*session.LifecycleRecord) error {
-			if al.steering == nil {
-				return nil
+		func(rec *session.LifecycleRecord) error {
+			if al.steering != nil {
+				if rerr := al.steering.copyRemovalRefusal(sessionID); rerr != nil {
+					return rerr
+				}
 			}
-			return al.steering.copyRemovalRefusal(sessionID)
+			applyInstructionOrigin(rec, instructionOrigin, instruction)
+			return nil
 		})
 	var removing *isolationCopyRemovingError
 	if errors.As(rerr, &removing) {
@@ -1355,7 +1377,7 @@ func (al *AgentLoop) appendSteeredInstructionWith(sessionID, agentID, instructio
 // drop it durably (wake on a now-terminal record). A normal status means
 // the item joined the main queue as before.
 func (al *AgentLoop) EnqueueSteeringMessage(scope, agentID string, msg providers.Message, correlationID string) (string, error) {
-	resolved, _, err := al.enqueueDelegateSteer(scope, agentID, msg, correlationID)
+	resolved, _, err := al.enqueueDelegateSteer(scope, agentID, msg, correlationID, "")
 	return resolved, curateSteerRefusal(scope, err)
 }
 
@@ -1375,7 +1397,7 @@ func (al *AgentLoop) EnqueueSteeringMessage(scope, agentID string, msg providers
 // assertion (see delegate_followup.go's enqueueSteeringWithStatus), mirroring
 // steerReviver's parallel-capability pattern.
 func (al *AgentLoop) EnqueueSteeringMessageWithStatus(scope, agentID string, msg providers.Message, correlationID string) (string, EnqueueStatus, error) {
-	resolved, status, err := al.enqueueDelegateSteer(scope, agentID, msg, correlationID)
+	resolved, status, err := al.enqueueDelegateSteer(scope, agentID, msg, correlationID, "")
 	return resolved, status, curateSteerRefusal(scope, err)
 }
 
@@ -1384,8 +1406,12 @@ func (al *AgentLoop) EnqueueSteeringMessageWithStatus(scope, agentID string, msg
 // D4 steer receipt (ledger line first, then the queue push); a push that is
 // then refused leaves the receipt superseded with the refusal as its reason,
 // never a dangling queued line. Other sessions have no control ledger and
-// keep the plain enqueue.
-func (al *AgentLoop) enqueueDelegateSteer(scope, agentID string, msg providers.Message, correlationID string) (string, EnqueueStatus, error) {
+// keep the plain enqueue. instructionOrigin, when non-empty, is the calling
+// turn's current job origin: once the instruction is accepted it replaces the
+// steered target's saved origin, and the queued item carries it so a running
+// target applies it from the first command after it reads the instruction. A
+// refused instruction leaves the target's origin as it was.
+func (al *AgentLoop) enqueueDelegateSteer(scope, agentID string, msg providers.Message, correlationID string, instructionOrigin joborigin.Value) (string, EnqueueStatus, error) {
 	lifecycle := al.GetSessionLifecycleStore()
 	sessionID := normalizeSteeringScope(scope)
 	if lifecycle == nil {
@@ -1408,9 +1434,13 @@ func (al *AgentLoop) enqueueDelegateSteer(scope, agentID string, msg providers.M
 	if err != nil {
 		return "", EnqueueStatusNormal, err
 	}
-	// FR-041 / S-110: the delegate steer's writer already joined its turn's
-	// provenance into the record; the queued instruction carries it.
-	item := steeringQueueItem{message: msg, correlationID: correlationID, steerControlID: grant.ControlID}
+	item := steeringQueueItem{
+		message:         msg,
+		correlationID:   correlationID,
+		steerControlID:  grant.ControlID,
+		origin:          inputOrigin{provenance: instructionOrigin},
+		leadInstruction: instructionOrigin != "",
+	}
 	status, pushErr := al.enqueueSteeringItemWithStatus(scope, agentID, item, func() EnqueueStatus {
 		return EnqueueStatusPostFinish
 	})
@@ -1418,6 +1448,7 @@ func (al *AgentLoop) enqueueDelegateSteer(scope, agentID string, msg providers.M
 		recordErr := lifecycle.RecordSteerControlState(sessionID, grant.ControlID, session.SteerStateSuperseded, "refused: "+pushErr.Error())
 		return "", status, errors.Join(pushErr, recordErr)
 	}
+	al.replaceSteeredOrigin(sessionID, instructionOrigin)
 	return correlationID, status, nil
 }
 

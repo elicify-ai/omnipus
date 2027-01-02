@@ -99,7 +99,7 @@ func (te *TaskExecutor) handOnRunEndMessages(sessionID, agentID string, items []
 		chatRowText = joinSteeringContent(unsaved)
 	}
 	by := steer.Principal{Kind: steer.PrincipalKindHuman, ID: items[0].origin.gatewayUser}
-	ok, err := al.reviveStoppedSessionWith(context.Background(), sessionID, by, joinSteeringContent(msgs), false, storedEntryID, chatRowText, nil)
+	ok, err := al.reviveStoppedSessionWith(context.Background(), sessionID, by, joinSteeringContent(msgs), false, storedEntryID, chatRowText, nil, "")
 	if err != nil {
 		for _, item := range items {
 			te.surfaceRunEndError(sessionID, strings.TrimSpace(item.transcriptEntryID), item.origin, err)

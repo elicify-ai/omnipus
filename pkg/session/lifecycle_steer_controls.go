@@ -3,6 +3,8 @@ package session
 import (
 	"fmt"
 	"time"
+
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 )
 
 // controlVerbSteer is the ledger's verb literal for a delegate steer/respond
@@ -56,6 +58,21 @@ func (s *LifecycleStore) AcceptSteerControl(sessionID, text, actor, correlationI
 		return ControlGrant{}, fmt.Errorf("session: control ledger: append steer acceptance for %q: %w", sessionID, err)
 	}
 	return grant, nil
+}
+
+// ReplaceSteeredOrigin applies the instruction-origin handover: origin is the
+// instructing turn's current job origin, and it replaces a steered session's
+// saved copy when its lead's instruction was accepted, so the helper's next
+// command — and everything it reports back — runs under that origin. It
+// reports false, writing nothing, for an ordinary root (only the lead's
+// instruction rewrites a helper), for an empty origin, and when the origin
+// already matches.
+func (rec *LifecycleRecord) ReplaceSteeredOrigin(origin joborigin.Value) bool {
+	if rec == nil || rec.SteeredBy == nil || origin == "" || rec.Provenance == origin {
+		return false
+	}
+	rec.Provenance = origin
+	return true
 }
 
 // RecordSteerControlState moves an accepted steer's receipt to delivered or

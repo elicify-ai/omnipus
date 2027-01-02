@@ -43,6 +43,7 @@ import (
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/joborigin"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -122,6 +123,14 @@ type delegateSteeringSink struct {
 
 func (s delegateSteeringSink) EnqueueSteeringMessageWithStatus(scope, agentID string, msg providers.Message, correlationID string) (string, int, error) {
 	resolvedID, status, err := s.AgentLoop.EnqueueSteeringMessageWithStatus(scope, agentID, msg, correlationID)
+	return resolvedID, int(status), err
+}
+
+// EnqueueSteeringMessageWithOrigin is EnqueueSteeringMessageWithStatus with
+// the calling turn's current job origin: the production sink's shape of the
+// instruction handover for delegate steer/respond.
+func (s delegateSteeringSink) EnqueueSteeringMessageWithOrigin(scope, agentID string, msg providers.Message, correlationID string, origin joborigin.Value) (string, int, error) {
+	resolvedID, status, err := s.AgentLoop.EnqueueSteeringMessageWithOrigin(scope, agentID, msg, correlationID, origin)
 	return resolvedID, int(status), err
 }
 

@@ -207,6 +207,7 @@ func (dt *delegateToolExecuteRespond) dispatchThirdParty() (*ToolResult, bool) {
 		}
 		return controlFailure("respond", fmt.Sprintf("not_steerable: the answer for session %s could not be delivered right now; retry shortly", dt.sessionID), derr), true
 	}
+	dt.t.replaceInstructionOrigin(dt.ctx, dt.sessionID)
 	return dt.acknowledgedRespond(externalRespondNote(how)), true
 }
 
@@ -333,7 +334,7 @@ func (dt *delegateToolExecuteRespond) deliverNative() *ToolResult {
 		return ErrorResult("delegate: no steering sink configured")
 	}
 	_, serr, postFinish := enqueueSteeringWithStatus(dt.t.steering, dt.sessionID, dt.rec.AgentID,
-		providers.Message{Role: "user", Content: dt.text}, dt.correlationID)
+		providers.Message{Role: "user", Content: dt.text}, dt.correlationID, ToolJobOrigin(dt.ctx))
 	if serr != nil {
 		if text, shown := displayableCause(serr); shown {
 			return ErrorResult("delegate: respond: " + text).WithError(serr)

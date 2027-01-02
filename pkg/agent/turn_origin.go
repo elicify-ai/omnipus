@@ -125,7 +125,11 @@ func (al *AgentLoop) recordTurnInputs(ts *turnState) {
 
 // recordConsumedInputOrigins adds the origins of steering inputs the running
 // turn on scope is consuming, so a channel person's message read mid-turn
-// makes that turn channel-triggered (§6.18: "any input").
+// makes that turn channel-triggered (§6.18: "any input"). A delegate
+// instruction consumed mid-turn by a steered turn also applies its writer's
+// current job origin: the turn's commands from here on run under it (the
+// record itself was already replaced when the instruction was accepted, so
+// the next turn reads it from there).
 func (al *AgentLoop) recordConsumedInputOrigins(scope string, items []steeringQueueItem) {
 	v, ok := al.activeTurnStates.Load(scope)
 	if !ok {
@@ -139,6 +143,10 @@ func (al *AgentLoop) recordConsumedInputOrigins(scope string, items []steeringQu
 	for _, item := range items {
 		item.origin.recordInto(al, ts.origin)
 		web = web || item.origin.webPerson
+		if item.leadInstruction && item.origin.provenance != "" && keepsLaunchOrigin(&ts.opts) &&
+			ts.origin.Provenance() != item.origin.provenance {
+			al.setJobOrigin(ts, item.origin.provenance)
+		}
 	}
 	if web && !keepsLaunchOrigin(&ts.opts) && ts.origin.Provenance() != joborigin.Web {
 		al.setJobOrigin(ts, joborigin.Web)
