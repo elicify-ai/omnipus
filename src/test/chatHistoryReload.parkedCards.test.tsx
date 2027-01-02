@@ -176,7 +176,12 @@ async function openChat(phase: Phase): Promise<Transport> {
   await act(async () => {
     await useChatStore.getState().loadLatestHistory(SID, { limit: 20, min_rows: 1 })
   })
-  transport.deliver(sessionState(phase))
+  // The transport keeps an attach answer to itself until catch_up_complete, as a
+  // real gateway ends it; a session_state alone never reaches the store.
+  transport.deliver(
+    sessionState(phase),
+    { type: 'catch_up_complete', session_id: SID, seq: 1, boot_id: 'parked-boot', mode: 'incremental' },
+  )
   draw()
   transport.flush()
   transport.flush()
@@ -255,11 +260,13 @@ function expectResolvedCardsNotActionable(): void {
   expect(screen.queryByTestId(`secret-request-field-${SECRET_FIELD_KEY}`), 'the secret form field is gone').toBeNull()
   expect(screen.queryByTestId('secret-request-submit'), 'no secret submit control remains').toBeNull()
   expect(screen.queryByTestId('secret-request-cancel'), 'no secret cancel control remains').toBeNull()
-  const secretCards = screen.queryAllByTestId('secret-request-card')
-  for (const card of secretCards) {
-    expect(card, 'any remaining secret card shows its resolved receipt, not a pending request').toHaveAttribute('data-state', 'submitted')
-    expect(within(card).getByTestId('secret-request-result').textContent).toBe(`Saved · stored as ${SECRET_REFERENCE}`)
-  }
+  // A submitted request is still shown after the chat is loaded again, as its
+  // receipt: omnipus-system-agent-spec.md FR-074 ("submitted ... restored from
+  // the snapshot after reload"). The card code is unchanged since 6548c505.
+  const secretCards = screen.getAllByTestId('secret-request-card')
+  expect(secretCards, 'exactly one secret card remains: the resolved receipt').toHaveLength(1)
+  expect(secretCards[0]).toHaveAttribute('data-state', 'submitted')
+  expect(within(secretCards[0]).getByTestId('secret-request-result').textContent).toBe(`Saved · stored as ${SECRET_REFERENCE}`)
 }
 
 beforeEach(() => {
