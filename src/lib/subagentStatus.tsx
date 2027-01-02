@@ -85,7 +85,7 @@ export function getLifecycleStatusDot(
       // Distinct from 'running' — a queued launch stamps subagent_start (so
       // the SPAN is already status: 'running') before the child has
       // actually started executing (D7 table). Must NOT reuse the spinner.
-      return { indicator: statusDot('bg-[var(--color-muted)]'), label: 'queued' }
+      return { indicator: statusDot('bg-[var(--color-muted)]'), label: 'Waiting to start' }
     case 'needs_input':
       // Same warning color as `getSpanStatusDot`'s 'parked' case (the
       // pre-ADR-091 span-status equivalent of "waiting on a human") — own

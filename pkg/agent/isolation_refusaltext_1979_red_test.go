@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -673,22 +674,31 @@ func newRefusal1979Outside(t *testing.T, cli string, holdFirst bool) *refusal197
 }
 
 // refusal1979BeforeTurn runs change after session id is admitted and before
-// its turn starts; ran reports that it did.
-func refusal1979BeforeTurn(t *testing.T, id string, change func()) (ran func() bool) {
+// its turn starts; ran reports that it completed. The start runs in the
+// background, so the cleanup waits for the turn and for the background start
+// to end before it resets the hook.
+func refusal1979BeforeTurn(t *testing.T, al *AgentLoop, id string, change func()) (ran func() bool) {
 	t.Helper()
 	prev := dispatchStateWriteTestHook
-	done := false
+	var once sync.Once
+	var done atomic.Bool
 	dispatchStateWriteTestHook = func(sessionID string, gen int) {
 		if prev != nil {
 			prev(sessionID, gen)
 		}
-		if sessionID == id && !done {
-			done = true
-			change()
+		if sessionID == id {
+			once.Do(func() {
+				change()
+				done.Store(true)
+			})
 		}
 	}
-	t.Cleanup(func() { dispatchStateWriteTestHook = prev })
-	return func() bool { return done }
+	t.Cleanup(func() {
+		iso1979WaitTurn(t, al, id)
+		starts2486WaitLegacyRuns(t, al)
+		dispatchStateWriteTestHook = prev
+	})
+	return done.Load
 }
 
 // refusalAt starts f's helper after spoiling its admitted copy, and checks that
@@ -697,12 +707,13 @@ func (f *refusal1979Outside) refusalAt(t *testing.T, shape refusal1979Shape) {
 	t.Helper()
 	startsBefore := len(f.program.started())
 	var was refusal1979State
-	ran := refusal1979BeforeTurn(t, f.helper.id, func() {
+	ran := refusal1979BeforeTurn(t, f.al, f.helper.id, func() {
 		shape.spoil(t, f.copyDir, f.proj)
 		was = refusal1979Capture(t, f.al, f.helper.id, f.copyDir, f.proj)
 	})
 
 	refusal1979Dispatch(t, f.helper)
+	w1hWaitFor(t, 30*time.Second, "the copy is changed before the turn", ran)
 	if !ran() {
 		t.Fatal("setup: the copy was not changed before the turn")
 	}
@@ -813,15 +824,8 @@ func TestIsolationRefusalMatrix1979_RecoveryUnsafe(t *testing.T) {
 	refusal1979Unsafe.spoil(t, copyDir, f.proj)
 	was := refusal1979Capture(t, f.al, res.SessionID, copyDir, f.proj)
 
-	_, err = f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
-
-	var stopped *tools.DelegateAdmissionStoppedError
-	if !errors.As(err, &stopped) {
-		t.Fatalf("Dispatch error = %v, want the unsafe-copy refusal", err)
-	}
-	if want := refusal1979Sentence(refusal1979Admission, copyDir, refusal1979Unsafe.reason); stopped.Text != want {
-		t.Errorf("refusal = %q\nwant %q", stopped.Text, want)
-	}
+	want := refusal1979Sentence(refusal1979Admission, copyDir, refusal1979Unsafe.reason)
+	starts2486CheckLegacyRefusal(t, f, starts2486DispatchFirstCopy(t, f, res), want, copyDir)
 	if dirs := f.provider.seen(); len(dirs) != 0 {
 		t.Errorf("the helper reached its model %d times in an unsafe copy", len(dirs))
 	}

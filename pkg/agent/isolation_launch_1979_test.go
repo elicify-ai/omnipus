@@ -348,9 +348,8 @@ func TestIsolationAdmission1979_MembershipRecheckedAtActualStart(t *testing.T) {
 		t.Fatalf("Launch: %v", err)
 	}
 	iso1979WriteTeam(t, f.home, "someone-else")
-	_, err = f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
 	want := "The helper could not start: work/proj no longer meets the isolation rules (the helper's agent is no longer a member of this workspace). Nothing was delegated. Fix this first, or delegate without isolation."
-	iso1979AssertStopped(t, f, res.SessionID, err, want)
+	starts2486RefuseFirstCopyWithoutFolder(t, f, res, want)
 }
 
 func TestIsolationAdmission1979_RepositoryGoneWhileQueuedIsDA1(t *testing.T) {
@@ -362,8 +361,7 @@ func TestIsolationAdmission1979_RepositoryGoneWhileQueuedIsDA1(t *testing.T) {
 	if renameErr := os.Rename(f.proj, f.proj+"-moved"); renameErr != nil {
 		t.Fatal(renameErr)
 	}
-	_, err = f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
-	iso1979AssertStopped(t, f, res.SessionID, err,
+	starts2486RefuseFirstCopyWithoutFolder(t, f, res,
 		"The helper could not start: work/proj no longer meets the isolation rules (it is not a git repository). Nothing was delegated. Fix this first, or delegate without isolation.")
 }
 
@@ -381,44 +379,20 @@ func TestIsolationAdmission1979_CreationFailureIsDA2(t *testing.T) {
 	}); mutateErr != nil {
 		t.Fatal(mutateErr)
 	}
-	_, err = f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
-	var stopped *tools.DelegateAdmissionStoppedError
-	if !errors.As(err, &stopped) {
-		t.Fatalf("Dispatch error = %v, want the D-A2 outcome", err)
-	}
+	rec := starts2486DispatchFirstCopy(t, f, res)
+	// D-A2 supplies the frame; Git supplies the platform-dependent quoted reason.
 	prefix := `The isolated copy of work/proj could not be created: "`
 	suffix := `". The helper stopped before starting; nothing was delegated.`
-	if !strings.HasPrefix(stopped.Text, prefix) || !strings.HasSuffix(stopped.Text, suffix) || len(stopped.Text) <= len(prefix)+len(suffix) {
-		t.Fatalf("D-A2 text = %q", stopped.Text)
+	text := rec.Isolation.AdmissionOutcome
+	if !strings.HasPrefix(text, prefix) || !strings.HasSuffix(text, suffix) || len(text) <= len(prefix)+len(suffix) {
+		t.Errorf("D-A2 text = %q, want %q<nonempty git reason>%q", text, prefix, suffix)
 	}
-	iso1979AssertStopped(t, f, res.SessionID, err, stopped.Text)
+	starts2486CheckLegacyRefusal(t, f, rec, text, "")
+	if _, statErr := os.Stat(isolationCopyDir(f.home, "ws-1", res.SessionID)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("copy folder after failed creation: %v, want none", statErr)
+	}
 	if exists, _ := gitevidence.BranchExists(f.proj, gitevidence.ChildCopyBranch(res.SessionID)); exists {
 		t.Fatal("a branch is left behind after a failed creation")
-	}
-}
-
-func iso1979AssertStopped(t *testing.T, f *iso1979Fixture, id string, err error, want string) {
-	t.Helper()
-	var stopped *tools.DelegateAdmissionStoppedError
-	if !errors.As(err, &stopped) || stopped.Text != want {
-		t.Fatalf("Dispatch error = %v\nwant outcome %q", err, want)
-	}
-	if !errors.Is(err, steer.ErrDispatchCancelled) {
-		t.Fatalf("Dispatch error %v does not read as a settled dispatch", err)
-	}
-	rec := f.record(t, id)
-	if rec.State != session.LifecycleStopped || rec.StopNote == nil {
-		t.Fatalf("state = %s note = %+v, want stopped with a note", rec.State, rec.StopNote)
-	}
-	if rec.Isolation == nil || rec.Isolation.AdmissionOutcome != want || rec.Isolation.Bound() {
-		t.Fatalf("isolation = %+v, want the recorded outcome and no binding", rec.Isolation)
-	}
-	if _, statErr := os.Stat(isolationCopyDir(f.home, "ws-1", id)); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("copy folder after a stopped admission: %v, want none", statErr)
-	}
-	// FR-030: the slot was released.
-	if f.al.steerAdmission().hasExecutionReservation(executionClaimFor1979(rec)) {
-		t.Fatal("the admission slot is still held")
 	}
 }
 
@@ -473,17 +447,10 @@ func TestIsolationAdmission1979_RecoveryWithoutRecordedBaseIsDA4(t *testing.T) {
 	if copyErr := gitevidence.CreateChildCopy(context.Background(), f.proj, copyDir, branch, f.head); copyErr != nil {
 		t.Fatal(copyErr)
 	}
-	_, err = f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
 	want := "The helper could not start: its earlier isolated copy has no recorded starting point, so it cannot be taken over safely. The copy stays at " + copyDir + "; merge or remove it by hand."
-	var stopped *tools.DelegateAdmissionStoppedError
-	if !errors.As(err, &stopped) || stopped.Text != want {
-		t.Fatalf("Dispatch error = %v\nwant %q", err, want)
-	}
+	starts2486CheckLegacyRefusal(t, f, starts2486DispatchFirstCopy(t, f, res), want, "")
 	if _, statErr := os.Stat(copyDir); statErr != nil {
 		t.Fatalf("the leftover must stay untouched: %v", statErr)
-	}
-	if c := f.record(t, res.SessionID).Isolation; c.Bound() || c.AdmissionOutcome != want {
-		t.Fatalf("isolation = %+v, want unbound with the D-A4 outcome", c)
 	}
 }
 
@@ -495,8 +462,7 @@ func TestIsolationAdmission1979_ForeignBranchWithoutFolderIsRefusedByR6(t *testi
 	}
 	branch := gitevidence.ChildCopyBranch(res.SessionID)
 	iso1979Git(t, f.proj, "branch", branch)
-	_, err = f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
-	iso1979AssertStopped(t, f, res.SessionID, err,
+	starts2486RefuseFirstCopyWithoutFolder(t, f, res,
 		"The helper could not start: work/proj no longer meets the isolation rules (the branch "+branch+" already exists). Nothing was delegated. Fix this first, or delegate without isolation.")
 }
 
