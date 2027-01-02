@@ -95,6 +95,10 @@ func (al *AgentLoop) contextWindowTurnExit(ts *turnState, iteration int, model s
 	if _, typed := typedExitCode(cause); typed {
 		return al.typedTurnExit(ts, iteration, model, cause)
 	}
+	// One refused chat save is one error for the user, whichever exit sees it first.
+	if session.IsChatSaveRefused(cause) && !ts.saveRefusalReported.CompareAndSwap(false, true) {
+		return turnResult{status: TurnEndStatusError}, TurnEndStatusError, cause
+	}
 	al.emitTurnErrorFrame(ts, ts.eventMeta("contextCheckpoint", "turn.error"), "context_window", "context_window", TranslateTurnError(cause))
 	return turnResult{status: TurnEndStatusError}, TurnEndStatusError, cause
 }

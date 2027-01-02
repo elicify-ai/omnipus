@@ -361,6 +361,7 @@ func TestProducers_RemainingKinds(t *testing.T) {
 		getCfg := func() *config.Config { return cfg }
 		sessions, err := session.NewUnifiedStore(t.TempDir())
 		require.NoError(t, err)
+		closeStoreAtCleanup(t, sessions)
 		meta, err := sessions.NewSession(session.SessionTypeChat, "webchat", "mia")
 		require.NoError(t, err)
 		owner := "dana"
@@ -393,6 +394,7 @@ func TestProducers_RemainingKinds(t *testing.T) {
 		getCfg := func() *config.Config { return cfg }
 		sessions, err := session.NewUnifiedStore(t.TempDir())
 		require.NoError(t, err)
+		closeStoreAtCleanup(t, sessions)
 		meta, err := sessions.NewSession(session.SessionTypeChat, "webchat", "mia")
 		require.NoError(t, err)
 		owner := "dana"

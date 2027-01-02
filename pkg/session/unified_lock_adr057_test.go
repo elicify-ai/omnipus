@@ -418,27 +418,50 @@ func TestLockAllSessionShards_AcquiresInStrictAscendingIndexOrder(t *testing.T) 
 	}
 }
 
-// TestRetentionSweep_AcquiresAllShardsInIndexOrder is W15b's direct coverage:
-// RetentionSweep must go through the SAME lockAllSessionShards primitive as
-// ClearAll (FR-050(a)), not the old narrow per-directory us.mu it used
-// before this unit's change.
+// TestRetentionSweep_AcquiresAllShardsInIndexOrder proves the approved retention
+// contract: RetentionSweep must never hold all shards. It drains each chat
+// without locks and retakes only the relevant chats' own session shards to
+// recheck identity and expiry.
 func TestRetentionSweep_AcquiresAllShardsInIndexOrder(t *testing.T) {
 	store := newTestStoreForLockTests(t)
-	meta, err := store.NewSession(SessionTypeChat, "", "agent-1")
+	metaA, err := store.NewSession(SessionTypeChat, "", "agent-1")
 	require.NoError(t, err)
+	metaB, err := store.NewSession(SessionTypeChat, "", "agent-2")
+	require.NoError(t, err)
+	shardA, _ := store.sessionLocks.shard(metaA.ID)
+	shardB, _ := store.sessionLocks.shard(metaB.ID)
+	allowed := map[uint32]bool{shardA: true, shardB: true}
+	store.stopStatsFlusher()
 
 	events, restore := installLockRecorder(t)
 	t.Cleanup(restore)
 
-	_, err = store.RetentionSweep(365) // long window: nothing aged, but the shard-acquire loop always runs
+	_, err = store.RetentionSweep(365) // long window: no file expires, but both chats are checked
 	require.NoError(t, err)
-	_ = meta
 
 	recorded := *events
-	require.GreaterOrEqual(t, len(recorded), 128, "RetentionSweep must acquire+release all 64 shards")
-	for i := 0; i < 64; i++ {
-		require.Truef(t, recorded[i].acquire, "event %d must be an acquire", i)
-		require.Equalf(t, uint32(i), recorded[i].shard, "acquire %d must be shard %d", i, i)
+	require.NotEmpty(t, recorded, "RetentionSweep must acquire each relevant chat's session shard")
+	held := make(map[uint32]bool)
+	seen := make(map[uint32]bool)
+	for i, ev := range recorded {
+		require.Truef(t, allowed[ev.shard],
+			"event %d used shard %d; RetentionSweep may touch only the relevant chats' shards (%v), never all shards",
+			i, ev.shard, allowed)
+		seen[ev.shard] = true
+		if ev.acquire {
+			require.Falsef(t, held[ev.shard], "event %d acquires shard %d while it is still held", i, ev.shard)
+			held[ev.shard] = true
+		} else {
+			require.Truef(t, held[ev.shard], "event %d releases shard %d that was not held", i, ev.shard)
+			delete(held, ev.shard)
+		}
+		require.LessOrEqual(t, len(held), 1,
+			"RetentionSweep must never hold two session shards at once; held after event %d: %v", i, held)
+	}
+	require.Empty(t, held, "RetentionSweep must release every session shard before returning")
+	require.True(t, seen[shardA], "the first relevant chat's shard must be checked")
+	if shardB != shardA {
+		require.True(t, seen[shardB], "the second relevant chat's shard must be checked")
 	}
 }
 
@@ -598,8 +621,12 @@ func TestUnifiedStore_ConcurrentSessionWritesGenuinelyOverlapAcrossShards(t *tes
 	var lastIntervals []shardInterval
 	var lastShards map[uint32]bool
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		store := newTestStoreForLockTests(t)
+		// The recorder swaps the package-global FR-101 lock seam, which the
+		// store's background writer reads: install it BEFORE the store exists,
+		// and close the store (ending its goroutines) BEFORE the recorder is
+		// taken away again.
 		events, restore := installLockRecorder(t)
+		store := newTestStoreForLockTests(t)
 
 		var wg sync.WaitGroup
 		wg.Add(n)
@@ -621,6 +648,7 @@ func TestUnifiedStore_ConcurrentSessionWritesGenuinelyOverlapAcrossShards(t *tes
 			}(i)
 		}
 		wg.Wait()
+		require.NoError(t, store.Close(), "close the store before the recorder is taken away")
 		restore()
 
 		recorded := *events

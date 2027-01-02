@@ -39,7 +39,10 @@ func TestRunTurn_DenyRule_WritesNoFalseAllowDecision(t *testing.T) {
 	cfg.Sandbox.CommandRules = []shellrule.Rule{{Action: shellrule.ActionDeny, Binary: "rm"}}
 
 	provider := testutil.NewScenario().WithToolCall("bash", `{"command":"rm -rf /tmp/x"}`).WithText("done")
-	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), provider)
+	msgBus := bus.NewMessageBus()
+	al := mustNewAgentLoop(t, cfg, msgBus, provider)
+	t.Cleanup(msgBus.Close)
+	closeLoopAndStoreAtCleanup(t, al)
 	setAskPolicyForAllAgents(t, al, "bash", config.ToolPolicyAsk)
 	approver := &countingDenyApprover{reason: "user"}
 	al.SetToolApprover(approver)

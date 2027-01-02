@@ -21,6 +21,7 @@ export function appendErrorNotice(
   llmError: LLMError | undefined,
   entryId: string | undefined,
   detail: string | undefined,
+  unsavedNotice?: ChatMessage['unsavedNotice'],
 ): Partial<SessionChatState> {
   const messages = getMessages(bucket)
   if (entryId && messages.some((m) => m.errorEntryId === entryId)) return {}
@@ -32,6 +33,7 @@ export function appendErrorNotice(
     status: 'error',
     isStreaming: false,
     refusalNotice: true,
+    ...(unsavedNotice ? { unsavedNotice } : {}),
     ...(entryId ? { errorEntryId: entryId } : {}),
     ...(llmError
       ? {
@@ -61,6 +63,7 @@ export function appendSystemErrorNotice(
   bucket: SessionChatState,
   message: string,
   entryId: string | undefined,
+  unsavedNotice?: ChatMessage['unsavedNotice'],
 ): Partial<SessionChatState> {
   const messages = getMessages(bucket)
   if (entryId && messages.some((m) => m.errorEntryId === entryId)) return {}
@@ -71,6 +74,7 @@ export function appendSystemErrorNotice(
     timestamp: new Date().toISOString(),
     status: 'error',
     isStreaming: false,
+    ...(unsavedNotice ? { unsavedNotice } : {}),
     ...(entryId ? { errorEntryId: entryId } : {}),
   }
   return applyMessageArray([...messages, notice], bucket)

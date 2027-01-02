@@ -175,7 +175,7 @@ func (te *TaskExecutor) executeTaskRun(
 		// continuation; the task then ends as the redirect's Stop would have.
 		// A stopped answering turn is a Stop (or a new redirect) of its own
 		// and goes through finishRunTurn's stopped-turn decision.
-		if redirect != nil && (err == nil || TranslateTurnError(err).Code != CodeTurnCanceled) {
+		if redirect != nil && !session.IsChatSaveRefused(err) && (err == nil || TranslateTurnError(err).Code != CodeTurnCanceled) {
 			te.endAfterRedirectAnswer(t, taskSessionID, resp, err, logSuffix, run, state, redirect)
 			return ""
 		}
@@ -278,6 +278,10 @@ func (te *TaskExecutor) finishRunTurn(
 ) (step runStep, nextPrompt, redispatchTaskID string) {
 	sessStore := te.agentLoop.GetSessionStore()
 
+	if session.IsChatSaveRefused(turnErr) {
+		te.endTaskOnSaveFailure(t, taskSessionID, turnErr, run)
+		return runStepEnded, "", ""
+	}
 	var goalReadErr *goalRecordReadError
 	if errors.As(turnErr, &goalReadErr) {
 		return te.pauseRunForGoalError(t, taskSessionID, turnErr)
@@ -370,7 +374,10 @@ func (te *TaskExecutor) finishRunTurn(
 		return te.failedRunStep(ctx, t, taskSessionID, cause, run)
 	}
 
-	te.saveRunTurnAnswer(t, taskSessionID, resp, sessStore, state)
+	if err := te.saveRunTurnAnswer(t, taskSessionID, resp, sessStore, state); err != nil {
+		te.endTaskOnSaveFailure(t, taskSessionID, err, run)
+		return runStepEnded, "", ""
+	}
 
 	current, lerr := te.store.Get(t.ID)
 	if lerr != nil {
@@ -905,20 +912,32 @@ func (te *TaskExecutor) recordRunClaim(
 // #1999 (ruling C): an external-CLI turn already saved its answer, one row
 // per output segment (external_dispatch.go::drainExternalRun); saving it
 // again here showed it twice after a reload. Native runs are unchanged.
-func (te *TaskExecutor) saveRunTurnAnswer(t *task.Task, taskSessionID, resp string, sessStore *session.UnifiedStore, state *taskRunState) {
+func (te *TaskExecutor) saveRunTurnAnswer(t *task.Task, taskSessionID, resp string, sessStore *session.UnifiedStore, state *taskRunState) error {
 	if taskSessionID == "" || resp == "" || sessStore == nil || state.externalCLI {
-		return
+		return nil
 	}
-	if appendErr := sessStore.AppendTranscriptStrict(taskSessionID, session.TranscriptEntry{
+	err := sessStore.AppendTranscriptStrict(taskSessionID, session.TranscriptEntry{
 		ID:        fmt.Sprintf("%s-response-%d", t.ID, state.turns),
 		Role:      "assistant",
 		Content:   resp,
 		Timestamp: time.Now().UTC(),
-	}); appendErr != nil {
+	})
+	if err != nil {
 		taskGoalTranscriptWriteFailures.Add(1)
-		logger.WarnCF("task_executor", "Transcript write failed",
-			map[string]any{"task_id": t.ID, "session_id": taskSessionID, "error": appendErr.Error()})
 	}
+	return err
+}
+
+func (te *TaskExecutor) endTaskOnSaveFailure(t *task.Task, taskSessionID string, err error, run *activeRun) {
+	reason := neutralCatalogueSentence(CodeTranscriptSaveFailed, "")
+	if session.IsChatSaveRefused(err) {
+		reason = chatSaveRefusedNeutralSentence()
+	}
+	logger.ErrorCF("task_executor", "task run: conversation save failed; not restarting",
+		map[string]any{"task_id": t.ID, "session_id": taskSessionID, "error": err.Error()})
+	te.transitionTaskLifecycle(taskSessionID, session.LifecycleFailed, "execution_error", nil)
+	run.recordFailure(err)
+	te.endTaskWithoutAttempt(t, taskSessionID, reason, run)
 }
 
 // endAfterRedirectAnswer ends a task run after its redirect's one answering

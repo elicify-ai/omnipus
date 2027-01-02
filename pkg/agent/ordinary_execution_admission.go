@@ -279,6 +279,7 @@ func (al *AgentLoop) newTurnStateForAdmission(agent *AgentInstance, opts process
 		ts.transcriptSessionID == d.claim.SessionID && ts.transcriptStore != nil {
 		ts.toolSaveTerminal = &ordinaryToolSaveTerminal{}
 	}
+	d.turn = ts
 	if !al.registerTurnIfAbsent(ts) {
 		return nil, withOrdinaryGoalPreTurn(opts, refuseOrdinaryAdmission(fmt.Errorf("ordinary admission: %w: registration was already claimed", steer.ErrStaleGeneration)))
 	}

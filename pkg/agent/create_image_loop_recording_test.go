@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -150,6 +151,11 @@ func TestA2CreateImageRecordingWriteFailureStillSavesAndShowsPicture(t *testing.
 	archive = filepath.Join(f.store.BaseDir(), sid, "transcript.jsonl")
 	moved, obstruction = archive+".fixture-preserved", archive+".fixture-obstruction"
 	require.FileExists(t, archive, "premise: this fixture uses the real live archive")
+	// The recorder alone must meet the obstruction, not an earlier write that
+	// is still waiting for its confirmation.
+	savedCtx, savedCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer savedCancel()
+	require.NoError(t, f.store.WaitSaved(savedCtx, sid), "premise: the earlier writes are confirmed")
 	require.NoError(t, os.Rename(archive, moved))
 	require.NoError(t, os.Mkdir(archive, 0o700), "the recorder alone encounters a directory at its append target")
 	hold.gate.unblock()

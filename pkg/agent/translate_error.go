@@ -24,6 +24,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/providers/common"
+	"github.com/elicify-ai/omnipus/pkg/session"
 )
 
 // LLMErrorCode is the canonical, machine-readable code for a translated
@@ -1044,6 +1045,13 @@ func TranslateLLMError(pe *ProviderError, message string) LLMError {
 // §13.7: the line is then filled from the facts of that same failure
 // (applyErrorFacts), for the codes whose line names them.
 func TranslateTurnError(err error) LLMError {
+	if session.IsChatSaveRefused(err) {
+		return LLMError{
+			Code:           CodeTranscriptSaveFailed,
+			Message:        session.ChatSaveRefusedReply,
+			NeutralMessage: chatSaveRefusedNeutralSentence(),
+		}
+	}
 	failed, fromChain := lastCalledFailure(err)
 	llm := translateTurnFailure(err, failed)
 	if fromChain && llm.Detail != "" {

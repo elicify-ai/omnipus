@@ -199,6 +199,11 @@ func togetherFetchGateServer(t *testing.T, gate *togetherGate, markers map[strin
 // file existed yet.
 func togetherBlockTranscript(t *testing.T, store *session.UnifiedStore, sid string) (string, func()) {
 	t.Helper()
+	// The obstruction is meant to fail the next write. An earlier write that
+	// is still waiting for its confirmation would be refused by it as well.
+	ctx, cancel := context.WithTimeout(context.Background(), togetherSettleWait)
+	defer cancel()
+	require.NoError(t, store.WaitSaved(ctx, sid), "SETUP: the earlier writes are confirmed before the obstruction")
 	path := filepath.Join(store.BaseDir(), sid, "transcript.jsonl")
 	backupDir := t.TempDir()
 	backup := filepath.Join(backupDir, "saved-transcript")

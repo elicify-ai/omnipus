@@ -156,7 +156,7 @@ func (ex *agentLoopRunTurnToolsExecute) failStartedReceipt(text string) error {
 func (ex *agentLoopRunTurnToolsExecute) settleClaimedReceipt(status, text string) error {
 	o := ex.started
 	call := o.terminalRecord(status, text)
-	err := o.endSaved(o.ts.appendToolCallTranscript(call))
+	err := o.writeEndTranscript(context.Background(), call)
 	if err == nil && o.allowEndPublication() {
 		o.emitTerminal(call, text)
 	}
@@ -229,7 +229,7 @@ func (ex *agentLoopRunTurnToolsExecute) settleStartedDecision(tc providers.ToolC
 		Tool: tc.Name, ToolCallID: tc.ID, Content: text, IsError: true, ParallelN: len(ex.rx.rr.normalizedToolCalls),
 	})
 	o.ts.rememberToolCheckpointFailure(o.al, checkpointErr)
-	err = o.endSaved(o.ts.appendToolCallTranscript(call))
+	err = o.writeEndTranscript(context.Background(), call)
 	if err == nil && o.allowEndPublication() {
 		o.emitTerminal(call, text)
 	}
@@ -294,7 +294,7 @@ func (ts *turnState) closeUnresolvedToolEnds() error {
 			}
 		}
 		call := o.terminalRecord("cancelled", "")
-		err = o.endSaved(ts.appendToolCallTranscript(call))
+		err = o.writeEndTranscript(context.Background(), call)
 		if err == nil && o.allowEndPublication() {
 			o.emitTerminal(call, "")
 		}

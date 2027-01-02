@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
-	"path/filepath"
 	"sort"
 )
 
@@ -422,14 +421,16 @@ func historySelectEntry(t *chatHistoryIndexTree, dir string, cp historyCheckpoin
 // Initial selection plus at most two reselects after a retention move.
 const chatHistoryPageMaxAttempts = 3
 
+// Internal control result: only the byte-budget/retention fallback may switch
+// to the worker's published root. A hard error is never a reselect request.
+var errHistorySelectPublished = errors.New("select the published history checkpoint")
+
 // historySelector reads one validated selection at a pinned cut: the bounded
 // page (historySelect) or one full occurrence (historySelectEntry).
 type historySelector func(t *chatHistoryIndexTree, dir string, cp historyCheckpoint) (ChatHistoryPage, error)
 
-// readChatHistoryPage is the one bounded read attempt loop shared by the page
-// and single-occurrence readers: cut capture (the cut_captured read event),
-// generation pinning, cleanup-failure precedence and retention re-validation
-// with bounded reselect. Callers validate their own inputs first.
+// readChatHistoryPage shares the same immutable cut for a page, an entry, or
+// a readiness check (nil selector). Cold recovery remains a writer path.
 func (us *UnifiedStore) readChatHistoryPage(ctx context.Context, sid string, selectAtCut historySelector) (_ ChatHistoryPage, err error) {
 	// Combined read/retirement failure precedence (spec R1-1 / Z, B69): a
 	// real pending retirement failure outranks a cancellation, wherever in the
@@ -443,94 +444,156 @@ func (us *UnifiedStore) readChatHistoryPage(ctx context.Context, sid string, sel
 			err = historyUnavailable("storage_error", errors.Join(err, cleanupErr))
 		}
 	}()
-	for attempt := 1; ; attempt++ {
-		if _, err = us.reconcileChatHistoryIndexOnDemand(ctx, sid); err != nil {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ChatHistoryPage{}, ctxErr
+	}
+	store, err := us.openArchiveForUse(sid)
+	if err != nil {
+		return ChatHistoryPage{}, err
+	}
+	checkedCold, publishedOnly := false, false
+	for attempt := 1; ; {
+		if err := ctx.Err(); err != nil {
 			return ChatHistoryPage{}, err
 		}
-		h := us.lockSession(sid)
-		dir := filepath.Join(us.baseDir, sid)
-		cp, err := historyLoadCheckpoint(ctx, dir, sid)
+		c, moving, err := us.captureHistoryRead(ctx, store, checkedCold, publishedOnly)
 		if err != nil {
-			h.Unlock()
 			return ChatHistoryPage{}, err
 		}
-		t, err := historyOpenTree(ctx, dir, cp, false)
-		if err != nil {
-			h.Unlock()
-			return ChatHistoryPage{}, historyUnavailable("index_inconsistent", err)
-		}
-		release := us.historyOwner(sid).retain(filepath.Join(historyIndexPath(dir), "generations", cp.File))
-		h.Unlock()
-		cut := ChatHistoryReadCut{sessionID: sid, generation: cp.Generation, retentionGeneration: cp.RetentionGeneration}
-		start := ChatHistoryReadMetrics{}
-		if m := historyMetrics(ctx); m != nil {
-			start = *m
-		}
-		var cleanupErr error
-		p, err := func() (page ChatHistoryPage, readErr error) {
-			// Scope cleanup to this attempt, not the whole reselect loop. Close
-			// the handle before releasing the generation, including on panic.
-			defer func() {
-				if releaseErr := release(); releaseErr != nil {
-					cleanupErr = errors.Join(cleanupErr, releaseErr)
-					readErr = errors.Join(readErr, releaseErr)
+		if moving != nil {
+			waitErr := historyWait(ctx, func() error {
+				select {
+				case <-moving:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
 				}
-			}()
-			defer func() {
-				if closeErr := t.file.Close(); closeErr != nil {
-					cleanupErr = errors.Join(cleanupErr, closeErr)
-					readErr = errors.Join(readErr, closeErr)
-				}
-			}()
-			readErr = historyReadEvent(ctx, chatHistoryReadEvent{SessionID: sid, Scope: "page", Phase: "cut_captured", Cut: cut})
-			if readErr == nil {
-				page, readErr = selectAtCut(t, dir, cp)
-			}
-			return page, readErr
-		}()
-		// A retirement failure is real storage failure even when this cut
-		// moved; reselect must not absorb a failed last-reader deletion.
-		if cleanupErr != nil {
-			return ChatHistoryPage{}, historyUnavailable("storage_error", err)
-		}
-		if ctx.Err() != nil {
-			return ChatHistoryPage{}, ctx.Err()
-		}
-		retentionGeneration, validationErr := us.chatHistoryRetentionGeneration(ctx, sid)
-		var expired []string
-		if validationErr == nil {
-			h = us.lockSession(sid)
-			_, _, expired, _, validationErr = historyCaptureStreams(dir, cp)
-			h.Unlock()
-		}
-		if validationErr != nil {
-			return ChatHistoryPage{}, historyUnavailable("storage_error", validationErr)
-		}
-		if retentionGeneration != cp.RetentionGeneration || len(expired) > 0 {
-			if m := historyMetrics(ctx); m != nil {
-				records := m.SelectedArchiveRecords - start.SelectedArchiveRecords + m.LookaheadArchiveRecords - start.LookaheadArchiveRecords + m.DependencyArchiveRecords - start.DependencyArchiveRecords
-				count := m.SelectedArchiveBytes - start.SelectedArchiveBytes + m.LookaheadArchiveBytes - start.LookaheadArchiveBytes + m.DependencyArchiveBytes - start.DependencyArchiveBytes
-				m.SelectedArchiveRecords = start.SelectedArchiveRecords
-				m.SelectedArchiveBytes = start.SelectedArchiveBytes
-				m.LookaheadArchiveRecords = start.LookaheadArchiveRecords
-				m.LookaheadArchiveBytes = start.LookaheadArchiveBytes
-				m.DependencyArchiveRecords = start.DependencyArchiveRecords
-				m.DependencyArchiveBytes = start.DependencyArchiveBytes
-				m.DiscardedArchiveRecords += records
-				m.DiscardedArchiveBytes += count
-				m.RetentionRetries++
-			}
-			if attempt >= chatHistoryPageMaxAttempts {
-				return ChatHistoryPage{}, historyUnavailable("index_inconsistent", errors.New("retention changed during all bounded history read attempts"))
+			})
+			if waitErr != nil {
+				return ChatHistoryPage{}, waitErr
 			}
 			continue
 		}
-		if err != nil {
-			if errors.Is(err, ErrHistoryPositionNotFound) || errors.Is(err, ErrHistoryEntryExpired) || errors.Is(err, ErrInvalidHistoryPosition) || errors.Is(err, ErrInvalidHistoryPageRange) || errors.Is(err, ErrHistoryProjection) {
-				return ChatHistoryPage{}, err
+		if c == nil {
+			if _, err = us.reconcileChatHistoryIndexOnDemand(ctx, sid); err != nil {
+				if !IsChatSaveRefused(err) {
+					return ChatHistoryPage{}, err
+				}
 			}
-			return ChatHistoryPage{}, historyUnavailable("storage_error", err)
+			checkedCold = true
+			continue
 		}
-		return p, nil
+		page, refusal, moved, err := us.readHistoryAtCut(ctx, c, selectAtCut)
+		if err == errHistorySelectPublished { //nolint:errorlint // a wrapped error must not count as a fallback request
+			checkedCold, publishedOnly = true, true
+			continue
+		}
+		if moved {
+			if attempt >= chatHistoryPageMaxAttempts {
+				return ChatHistoryPage{}, historyUnavailable("index_inconsistent", errors.New("retention changed during all bounded history read attempts"))
+			}
+			attempt++
+			checkedCold, publishedOnly = false, false
+			continue
+		}
+		if err != nil {
+			// Only a bare unknown selector can mean it named a refused entry.
+			// A storage or projection error may also wrap this sentinel.
+			if refusal != nil && err == ErrHistoryPositionNotFound { //nolint:errorlint // a wrapped position error must not count as a refused entry
+				return ChatHistoryPage{}, refusal
+			}
+			return ChatHistoryPage{}, err
+		}
+		return page, refusal
+	}
+}
+
+func (us *UnifiedStore) readHistoryAtCut(ctx context.Context, c *historyReadSnapshot, selectAtCut historySelector) (page ChatHistoryPage, refusal error, moved bool, err error) {
+	defer func() {
+		if closeErr := c.close(); closeErr != nil {
+			moved = false
+			err = historyUnavailable("storage_error", errors.Join(err, closeErr))
+		}
+	}()
+	cut := ChatHistoryReadCut{sessionID: c.cp.SessionID, generation: c.cp.Generation, retentionGeneration: c.cp.RetentionGeneration}
+	start := ChatHistoryReadMetrics{}
+	if m := historyMetrics(ctx); m != nil {
+		start = *m
+	}
+	if selectAtCut != nil {
+		if err = historyReadEvent(ctx, chatHistoryReadEvent{SessionID: c.cp.SessionID, Scope: "page", Phase: "cut_captured", Cut: cut}); err != nil {
+			if err == ctx.Err() { //nolint:errorlint // a wrapped error must not count as bare cancellation
+				return page, nil, false, err
+			}
+			return page, nil, false, historyUnavailable("storage_error", err)
+		}
+	}
+	page, refusal, err = c.project(us.saver, selectAtCut)
+	if refusal == nil && ctx.Err() == nil && historyCanReplayRefusal(err) {
+		// Linearize the returned page before a later refusal. Re-run the same
+		// cut when a refusal arrived while the selector was returning.
+		if _, _, known := c.prefix(us.saver); known != nil {
+			page, refusal, err = c.project(us.saver, selectAtCut)
+		}
+	}
+	if c.live && refusal == nil && ctx.Err() == nil && historyOverlayNeedsPublishedRoot(err) {
+		// Keep the pin across the fallback wait. On refusal, trim and project
+		// these same fixed ends; never substitute a newer head for this cut.
+		waitErr := us.saver.waitHistoryPublication(ctx, c.state, c.accepted)
+		if waitErr != nil && (historyIsStorageFailure(waitErr) || !IsChatSaveRefused(waitErr)) {
+			return ChatHistoryPage{}, nil, false, waitErr
+		}
+		if _, _, known := c.prefix(us.saver); known == nil {
+			if waitErr != nil {
+				return ChatHistoryPage{}, nil, false, waitErr
+			}
+			return ChatHistoryPage{}, nil, false, errHistorySelectPublished
+		}
+		page, refusal, err = c.project(us.saver, selectAtCut)
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if err != nil && !errors.Is(err, ctxErr) {
+			return ChatHistoryPage{}, nil, false, errors.Join(ctxErr, err)
+		}
+		if err != nil {
+			return ChatHistoryPage{}, nil, false, err
+		}
+		return ChatHistoryPage{}, nil, false, ctxErr
+	}
+	h := us.lockSession(c.cp.SessionID)
+	latest, validationErr := historyLoadCheckpoint(ctx, c.dir, c.cp.SessionID)
+	var expired []string
+	if validationErr == nil {
+		c.store.mu.Lock()
+		_, _, expired, _, validationErr = historyCaptureStreams(c.dir, c.cp)
+		c.store.mu.Unlock()
+	}
+	h.Unlock()
+	if validationErr != nil {
+		return ChatHistoryPage{}, refusal, false, historyUnavailable("storage_error", errors.Join(err, validationErr))
+	}
+	if latest.RetentionGeneration != c.cp.RetentionGeneration || len(expired) > 0 {
+		historyDiscardSelection(ctx, start)
+		// Reselect if close succeeds. If the last pin fails to retire its
+		// generation, close takes precedence but still needs this read cause.
+		return ChatHistoryPage{}, refusal, true, err
+	}
+	if err != nil && !errors.Is(err, ErrChatHistoryUnavailable) && !errors.Is(err, ErrHistoryPositionNotFound) && !errors.Is(err, ErrHistoryEntryExpired) && !errors.Is(err, ErrInvalidHistoryPosition) && !errors.Is(err, ErrInvalidHistoryPageRange) && !errors.Is(err, ErrHistoryProjection) {
+		err = historyUnavailable("storage_error", err)
+	}
+	return page, refusal, false, err
+}
+
+func historyDiscardSelection(ctx context.Context, start ChatHistoryReadMetrics) {
+	if m := historyMetrics(ctx); m != nil {
+		m.DiscardedArchiveRecords += m.SelectedArchiveRecords - start.SelectedArchiveRecords + m.LookaheadArchiveRecords - start.LookaheadArchiveRecords + m.DependencyArchiveRecords - start.DependencyArchiveRecords
+		m.DiscardedArchiveBytes += m.SelectedArchiveBytes - start.SelectedArchiveBytes + m.LookaheadArchiveBytes - start.LookaheadArchiveBytes + m.DependencyArchiveBytes - start.DependencyArchiveBytes
+		m.SelectedArchiveRecords = start.SelectedArchiveRecords
+		m.SelectedArchiveBytes = start.SelectedArchiveBytes
+		m.LookaheadArchiveRecords = start.LookaheadArchiveRecords
+		m.LookaheadArchiveBytes = start.LookaheadArchiveBytes
+		m.DependencyArchiveRecords = start.DependencyArchiveRecords
+		m.DependencyArchiveBytes = start.DependencyArchiveBytes
+		m.RetentionRetries++
 	}
 }

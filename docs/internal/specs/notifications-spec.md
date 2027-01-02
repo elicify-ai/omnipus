@@ -1162,6 +1162,8 @@ New CI guard `scripts/check-system-message-voice.sh` (picked up by `scripts/guar
 
 **Exact-sentence exception (25 Dec 2026).** The approved sentence "Can't reach the server, and this page has stopped trying. Check that Omnipus is running, then try again." (§11.1 LK-8, FR-034) names Omnipus as the thing to check, not as an actor. The guard treats exactly this sentence as an exception, like D48; any other use of "Omnipus" still fails.
 
+**Exact-sentence exceptions (2 Jan 2027, #2487).** When the storage refuses a chat save (`transcript_save_failed`, variant `storage_refused`), the approved sentences are "Sorry, I couldn't save this chat. Repair the storage and restart Omnipus, then send your message again." in the chat and "This chat couldn't be saved. Repair the storage and restart Omnipus, then try again." outside it. They name Omnipus as the thing to restart, not as an actor. The guard treats exactly these two sentences as exceptions; any other "sorry" or "Omnipus" still fails.
+
 Sentence length, sentence case and the unit format are self-check items of the skill, not guard checks (VS-6). Self-check of the guard: one planted fixture per check and per surface (in-chat "we", outside "I", a "!", an emoji, "sorry", a "please" outside the D48 sentence); each must make the script fail, and a clean fixture must pass. The guard scans the manifest's sources; that list is itself checked by the independent inventory of §13.5.
 
 ### 13.5 Wording manifest (R-WD-4, R-WD-9; D65; round-1 MAJ-018)

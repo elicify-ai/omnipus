@@ -331,6 +331,21 @@ func Test6cUAT_UD16_g_CancellationProbeReadsDumpOver1MiB(t *testing.T) {
 	Test6cUAT_UD16_g_CancelRacingDispatchWriteKeepsOneCancelledRecord(t)
 }
 
+// Release the serialization barrier only after observing both the real hard
+// Stop return and the matching live cancellation, not after an elapsed sleep.
+func uat6cAwaitHardCutBeforeRelease(t *testing.T, cancelled <-chan bool, cancelExited <-chan struct{}, live <-chan Event, sid string) {
+	t.Helper()
+	require.True(t, uat6cReceive(t, cancelled, "hard Stop returns while the dispatch write is held"))
+	uat6cReceive(t, cancelExited, "hard Stop goroutine exits while the dispatch write is held")
+	event := uat6cReceive(t, live, "live cancelled end is shown while the dispatch write is held")
+	require.Equal(t, EventKindToolExecEnd, event.Kind)
+	end, ok := event.Payload.(ToolExecEndPayload)
+	require.True(t, ok, "live cancellation carries the tool end payload")
+	require.Equal(t, uat6cCall, end.ToolCallID)
+	require.Equal(t, sid, end.SessionID)
+	require.True(t, end.Cancelled, "the live end is a cancellation")
+}
+
 func Test6cUAT_UD16_g_CancelRacingDispatchWriteKeepsOneCancelledRecord(t *testing.T) {
 	f := newUAT6cTranscriptFixture(t)
 	f.append(t, uat6cAEntry(t))
@@ -340,8 +355,10 @@ func Test6cUAT_UD16_g_CancelRacingDispatchWriteKeepsOneCancelledRecord(t *testin
 	unblock := func() { once.Do(func() { close(release) }) }
 	gate := &uat6cDispatchJSONBarrier{entered: make(chan struct{}), release: release}
 	ex := f.execution()
-	ex.rx.rr.rq.ri.rf.rt.al.eventBus = NewEventBus()
-	t.Cleanup(ex.rx.rr.rq.ri.rf.rt.al.eventBus.Close)
+	bus := NewEventBus()
+	ex.rx.rr.rq.ri.rf.rt.al.eventBus = bus
+	t.Cleanup(bus.Close)
+	live := bus.Subscribe(8)
 	ex.toolArgs = map[string]any{"command": gate}
 	// Dispatch persists recordArgs; keep the barrier on that real write path.
 	ex.recordArgs = ex.toolArgs
@@ -365,15 +382,19 @@ func Test6cUAT_UD16_g_CancelRacingDispatchWriteKeepsOneCancelledRecord(t *testin
 		defer close(cancelExited)
 		cancelled <- f.ts.requestHardAbort()
 	}()
-	require.True(t, uat6cReceive(t, cancelled, "cancel receipt while dispatch save is held"))
+	require.NotNil(t, ex.started, "instrument: real dispatch installed its outcome")
+	uat6cAwaitHardCutBeforeRelease(t, cancelled, cancelExited, live.C, f.sid)
 	require.True(t, f.ts.hardAbortRequested(), "the real hard-cancel request arrived before the dispatch write finished")
 	unblock()
 	require.True(t, uat6cReceive(t, accepted, "dispatch receipt"))
 	uat6cReceive(t, dispatchExited, "dispatch writer exit")
-	uat6cReceive(t, cancelExited, "cancel writer exit")
 	settled := make(chan error, 1)
 	go func() { settled <- f.ts.settleCancelledTool() }()
 	require.NoError(t, uat6cReceive(t, settled, "cancelled tool settlement"))
+	uat6cReceive(t, ex.started.endDone, "cancelled receipt write")
+	saveCtx, saveCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer saveCancel()
+	require.NoError(t, f.store.WaitSaved(saveCtx, f.sid), "the cancelled receipt must be confirmed before the disk checks")
 	calls := toolCallsFor(t, f.store, f.sid, uat6cCall)
 	require.Len(t, calls, 1, "the overlap must not create a running source after a cancelled source")
 	assert.GreaterOrEqual(t, calls[0].DurationMS, int64(0))

@@ -758,7 +758,8 @@ type wsStreamerFinalize struct {
 	stopLimit    int
 	stopLimitSet bool
 	// beforeDone snapshots SetBeforeDone (#1524).
-	beforeDone func()
+	beforeDone       func()
+	chatSaveBoundary streamChatSaveBoundary
 	// pendingFinalContent is a new terminal outcome, not the already-saved narration.
 	pendingFinalContent string
 	systemNotice        *generated.ReplayMessageFrame
@@ -794,20 +795,15 @@ func (s *wsStreamer) Finalize(ctx context.Context, finalContent string) error {
 	// the done frame reports TurnFailed, and the error still returns to the
 	// caller.
 	claim := agent.OrdinaryToolSaveFinalizeClaim(ctx, s.sessionID, wsf.turnID)
-	persistErr := wsf.persistTranscript()
-	if persistErr != nil {
-		wsf.persistFailed = true
-		if claim == nil {
-			wsf.publishSaveFailureNotice()
-		}
-	}
+	persistErr := wsf.persistTranscript(wsf.chatSaveWriteContext(context.WithoutCancel(ctx)))
 	// #1524: records the turn must show at done (a stopped turn's
 	// turn_canceled record) are written after the answer and before done.
 	if wsf.beforeDone != nil {
 		wsf.beforeDone()
 	}
-	wsf.publishDone(claim)
-	return persistErr
+	result, notice := wsf.confirmChatSave(persistErr)
+	wsf.publishDone(claim, notice)
+	return result
 }
 
 // publishSaveFailureNotice shows the existing could-not-save notice exactly
@@ -815,7 +811,7 @@ func (s *wsStreamer) Finalize(ctx context.Context, finalContent string) error {
 // the bound tab sees it live and a reconnecting tab reads it from the
 // retained journal. No new copy — agent.MessageNotSavedReply is the same
 // fixed text the turn loop shows for a refused save.
-func (wsf *wsStreamerFinalize) publishSaveFailureNotice() {
+func (wsf *wsStreamerFinalize) publishSaveFailureNotice(err error) {
 	if wsf.shadow {
 		return
 	}
@@ -823,10 +819,14 @@ func (wsf *wsStreamerFinalize) publishSaveFailureNotice() {
 	if h == nil || wsf.s.sessionID == "" {
 		return
 	}
+	message := agent.MessageNotSavedReply
+	if session.IsChatSaveRefused(err) {
+		message = session.ChatSaveRefusedReply
+	}
 	sid := wsf.s.sessionID
 	h.hubPublishFrame(wsf.s.sessionID, string(generated.WsFrameTypeError), generated.ErrorFrame{
 		Type:      string(generated.WsFrameTypeError),
-		Message:   agent.MessageNotSavedReply,
+		Message:   message,
 		SessionId: &sid,
 	}, nil)
 }
@@ -837,7 +837,7 @@ func (wsf *wsStreamerFinalize) publishSaveFailureNotice() {
 // ever dropped). A shadow stream (a
 // delegated child, or a non-owning concurrent turn) publishes nothing: its
 // text was never shown live, and a done would close the OWNING turn's bubble.
-func (wsf *wsStreamerFinalize) publishDone(claim func() bool) {
+func (wsf *wsStreamerFinalize) publishDone(claim func() bool, saveNotice error) {
 	if wsf.shadow {
 		return
 	}
@@ -851,9 +851,9 @@ func (wsf *wsStreamerFinalize) publishDone(claim func() bool) {
 			if !claim() {
 				return
 			}
-			if wsf.persistFailed {
-				wsf.publishSaveFailureNotice()
-			}
+		}
+		if saveNotice != nil {
+			wsf.publishSaveFailureNotice(saveNotice)
 		}
 		// Review finding 12: "treat a done as implying working" + "clear or
 		// expire pending entries at turn end" — flush BEFORE the done itself,
@@ -938,7 +938,7 @@ func (h *WSHandler) publishOrdinaryToolSaveDeadline(sessionID, turnID, savedInpu
 		turnID: turnID, messageID: messageID,
 	}
 	if showError {
-		wsf.publishSaveFailureNotice()
+		wsf.publishSaveFailureNotice(nil)
 	}
 	failed := true
 	wsf.publishDoneFrame(h, &generated.DoneStats{TurnFailed: &failed})
@@ -1069,6 +1069,7 @@ func (wsf *wsStreamerFinalize) prepareFinalize() {
 	wsf.stopLimit = wsf.s.stopLimit
 	wsf.stopLimitSet = wsf.s.stopLimitSet
 	wsf.beforeDone = wsf.s.beforeDone
+	wsf.chatSaveBoundary = wsf.s.chatSaveBoundary
 	wsf.s.statsMu.Unlock()
 
 	// The harness already persisted this system entry. Neither its prose
@@ -1110,7 +1111,7 @@ func (wsf *wsStreamerFinalize) cutToStopLimit(content string) string {
 }
 
 // persistTranscript records the final response without duplicating saved narration.
-func (wsf *wsStreamerFinalize) persistTranscript() error {
+func (wsf *wsStreamerFinalize) persistTranscript(ctx context.Context) error {
 	// A tool-call round may already have saved its narration. Keep that
 	// deduplication, but append a distinct terminal outcome after its tools.
 	if wsf.s.agentStore != nil && wsf.s.sessionID != "" &&
@@ -1228,7 +1229,7 @@ func (wsf *wsStreamerFinalize) persistTranscript() error {
 				session.SetEntryCallAccounting(&entry, session.TranscriptEntry{})
 				if len(wsf.callAccounting) > 0 {
 					for _, older := range wsf.callAccounting[:len(wsf.callAccounting)-1] {
-						if err := wsf.s.agentStore.AppendTranscriptStrict(wsf.s.sessionID, older); err != nil {
+						if _, err := wsf.s.agentStore.AppendTranscriptAddressedContext(ctx, wsf.s.sessionID, older); err != nil {
 							return err
 						}
 					}
@@ -1255,7 +1256,7 @@ func (wsf *wsStreamerFinalize) persistTranscript() error {
 			// transcript write is a failed save, never a false success. The
 			// counter and WARN stay as operator detail; Finalize turns the
 			// error into the could-not-save notice and a failed done frame.
-			if err := wsf.s.agentStore.AppendTranscriptStrict(wsf.s.sessionID, entry); err != nil {
+			if _, err := wsf.s.agentStore.AppendTranscriptAddressedContext(ctx, wsf.s.sessionID, entry); err != nil {
 				wsTranscriptWriteFailures.Add(1)
 				slog.Warn("ws: could not record streamed assistant message", "session_id", wsf.s.sessionID, "error", err)
 				return err

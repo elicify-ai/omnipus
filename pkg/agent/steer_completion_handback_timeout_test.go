@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -204,6 +205,37 @@ func TestTimeoutAfterFinalHandback_ToolCutOutOfTime_StaysCompleted(t *testing.T)
 			for _, bad := range []string{"failed:", "stopped_child", "cause: timeout", "couldn't save"} {
 				require.NotContains(t, notices, bad, "the parent gets no second, failed ending")
 			}
+		})
+	}
+}
+
+// emptyJoinMultiError is an error whose Unwrap reports a joined cause list
+// with no causes at all.
+type emptyJoinMultiError struct{}
+
+func (emptyJoinMultiError) Error() string { return "joined from no causes" }
+
+func (emptyJoinMultiError) Unwrap() []error { return []error{} }
+
+// #2487: a handback can absorb a deadline, not a save failure joined with it.
+func TestOnlyHandbackDeadline_RejectsJoinedSaveFailure(t *testing.T) {
+	saveRefused := errors.New("transcript save refused")
+	mixed := errors.Join(context.DeadlineExceeded, saveRefused)
+	nested := errors.Join(errToolCutTimeLimit, mixed)
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"mixed join", mixed, false},
+		{"nested mixed join", nested, false},
+		{"wrapped mixed join", fmt.Errorf("settle tool call: %w", nested), false},
+		{"wrapped deadline-only join", fmt.Errorf("settle tool call: %w", errors.Join(context.DeadlineExceeded, errToolCutTimeLimit)), true},
+		{"join with no causes", emptyJoinMultiError{}, false},
+		{"wrapped join with no causes", fmt.Errorf("settle tool call: %w", emptyJoinMultiError{}), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, onlyHandbackDeadline(tc.err), "classification of %v", tc.err)
 		})
 	}
 }

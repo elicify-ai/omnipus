@@ -41,7 +41,8 @@ type ordinaryToolSaveFinalizeKey struct{}
 
 // OrdinaryToolSaveFinalizeClaim gives an exact webchat finalizer its side of
 // the shared claim. Claim only after all durable and audience preparation.
-// A normal non-streaming reply never takes this claim.
+// An answer that did not stream takes the same claim where it is published
+// (claimOrdinaryReplyEnd).
 func OrdinaryToolSaveFinalizeClaim(ctx context.Context, sessionID, turnID string) func() bool {
 	if ctx == nil {
 		return nil

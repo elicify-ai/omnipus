@@ -235,6 +235,9 @@ func TestReadImage_InterruptedTurnDoesNotPersistInspection(t *testing.T) {
 	provider := &interruptedInspectionProvider{started: make(chan struct{})}
 	msgBus := bus.NewMessageBus()
 	al := mustNewAgentLoop(t, cfg, msgBus, provider)
+	// The interrupted turn's store must finish before the fixture removes its
+	// home, and the reloaded store below must not overlap the live one.
+	closeLoopAndStoreAtCleanup(t, al)
 	imageBytes := boundaryPNG(t, 32, 24)
 	al.RegisterTool(&boundaryInspectionTool{image: tools.InspectionImage{Bytes: imageBytes, MIMEType: "image/png", Reauthorize: func(context.Context) error { return nil }}})
 	agent := al.GetRegistry().primaryChatAgentForTest()
@@ -270,6 +273,16 @@ func TestReadImage_InterruptedTurnDoesNotPersistInspection(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertNoInspectionSecrets(t, archive, imageBytes, "interrupted-private.png")
+	// The reloaded store opens the same directory the live store owns. Close
+	// the live one first and prove it finished, so its page publication cannot
+	// race the reopen.
+	live := al.GetSessionStore()
+	if closeErr := live.Close(); closeErr != nil {
+		t.Fatalf("close the live store: %v", closeErr)
+	}
+	if !live.Closed() {
+		t.Fatal("the live store did not finish closing before the chat is reopened")
+	}
 	reloaded, err := session.NewUnifiedStoreWithHome(filepath.Join(agent.Home, "sessions"), home)
 	if err != nil {
 		t.Fatal(err)
@@ -292,6 +305,12 @@ func TestReadImage_ProviderImageRejectionStaysIncomplete(t *testing.T) {
 	everyToolFull(cfg, "boundary_inspection") // Discovery is not this test's subject: the stub must be offered on turn 1.
 	provider := &rejectingInspectionProvider{}
 	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), provider)
+	// The turn's page publication can still be running when the test body
+	// returns; the loop and its store must finish before the fixture removes
+	// its home (jobs saving-all6-agent-20261230T120342Z-1b330d and
+	// saving-build17-joined-github-20261230T123141Z-134808: "TempDir RemoveAll
+	// cleanup: .../.chat-history: directory not empty").
+	closeLoopAndStoreAtCleanup(t, al)
 	imageBytes := boundaryPNG(t, 32, 24)
 	al.RegisterTool(&boundaryInspectionTool{image: tools.InspectionImage{Bytes: imageBytes, MIMEType: "image/png", Reauthorize: func(context.Context) error { return nil }}})
 	agent := al.GetRegistry().primaryChatAgentForTest()
