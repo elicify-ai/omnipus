@@ -97,7 +97,9 @@ to the section instead of copying it, so there is one source per fact.
   the linter is clean on the touched packages, the change's targeted tests pass) —
   never a whole suite or a regression sweep, and never a PR to obtain full CI. The cut
   PR runs the single full CI; founder-approved Fly scope comes from root `CLAUDE.md`
-  ("CI scope and remote pre-flight", "Landing trains").
+  ("CI scope and remote pre-flight", "Landing trains"). `scripts/affected-tests.sh`
+  finds the targeted tests and runs them in one slot (`-print` only lists them, `-h`
+  says what it cannot see); its exit 3 means no test was found or ran, never a pass.
 - A failing-first (RED) proof is the saved log of the failing run on the pre-change
   code (command, exit code, failing assertion), committed with the fix or kept by the
   author until the fix exists. CI on a tests-only commit exists only at the cut and is
