@@ -22,7 +22,7 @@
 // X-08 (ADR-068): `?provider=&model=` on the Settings route pre-fills a new
 // override row (or focuses the existing one) so the "No context length"
 // pointer lands on the right row.
-import { ReadErrorCallout } from './ReadErrorCallout'
+import { CHANGES_KEPT_ACTION, ReadErrorCallout } from './ReadErrorCallout'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, X } from '@phosphor-icons/react'
@@ -273,6 +273,16 @@ function sameOverrides(a: OverrideRow[], b: OverrideRow[]): boolean {
   )
 }
 
+/** A new read of the saved values under the open form: every value the person did not change takes the new one. */
+function onNewRead(form: FormState, read: FormState, next: FormState): FormState {
+  const out = { ...form }
+  for (const key of [...NUMERIC_FIELDS.map((f) => f.key), 'default_context_window'] as const) {
+    if (sameForm(form, read, key)) out[key] = next[key]
+  }
+  if (sameOverrides(form.model_overrides, read.model_overrides)) out.model_overrides = next.model_overrides
+  return out
+}
+
 /** Context and tool results plus Model overrides as one Save-bar part. */
 interface OverridesCardArgs { // not-wire-format: React view inputs
   rows: OverrideRow[]
@@ -371,6 +381,13 @@ export function useContextForm({ prefillOverride }: ContextSectionProps = {}) {
   const base = savedSettings ?? data ?? null
   const baseline = useMemo(() => (base ? toForm(base) : null), [base])
   const [form, setForm] = useState<FormState | null>(null)
+  // The read the form was last filled from. After a Save the saved values
+  // come from its answer (savedSettings), never from a read (FR-012).
+  const [filledFrom, setFilledFrom] = useState<ContextSettings | null>(null)
+  if (data && form && filledFrom && data !== filledFrom && !savedSettings) {
+    setFilledFrom(data)
+    setForm(onNewRead(form, toForm(filledFrom), toForm(data)))
+  }
   const [serverErrors, setServerErrors] = useState<FieldErrors>({})
   const sentRef = useRef<{ form: FormState; body: ContextSettingsUpdate; base: ContextSettings } | null>(null)
 
@@ -391,6 +408,7 @@ export function useContextForm({ prefillOverride }: ContextSectionProps = {}) {
     if (!form) {
       appliedPrefill.current = prefillOverride
       setForm(withPrefill(toForm(data)))
+      setFilledFrom(data)
       return
     }
     if (!prefillOverride || appliedPrefill.current === prefillOverride) return
@@ -526,17 +544,20 @@ export function useContextForm({ prefillOverride }: ContextSectionProps = {}) {
         Loading Context and tool results…
       </div>
     )
-  } else if (isError || !form) {
-    status = (
-      <ReadErrorCallout
-        title="Context and tool results could not be loaded"
-        error={error}
-        onRetry={() => void refetch()}
-        retrying={isFetching}
-        data-testid="context-load-error"
-      />
-    )
   }
+  // FR-066: a failed first read stands alone; a failed refresh stands above
+  // the form, which keeps its values and drafts.
+  const readError = isError ? (
+    <ReadErrorCallout
+      title="Context and tool results could not be loaded"
+      error={error}
+      onRetry={() => void refetch()}
+      retrying={isFetching}
+      data-testid="context-load-error"
+      action={form ? CHANGES_KEPT_ACTION : undefined}
+    />
+  ) : null
+  if (!form) status ??= readError
 
   const fieldsView = status ?? (
     <Card className="px-[var(--space-3)]" data-testid="context-section">
@@ -600,7 +621,7 @@ export function useContextForm({ prefillOverride }: ContextSectionProps = {}) {
   const firstInvalid = Object.keys(localErrors)[0]
   const invalidGroup: 'context' | 'overrides' | null = !firstInvalid ? null : firstInvalid.startsWith('model_overrides') ? 'overrides' : 'context'
 
-  return { part, fieldsView, overridesView, invalidGroup, loading: isLoading, ready: !!form && !isError, loadFailed: isError, overrideCount: form?.model_overrides.length ?? 0 }
+  return { part, fieldsView, overridesView, refreshError: form ? readError : null, invalidGroup, loading: isLoading, ready: !!form, loadFailed: isError, overrideCount: form?.model_overrides.length ?? 0 }
 }
 
 /** Context and tool results plus Model overrides on their own, with their own Save bar. */
@@ -609,6 +630,7 @@ export function ContextSection({ prefillOverride }: ContextSectionProps): React.
   const { bar, message } = useFormSaveBar([form.part])
   return (
     <div className="space-y-[var(--space-3)]">
+      {form.refreshError}
       {form.fieldsView}
       {form.ready && form.overridesView}
       <SaveOutcomeLine message={message('context')} />

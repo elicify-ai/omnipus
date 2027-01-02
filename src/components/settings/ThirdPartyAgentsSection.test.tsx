@@ -400,16 +400,19 @@ describe('FR-7: whole-section save and failures', () => {
     // the "Saved at" signal — there is no Save changes button left to enable.
     expect(screen.queryByRole('button', { name: /save changes/i })).not.toBeInTheDocument()
   })
-  it('a connection-lost Save reads back, says not saved rather than announcing success, and keeps the draft (FR-020 outcome 4)', async () => {
+  it('a connection-lost Save reads back, says it may not have been saved rather than announcing success, and keeps the draft (FR-020 outcome 4)', async () => {
     putSettings = async () => json({ error: 'The server is unavailable. Please try again in a moment.' }, 503)
     renderSection(); await loaded()
     fireEvent.change(codexParams(), { target: { value: PRESET } })
     await screen.findByText(/1 unsaved change/)
     fireEvent.click(saveButton())
-    // The unknown result runs the saved-state check; the stored value is
-    // unchanged, so the outcome is not saved.
-    expect(await screen.findByText(/These changes were not saved\. Save them again\./)).toBeInTheDocument()
-    expect(await screen.findByText(/1 change could not be saved/)).toBeInTheDocument()
+    // The unknown result runs the saved-state check. The stored value is
+    // unchanged, but a 503 is not the gateway's answer, so the write may still
+    // be running and the outcome stays unknown.
+    expect(await screen.findByText('1 change may not have been saved')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(screen.queryByText(/These changes were not saved/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/could not be saved/)).not.toBeInTheDocument()
     expect(codexParams()).toHaveValue(PRESET)
     expect(publishedMessages().some((message) => /saved, but not in use|Saved at/i.test(message))).toBe(false)
     expect(saveButton()).toBeEnabled()

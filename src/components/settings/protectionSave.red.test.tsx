@@ -66,7 +66,8 @@ vi.mock('@/store/ui', () => ({ useUiStore: () => ({ addToast: vi.fn() }) }))
 vi.mock('@/store/auth', () => ({
   useAuthStore: vi.fn((selector: (s: { role: string }) => unknown) => selector({ role: 'admin' })),
 }))
-vi.mock('@/hooks/restart', () => ({
+vi.mock('@/hooks/restart', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/hooks/restart')>()),
   usePendingRestart: () => ({ entries: [], refetch: vi.fn() }),
 }))
 

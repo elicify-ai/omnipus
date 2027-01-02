@@ -563,7 +563,7 @@ export function MemorySection(): React.ReactElement {
         <ToggleRow
           id="auto-recap-enabled"
           label="Auto recap"
-          description="Automatically summarise sessions when they become idle, keeping the context window compact."
+          description="Summarise a chat once it has been idle for a while, so the agent remembers it in its next chat in the same workspace. This does not shorten the chat."
           checked={form.auto_recap_enabled}
           onChange={(v) => setField('auto_recap_enabled', v)}
         />
@@ -609,8 +609,8 @@ export function MemorySection(): React.ReactElement {
             <p className="text-[length:var(--type-body-compact-size)] font-medium text-[var(--color-secondary)]">Summarization model</p>
             <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-relaxed">
               Recap runs a background summarization call — a fast, cheap model is recommended.
-              Leave empty to use the default model. The provider shown next to the model is
-              display-only for this setting: recap runs are routed by the model name.
+              Leave empty to use the default model. Recaps run with the model and provider you
+              choose here.
             </p>
           </div>
 

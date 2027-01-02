@@ -14,7 +14,8 @@
  *     read);
  *   - draft == saved value → SAVED (in use when unlisted, NOT in use when
  *     listed);
- *   - saved == the pre-save value → NOT SAVED;
+ *   - saved == the pre-save value → NOT SAVED when the gateway answered the
+ *     write (status 500), otherwise UNKNOWN: the write may still be running;
  *   - neither → the draft stays and the screen names the change: "This
  *     setting was changed somewhere else while you were saving. Saved
  *     value: <value>."
@@ -31,9 +32,9 @@
  *      ContextSection.tsx::check, ThirdPartyAgentsSection.tsx::check), so it
  *      answers "These changes were not saved." — a false statement, because
  *      config.json holds the new value.
- *   B  key unlisted, running read == the pre-save value → not saved, draft
- *      kept — Performance. GREEN today (the binary path gets this one
- *      right); the test pins it so the four-way fix cannot regress it.
+ *   B  key unlisted, running read == the pre-save value, no answer to the
+ *      write → unknown: "1 change may not have been saved" with Retry, draft
+ *      kept — Performance.
  *   C  running read holds a THIRD value → changed elsewhere, draft kept —
  *      Performance, Providers default model, Providers Active transcriber,
  *      Sandbox allowed folders (R2-02). RED today: the binary check
@@ -421,7 +422,7 @@ describe('F01 — Performance after a lost write answer (FR-020 outcome 4; C-6)'
     expect(screen.getByText(/Saved at/)).toBeInTheDocument()
   })
 
-  it('Performance, case B — the key is unlisted and the running read still holds the pre-save value: the form says the changes were not saved and keeps the draft', async () => {
+  it('Performance, case B — the key is unlisted and the running read still holds the pre-save value: without an answer the bar says the change may not have been saved, offers Retry and keeps the draft', async () => {
     stubPendingRestartWire()
     renderWith(<PerformanceSection />)
     const input = await screen.findByLabelText('Max parallel agents')
@@ -430,12 +431,12 @@ describe('F01 — Performance after a lost write answer (FR-020 outcome 4; C-6)'
     await userEvent.type(input, '8')
     await userEvent.click(screen.getByRole('button', { name: /save changes/i }))
     await waitForWrite(api.updatePerformanceSettings)
-    // C-6: unlisted key → saved value = running value = the pre-save 4 →
-    // NOT SAVED (FR-020 outcome 3): the refusal line and the draft kept in
-    // the field. (The bar's own count line switching to its failure
-    // presentation is presentational; FR-020 outcome 3 mandates the field
-    // message and the kept draft, both asserted here.)
-    expect(await screen.findByText(/These changes were not saved/i)).toBeInTheDocument()
+    // C-6: unlisted key → saved value = running value = the pre-save 4. The
+    // gateway did not answer the write, so it may still be running: the
+    // result stays unknown (FR-020 outcome 4), with Retry and the draft kept.
+    expect(await screen.findByText('1 change may not have been saved')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(screen.queryByText(/These changes were not saved/i)).not.toBeInTheDocument()
     expect(screen.getByLabelText('Max parallel agents')).toHaveValue('8')
     expect(screen.queryByText(/Saved, but not in use yet/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/changed somewhere else/i)).not.toBeInTheDocument()
