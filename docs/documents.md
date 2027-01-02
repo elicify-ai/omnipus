@@ -297,7 +297,7 @@ a copy yourself.
   is installed there, plus each folder you registered. New write access that
   is, lies inside or contains one of them is refused where it would be created:
   - **A shell command that needs to write there**, under Auto-approve. No
-    approval card appears, so neither **Allow** nor **Allow once** is possible.
+    approval card appears, so there is nothing to approve.
     The command result is
     `Command blocked by safety guard (preview program folder): <path> — agents can never get write access to the <component> program folder <folder>.`
   - **A mount**, whether from the Library, the API or the `request_mount` tool,
@@ -306,12 +306,10 @@ a copy yourself.
     The folder picker greys the folder with
     `Contains or lies inside a document preview program folder — agents can never write there.`
     When `request_mount` finds this program-folder overlap before approval,
-    no approval card appears, so neither **Add folder** nor **Always Allow**
-    is offered: the agent gets this reason as the tool's result straight
+    no approval card appears, so there is nothing to approve: the agent gets this reason as the tool's result straight
     away. Only these program-folder refusals skip the card. A folder that the
-    earlier Omnipus-data-folder or system-folder check refuses keeps that
-    check's own reason, and the usual approval card may appear before the
-    request is refused.
+    earlier Omnipus-data-folder or system-folder check refuses is refused
+    straight away as well, with no approval card.
   - **A new or changed entry** in `tools.allow_write_paths` or
     `sandbox.allowed_paths`, on a settings save or a reload. Nothing is written
     and the current settings stay in force. The text is
@@ -325,9 +323,7 @@ a copy yourself.
     list)** opens to show that box. Text in an add box is not sent by the next
     **Save changes** unless you press **Add** again.
 
-    Other changes sent with the refused sandbox request stay unsaved. The
-    network proxy has a separate write on the same Save and can still save
-    successfully.
+    Other changes sent with the refused sandbox request stay unsaved.
 
     An entry returned to its add box is no longer part of the list. If the
     list is back to its saved value, it no longer counts as an unsaved or
@@ -491,7 +487,7 @@ and no LibreOffice. Omnipus ships all of this as one component, the
 | One-line installer (Linux, macOS) | Installed by default, next to the binary: on Linux in `<install dir>/../share/omnipus/documents` (with the default `/usr/local/bin` that is `/usr/local/share/omnipus/documents`), on macOS in `<install dir>/../documents`. There is no option to skip it |
 | `.deb` / `.rpm` package | Included, in `/usr/share/omnipus/documents` |
 | Published Docker image | Included, in `/usr/local/share/omnipus/documents` |
-| Installer with `OMNIPUS_INSTALL_URL` (binary archive only), a binary you built from source, or Windows | Not installed. An agent can install the libraries through `environment_setup`, which asks for approval by default, also with Auto-approve on. It follows the normal tool policy: set to Allow, no approval is needed; set to Deny, the run is refused. They come from PyPI, which is not on the network proxy's default address list: add `pypi.org` and `files.pythonhosted.org` to `sandbox.egress_allow_list` and restart Omnipus before that install, or it is refused |
+| Installer with `OMNIPUS_INSTALL_URL` (binary archive only), a binary you built from source, or Windows | Not installed. An agent can install the libraries through `environment_setup`, which asks for approval by default while Auto-approve is off. It follows the normal tool policy: set to Allow, no approval is needed; set to Deny, the run is refused. They come from PyPI, which is not on the network proxy's default address list: add `pypi.org` and `files.pythonhosted.org` to `sandbox.egress_allow_list` and restart Omnipus before that install, or it is refused |
 
 The document runtime is a separate download in each release,
 `documents_<os>_<arch>.tar.gz` for Linux and macOS on x86-64 and ARM64,

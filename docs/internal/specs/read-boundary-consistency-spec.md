@@ -4,6 +4,8 @@ ADR: [ADR-081 — Unified Library search, general file search, and the grep engi
 
 # Feature Specification: Read boundary consistency — search, read and list follow one rule
 
+**Changed by #2305, 2 January 2027** (fewer-permission-questions-2305-spec.md): The pin is gone. Folder access is checked when the tool runs. Reading outside stays as described.
+
 **Created**: 2026-09-26
 **Issue**: https://github.com/elicify-ai/omnipus/issues/920
 **Input**: founder interview record `docs/internal/specs/read-boundary-consistency-interview.md`

@@ -9,9 +9,11 @@ package tools
 // part, a person's approval of the current revision settles the trust part.
 // File authority (E6/E7) and Full injection (E8) read it from disk and the
 // process store only, so the answer is the same for every session of the
-// agent.
+// agent. The one thing a session adds is Auto-approve or God Mode in force
+// (WithSkillAsksSettled).
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"sync/atomic"
@@ -64,7 +66,8 @@ func installedSkillDecision(
 	}
 	in := SkillDecisionInput{
 		Key: key, Granted: granted, Global: config.ToolPolicy(settings.Policies[key]),
-		Trust: settings.Trust, Verified: verified, GodMode: settings.GodMode, TrustApproved: approved,
+		Trust: settings.Trust, Verified: verified, TrustApproved: approved,
+		GodMode: settings.GodModeInForce, GodModeSaved: settings.GodMode,
 	}
 	if agentSkills != nil {
 		in.Agent = agentSkills.Policies[key]
@@ -83,15 +86,58 @@ func SkillLoadDecision(home string, settings config.PersistedSkillSettings, agen
 	return InstalledSkillDecision(home, settings, agentSkills, slug, true)
 }
 
+// SkillAsksSettled says which questions about a skill a run settles without a
+// person. A Deny is never settled.
+type SkillAsksSettled int
+
+const (
+	// SkillAsksNone: every question is open.
+	SkillAsksNone SkillAsksSettled = iota
+	// SkillAsksPermission: Auto-approve is on. The permission of the skill is
+	// settled; a version nobody has approved still asks.
+	SkillAsksPermission
+	// SkillAsksAll: God Mode is in force.
+	SkillAsksAll
+)
+
+type skillAsksSettledKey struct{}
+
+// WithSkillAsksSettled puts on the turn's context what this run settles.
+// settled is called again for each tool call, so a switch flipped in the
+// middle of a turn counts from the next call on.
+func WithSkillAsksSettled(ctx context.Context, settled func() SkillAsksSettled) context.Context {
+	return context.WithValue(ctx, skillAsksSettledKey{}, settled)
+}
+
+// skillAsksSettled reads WithSkillAsksSettled; a context without it settles
+// nothing, so the folders of a skill that asks stay closed.
+func skillAsksSettled(ctx context.Context) SkillAsksSettled {
+	if ctx == nil {
+		return SkillAsksNone
+	}
+	settled, _ := ctx.Value(skillAsksSettledKey{}).(func() SkillAsksSettled)
+	if settled == nil {
+		return SkillAsksNone
+	}
+	return settled()
+}
+
 // skillUsableWithoutCard reports whether an agent may use the skill now
-// without a new answer: the outcome is allow, or the only open check is the
-// permission part and the agent holds a running timed allowance for it.
-func skillUsableWithoutCard(agentID, key string, d SkillDecision) bool {
+// without a new answer: the outcome is allow; or God Mode settles every
+// question; or the only open check is the permission part and Auto-approve or
+// a running timed allowance of the agent settles it. A deny is never settled.
+func skillUsableWithoutCard(agentID, key string, d SkillDecision, settled SkillAsksSettled) bool {
 	switch {
 	case d.Outcome == SkillOutcomeAllow:
 		return true
-	case d.Outcome != SkillOutcomeAskPending || d.TrustOpen:
+	case d.Outcome != SkillOutcomeAskPending:
 		return false
+	case settled == SkillAsksAll:
+		return true
+	case d.TrustOpen:
+		return false
+	case settled == SkillAsksPermission:
+		return true
 	default:
 		return SkillAllowanceActive(agentID, key)
 	}
@@ -99,12 +145,12 @@ func skillUsableWithoutCard(agentID, key string, d SkillDecision) bool {
 
 // filterLoadableByOutcome keeps the granted skills whose folders the agent
 // may read and run this turn (E6/E7): outcome allowed, or an Ask settled by
-// standing consent. A home with no skill values on either side (no
+// this run (settled) or by standing consent. A home with no skill values on either side (no
 // sandbox.skill_policies: not upgraded yet) keeps the grant-only rule. An unreadable decision leaves the folder
 // out (fail closed) and is logged. The second result lists the installed
 // granted skills left out by their decision (deny, or an Ask not settled),
 // for the refusal sentence that names the setting (V-6).
-func filterLoadableByOutcome(home, agentID string, settings config.PersistedSkillSettings, agentSkills *config.AgentSkillsCfg, granted []string) ([]string, []refusedSkill) {
+func filterLoadableByOutcome(home, agentID string, settings config.PersistedSkillSettings, agentSkills *config.AgentSkillsCfg, granted []string, settled SkillAsksSettled) ([]string, []refusedSkill) {
 	if settings.Policies == nil && (agentSkills == nil || len(agentSkills.Policies) == 0) {
 		return granted, nil
 	}
@@ -120,7 +166,7 @@ func filterLoadableByOutcome(home, agentID string, settings config.PersistedSkil
 				map[string]any{"agent_id": agentID, "skill": slug, "error": err.Error()})
 			continue
 		}
-		if skillUsableWithoutCard(agentID, config.NormalizeSkillKey(slug), d) {
+		if skillUsableWithoutCard(agentID, config.NormalizeSkillKey(slug), d, settled) {
 			out = append(out, slug)
 			continue
 		}

@@ -9,7 +9,8 @@ package agent
 // open trust check. Before the turn's first model call each skill /name
 // forced goes through the skill's own decision: Deny keeps its
 // instructions out; an open trust check raises the trust card first and
-// keeps them out unless the person approves this version.
+// keeps them out unless the person approves this version. God Mode in force
+// leaves no check open.
 
 import (
 	"context"

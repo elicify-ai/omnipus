@@ -1484,13 +1484,13 @@ describe('ToolPolicyEditor — ADR-092 J14 "Under Auto" marker', () => {
     expect(within(row).getByTestId('auto-approve-marker-send_message')).toHaveTextContent('Auto: runs')
   })
 
-  it('shows "Auto: runs inside workspace" for a tool classified runs_if_args', async () => {
+  it('shows "Auto: runs" for a tool classified runs', async () => {
     const user = userEvent.setup()
-    const tool = makeTool({ name: 'write_file', category: 'file', auto_approve: 'runs_if_args' })
+    const tool = makeTool({ name: 'write_file', category: 'file', auto_approve: 'runs' })
     renderEditor([tool], { policies: { write_file: 'ask' } })
     await user.click(within(screen.getByTestId('category-grid')).getByRole('button', { name: /file/i }))
     const row = screen.getByTestId('tool-row-write_file')
-    expect(within(row).getByTestId('auto-approve-marker-write_file')).toHaveTextContent('Auto: runs inside workspace')
+    expect(within(row).getByTestId('auto-approve-marker-write_file')).toHaveTextContent(/^Auto: runs$/)
   })
 
   it('shows "Auto: asks" for a tool classified asks', async () => {
@@ -1500,6 +1500,15 @@ describe('ToolPolicyEditor — ADR-092 J14 "Under Auto" marker', () => {
     await user.click(within(screen.getByTestId('category-grid')).getByRole('button', { name: /tasks/i }))
     const row = screen.getByTestId('tool-row-delete_task')
     expect(within(row).getByTestId('auto-approve-marker-delete_task')).toHaveTextContent('Auto: asks')
+  })
+
+  it('shows "Auto: asks in chats" for a tool classified asks_in_chats', async () => {
+    const user = userEvent.setup()
+    const tool = makeTool({ name: 'send_email', category: 'communication', auto_approve: 'asks_in_chats' })
+    renderEditor([tool], { policies: { send_email: 'ask' } })
+    await user.click(within(screen.getByTestId('category-grid')).getByRole('button', { name: /communication/i }))
+    const row = screen.getByTestId('tool-row-send_email')
+    expect(within(row).getByTestId('auto-approve-marker-send_email')).toHaveTextContent('Auto: asks in chats')
   })
 
   it('renders no marker when the tool is resolved to Allow, even though it carries auto_approve', async () => {

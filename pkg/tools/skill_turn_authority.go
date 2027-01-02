@@ -41,8 +41,10 @@ type turnSkillAuthority struct {
 // skill stamp that cannot be read all yield no authority, so no skill folder
 // is readable this turn and every skill path is refused by the predicate.
 // The cause is logged with the agent id; it never widens access and it does
-// not break the agent's ordinary file access outside skills.
-func resolveTurnSkillAuthority(home, agentID string) turnSkillAuthority {
+// not break the agent's ordinary file access outside skills. asksSettled says
+// which questions about a skill this run settles without a person
+// (skillAsksSettled); left out, none.
+func resolveTurnSkillAuthority(home, agentID string, asksSettled ...SkillAsksSettled) turnSkillAuthority {
 	if home == "" || agentID == "" {
 		return turnSkillAuthority{}
 	}
@@ -84,7 +86,11 @@ func resolveTurnSkillAuthority(home, agentID string) turnSkillAuthority {
 	if rec.Tools != nil {
 		agentSkills = rec.Tools.Skills
 	}
-	usable, refused := filterLoadableByOutcome(home, agentID, settings, agentSkills, rec.Skills)
+	settled := SkillAsksNone
+	if len(asksSettled) > 0 {
+		settled = asksSettled[0]
+	}
+	usable, refused := filterLoadableByOutcome(home, agentID, settings, agentSkills, rec.Skills, settled)
 	folders, err := skills.LoadableFolders(filepath.Join(home, "skills"), usable, rec.SkillGrants)
 	if err != nil {
 		logger.WarnCF("tools", "skills authority: granted skill folders unreadable; no skill folder is readable this turn",
@@ -108,7 +114,7 @@ func turnSkillFolders(ctx context.Context) []string {
 	if !ok || base.HomePath == "" {
 		return nil
 	}
-	return resolveTurnSkillAuthority(base.HomePath, ToolAgentID(ctx)).folders
+	return resolveTurnSkillAuthority(base.HomePath, ToolAgentID(ctx), skillAsksSettled(ctx)).folders
 }
 
 // readGlobalToolCeiling returns the global tool-policy ceiling as the next

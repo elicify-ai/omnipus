@@ -6,6 +6,8 @@ Author: architect, Claude Opus 5.6
 
 # Feature Specification: Create and change images
 
+**Changed by #2305, 2 January 2027** (fewer-permission-questions-2305-spec.md): A task with its Auto on runs the call; with its Auto off it waits for a person. In God Mode an agent's own Ask is lifted too. An agent's own Deny still counts.
+
 **Created**: 2026-12-27
 **Input**: founder answers and Chief Architect rulings of 27 and 28 Dec 2026 (ADR, "Context: already decided"); the agreed wireframe "Pictures in Omnipus: screens"
 **Epic**: [#2310](https://github.com/elicify-ai/omnipus/issues/2310)

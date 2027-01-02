@@ -1,31 +1,21 @@
 /**
- * AutoApproveAskList — the collapsed "Always asks when set to Ask" disclosure
- * on the Security → Auto-approve card (SecuritySection.tsx::AutoApproveControl).
+ * AutoApproveAskList — the collapsed "Always asks when set to Ask" list on the
+ * Auto-approve card (SecuritySection.tsx::AutoApproveControl).
  *
- * Founder decision (2026-09-24, UAT defect D-02): the earlier heading,
- * "Still asks every time", promised something false — on a fresh install
- * several of these tools (`send_email`, `run_doctor`, `install_skill`, …)
- * are on **Allow** (`pkg/config/defaults.go::defaultToolPoliciesGeneral`),
- * so they never ask at all. The heading now names the actual condition:
- * these groups never skip the prompt once their policy IS "Ask", whether or
- * not Auto-approve is on.
+ * It names exactly the tools the server labels `asks` or `asks_in_chats`
+ * (ToolRegistryEntry.auto_approve): they change the setup, destroy something
+ * or send an email, so they ask even with Auto-approve on. There is no second
+ * list in the app. The heading names a condition, because a tool set to Allow
+ * never asks.
  *
- * Founder feedback (2026-09-24): the old card put the full grouped list of
- * 28 always-ask tools, the workspace path rule, an example, and the Windows
- * caveat into one long paragraph — "a huge blob of text, not well written".
- * This component is the redesign's collapsed-by-default list: one short
- * plain-language line per group (`AUTO_APPROVE_ASK_GROUPS`,
- * `src/lib/autoApproveAskGroups.ts`), collapsed until the operator asks to
- * see it.
- *
- * Built on `DisclosureRow`, the catalogued disclosure primitive
- * (`src/components/ui/disclosure-row.tsx`) also used by
- * `AdvancedDisclosure` — never a hand-rolled expand/collapse control
- * (design-system rule 14: prefer a catalogued component over a new one).
+ * The tools are read when the list is opened, not with the page.
  */
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { DisclosureRow } from '@/components/ui/disclosure-row'
-import { AUTO_APPROVE_ASK_GROUPS } from '@/lib/autoApproveAskGroups'
+import { fetchRegistryTools, type RegistryTool } from '@/lib/api'
+import { humanizeToolName } from '@/lib/humanizeToolName'
+import { ReadErrorCallout } from './ReadErrorCallout'
 
 export function AutoApproveAskList({ defaultOpen = false }: { defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen)
@@ -41,7 +31,7 @@ export function AutoApproveAskList({ defaultOpen = false }: { defaultOpen?: bool
         expandable
         caretSize={12}
         data-testid="auto-approve-ask-list-trigger"
-        className="w-full rounded-none px-[var(--space-2-5)] py-[var(--space-2)] text-[length:var(--type-utility-xs-size)] text-[var(--color-secondary)]"
+        className="w-full rounded-none px-[var(--space-2-5)] py-[var(--space-2)] text-[length:var(--type-utility-xs-size)] text-[var(--color-secondary)] pointer-coarse:min-h-[var(--target-touch-minimum)]"
       >
         <span>Always asks when set to Ask</span>
         <span className="flex-1" aria-hidden="true" />
@@ -49,15 +39,53 @@ export function AutoApproveAskList({ defaultOpen = false }: { defaultOpen?: bool
       </DisclosureRow>
 
       {open && (
-        <ul
-          className="list-disc list-inside space-y-[var(--space-1)] px-[var(--space-2-5)] pb-[var(--space-2-5)] pt-[var(--space-1)] border-t border-[var(--color-border)] text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]"
-          data-testid="auto-approve-ask-list-content"
-        >
-          {AUTO_APPROVE_ASK_GROUPS.map((group) => (
-            <li key={group.label}>{group.label}</li>
-          ))}
-        </ul>
+        <div className="px-[var(--space-2-5)] pb-[var(--space-2-5)] pt-[var(--space-1)] border-t border-[var(--color-border)] text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
+          <AskingTools />
+        </div>
       )}
     </div>
   )
+}
+
+function AskingTools() {
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
+    queryKey: ['registry-tools'],
+    queryFn: fetchRegistryTools,
+  })
+
+  if (isLoading) return <p role="status">Loading the list…</p>
+  if (isError || !data) {
+    return (
+      <ReadErrorCallout
+        title="The list could not be loaded"
+        error={error}
+        onRetry={() => void refetch()}
+        retrying={isFetching}
+        blocksSaving={false}
+        data-testid="auto-approve-ask-list-error"
+      />
+    )
+  }
+
+  const asking = data
+    .filter((tool) => tool.auto_approve === 'asks' || tool.auto_approve === 'asks_in_chats')
+    .sort((a, b) => a.name.localeCompare(b.name))
+  if (asking.length === 0) return <p>No tool always asks.</p>
+  return (
+    <ul className="list-disc list-inside space-y-[var(--space-1)]" data-testid="auto-approve-ask-list-content">
+      {asking.map((tool) => (
+        <li key={tool.name} className="wrap-anywhere">
+          <AskingToolName tool={tool} />
+          {tool.auto_approve === 'asks_in_chats' && ', in chats'}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** A connected service's action keeps its full name: that name also says which service it is. */
+function AskingToolName({ tool }: { tool: RegistryTool }) {
+  const raw = <span className="font-mono">{tool.name}</span>
+  if (tool.source === 'mcp') return raw
+  return <>{humanizeToolName(tool.name)} ({raw})</>
 }

@@ -525,7 +525,7 @@ func folderMountNameUnconnectedFullPathRow(t *testing.T, sandboxOn bool) {
 
 	res := folderMountFinalExec(t, w, "sed -n 1p "+folderMountNameQuote(fullPath), "")
 	require.Truef(t, res.IsError, "unconnected folder full path must stay refused: %s", res.ForLLM)
-	require.NotContainsf(t, res.ForLLM, "connected folder",
+	require.NotContainsf(t, res.ForLLM, "names the connected folder",
 		"unconnected folder must not get the connected-folder sentence: %s", res.ForLLM)
 	require.NotContainsf(t, res.ForLLM, "with the bash parameter cwd set to that name",
 		"unconnected folder must not get the cwd way out: %s", res.ForLLM)
