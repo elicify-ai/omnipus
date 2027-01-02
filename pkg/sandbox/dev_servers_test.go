@@ -9,6 +9,11 @@ import (
 	"time"
 )
 
+// noProcessPID is a process number no process can have: Linux gives out none
+// above 4194304. Closing a registry sends real stop signals to the registered
+// numbers, so an invented smaller one could hit another program.
+const noProcessPID = 4194305
+
 // TestDevServerRegistry_PerAgentCap exercises the single-active-server
 // rule. A second registration for the same agent gets
 // ErrPerAgentCap.
@@ -157,7 +162,7 @@ func TestDevServerRegistry_TokenIsRandom(t *testing.T) {
 	defer r.Close()
 	tokens := make(map[string]bool)
 	for i := 0; i < 20; i++ {
-		reg, err := r.Register(fakeID(i), int32(18000+i), 1000+i, "next dev", 100)
+		reg, err := r.Register(fakeID(i), int32(18000+i), noProcessPID, "next dev", 100)
 		if err != nil {
 			t.Fatalf("Register %d: %v", i, err)
 		}
@@ -175,7 +180,7 @@ func TestDevServerRegistry_LookupFreshEntry(t *testing.T) {
 	r := NewDevServerRegistry()
 	defer r.Close()
 
-	reg, err := r.Register("agent-fresh", 18100, 9001, "vite", 5)
+	reg, err := r.Register("agent-fresh", 18100, noProcessPID, "vite", 5)
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -199,7 +204,7 @@ func TestDevServerRegistry_LookupExpiredHardTimeout(t *testing.T) {
 	r := NewDevServerRegistry()
 	defer r.Close()
 
-	reg, err := r.Register("agent-hard", 18101, 9002, "vite", 5)
+	reg, err := r.Register("agent-hard", 18101, noProcessPID, "vite", 5)
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -231,7 +236,7 @@ func TestDevServerRegistry_LookupExpiredIdleTimeout(t *testing.T) {
 	r := NewDevServerRegistry()
 	defer r.Close()
 
-	reg, err := r.Register("agent-idle", 18102, 9003, "vite", 5)
+	reg, err := r.Register("agent-idle", 18102, noProcessPID, "vite", 5)
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
