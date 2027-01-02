@@ -169,6 +169,29 @@ func TestSetListPropertyOnANoteWithAByteOrderMark(t *testing.T) {
 	})
 }
 
+// TestSetPropertyOnANoteThatHoldsOnlyAByteOrderMark: the result is the mark
+// and one header, with no blank line behind it.
+func TestSetPropertyOnANoteThatHoldsOnlyAByteOrderMark(t *testing.T) {
+	cases := []struct {
+		name string
+		edit knowledge.NoteEdit
+		want string
+	}{
+		{"single value", knowledge.SetProperty("status", "open"), "---\nstatus: open\n---\n"},
+		{
+			"list", knowledge.SetPropertyList("labels", []string{"green", "teal"}),
+			"---\nlabels:\n  - green\n  - teal\n---\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := tc.edit([]byte(byteOrderMark))
+			require.NoError(t, err)
+			assert.Equal(t, byteOrderMark+tc.want, string(got))
+		})
+	}
+}
+
 func TestRemovePropertyFromANoteWithAByteOrderMark(t *testing.T) {
 	plain, marked := applyBoth(t, withHeader, knowledge.RemoveProperty("status"))
 	assert.Equal(t, "---\ntype: log\nowner: Ada\n---\n\nBody line.\n", plain)

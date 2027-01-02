@@ -231,10 +231,10 @@ func TestSpliceRecordIdentity_IsByteIdenticalOutsideTheInsertedLine(t *testing.T
 // TestSpliceRecordIdentity_DoesNotPrependASecondBlockOnABOMNote is the
 // messy-vault case that would corrupt a real file.
 //
-// records.ParseRecord SKIPS a UTF-8 BOM and therefore sees a record, while
-// fmParse does NOT skip it and reports "no frontmatter present". Left
-// unreconciled, SetProperty helpfully prepends a SECOND frontmatter block
-// above the real one and the note stops parsing altogether.
+// records.ParseRecord skips a UTF-8 BOM and therefore sees a record. fmParse
+// has to skip it too: if it reported "no frontmatter present", SetProperty
+// would prepend a SECOND frontmatter block above the real one and the note
+// would stop parsing altogether.
 func TestSpliceRecordIdentity_DoesNotPrependASecondBlockOnABOMNote(t *testing.T) {
 	src := "\xef\xbb\xbf---\ntype: company\nname: Umbrella\n---\n\nBody.\n"
 
