@@ -1,4 +1,4 @@
-// Review finding F1 (#1772): virtual-core 3.17.6's resizeItem stores a row height
+// virtual-core 3.17.6's resizeItem stores a row height
 // only when it differs from the current estimate (`if (delta !== 0)`), so a drawn
 // row whose real height equals the established average never enters itemSizeCache.
 // When another row's growth changes the average, the estimate-only refresh must

@@ -1,3 +1,7 @@
+// Real browser rendering of chat code blocks before and after react-shiki colours
+// them. An update of react-shiki needs the browser tests chat-code-block-keeps-place
+// and chat-scroll-settle: the unit tests would not notice a changed order of its
+// inner elements.
 import { createReadStream } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
@@ -585,12 +589,14 @@ test('special characters and CRLF stay exact without changing the coloured code 
     .toBeLessThanOrEqual(BLOCK_TOLERANCE_PX)
 })
 
-test('lone CR and form feed preserve readable characters and exact Copy; height is not checked', async ({ browser }, info) => {
+test('lone CR and form feed preserve readable characters and exact Copy without changing the coloured code height', async ({ browser }, info) => {
   const source = 'before lone CR\rafter lone CR\nbefore form feed\fafter form feed'
-  const { last, pendingFrames } = await readAndCopySpecialCode(browser, info, source)
+  const { first, last, pendingFrames } = await readAndCopySpecialCode(browser, info, source)
   // Line placement for these two separators is not part of this test. All
   // other characters must appear exactly once, in order, and Copy stays exact.
   const withoutSeparators = (text: string) => text.replace(/[\r\n\f]/g, '')
   expectPendingSource(pendingFrames, source, 'lone CR and form feed', withoutSeparators)
   expect.soft(withoutSeparators(last.text), 'every non-separator character remains after colouring').toBe(withoutSeparators(source))
+  expect.soft(Math.abs(last.height - first.height), `lone CR and form feed keep the same height: ${first.height.toFixed(2)} → ${last.height.toFixed(2)} px`)
+    .toBeLessThanOrEqual(BLOCK_TOLERANCE_PX)
 })
