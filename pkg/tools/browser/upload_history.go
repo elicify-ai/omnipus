@@ -8,6 +8,7 @@ package browser
 import (
 	"fmt"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 )
@@ -80,32 +81,51 @@ func (h handOvers) now() time.Time {
 	return h.mgr.now()
 }
 
-// refusal returns M-150 for the first of the files that this chat has handed to
-// the field before, or nil. It takes out the entries of all of them, so that the
-// next equal call goes through even if several were repeats.
+// refusal returns M-150 for the files that this chat has handed to the field
+// before, or nil. It takes their entries out, so that the next equal call goes
+// through, and therefore names every one of them: an unnamed repeat would go out
+// again without a warning.
 func (h handOvers) refusal(el *foundElement, field string, files []uploadFile) *uploadRefusedError {
 	keys, site := h.keys(el, field, files)
 	now := h.now()
 	history := &h.mgr.uploads
 	history.mu.Lock()
 	defer history.mu.Unlock()
-	var again *uploadRefusedError
+	var repeated []string
+	var latest time.Time
 	for i, key := range keys {
 		at, before := history.handed[key]
 		if !before {
 			continue
 		}
 		delete(history.handed, key)
-		if again != nil {
-			continue
+		repeated = append(repeated, quoted(files[i].given))
+		if at.After(latest) {
+			latest = at
 		}
-		again = &uploadRefusedError{file: files[i].resolved, code: repeatUploadCode, text: fmt.Sprintf(
-			"%s: %s was already handed to %s %s, and the site may have received it. No file was attached now. "+
-				"Call again only if the person asked for it again or the page shows that it rejected the file. "+
-				"Otherwise tell the person that the site did not confirm it.",
-			h.tool, quoted(files[i].given), site, minutesAgo(now.Sub(at)))}
 	}
-	return again
+	if len(repeated) == 0 {
+		return nil
+	}
+	return &uploadRefusedError{
+		code: repeatUploadCode,
+		text: h.tool + ": " + repeatedText(repeated, site, minutesAgo(now.Sub(latest))),
+	}
+}
+
+// repeatedText is M-150 without the name of the tool. names are the repeated
+// files in the order of the call, age is that of their latest hand-over.
+func repeatedText(names []string, site, age string) string {
+	last := len(names) - 1
+	list, were, when, them, theFiles := names[last], "was", " "+age, "it", "the file"
+	if last > 0 {
+		list = strings.Join(names[:last], ", ") + " and " + names[last]
+		were, when, them, theFiles = "were", ", most recently "+age, "them", "the files"
+	}
+	return fmt.Sprintf("%s %s already handed to %s%s, and the site may have received %s. No file was attached now. "+
+		"Call again only if the person asked for %s again or the page shows that it rejected %s. "+
+		"Otherwise tell the person that the site did not confirm %s.",
+		list, were, site, when, them, them, theFiles, them)
 }
 
 func minutesAgo(d time.Duration) string {

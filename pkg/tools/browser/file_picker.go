@@ -127,8 +127,9 @@ type uploadFile struct {
 	changed  time.Time // when the file was last written
 }
 
-// uploadRefusedError says why no file may be attached. file is the one that was
-// refused, code a word for the audit log.
+// uploadRefusedError says why no file may be attached. code is a word for the audit
+// log. file is the one path that could not be used; it is empty if the call as a
+// whole is refused: too many files, or files that were handed over before.
 type uploadRefusedError struct {
 	file, code string
 	text       string
