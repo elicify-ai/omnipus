@@ -132,13 +132,13 @@ func (s *inlineCodeScan) filter(links []Link, paragraphStart int) []Link {
 	// ordinary text; it cannot swallow an independently matched later span.
 	next := make([]int, len(runs))
 	last := make(map[int]int)
-	for i := len(runs) - 1; i >= 0; i-- {
-		n := runs[i].length
-		if runs[i].escaped {
+	for r := len(runs) - 1; r >= 0; r-- {
+		n := runs[r].length
+		if runs[r].escaped {
 			n--
 		}
-		next[i] = last[n] // zero means none: a closer's index is always > 0
-		last[runs[i].length] = i
+		next[r] = last[n] // zero means none: a closer's index is always > 0
+		last[runs[r].length] = r
 	}
 
 	out := links[:i]
