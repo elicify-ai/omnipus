@@ -167,7 +167,7 @@ async function settledRing(locator: Locator): Promise<RingReport> {
     await locator.page().waitForTimeout(50)
     last = await measureFocusRing(locator)
   }
-  return last
+  throw new Error(`the focus ring did not settle within 10 s: ${JSON.stringify(last)}`)
 }
 
 async function expectWholeRing(locator: Locator, label: string): Promise<void> {
