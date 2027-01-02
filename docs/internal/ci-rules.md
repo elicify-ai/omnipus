@@ -81,9 +81,9 @@ full run comes before landing.
   binaries.
 - **Still in it:** types, linters, contracts, guards, the design system lock
   audit, the security checks and the CGO gate. CodeQL and Shellcheck do not change.
-- **A new push stops the older run of the same kind only.** Marking a draft as
-  ready lets its small run finish. Turning a ready pull request back into a draft
-  lets its full run finish too.
+- **A new push to a pull request stops the older run of the same kind only.**
+  Marking a draft as ready lets its small run finish. Turning a ready pull request
+  back into a draft lets its full run finish too.
 
 The job `changes` in `.github/workflows/pr.yml` decides this once (output `full`);
 in doubt everything runs. The job behind `CI` fails if a full run was due but the
@@ -91,14 +91,21 @@ big jobs were left out.
 
 ## Browser tests run after merging
 
-Founder, 2027-01-02: the browser tests without a paid model (the E2E shards and the
-real-Chrome jobs) also run only after merging. One line in the job `changes` decides
-this: `BROWSER_TESTS_BEFORE_LANDING: 'false'` (output `browser`).
+Founder, 2027-01-02, 10:49Z: the browser tests without a paid model (the E2E shards
+and the real-Chrome jobs) also run only after merging. One line in the job `changes`
+decides this: `BROWSER_TESTS_BEFORE_LANDING: 'false'` (output `browser`).
 
 - **On a pull request, draft or ready, they are left out.** A ready one gets a green
   `CI` without them, so a green `CI` there says nothing about the browser tests.
 - **On a push to `main` or `release/v0.1.1` they run.** A red one turns `CI` red
   there, and so does one that was left out.
+- **A new landing does not stop the release run before it.** The running one
+  finishes and the next one waits. If a third landing arrives meanwhile, GitHub keeps
+  only the newest waiting run, so one run can cover several landings. The commit
+  whose waiting run was dropped has no result of its own.
+- **If the release turns red in a browser test,** all pieces since the last green
+  release run count. The team of the newest piece starts looking the same day and
+  brings in the others if it points to their files.
 - **Who changes the browser itself runs its browser tests by name before landing**
   and keeps the log. "The browser itself" is `pkg/tools/browser`, the browser parts
   of `pkg/gateway` and `pkg/agent`, and the screens of the live browser.

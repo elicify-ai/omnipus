@@ -23,18 +23,17 @@ on:
 # the real-Chrome jobs) run after merging too, so no pull request runs any E2E
 # shard and the run-e2e label has no effect (job `changes`, output `browser`). The
 # nightly scheduler is follow-up #1127, not delivered by this workflow change.
-# Cancel the superseded run on each new push instead of letting it spend money
-# on opted-in paid LLM work (model source: tests/e2e/e2e-model.json). For a
-# release-branch/main push (no `pull_request` context), `github.event.pull_request.number`
-# is empty so the group falls back to `github.ref` (e.g. refs/heads/release/v0.1.1) —
-# still one group per branch, so a rapid run of pushes to the same release branch
-# cancels its own superseded run exactly like a PR branch does.
+# On a pull request a new push cancels the superseded run. A release-branch/main push
+# has no pull request number, so its group is `github.ref`: one group per branch. There
+# a running run is never cancelled, because it is the only one with browser tests: it
+# finishes and the next one waits. GitHub keeps only the newest waiting run, so one
+# run can cover several landings.
 # A draft has a group of its own: "ready for review" must not cancel a small run
 # that is still going, because its last job would stay red on the commit under
 # the small run's name, which no later run replaces.
 concurrency:
   group: pr-${{ github.event.pull_request.number || github.ref }}${{ github.event.pull_request.draft && '-draft' || '' }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
