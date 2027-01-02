@@ -191,32 +191,42 @@ func removeOwnTemp(work *os.Root, identity, rel string) error {
 // folder that holds something now belongs to that something and stays; a
 // name that is no longer a real folder is not the import's folder.
 func removeIfEmpty(root *os.Root, rel string) error {
+	_, err := removeEmptyFolder(root, rel)
+	return err
+}
+
+// removeEmptyFolder also says whether this call actually removed the folder.
+func removeEmptyFolder(root *os.Root, rel string) (bool, error) {
 	fi, err := root.Lstat(filepath.FromSlash(rel))
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !fi.IsDir() || fi.Mode()&fs.ModeSymlink != 0 {
-		return nil
+		return false, nil
 	}
 	d, err := root.Open(filepath.FromSlash(rel))
 	if err != nil {
-		return err
+		return false, err
 	}
 	names, rerr := d.Readdirnames(1)
 	_ = d.Close()
 	if len(names) > 0 {
-		return nil
+		return false, nil
 	}
 	if rerr != nil && !errors.Is(rerr, io.EOF) {
-		return rerr
+		return false, rerr
 	}
-	if err := root.Remove(filepath.FromSlash(rel)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("remove folder %s: %w", rel, err)
+	err = root.Remove(filepath.FromSlash(rel))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
 	}
-	return nil
+	if err != nil {
+		return false, fmt.Errorf("remove folder %s: %w", rel, err)
+	}
+	return true, nil
 }
 
 // removeOwnDirs removes the folders the import created, deepest first, each

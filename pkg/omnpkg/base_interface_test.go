@@ -325,7 +325,7 @@ func baseInterfaceSelectionAndJournal(t *testing.T) {
 	t.Run("Streaming_S6", func(t *testing.T) {
 		require.Equal(t, sorted("Element omnpkg.ManifestElement", "Files []omnpkg.BundleFile"),
 			fieldSet(t, reflect.TypeOf(omnpkg.BundleElement{})))
-		require.Equal(t, sorted("Path string", "Mode int64", "Size int64", "SHA256 string", "Open func() (io.ReadCloser, error)"),
+		require.Equal(t, sorted("Path string", "Mode int64", "Size int64", "SHA256 string", "Open func() (io.ReadCloser, error)", "ModTime time.Time"),
 			fieldSet(t, reflect.TypeOf(omnpkg.BundleFile{})))
 		require.Equal(t, sorted(
 			"Open func(string) (io.ReadCloser, error)",
@@ -372,6 +372,7 @@ func baseInterfaceRowsAndContracts(t *testing.T) {
 			"Ref string", "Kind string", "ID string", "Name string", "Exportable bool",
 			"Reason string", "AgentKind string", "Requires []string", "Owner string",
 			"ExcludeEffect string", "Bytes int64", // r3 I12, I13
+			"EverythingOnly bool",
 		), fieldSet(t, reflect.TypeOf(omnpkg.CatalogItem{})))
 	})
 

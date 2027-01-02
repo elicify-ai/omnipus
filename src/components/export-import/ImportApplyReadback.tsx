@@ -57,11 +57,14 @@ export function ImportApplyReadback({ stagingId, places, onOpenTeam, onResult, o
 
   if (finished) return <BusyNotice>{APPLY_READBACK_TEXT.checking}</BusyNotice>
 
-  if (state?.state === 'undone') {
+  if (state?.state === 'undone' || state?.state === 'partly_undone') {
+    const notice = state.state === 'partly_undone'
+      ? 'This import was partly undone. Some items were kept because they changed after the import.'
+      : APPLY_READBACK_TEXT.undone
     return (
       <div className="flex flex-col gap-[var(--space-3)]">
         <Callout variant="info">
-          <CalloutDescription>{APPLY_READBACK_TEXT.undone}</CalloutDescription>
+          <CalloutDescription>{notice}</CalloutDescription>
         </Callout>
         <div className="flex flex-wrap gap-[var(--space-2)]">
           <Button onClick={onStartOver}>{ITEM_ROWS_TEXT.startOver}</Button>

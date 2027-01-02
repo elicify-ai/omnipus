@@ -280,7 +280,7 @@ func recoverList(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *Rec
 		return
 	}
 	if !slices.Contains(published, false) {
-		finishJournal(dir, stagingID, j, JournalDone, RecoveryClosedMessage, ops, rep)
+		finishJournal(dir, stagingID, j, RecoveryClosedMessage, ops, rep)
 		rep.Finished = append(rep.Finished, stagingID)
 		return
 	}
@@ -359,8 +359,7 @@ func rollbackAgents(dir, stagingID string, j *JournalFile, published []bool, mes
 		fail(errors.Join(errs...))
 		return
 	}
-	finishJournal(dir, stagingID, *j, JournalRolledBack, message, ops, rep)
-	rep.RolledBack = append(rep.RolledBack, stagingID)
+	finishRolledBack(dir, stagingID, *j, message, ops, rep, fail)
 }
 
 // recoverItems settles a version-2 journal with items, with or without agents
@@ -449,8 +448,7 @@ func recoverItems(ctx context.Context, dir, stagingID string, j *JournalFile, op
 		return
 	}
 	if len(j.IDs()) == 0 {
-		finishJournal(dir, stagingID, *j, JournalRolledBack, rolledBack, ops, rep)
-		rep.RolledBack = append(rep.RolledBack, stagingID)
+		finishRolledBack(dir, stagingID, *j, rolledBack, ops, rep, fail)
 		return
 	}
 	// W7: the reverse intent is durable before the first agent inverse too,
@@ -488,7 +486,7 @@ func keepRecovered(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *R
 			}
 		}
 	}
-	finishJournal(dir, stagingID, j, JournalDone, message, ops, rep)
+	finishJournal(dir, stagingID, j, message, ops, rep)
 	rep.Finished = append(rep.Finished, stagingID)
 	return nil
 }
@@ -709,7 +707,7 @@ func recoverLegacy(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *R
 			joinErr = ops.Join(j.WorkspaceID, j.AgentID)
 		}
 		if joinErr == nil {
-			finishJournal(dir, stagingID, j, JournalDone, RecoveryFinishedMessage, ops, rep)
+			finishJournal(dir, stagingID, j, RecoveryFinishedMessage, ops, rep)
 			rep.Finished = append(rep.Finished, stagingID)
 			return
 		}
@@ -723,8 +721,7 @@ func recoverLegacy(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *R
 		fail(err)
 		return
 	}
-	finishJournal(dir, stagingID, j, JournalRolledBack, RecoveryRolledBackMessage, ops, rep)
-	rep.RolledBack = append(rep.RolledBack, stagingID)
+	finishRolledBack(dir, stagingID, j, RecoveryRolledBackMessage, ops, rep, fail)
 }
 
 // rollbackRecovered runs the leave (when the journal names a workspace) and
@@ -737,27 +734,50 @@ func rollbackRecovered(wsID, agentID string, ops RecoveryOps, discard func(strin
 	return errors.Join(leaveErr, discard(agentID))
 }
 
-// finishJournal writes the terminal journal state, deletes the staging folder
-// (spec "Start-up recovery": staging folder deleted) and writes the recovery
-// audit entry. The terminal state is written first so that a folder the
-// delete leaves behind is skipped by the next run and removed by the next
-// upload's Sweep.
-func finishJournal(dir, stagingID string, j JournalFile, state JournalState, message string, ops RecoveryOps, rep *RecoveryReport) {
-	j.State = state
+// finishJournal closes an import recovery keeps: it writes JournalDone, retires
+// the staging folder, and writes the recovery audit entry. The terminal state
+// is written first so the next run skips it and the upload's Sweep can retry
+// the cleanup. The journal and private/ stay within the Undo window.
+func finishJournal(dir, stagingID string, j JournalFile, message string, ops RecoveryOps, rep *RecoveryReport) {
+	j.State = JournalDone
 	if err := WriteJournal(dir, j); err != nil {
 		rep.Errors = append(rep.Errors, err)
 	}
-	// A committed import closed as done keeps its journal and private/ for
-	// the undo window (spec B8 D8-14, B8R-30), as FinishApply does; a
-	// rolled-back import is removed whole.
-	if state == JournalDone {
-		if _, err := RetireFinishedStaging(dir, time.Now()); err != nil {
-			rep.Errors = append(rep.Errors, fmt.Errorf("omnpkg: recovery: retire staging %s: %w", stagingID, err))
+	retireRecovered(dir, stagingID, rep)
+	ops.Audit(string(j.State), strings.Join(j.IDs(), ","), stagingID, message, RecoveryLeftovers(j.Items))
+}
+
+// finishRolledBack closes an import recovery has undone: it writes
+// JournalRolledBack, clears the staging folder (a completed person undo keeps
+// its journal for readback), and only then reports the import as rolled back,
+// in the audit log and in rep. When the terminal state can't be written the
+// import isn't settled in this pass: the staging stays, fail reports it, and
+// the next start settles it. That write can fail after its rename, with the
+// terminal state already on disk, which the next start would skip; so the
+// unfinished state is written back first.
+func finishRolledBack(dir, stagingID string, j JournalFile, message string, ops RecoveryOps, rep *RecoveryReport, fail func(error)) {
+	j.State = JournalRolledBack
+	if err := WriteJournal(dir, j); err != nil {
+		j.State = JournalRollbackIncomplete
+		if werr := WriteJournal(dir, j); werr != nil {
+			rep.Errors = append(rep.Errors, werr)
 		}
+		fail(fmt.Errorf("close the undone import: %w", err))
+		return
+	}
+	if j.UndoPolicy == UndoPerson {
+		retireRecovered(dir, stagingID, rep)
 	} else if err := os.RemoveAll(dir); err != nil {
 		rep.Errors = append(rep.Errors, fmt.Errorf("omnpkg: recovery: delete staging %s: %w", stagingID, err))
 	}
-	ops.Audit(string(state), strings.Join(j.IDs(), ","), stagingID, message, RecoveryLeftovers(j.Items))
+	ops.Audit(string(j.State), strings.Join(j.IDs(), ","), stagingID, message, RecoveryLeftovers(j.Items))
+	rep.RolledBack = append(rep.RolledBack, stagingID)
+}
+
+func retireRecovered(dir, stagingID string, rep *RecoveryReport) {
+	if _, err := RetireFinishedStaging(dir, time.Now()); err != nil {
+		rep.Errors = append(rep.Errors, fmt.Errorf("omnpkg: recovery: retire staging %s: %w", stagingID, err))
+	}
 }
 
 // RecoveryLeftovers is the named leftovers a recovered journal leaves, in

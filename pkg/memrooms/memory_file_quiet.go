@@ -59,3 +59,9 @@ func ParseMemoryFileQuiet(raw []byte) (MemoryFile, []ParseIssue, error) {
 	}
 	return mf, issues, nil
 }
+
+// FormatMemoryFile is m in the form WriteMemoryFile stores: every header
+// field on its own line, then the body.
+func FormatMemoryFile(m MemoryFile) []byte {
+	return []byte(serializeMemoryFile(m))
+}

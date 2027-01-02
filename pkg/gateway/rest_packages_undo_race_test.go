@@ -149,9 +149,9 @@ func TestPackageUndoRace_T2StartupRecoveryImmediatelyForgetsAgent(t *testing.T) 
 	require.Equal(t, omnpkg.UndoPerson, j.UndoPolicy)
 	before := *calls
 	f.api.recoverImportsBeforeListener(packageCtx(t))
-	// Start-up recovery retires a settled staging (base J3); unlike a live
-	// person Undo it does not retain a rolled_back journal for readback.
-	require.NoDirExists(t, dir, "J3: completed recovery retires its staging")
+	// Start-up recovery finishes a settled person Undo (B2A-16): like a live
+	// person Undo it keeps only the terminal rolled_back journal for readback.
+	requireBackupPersonUndoJournalOnly1094(t, dir)
 	entries := b2RecoveryAudit(t, f.api.homePath)
 	require.Len(t, entries, 1, "control: real recovery audit proves the reverse operation ran")
 	require.Equal(t, "rolled_back", entries[0].Details["outcome"])
@@ -402,9 +402,9 @@ func TestPackageUndoRace_T5RecoveryUntouchedGrantedAgentIsUndone(t *testing.T) {
 	dir := u.dir
 	u.close()
 	f.api.recoverImportsBeforeListener(packageCtx(t))
-	require.NoDirExists(t, dir, "J3: settled recovery retires its staging")
+	requireBackupPersonUndoJournalOnly1094(t, dir)
 	entries := b2RecoveryAudit(t, f.api.homePath)
-	require.Len(t, entries, 1, "instrument: read real recovery audit after staging retirement")
+	require.Len(t, entries, 1, "instrument: read real recovery audit after staging settlement")
 	assert.Equal(t, "rolled_back", entries[0].Details["outcome"])
 	assert.Equal(t, f.id, entries[0].Details["staging_id"])
 	assert.NotContains(t, entries[0].Details, "leftovers", "D8-11/U2f: recovery must not keep an untouched agent as changed_during_undo")
