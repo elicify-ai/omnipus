@@ -34,6 +34,29 @@ func functionalOwnFolder(t *testing.T) string {
 	return own
 }
 
+// stagePrivateOwnWorld stages a private Linux-layout program prefix inside
+// t.TempDir(): <base>/bin/omnipus and <base>/share/omnipus.
+//
+// Permission-denial tests that chmod <base>/share to 0o000 MUST use this
+// helper rather than t131StageProgramWorld. All packages in one `go test` run
+// share <dir(test-binary)>/../share/omnipus/documents as Linux's KindDocuments
+// protected folder, so locking the shared go-build share/ directory causes
+// resolveExisting in concurrent packages to hit EACCES and makes FirstOverlap
+// fail closed for unrelated write paths (CI run 53295565048, pkg/tools/browser).
+func stagePrivateOwnWorld(t *testing.T) (base, bin, own string) {
+	t.Helper()
+	resolvedBase, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	base = resolvedBase
+	bin = filepath.Join(base, "bin", "omnipus")
+	own = filepath.Join(base, "share", "omnipus")
+	require.NoError(t, os.MkdirAll(filepath.Dir(bin), 0o755))
+	require.NoError(t, os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0o755))
+	require.NoError(t, os.MkdirAll(own, 0o755))
+	t.Cleanup(func() { _ = os.Chmod(filepath.Dir(own), 0o700) })
+	return base, bin, own
+}
+
 // functionalCopyTree copies a real provisioned program tree with `cp -a`.
 // Test-only fixture preparation; this never runs inside the converter and
 // never changes the source install. GNU cp preserves links; `--reflink=auto`
