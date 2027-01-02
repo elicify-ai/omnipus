@@ -28996,7 +28996,7 @@ export interface operations {
                 surface?: "user" | "heartbeat";
                 /** @description When set, returns the subtasks of this parent (equivalent to GET /tasks/{id}/subtasks). When omitted, only top-level tasks are returned. */
                 parent_task_id?: string;
-                /** @description Maximum items to return. */
+                /** @description Maximum items to return. When `limit` is not given, the answer holds every matching task after `offset` — the list is not cut to a default page size. An explicit `limit` caps the answer at that many tasks, never more than 1000. A `limit` that is not a positive whole number (for example 0, a negative number or non-numeric text) counts as not given: it is not an error and it does not fall back to a default page size. */
                 limit?: number;
                 /** @description Pagination offset. */
                 offset?: number;

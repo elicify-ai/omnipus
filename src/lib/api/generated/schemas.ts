@@ -19644,7 +19644,7 @@ It exposes nothing new: post-ADR-062 reading is open, so an agent can already re
       {
         name: "limit",
         type: "Query",
-        schema: z.number().int().lte(1000).optional().default(200),
+        schema: z.number().int().lte(1000).optional(),
       },
       {
         name: "offset",

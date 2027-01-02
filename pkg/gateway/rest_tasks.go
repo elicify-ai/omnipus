@@ -612,7 +612,12 @@ func (a *restAPI) handleTaskList(w http.ResponseWriter, r *http.Request) {
 		filter.ParentTaskIDSet = true
 	}
 
-	limit := 200
+	// No `limit` given → no cut: every matching task after `offset` comes back
+	// (issue #2418 — older scheduled tasks behind newer ones must not be
+	// dropped silently). An explicit `limit` caps the answer as before (max
+	// 1000). A `limit` that is not a positive whole number counts as not
+	// given: it is not an error and does not fall back to a default page size.
+	limit := -1
 	if v, err := strconv.Atoi(q.Get("limit")); err == nil && v > 0 {
 		if v > 1000 {
 			v = 1000
@@ -641,7 +646,8 @@ func (a *restAPI) handleTaskList(w http.ResponseWriter, r *http.Request) {
 		tasks = tasks[:0]
 	} else {
 		tasks = tasks[offset:]
-		if len(tasks) > limit {
+		// limit < 0 means no limit was given — nothing is cut.
+		if limit >= 0 && len(tasks) > limit {
 			tasks = tasks[:limit]
 		}
 	}

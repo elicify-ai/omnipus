@@ -949,6 +949,13 @@ func (rw *registerSharedToolsWire3) registerTaskAndPlanTools(agentID string, age
 			// correctly armed for the current trigger content).
 			rw.rs.al.NotifyTaskUpserted(t)
 		})
+		// The same event a date change made in the UI sends: every open
+		// Calendar and task list loads the new dates.
+		taskUpdate.SetOnDatesChange(func(t *task.Task) {
+			if rw.rs.al.taskExecutor != nil {
+				rw.rs.al.taskExecutor.emitStatusChanged(t, t.Status)
+			}
+		})
 		// ADR-037: legacy SetDelegateChecker retired here too — see the
 		// taskCreate comment above.
 		// FR-6.2: reassignment is re-delegation — gate agent_id changes through

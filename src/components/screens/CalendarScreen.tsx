@@ -47,6 +47,7 @@ import type {
 import { CalendarEventSlideOver } from '@/components/calendar/CalendarEventSlideOver'
 import { TaskDetailSlideOver } from '@/components/workspaces/TaskDetailSlideOver'
 import { QueryErrorState } from '@/components/shared/QueryErrorState'
+import { Callout } from '@/components/ui/callout'
 import { cn } from '@/lib/utils'
 
 interface CalendarScreenProps {
@@ -68,6 +69,9 @@ function withDefaultHour(d: Date, hour: number): Date {
   nd.setHours(hour, 0, 0, 0)
   return nd
 }
+
+/** Shared empty set: resetting to it again is no state change. */
+const NO_TASK_IDS: ReadonlySet<string> = new Set()
 
 /** The one value a reschedule writes: saved, shown optimistically, and undone as is. */
 type Reschedule =
@@ -119,6 +123,8 @@ export function CalendarScreen({ workspaceId, focus }: CalendarScreenProps) {
   const {
     data: occurrenceSets = [],
     isError: occurrencesError,
+    isSuccess: occurrencesSuccess,
+    fetchStatus: occurrencesFetchStatus,
   } = useOccurrences({
     workspaceId,
     activeStart: activeRange?.start ?? new Date(0),
@@ -135,10 +141,16 @@ export function CalendarScreen({ workspaceId, focus }: CalendarScreenProps) {
     }
   }, [occurrencesError, addToast])
 
-  const events = useMemo(
-    () => mapToCalendarEvents(tasks, occurrenceSets),
-    [tasks, occurrenceSets],
-  )
+  // #2418: the mapping also reports every occurrence set whose task is not in
+  // the loaded task list. The collector fills a LOCAL array only — this memo
+  // runs while rendering, so it must never touch state.
+  const { events, missingTaskIds } = useMemo(() => {
+    const missing: string[] = []
+    const mapped = mapToCalendarEvents(tasks, occurrenceSets, undefined, undefined, (taskId) => {
+      missing.push(taskId)
+    })
+    return { events: mapped, missingTaskIds: missing }
+  }, [tasks, occurrenceSets])
 
   // ── Agent filter (FR-015 / US-4) ─────────────────────────────────────────
   // Client-side only — SC-004 requires ZERO additional network requests for
@@ -184,7 +196,8 @@ export function CalendarScreen({ workspaceId, focus }: CalendarScreenProps) {
   // the case the Graph/Team/Board tabs already treat as a hard error state.
   const hasQueryError = tasksError
   const isTrulyEmpty = !isLoading && filteredEvents.length === 0
-  const isEmpty = isTrulyEmpty && !hasQueryError
+  // Dates whose task is missing are scheduled items too (#2418): no "No scheduled items".
+  const isEmpty = isTrulyEmpty && !hasQueryError && missingTaskIds.length === 0
   const isBlockingError = isTrulyEmpty && hasQueryError
 
   // Degrade on query failure (FR-016, I-2) — non-blocking toast in the
@@ -193,6 +206,53 @@ export function CalendarScreen({ workspaceId, focus }: CalendarScreenProps) {
   useEffect(() => {
     if (tasksError) addToast({ message: "Couldn't load tasks", variant: 'error' })
   }, [tasksError, addToast])
+
+  // ── Dates that arrived without their task (#2418) ────────────────────────────
+  // The mapping drops an occurrence set whose task isn't in the task list; the
+  // notice below the toolbar says so. A missing task only counts once the task
+  // list was loaded again and still didn't hold it. That second load goes
+  // through the query cache, so it shares a request already running, never
+  // overwrites a newer answer, and shows the task's dates if it did turn up.
+  const [confirmedMissingIds, setConfirmedMissingIds] = useState<ReadonlySet<string>>(NO_TASK_IDS)
+  // Task ids the second load was already started for: one load per missing
+  // task, so a task that stays missing can't cause a refetch loop. The set is
+  // also the running check's identity: once it's replaced (other workspace,
+  // other missing tasks), a late answer no longer counts.
+  const recheckedIdsRef = useRef<ReadonlySet<string>>(NO_TASK_IDS)
+  const bothLoaded =
+    tasksSuccess &&
+    occurrencesSuccess &&
+    tasksFetchStatus === 'idle' &&
+    occurrencesFetchStatus === 'idle'
+  useEffect(() => {
+    if (missingTaskIds.length > 0 && missingTaskIds.every((id) => recheckedIdsRef.current.has(id))) return
+    recheckedIdsRef.current = NO_TASK_IDS
+    if (missingTaskIds.length === 0) {
+      setConfirmedMissingIds(NO_TASK_IDS)
+      return
+    }
+    if (!bothLoaded) return
+    const checkedIds: ReadonlySet<string> = new Set(missingTaskIds)
+    recheckedIdsRef.current = checkedIds
+    queryClient
+      .fetchQuery({
+        queryKey: tasksQueryKeys.list({ workspace_id: workspaceId }),
+        queryFn: () => fetchTasks({ workspace_id: workspaceId }),
+        staleTime: 0,
+      })
+      .then((loaded) => {
+        if (recheckedIdsRef.current !== checkedIds) return
+        const loadedIds = new Set(loaded.map((t) => t.id))
+        setConfirmedMissingIds(new Set(missingTaskIds.filter((id) => !loadedIds.has(id))))
+      })
+      .catch(() => {
+        // Nothing is confirmed. The failure shows through the task query itself
+        // (tasksError above); the next successful load starts a new check.
+        if (recheckedIdsRef.current === checkedIds) recheckedIdsRef.current = NO_TASK_IDS
+      })
+  }, [bothLoaded, missingTaskIds, queryClient, workspaceId])
+  const showMissingTasksNotice =
+    tasksSuccess && occurrencesSuccess && missingTaskIds.some((id) => confirmedMissingIds.has(id))
 
   // ── Toolbar state (driven by FullCalendar's datesSet) ─────────────────────────
   // SP-39: Calendar docks on Week by default — the initial view is Week, both
@@ -571,6 +631,15 @@ export function CalendarScreen({ workspaceId, focus }: CalendarScreenProps) {
           agentRosterError={teamError}
         />
       </div>
+
+      {/* #2418: dates arrived without their task; see confirmedMissingIds. */}
+      {showMissingTasksNotice && (
+        <div className="flex-shrink-0 w-full min-w-0 px-[var(--space-2-5)] pt-[var(--space-2-5)]">
+          <Callout variant="warning" data-testid="calendar-missing-tasks-notice">
+            Some scheduled tasks couldn't be shown. Reload the page to try again.
+          </Callout>
+        </div>
+      )}
 
       <div
         ref={calendarAreaRef}

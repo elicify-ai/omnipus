@@ -448,7 +448,10 @@ function resolveBucketChip(
  * unchanged) is joined to `tasks` by `task_id`:
  *  - A set whose `task_id` has no matching task is dropped entirely
  *    (defense-in-depth — the server's own selection predicate should already
- *    exclude it, but the client never trusts a dangling id).
+ *    exclude it, but the client never trusts a dangling id) and reported
+ *    through the optional `onMissingTask` callback (#2418) — the dates are
+ *    never rendered as a phantom event, but they are no longer lost
+ *    silently.
  *  - Each raw instant in `occurrences_ms` → one timed `task-occurrence` chip
  *    (title = task title; time = the instant), colored/glyphed by the
  *    four-state run-overlay rule (ADR-050 RD6, task-run-history-spec.md
@@ -488,6 +491,17 @@ export function mapToCalendarEvents(
    * production call site (`CalendarScreen`) needs no change.
    */
   nowMs: number = Date.now(),
+  /**
+   * #2418: called once per occurrence set whose `task_id` has no matching
+   * task in `tasks`. The set's dates are still dropped (never a phantom
+   * event) — this callback is the one place the drop is reported instead of
+   * lost silently. A set whose task IS in the list is not a missing task,
+   * including a task the Calendar hides on purpose (`surface !== 'user'`):
+   * the lookup below runs over the FULL task list, before any surface
+   * filtering. Additive and optional — every 2/3/4-argument call site is
+   * unchanged.
+   */
+  onMissingTask?: (taskId: string) => void,
 ): EventInput[] {
   const events: EventInput[] = []
 
@@ -540,7 +554,15 @@ export function mapToCalendarEvents(
 
     for (const set of occurrenceSets) {
       const task = taskById.get(set.task_id)
-      if (!task) continue
+      if (!task) {
+        // Dates arrived without their task (#2418): the set is dropped — no
+        // phantom event — and the drop is reported through `onMissingTask`
+        // instead of being lost silently. A task that IS in `tasks` (even one
+        // the Calendar hides on purpose, `surface !== 'user'`) never reaches
+        // this branch: the lookup runs over the full, unfiltered task list.
+        onMissingTask?.(set.task_id)
+        continue
+      }
 
       const style = STATUS_STYLE[task.status] ?? STATUS_STYLE_FALLBACK
 
