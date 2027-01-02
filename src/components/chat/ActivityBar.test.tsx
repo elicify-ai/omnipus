@@ -728,7 +728,7 @@ describe('ActivityBar — queued section (AC-4)', () => {
     })
     renderBar()
     const label = within(screen.getByTestId('activity-bar')).getByTestId('activity-bar-label')
-    expect(label).toHaveTextContent('2 queued')
+    expect(label).toHaveTextContent(/^2 waiting to start$/)
     expect(label).not.toHaveTextContent('Activity')
     expect(label).not.toHaveTextContent('running')
     expect(label).not.toHaveTextContent('failed')

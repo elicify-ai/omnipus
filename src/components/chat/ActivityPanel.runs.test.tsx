@@ -29,6 +29,24 @@ describe('Activity — task run sections', () => {
     expect(within(running).queryByText('run a')).toBeNull()
   })
 
+  it('shows "Waiting to start" with a non-spinning status dot for a queued task run', () => {
+    const item: TaskRunActivityItem = {
+      kind: 'task', key: 'queued-task', taskLabel: 'Draft report', status: 'parked',
+      runState: 'queued', runKind: 'task', mode: 'isolated', agentName: 'Mia', availableTokens: null,
+    }
+    render(<ActivityPanel open onOpenChange={() => {}} running={[item]} recentlyFinished={[]} />)
+
+    const row = within(screen.getByTestId('activity-section-queued')).getByTestId('activity-row')
+    const contents = within(row)
+    expect(contents.getByText('Draft report', { exact: true })).toBeInTheDocument()
+    const status = contents.getByText('Waiting to start', { exact: true })
+    expect(status).toBeInTheDocument()
+    const dot = status.previousElementSibling
+    expect(dot?.tagName).toBe('SPAN')
+    expect(dot).toHaveClass('bg-[var(--color-muted)]')
+    expect(dot).not.toHaveClass('animate-spin')
+  })
+
   it('omits the Open control for a run with no session yet', () => {
     render(<ActivityPanel open onOpenChange={() => {}} running={[run('a', 'running')]} recentlyFinished={[]} />)
     expect(screen.queryByTestId('activity-row-open')).toBeNull()

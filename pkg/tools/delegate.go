@@ -564,6 +564,7 @@ func (t *DelegateTool) Description() string {
 		"members declare write_sets that plan-lint checks for overlap before anything runs, and the whole " +
 		"plan is judged against one Definition of Done and can be stopped as a unit; parallel delegate " +
 		"calls get no overlap check. Delegate directly for a single self-contained piece of work. " +
+		"To start several independent helpers, send all their delegate calls in one answer. " +
 		"action=\"run\" (default) launches a session. It returns at once with the child's session_id " +
 		"and whether it is running or queued (with its place in line). You get a message when the " +
 		"child finishes, asks a question, or hits a problem. Rely on these messages instead of polling: " +

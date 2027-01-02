@@ -408,7 +408,7 @@ describe('ActivityPanel — status line (ADR-091 FR-E-004)', () => {
 // ── ADR-091 D7/FR-E-004: "queued" state ─────────────────────────────────────
 
 describe('ActivityPanel — queued state (ADR-091 FR-E-004)', () => {
-  it('reads "queued" when lifecycleState is queued, even though the span itself is status: running', () => {
+  it('reads "Waiting to start" when lifecycleState is queued, even though the span itself is status: running', () => {
     render(
       <ActivityPanel
         open
@@ -417,7 +417,7 @@ describe('ActivityPanel — queued state (ADR-091 FR-E-004)', () => {
         recentlyFinished={[]}
       />,
     )
-    expect(screen.getByText('queued')).toBeInTheDocument()
+    expect(within(screen.getByTestId('activity-row')).getByText('Waiting to start', { exact: true })).toBeInTheDocument()
     expect(screen.queryByText('running')).not.toBeInTheDocument()
     // No fabricated status line while queued — nothing has happened yet.
     expect(screen.queryByTestId('activity-row-status-line')).not.toBeInTheDocument()
@@ -433,7 +433,8 @@ describe('ActivityPanel — queued state (ADR-091 FR-E-004)', () => {
       />,
     )
     expect(screen.getByText('running')).toBeInTheDocument()
-    expect(screen.queryByText('queued')).not.toBeInTheDocument()
+    expect(screen.queryByText('queued', { exact: true })).not.toBeInTheDocument()
+    expect(screen.queryByText('Waiting to start', { exact: true })).not.toBeInTheDocument()
   })
 })
 
@@ -512,7 +513,7 @@ describe('ActivityPanel — lifecycle state drives the row dot, not span status 
     expect(dot?.getAttribute('class')).toContain('bg-[var(--color-error)]')
   })
 
-  it('queued renders a distinct (non-spinning) dot, not the running spinner — the label override alone was the old, incomplete fix', () => {
+  it('renders a distinct (non-spinning) dot with "Waiting to start", not the running spinner — the label override alone was the old, incomplete fix', () => {
     render(
       <ActivityPanel
         open
@@ -521,11 +522,12 @@ describe('ActivityPanel — lifecycle state drives the row dot, not span status 
         recentlyFinished={[]}
       />,
     )
-    expect(screen.getByText('queued')).toBeInTheDocument()
+    const status = within(screen.getByTestId('activity-row')).getByText('Waiting to start', { exact: true })
+    expect(status).toBeInTheDocument()
     // The old bug: the dot stayed the spinning 'running' indicator (an
     // ArrowsClockwise icon, not a `span` dot) even though the label read
     // "queued". A real dot element must be present instead.
-    const dot = screen.getByText('queued').previousElementSibling
+    const dot = status.previousElementSibling
     expect(dot?.tagName).toBe('SPAN')
     expect(dot?.getAttribute('class')).toContain('bg-[var(--color-muted)]')
   })
@@ -695,7 +697,7 @@ describe('ActivityPanel — open control (ADR-091 FR-E-004)', () => {
 })
 
 describe('ActivityPanel — Queued section and background commands (AC-3, AC-4)', () => {
-  it('AC-4: numbers queued children in list order under Queued, and does not repeat them under Running now', () => {
+  it('AC-4: numbers queued children in list order under Waiting to start, and does not repeat them under Running now', () => {
     render(
       <ActivityPanel
         open
@@ -709,7 +711,7 @@ describe('ActivityPanel — Queued section and background commands (AC-3, AC-4)'
       />,
     )
     const queued = screen.getByTestId('activity-section-queued')
-    expect(within(queued).getByRole('heading', { name: 'Queued' })).toBeInTheDocument()
+    expect(within(queued).getByRole('heading', { name: 'Waiting to start' })).toBeInTheDocument()
     expect(within(queued).getAllByTestId('activity-queue-position').map((el) => el.textContent)).toEqual(['1', '2'])
     const queuedText = queued.textContent ?? ''
     expect(queuedText.indexOf('zeta first')).toBeLessThan(queuedText.indexOf('alpha second'))
