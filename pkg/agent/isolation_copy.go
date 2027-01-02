@@ -664,13 +664,14 @@ func (al *AgentLoop) createIsolationCopy(ctx context.Context, rec *session.Lifec
 		}
 		return isolationAdmissionOutcome{text: text, cause: errors.Join(createErr, settleErr)}, nil
 	}
+	// As with a recovery candidate, refuse an unsafe checkout before binding
+	// it. End-of-run settlement only processes bound copies; a later check
+	// must not remove or hand over a copy refused here (D-A5).
+	if unsafe, ok := isolationUnsafeAtAdmission(rec, src.topLevel, copyDir); !ok {
+		return unsafe, nil
+	}
 	bindErr := al.bindIsolationCopy(rec, src, copyDir, branch, claim)
 	if bindErr == nil {
-		// The new copy is checked before the helper starts; an unsafe one
-		// stays recorded and untouched (D-A5).
-		if unsafe, ok := isolationUnsafeAtAdmission(rec, src.topLevel, copyDir); !ok {
-			return unsafe, nil
-		}
 		return isolationAdmissionOutcome{}, nil
 	}
 	left, settleErr := isolationSettleCopy(copyDir)
@@ -867,14 +868,48 @@ func isolationCopyContext(ts *turnState) (ctx context.Context, release func()) {
 	return ctx, cancel
 }
 
-// admitIsolationAfterRegistration settles an isolated child's copy after
-// dispatch registered the run and released the admission lock, and before
-// the running write (FR-009). The registration keeps a second run of the
-// session out, and a Stop finds the run and cancels the copy step. On a
-// deferred outcome or an error the run is taken back, the slot is released
-// (and an accepted Stop landed) through the execution disposition, and the
-// outcome or error is returned.
-func (al *AgentLoop) admitIsolationAfterRegistration(rec *session.LifecycleRecord, claim executionClaim, ts *turnState) error {
+// firstUnboundIsolationAdmission distinguishes a new checkout from revival.
+// A Stopped helper can be revived with the same generation and a cleared
+// execution ID, even if its first copy never bound. The existing Stop ledger
+// remembers both a landed Stop and an in-flight Stop superseded by revival.
+func firstUnboundIsolationAdmission(lifecycle *session.LifecycleStore, rec *session.LifecycleRecord, reserved bool) (bool, error) {
+	if rec.Isolation == nil || rec.Isolation.Bound() || rec.ResumedFrom != "" || (!reserved && rec.ExecutionID != nil) {
+		return false, nil
+	}
+	stops, err := lifecycle.ListStoppedTransitions(rec.SessionID)
+	if err != nil || len(stops) != 0 {
+		return false, err
+	}
+	effects, err := lifecycle.AcceptedStopEffects(rec.SessionID)
+	return err == nil && len(effects) == 0, err
+}
+
+// firstIsolationDispatchError carries the exact D-A1–D-A5 text separately
+// from errors that belong in diagnostics, not the parent's final message.
+type firstIsolationDispatchError struct {
+	outcome isolationAdmissionOutcome
+}
+
+func (r *firstIsolationDispatchError) Error() string { return r.outcome.text }
+func (r *firstIsolationDispatchError) Unwrap() error { return r.outcome.cause }
+
+func (al *AgentLoop) saveFirstIsolationRefusal(claim executionClaim, text string) error {
+	return al.GetSessionLifecycleStore().Mutate(claim.SessionID, func(cur *session.LifecycleRecord) error {
+		if !claim.matches(cur) || cur.Terminal() || cur.Stopped() {
+			return errIsolationAdmissionSuperseded
+		}
+		if cur.Isolation == nil {
+			return fmt.Errorf("isolated copy: cannot record the admission outcome without an isolation record")
+		}
+		cur.Isolation.AdmissionOutcome = text
+		return nil
+	})
+}
+
+// admitIsolationAfterRegistration runs before the running write. The registered
+// turn lets Stop cancel the copy step, and the disposition releases the slot
+// and lands any accepted Stop if admission cannot start the turn.
+func (al *AgentLoop) admitIsolationAfterRegistration(rec *session.LifecycleRecord, claim executionClaim, ts *turnState, firstCopy bool) error {
 	ctx, release := isolationCopyContext(ts)
 	outcome, err := al.admitIsolationCopy(ctx, rec, claim)
 	release()
@@ -885,6 +920,9 @@ func (al *AgentLoop) admitIsolationAfterRegistration(rec *session.LifecycleRecor
 	finishErr := al.finishExecutionDisposition(ts.opts.executionDisposition)
 	if err != nil {
 		return errors.Join(fmt.Errorf("steer: dispatch: isolated copy: %w", err), finishErr)
+	}
+	if firstCopy {
+		return errors.Join(&firstIsolationDispatchError{outcome: outcome}, finishErr)
 	}
 	return errors.Join(al.stopForIsolationAdmission(rec, outcome), finishErr)
 }

@@ -14,7 +14,6 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,7 +21,6 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/gitevidence"
 	"github.com/elicify-ai/omnipus/pkg/steer"
-	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 // R9: when the record-keeping repository cannot be read, the launch is
@@ -93,21 +91,11 @@ func TestIsolationAdmission1979_FolderItCannotTakeOverIsKept(t *testing.T) {
 	if wErr := os.WriteFile(keep, []byte("someone's notes\n"), 0o600); wErr != nil {
 		t.Fatal(wErr)
 	}
-	_, err = f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
 	want := "The helper could not start: work/proj no longer meets the isolation rules (a folder it cannot take over as its isolated copy is already at " +
 		copyDir + "). Nothing was delegated. Fix this first, or delegate without isolation."
-	var stopped *tools.DelegateAdmissionStoppedError
-	if !errors.As(err, &stopped) || stopped.Text != want {
-		t.Fatalf("Dispatch error = %v\nwant %q", err, want)
-	}
+	starts2486CheckLegacyRefusal(t, f, starts2486DispatchFirstCopy(t, f, res), want, "")
 	if got, readErr := os.ReadFile(keep); readErr != nil || string(got) != "someone's notes\n" {
 		t.Fatalf("the folder was touched: %q, %v", got, readErr)
-	}
-	if c := f.record(t, res.SessionID).Isolation; c.Bound() || c.AdmissionOutcome != want {
-		t.Fatalf("isolation = %+v, want unbound with the outcome", c)
-	}
-	if f.al.steerAdmission().hasExecutionReservation(executionClaimFor1979(f.record(t, res.SessionID))) {
-		t.Fatal("the admission slot is still held")
 	}
 }
 
@@ -125,11 +113,9 @@ func TestIsolationAdmission1979_LinkAtTheCopyPlaceIsKept(t *testing.T) {
 	if linkErr := os.Symlink(f.proj, copyDir); linkErr != nil {
 		t.Fatal(linkErr)
 	}
-	_, err = f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
-	var stopped *tools.DelegateAdmissionStoppedError
-	if !errors.As(err, &stopped) || !strings.Contains(stopped.Text, "a folder it cannot take over as its isolated copy is already at "+copyDir) {
-		t.Fatalf("Dispatch error = %v, want the cannot-take-over outcome", err)
-	}
+	want := "The helper could not start: work/proj no longer meets the isolation rules (a folder it cannot take over as its isolated copy is already at " +
+		copyDir + "). Nothing was delegated. Fix this first, or delegate without isolation."
+	starts2486CheckLegacyRefusal(t, f, starts2486DispatchFirstCopy(t, f, res), want, "")
 	if info, statErr := os.Lstat(copyDir); statErr != nil || info.Mode()&os.ModeSymlink == 0 {
 		t.Fatalf("the link was touched: %v", statErr)
 	}

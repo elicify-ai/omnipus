@@ -212,12 +212,16 @@ func TestIsolationAdmission1979_EverySpecReasonHasItsExactEnding(t *testing.T) {
 			}
 			row.change(t, c)
 
-			_, err = f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
-
 			want := "The helper could not start: work/proj no longer meets the isolation rules (" + row.reason(c) + "). " + row.ending
-			var stopped *tools.DelegateAdmissionStoppedError
-			if !errors.As(err, &stopped) || stopped.Text != want {
-				t.Fatalf("Dispatch error = %v\nwant %q", err, want)
+			switch row.name {
+			case "only part of the copy is left", "copy made from another repository", "copy folder missing":
+				_, err = f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
+				var stopped *tools.DelegateAdmissionStoppedError
+				if !errors.As(err, &stopped) || stopped.Text != want {
+					t.Fatalf("Dispatch error = %v\nwant %q", err, want)
+				}
+			default:
+				starts2486CheckLegacyRefusal(t, f, starts2486DispatchFirstCopy(t, f, res), want, "")
 			}
 		})
 	}

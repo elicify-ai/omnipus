@@ -3,7 +3,9 @@
 package gateway
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"image/color"
 	"net/http"
 	"os"
@@ -39,23 +41,63 @@ func captureImageGatewayDebugLog(t *testing.T) func() string {
 	t.Cleanup(logger.DisableFileLogging)
 	return func() string {
 		t.Helper()
-		b, err := os.ReadFile(path)
+		captured, err := readWholeLogLines(func() ([]byte, error) { return os.ReadFile(path) },
+			imageGatewayLogLineLimit, imageGatewayLogLinePause)
 		require.NoError(t, err)
-		return string(b)
+		return captured
+	}
+}
+
+const (
+	imageGatewayLogLineLimit = 5 * time.Second
+	imageGatewayLogLinePause = 10 * time.Millisecond
+)
+
+// The app can still be logging while a test reads the file, and a read that
+// overlaps a write can see only the start of a line. The logger ends every line
+// with a newline, so read again until the text ends with one. An empty file is
+// returned at once. Nothing is cut off or dropped.
+func readWholeLogLines(read func() ([]byte, error), limit, pause time.Duration) (string, error) {
+	deadline := time.Now().Add(limit)
+	for {
+		b, err := read()
+		if err != nil {
+			return "", err
+		}
+		if len(b) == 0 || b[len(b)-1] == '\n' {
+			return string(b), nil
+		}
+		if !time.Now().Before(deadline) {
+			tail := b[bytes.LastIndexByte(b, '\n')+1:]
+			return "", fmt.Errorf("the last log line was still unfinished after %s: %q", limit, tail)
+		}
+		time.Sleep(pause)
 	}
 }
 
 func imageGatewayLogFields(t *testing.T, captured, message, key, value string) []map[string]any {
 	t.Helper()
+	entries, err := parseImageGatewayLog(captured)
+	require.True(t, err == nil, "the log sink must contain JSON lines")
 	var matches []map[string]any
-	for line := range strings.SplitSeq(strings.TrimSpace(captured), "\n") {
-		var entry map[string]any
-		require.True(t, json.Unmarshal([]byte(line), &entry) == nil, "the log sink must contain JSON lines")
+	for _, entry := range entries {
 		if entry["message"] == message && entry[key] == value {
 			matches = append(matches, entry)
 		}
 	}
 	return matches
+}
+
+func parseImageGatewayLog(captured string) ([]map[string]any, error) {
+	var entries []map[string]any
+	for line := range strings.SplitSeq(strings.TrimSpace(captured), "\n") {
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			return nil, err
+		}
+		entries = append(entries, entry)
+	}
+	return entries, nil
 }
 
 // These two lines belong to every chat message, not to the picture call.

@@ -1205,6 +1205,11 @@ func (al *AgentLoop) dispatchSteeredSessionWithReservation(ctx context.Context, 
 		rollbackReservation()
 		return steer.DispatchResult{}, fmt.Errorf("steer: dispatch: %w: admission requires its genuine current boot epoch and run_id", steer.ErrStoreWrite)
 	}
+	firstCopy, err := firstUnboundIsolationAdmission(lifecycle, rec, reserved)
+	if err != nil {
+		rollbackReservation()
+		return steer.DispatchResult{}, fmt.Errorf("steer: dispatch: %w: read isolation admission history: %w", steer.ErrStoreWrite, err)
+	}
 	if reserved {
 		// Queue-to-active promotion carries the ORIGINAL full identity. A
 		// stale promotion can never replace the resumed record's owner.
@@ -1297,49 +1302,63 @@ func (al *AgentLoop) dispatchSteeredSessionWithReservation(ctx context.Context, 
 		turnRegisteredTestHook(sessionID, ts)
 	}
 
-	// #1979 FR-009: an isolated child's copy is settled after the slot is
-	// won and the run registered, outside the admission lock (git can take
-	// seconds), and before the running write; never at queue time.
+	prepare := func() (*session.LifecycleRecord, error) {
+		return al.prepareDispatchedSteeredTurn(lifecycle, rec, claim, ts, firstCopy, secretInputs, hasOrdinaryInput)
+	}
+	if firstCopy && !reserved {
+		// The initial reply acknowledges the slot, not a finished checkout.
+		// Register the preparation itself with Close before giving that reply.
+		al.goSteeredTurn(func() {
+			running, prepareErr := prepare()
+			if prepareErr != nil {
+				al.reportAnsweredSteeredDispatchError(claim, prepareErr)
+				return
+			}
+			al.runDispatchedSteeredTurn(running, ts, gen)
+		})
+		return steer.DispatchResult{State: steer.DispatchRunning, Generation: gen}, nil
+	}
+
+	// Promotion already runs under goSteeredTurn. For a direct continuation
+	// (or a helper without a copy), preparation still returns errors inline.
+	running, err := prepare()
+	if err != nil {
+		return steer.DispatchResult{}, err
+	}
+	al.goSteeredTurn(func() { al.runDispatchedSteeredTurn(running, ts, gen) })
+	return steer.DispatchResult{State: steer.DispatchRunning, Generation: gen}, nil
+}
+
+// prepareDispatchedSteeredTurn runs after reservation and registration, away
+// from the admission lock. It releases both if preparation cannot start a turn.
+func (al *AgentLoop) prepareDispatchedSteeredTurn(lifecycle *session.LifecycleStore, rec *session.LifecycleRecord, claim executionClaim, ts *turnState, firstCopy bool, secretInputs []steeringQueueItem, hasOrdinaryInput bool) (*session.LifecycleRecord, error) {
 	if rec.Isolation != nil {
-		if isoErr := al.admitIsolationAfterRegistration(rec, claim, ts); isoErr != nil {
-			return steer.DispatchResult{}, isoErr
+		if err := al.admitIsolationAfterRegistration(rec, claim, ts, firstCopy); err != nil {
+			return nil, err
 		}
 	}
-
 	if dispatchStateWriteTestHook != nil {
-		dispatchStateWriteTestHook(sessionID, gen)
+		dispatchStateWriteTestHook(claim.SessionID, claim.Generation)
 	}
 
-	// The snapshot above is stale by everything reconstruction just did: the
-	// `running` write re-checks the live record and refuses if a Stop or a
-	// revival landed meanwhile (I-2/I-6). A refusal takes the turn back out
-	// of the registry, so a stopped session never runs one.
-	rec, err = commitSteeredExecutionState(lifecycle, claim, session.LifecycleRunning, "")
+	// Recheck the live record after preparation: a Stop or replacement run
+	// must not inherit the running transition from this execution (I-2/I-6).
+	running, err := commitSteeredExecutionState(lifecycle, claim, session.LifecycleRunning, "")
 	if err != nil {
-		al.activeTurnStates.CompareAndDelete(sessionID, ts)
-		return steer.DispatchResult{}, errors.Join(err, al.finishExecutionDisposition(ts.opts.executionDisposition))
+		al.activeTurnStates.CompareAndDelete(claim.SessionID, ts)
+		return nil, errors.Join(err, al.finishExecutionDisposition(ts.opts.executionDisposition))
 	}
 	if al.steering != nil {
-		al.steering.reopenScopeForGeneration(sessionID, gen)
+		al.steering.reopenScopeForGeneration(claim.SessionID, claim.Generation)
 	}
-	if consumeErr := al.consumePromotedSecretWakes(ts, claim, secretInputs, hasOrdinaryInput); consumeErr != nil {
-		al.activeTurnStates.CompareAndDelete(sessionID, ts)
-		return steer.DispatchResult{}, errors.Join(consumeErr, al.finishExecutionDisposition(ts.opts.executionDisposition))
+	if err := al.consumePromotedSecretWakes(ts, claim, secretInputs, hasOrdinaryInput); err != nil {
+		al.activeTurnStates.CompareAndDelete(claim.SessionID, ts)
+		return nil, errors.Join(err, al.finishExecutionDisposition(ts.opts.executionDisposition))
 	}
-	if rec.SteeredBy != nil {
-		al.deliverSubagentState(rec.SteeringSessionID(), rec, string(session.LifecycleRunning), nil)
+	if running.SteeredBy != nil {
+		al.deliverSubagentState(running.SteeringSessionID(), running, string(session.LifecycleRunning), nil)
 	}
-
-	// Fire-and-forget (I-2 "Return timing", founder decision round 9): the
-	// delegate tool returns as soon as Launch+Dispatch have returned; there
-	// is no ordering hook between the parent's tool result and the child's
-	// start.
-	// Detached, but JOINABLE: goSteeredTurn (admission.go) registers it with
-	// the gate's WaitGroup so AgentLoop.Close drains it before the stores it
-	// writes through are torn down.
-	al.goSteeredTurn(func() { al.runDispatchedSteeredTurn(rec, ts, gen) })
-
-	return steer.DispatchResult{State: steer.DispatchRunning, Generation: gen}, nil
+	return running, nil
 }
 
 // runDispatchedSteeredTurn runs an admitted steered session's turn and
