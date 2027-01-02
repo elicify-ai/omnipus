@@ -117,8 +117,9 @@ to the section instead of copying it, so there is one source per fact.
   implementation pointer", "CI quarantine"). Match the required CI check's summary
   to its exact tests and steps, open issues and cut commit/run attempt; raw leaf failures
   remain failures, not passed tests. Fly logs do not apply this GitHub-only aggregate.
-  PR eligibility follows destination base, not source name or draft status; a plain
-  push to `landing/*` starts no full CI (`docs/internal/ci-rules.md`).
+  PR eligibility follows destination base, not source name. A draft gets only a small
+  run, whose check is not called `CI` and is not enough for landing; marking it ready
+  starts the full run. A plain push to `landing/*` starts no full CI (`docs/internal/ci-rules.md`).
 - Reading results honestly: capture exit codes directly (`cmd > log 2>&1; echo "exit=$?"`
   — never through a pipe); confirm the test actually ran (count named `--- PASS`/`--- FAIL`
   lines, not just `ok`); a bare trailing `FAIL` with zero `--- FAIL` lines is hang or

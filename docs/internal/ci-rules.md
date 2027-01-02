@@ -1,6 +1,6 @@
 # CI eligibility and the issue-tracked failure quarantine
 
-Last reviewed: 2026-10-29 — trunk-based landing branches, default CI model
+Last reviewed: 2027-01-02 — small run for drafts
 
 Process version: 2026-10-29.1
 
@@ -12,16 +12,17 @@ they fail. A green CI aggregate does not turn a failed test into a passed test.
 ## When the full workflows run
 
 The PR, build, Cross-Platform, CodeQL and Shellcheck workflows select pull requests
-by their **base** (destination), never by source-branch naming or draft status.
-Both draft and ready pull requests into `release/v0.1.1` or `main` qualify.
-The existing path/language filters and paid `run-e2e` label selection still apply.
+by their **base** (destination), never by source-branch naming.
+Both draft and ready pull requests into `release/v0.1.1` or `main` start them.
+How much then runs depends on the draft status: see "Small run for drafts" below.
+The existing path/language filters still apply.
 
 | Event | Source / branch | Base | Eligible? |
 |---|---|---|---|
 | Pull request opened/updated/reopened | `integration/l1-bundle3` | `release/v0.1.1` | Yes, draft or ready |
 | Pull request opened/updated/reopened | `feature/1266-chat-history-paging` | `release/v0.1.1` or `main` | Yes, draft or ready |
 | Pull request opened/updated/reopened | Any work branch | `integration/l1-bundle3` | No |
-| Pull request opened/updated | `landing/t6` (a train's landing branch, or a standalone feature's such as `landing/effort`) | `release/v0.1.1` | Yes, draft or ready (this is the cut) |
+| Pull request opened/updated | `landing/t6` (a train's landing branch, or a standalone feature's such as `landing/effort`) | `release/v0.1.1` | Yes, draft or ready (this is the cut; it needs the full run) |
 | Pull request | any branch | `landing/*` | No; direct pushes are the rule, no PR into a landing branch |
 | Push | `main` or `release/v0.1.1` | — | Yes |
 | Push | `landing/*` (trunk-based landing branches) | — | No (by design: no full CI until the cut) |
@@ -33,11 +34,10 @@ One small workflow outside that table runs on a merge: `close-linked-issues.yml`
 (see "Closing linked issues" below).
 
 PR events include `opened`, `synchronize`, `reopened`, `ready_for_review`, and
-`converted_to_draft`. Draft status never disables a job. Unrestricted manual
+`converted_to_draft`. Unrestricted manual
 full-workflow dispatch was removed from PR, build, Cross-Platform and Shellcheck;
-PR's now-dead `llm_e2e` input was removed with it. Add `run-e2e` before the next
-PR push or reopen to select paid LLM shards. Release/main pushes retain the full
-shard plan. Unrelated scheduled/manual workflows are unchanged.
+PR's now-dead `llm_e2e` input was removed with it. Release/main pushes retain the
+full shard plan, with the paid LLM shards. Unrelated scheduled/manual workflows are unchanged.
 
 Trunk-based landing (founder, 2026-10-29): teams push directly to the train's
 `landing/<train>` branch, and those pushes start no full CI. Before each push the
@@ -48,8 +48,49 @@ A local typecheck and compile must pass before a Fly window; use the required sl
 runner for heavy local commands (on a pod, `/usr/local/bin/heavy`). The cut, when
 the team leads say the train is ready, is the chief's draft PR from the landing
 branch to `release/v0.1.1`: it starts the single full CI run, on exactly the cut
-commit, and regressions are found there. Add the `run-e2e` label to the cut PR
-before its next push or reopen when the paid LLM shards must run.
+commit, and regressions are found there. That run starts when the PR is marked
+ready, not while it is a draft. The paid LLM shards run after merging, with the
+push to the release branch.
+
+## Small run for drafts
+
+Founder, 2027-01-02: use GitHub's machines better. A draft gets a small run, the
+full run comes before landing.
+
+| Event | Run | Name of the check |
+|---|---|---|
+| Push to `main` or `release/v0.1.1` | Full | `CI` |
+| Ready pull request | Full | `CI` |
+| Draft, with or without the label `run-e2e` | Small | `CI small run, not enough for landing` |
+
+- **A landing needs the full run on the final commit.** A commit that had only a
+  small run has no check called `CI`. GitHub counts a skipped check as passed, so
+  the small run has another name instead of a skipped `CI`.
+- **Start the full run:** mark the pull request as ready. Running an old run again
+  keeps its size, because GitHub reuses the old event.
+- **Nobody sets `run-e2e` on a pull request.** The paid LLM tests run after merging,
+  with the push to the release branch. The label still selects them in the full run
+  of a ready pull request, only for exceptions by name.
+- **Left out of a small run:** all Go tests (with and without race, and the chat
+  history tests), Vitest, all E2E shards, the real-Chrome tests, the design system
+  browser, appearance and enforcement checks, the 100k-prefix measurement, the
+  hermetic build, the real office programs, the performance smoke test, and every
+  job of the build and Cross-Platform workflows. So a small run makes no candidate
+  binaries.
+- **Still in it:** types, linters, contracts, guards, the design system lock
+  audit, the security checks and the CGO gate. CodeQL and Shellcheck do not change.
+- **A new push stops the older run of the same kind only.** Marking a draft as
+  ready lets its small run finish. Turning a ready pull request back into a draft
+  lets its full run finish too.
+
+The job `changes` in `.github/workflows/pr.yml` decides this once (output `full`);
+in doubt everything runs. The job behind `CI` fails if a full run was due but the
+big jobs were left out.
+
+One line there decides whether the browser tests without a paid model (the E2E
+shards and the real-Chrome tests) run before landing:
+`BROWSER_TESTS_BEFORE_LANDING: 'true'`. With `'false'` a ready pull request can get
+a green `CI` without them, and they run only after merging. A push always runs them.
 
 ## Closing linked issues
 
@@ -216,4 +257,4 @@ product documentation change is required. The Fly worker's raw verdict and log
 parsing are unchanged; it does not apply GitHub's aggregate exceptions.
 
 ## Why a landing runs the full CI twice (founder, 2026-10-29)
-The cut PR runs the full CI once without the paid live-model (llm-*) shards unless the PR carries the `run-e2e` label. The push to the release branch at landing always runs the full CI including those live-model shards. That second run is intended and is the run that exercises the live-model tests: do not suppress it. Both runs are on the same commit when the landing is a fast-forward.
+The cut PR, once marked ready, runs the full CI once without the paid live-model (llm-*) shards. The push to the release branch at landing always runs the full CI including those live-model shards. That second run is intended and is the run that exercises the live-model tests: do not suppress it. Both runs are on the same commit when the landing is a fast-forward.

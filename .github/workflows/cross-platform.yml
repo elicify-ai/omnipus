@@ -58,6 +58,8 @@ jobs:
           - os: ubuntu-24.04-arm
             arch: arm64
 
+    # Not on a draft (small run, see pr.yml).
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
     runs-on: ${{ matrix.os }}
     timeout-minutes: 100
 
@@ -240,6 +242,8 @@ jobs:
   # production code compiles.
   windows-compile:
     name: Windows cross-compile (ADR-067 §7)
+    # Not on a draft (small run, see pr.yml).
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -282,6 +286,8 @@ jobs:
 
   windows-daemon-tests:
     name: Windows daemon tests
+    # Not on a draft (small run, see pr.yml).
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
     runs-on: windows-latest
     env:
       CGO_ENABLED: "0"
@@ -310,6 +316,8 @@ jobs:
   # suite stays on #113.
   windows-tools-tests:
     name: Windows read-boundary tests (#920)
+    # Not on a draft (small run, see pr.yml).
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
     runs-on: windows-latest
     env:
       CGO_ENABLED: "0"
@@ -359,6 +367,8 @@ jobs:
     # create and the free-disk call run on a real Windows file system. The job
     # fails unless every test named below reports PASS (a SKIP, FAIL or a
     # test that did not run counts as missing: no zero-test green).
+    # Not on a draft (small run, see pr.yml).
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
     runs-on: windows-latest
     env:
       CGO_ENABLED: "0"
@@ -416,6 +426,8 @@ jobs:
     # the Library search filters runs on a real Windows file system. The job
     # fails unless TestCreatedTime_Windows reports PASS (a SKIP, FAIL or a
     # test that did not run counts as missing: no zero-test green).
+    # Not on a draft (small run, see pr.yml).
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
     runs-on: windows-latest
     env:
       CGO_ENABLED: "0"

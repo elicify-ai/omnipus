@@ -16,9 +16,11 @@ on:
   push:
     branches: [main, release/v0.1.1]
 
-# Paid llm-* shards are opt-in on PRs: add the run-e2e label BEFORE the next
-# push to the PR branch (or reopen the PR). Label changes alone do not trigger CI.
-# Pushes to release/v0.1.1 and main retain the full shard plan. The nightly
+# A draft gets only a small run (job `changes`, output `full`); marking it ready
+# starts the full run through `ready_for_review`.
+# Paid llm-* shards run after merging: pushes to release/v0.1.1 and main retain the
+# full shard plan. On a ready PR the run-e2e label still selects them, only for
+# exceptions by name; it never makes a draft's run a full one. The nightly
 # scheduler is follow-up #1127, not delivered by this workflow change.
 # Cancel the superseded run on each new push instead of letting it spend money
 # on opted-in paid LLM work (model source: tests/e2e/e2e-model.json). For a
@@ -26,8 +28,11 @@ on:
 # is empty so the group falls back to `github.ref` (e.g. refs/heads/release/v0.1.1) —
 # still one group per branch, so a rapid run of pushes to the same release branch
 # cancels its own superseded run exactly like a PR branch does.
+# A draft has a group of its own: "ready for review" must not cancel a small run
+# that is still going, because its last job would stay red on the commit under
+# the small run's name, which no later run replaces.
 concurrency:
-  group: pr-${{ github.event.pull_request.number || github.ref }}
+  group: pr-${{ github.event.pull_request.number || github.ref }}${{ github.event.pull_request.draft && '-draft' || '' }}
   cancel-in-progress: true
 
 defaults:
@@ -98,6 +103,11 @@ jobs:
       # decide whether check-ci-cluster-dispatcher.test.sh runs its slow mutant
       # cases. Same fail-open shape as go/spa: 'true' on every push.
       dispatcher: ${{ steps.decide.outputs.dispatcher }}
+      # 'false' only on a small run (a draft pull request). The big jobs need
+      # 'true'; on a small run ci-required has another name.
+      full: ${{ steps.full.outputs.full }}
+      # The same for the browser tests without a paid model and the jobs they need.
+      browser: ${{ steps.full.outputs.browser }}
     steps:
       - name: Filter changed paths — anything-but-docs (pull_request only)
         # dorny/paths-filter's GitHub-API mode needs no checkout for
@@ -259,6 +269,30 @@ jobs:
           else
             echo "dispatcher=true" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Decide whether the full run is due
+        # In doubt everything runs: only the exact values below give 'false'.
+        id: full
+        if: always()
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
+          # The switch: 'false' leaves the browser tests without a paid model out
+          # of a ready pull request. They then run only after merging, on the push.
+          BROWSER_TESTS_BEFORE_LANDING: 'true'
+        run: |
+          set -euo pipefail
+          full=true
+          browser=true
+          if [ "${EVENT_NAME:-}" = "pull_request" ]; then
+            if [ "${IS_DRAFT:-}" = "true" ]; then
+              full=false
+              browser=false
+            elif [ "${IS_DRAFT:-}" = "false" ] && [ "${BROWSER_TESTS_BEFORE_LANDING:-}" = "false" ]; then
+              browser=false
+            fi
+          fi
+          printf 'full=%s\nbrowser=%s\n' "$full" "$browser" >> "$GITHUB_OUTPUT"
 
   setup:
     name: Install Node dependencies
@@ -467,6 +501,7 @@ jobs:
     if: >-
       !cancelled() &&
       needs.changes.outputs.code == 'true' &&
+      needs.changes.outputs.browser == 'true' &&
       needs.changes.result == 'success' &&
       needs.fast-tier.result == 'success' &&
       needs.setup.result == 'success'
@@ -670,7 +705,7 @@ jobs:
     name: "#615: real-Chrome browser tests"
     runs-on: ubuntu-latest
     needs: [changes, browser-e2e-parts]
-    if: always()
+    if: always() && needs.changes.outputs.browser == 'true'
     steps:
       - name: Require every real-Chrome part to succeed
         env:
@@ -801,6 +836,7 @@ jobs:
     if: >-
       !cancelled() &&
       needs.changes.outputs.code == 'true' &&
+      needs.changes.outputs.browser == 'true' &&
       needs.changes.result == 'success' &&
       (needs.changes.outputs.go == 'true' || needs.fast-tier.result == 'success')
     env:
@@ -909,7 +945,7 @@ jobs:
     # checked too — `spa` narrows on top of it, never replaces it.
     runs-on: ubuntu-latest
     needs: [changes, setup]
-    if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.spa == 'true'
+    if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.spa == 'true' && needs.changes.outputs.full == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -1083,7 +1119,7 @@ jobs:
     name: Design system contracts and browser evidence
     runs-on: ubuntu-latest
     needs: [changes, setup]
-    if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.spa == 'true'
+    if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.spa == 'true' && needs.changes.outputs.full == 'true'
     timeout-minutes: 45
     container:
       # #1426: ready-made Playwright image (browsers and system packages inside), so
@@ -1178,7 +1214,7 @@ jobs:
     name: Design system browser checks — ${{ matrix.project }}
     runs-on: ubuntu-latest
     needs: [changes, setup, design-system]
-    if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.spa == 'true'
+    if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.spa == 'true' && needs.changes.outputs.full == 'true'
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -1243,7 +1279,7 @@ jobs:
     name: Design system appearance gate
     runs-on: ubuntu-latest
     needs: [changes, setup, design-system]
-    if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.spa == 'true'
+    if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.spa == 'true' && needs.changes.outputs.full == 'true'
     timeout-minutes: 30
     container:
       # #1426: ready-made Playwright image (browsers and system packages inside), so
@@ -1332,7 +1368,7 @@ jobs:
     name: Design system enforcement audit
     runs-on: ubuntu-latest
     needs: [changes, setup, design-system, design-system-browser, design-system-screenshot]
-    if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.spa == 'true'
+    if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.spa == 'true' && needs.changes.outputs.full == 'true'
     timeout-minutes: 15
     container:
       # #1426: same image as the jobs whose reports this job reads. The audit compares
@@ -1478,7 +1514,9 @@ jobs:
     #                                        job did not run and why that is
     #                                        not a pass;
     #   * no SPA files changed            -> the audits legitimately skipped,
-    #                                        PASS.
+    #                                        PASS;
+    #   * small run (full is 'false')     -> the lock audit must be 'success',
+    #                                        the enforcement audit 'skipped'.
     runs-on: ubuntu-latest
     needs: [changes, design-system-locks, design-system-audit]
     if: always()
@@ -1491,6 +1529,9 @@ jobs:
           spa="${{ needs.changes.outputs.spa }}"
           locks="${{ needs.design-system-locks.result }}"
           audit="${{ needs.design-system-audit.result }}"
+          full="${{ needs.changes.outputs.full }}"
+          audit_expected=success
+          if [ "$full" = "false" ]; then audit_expected=skipped; fi
           if [ "$changes" != "success" ]; then
             echo "FAIL: the 'changes' job did not succeed (result: $changes) — every" >&2
             echo "design-system-audit skip downstream of it is uninterpretable, and uninterpretable is not a pass." >&2
@@ -1504,8 +1545,8 @@ jobs:
           if [ "$locks" != "success" ]; then
             not_pass+=("design-system-locks (result: $locks)")
           fi
-          if [ "$audit" != "success" ]; then
-            not_pass+=("design-system-audit (result: $audit)")
+          if [ "$audit" != "$audit_expected" ]; then
+            not_pass+=("design-system-audit (result: $audit, expected: $audit_expected)")
           fi
           if [ "${#not_pass[@]}" -gt 0 ]; then
             echo "FAIL: SPA files changed (code=true, spa=true) but these design-system audit jobs did NOT run to success:" >&2
@@ -1513,6 +1554,10 @@ jobs:
             echo "A skipped/cancelled/failed audit is NOT a pass — design-system enforcement never" >&2
             echo "ran on this change. Fix the upstream job that did not run; this PR is not green." >&2
             exit 1
+          fi
+          if [ "$full" = "false" ]; then
+            echo "OK: small run; the lock audit passed, the enforcement audit waits for the full run."
+            exit 0
           fi
           echo "OK: both design-system audit jobs ran and passed."
 
@@ -2011,6 +2056,8 @@ jobs:
     # the file is git-tracked, pkg/providers/catalog carries exactly one
     # //go:embed and no //go:generate that could reach the network.
     runs-on: ubuntu-latest
+    needs: [changes]
+    if: success() && needs.changes.outputs.full == 'true'
     env:
       CGO_ENABLED: "0"
     steps:
@@ -2061,7 +2108,7 @@ jobs:
     name: Go Test Shard Plan
     runs-on: ubuntu-latest
     needs: [changes]
-    if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.go == 'true'
+    if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.go == 'true' && needs.changes.outputs.full == 'true'
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
       race_shards: ${{ steps.plan.outputs.race_shards }}
@@ -2091,6 +2138,8 @@ jobs:
     # Deliberately unfiltered: session/private-schema/CI-only changes must not
     # disappear behind Go language filtering. This is a required aggregate gate.
     runs-on: ${{ matrix.os }}
+    needs: [changes]
+    if: success() && needs.changes.outputs.full == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -2126,7 +2175,7 @@ jobs:
     # the same producer and validation (deploy/ci-worker/chat-history-ci.py).
     runs-on: ubuntu-latest
     needs: [changes]
-    if: success() && needs.changes.outputs.code == 'true'
+    if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.browser == 'true'
     env:
       CGO_ENABLED: "0"
     steps:
@@ -2153,7 +2202,7 @@ jobs:
     # ci-required's needs.
     runs-on: ubuntu-latest
     needs: [changes]
-    if: success() && needs.changes.outputs.code == 'true'
+    if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'
     env:
       CGO_ENABLED: "0"
     steps:
@@ -2209,7 +2258,7 @@ jobs:
     # aggregates ALL shards, including failed/cancelled ones.
     runs-on: ubuntu-latest
     needs: [changes, setup, go-test-plan]
-    if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.go == 'true'
+    if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.go == 'true' && needs.changes.outputs.full == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -2778,6 +2827,8 @@ jobs:
           GO_CHANGED: ${{ needs.changes.outputs.go }}
           SHARDS_RESULT: ${{ needs.test-shards.result }}
           CHROME_RESULT: ${{ needs.browser-e2e-outside.result }}
+          FULL: ${{ needs.changes.outputs.full }}
+          BROWSER: ${{ needs.changes.outputs.browser }}
         run: |
           set -euo pipefail
           if [ "$CHANGES_RESULT" != "success" ]; then
@@ -2789,13 +2840,18 @@ jobs:
             true:false|false:true|false:false) expected=skipped ;;
             *) echo "::error::Invalid changed-path outputs" >&2; exit 1 ;;
           esac
+          # A small run leaves the Go tests out; only an exact 'false' is one.
+          if [ "${FULL:-}" = false ]; then expected=skipped; fi
           if [ "$SHARDS_RESULT" != "$expected" ]; then
             echo "::error::Go test shards: $SHARDS_RESULT (expected $expected). A failed, cancelled or unexpectedly skipped shard fails Tests." >&2
             exit 1
           fi
           echo "Go test shards: $SHARDS_RESULT (expected $expected)."
-          if [ "$expected" = success ] && [ "$CHROME_RESULT" != success ]; then
-            echo "::error::Real-Chrome tests outside the browser package: $CHROME_RESULT (expected success)." >&2
+          # Only an exact 'false' means that the Chrome tests were left out on purpose.
+          chrome_expected=success
+          if [ "${BROWSER:-}" = false ]; then chrome_expected=skipped; fi
+          if [ "$expected" = success ] && [ "$CHROME_RESULT" != "$chrome_expected" ]; then
+            echo "::error::Real-Chrome tests outside the browser package: $CHROME_RESULT (expected $chrome_expected)." >&2
             exit 1
           fi
 
@@ -2821,7 +2877,7 @@ jobs:
     # A repeat after both programs of a gateway half hang still fits: about 171 minutes.
     timeout-minutes: 180
     needs: [changes, setup, go-test-plan]
-    if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.go == 'true'
+    if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.go == 'true' && needs.changes.outputs.full == 'true'
     env:
       # Tests that need the real PDF renderer hand over
       # to the job named here instead of failing BLOCKED. Only normal Go jobs
@@ -3427,6 +3483,7 @@ jobs:
           GO_CHANGED: ${{ needs.changes.outputs.go }}
           SHARDS_RESULT: ${{ needs.test-race-shards.result }}
           RACE_SHARDS: ${{ needs.go-test-plan.outputs.race_shards }}
+          FULL: ${{ needs.changes.outputs.full }}
         run: |
           set -euo pipefail
           if [ "$CHANGES_RESULT" != "success" ]; then
@@ -3438,6 +3495,8 @@ jobs:
             true:false|false:true|false:false) expected=skipped ;;
             *) echo "::error::Invalid changed-path outputs" >&2; exit 1 ;;
           esac
+          # A small run leaves the race tests out; only an exact 'false' is one.
+          if [ "${FULL:-}" = false ]; then expected=skipped; fi
           if [ "$SHARDS_RESULT" != "$expected" ]; then
             echo "::error::Go race shards: $SHARDS_RESULT (expected $expected). A failed, cancelled or unexpectedly skipped shard fails Race Tests." >&2
             exit 1
@@ -3565,7 +3624,7 @@ jobs:
     # proves those checks can fail before the real tests start.
     runs-on: ubuntu-latest
     needs: [changes, setup]
-    if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.go == 'true'
+    if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.go == 'true' && needs.changes.outputs.full == 'true'
     timeout-minutes: 75
     env:
       CGO_ENABLED: "0"
@@ -3616,7 +3675,7 @@ jobs:
     # clarity rather than relying on that cascade alone.
     runs-on: ubuntu-latest
     needs: [changes, setup]
-    if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.go == 'true'
+    if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.go == 'true' && needs.changes.outputs.full == 'true'
     timeout-minutes: 10
     env:
       CGO_ENABLED: "0"
@@ -3688,6 +3747,7 @@ jobs:
     if: >-
       !cancelled() &&
       needs.changes.outputs.code == 'true' &&
+      needs.changes.outputs.browser == 'true' &&
       needs.changes.result == 'success'
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
@@ -3733,6 +3793,7 @@ jobs:
     if: >-
       !cancelled() &&
       needs.changes.outputs.code == 'true' &&
+      needs.changes.outputs.browser == 'true' &&
       needs.changes.result == 'success' &&
       needs.e2e-plan.result == 'success' &&
       needs.setup.result == 'success'
@@ -4500,7 +4561,12 @@ jobs:
   # The summary reports dependent audits not run after an install timeout as
   # coverage gaps, not passes; no unlisted failure can ride their exception.
   ci-required:
-    name: CI
+    # GitHub counts a skipped check as passed, so this job always runs. On a small
+    # run it has another name instead: a commit that only had a small run then has
+    # no check "CI" that somebody could take for the landing verdict.
+    name: >-
+      ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true)
+      && 'CI' || 'CI small run, not enough for landing' }}
     if: always()
     needs:
       - changes
@@ -4544,6 +4610,37 @@ jobs:
       issues: read
       checks: read
     steps:
+      - name: Say that this was a small run
+        if: always() && needs.changes.outputs.full == 'false'
+        run: |
+          echo "Small run, not enough for landing. Mark the pull request as ready to start the full run." >> "$GITHUB_STEP_SUMMARY"
+      - name: Refuse a full run that left out the big jobs
+        # The name of this job comes from the event, the big jobs follow the output
+        # `full`. If the two disagree, "CI" would be green without the big jobs.
+        if: always()
+        env:
+          FULL_DUE: >-
+            ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true }}
+          FULL: ${{ needs.changes.outputs.full }}
+          EVENT_NAME: ${{ github.event_name }}
+          BROWSER: ${{ needs.changes.outputs.browser }}
+          BROWSER_RESULTS: >-
+            ${{ needs.e2e-plan.result }} ${{ needs.history-e2e-fixtures.result }} ${{ needs.playwright.result }}
+            ${{ needs.browser-e2e.result }} ${{ needs.browser-e2e-outside.result }}
+        run: |
+          set -euo pipefail
+          if [ "${FULL_DUE:-}" != "false" ] && [ "${FULL:-}" != "true" ]; then
+            echo "::error::A full run is due (FULL_DUE='${FULL_DUE:-}'), but the big jobs were left out (full='${FULL:-}')." >&2
+            exit 1
+          fi
+          # After merging nothing may be left out, whatever the switch in `changes` says.
+          if [ "${EVENT_NAME:-}" = "push" ]; then
+            if [ "${BROWSER:-}" != "true" ] || [[ " ${BROWSER_RESULTS:-} " == *" skipped "* ]]; then
+              echo "::error::This is a push, but browser tests were left out (browser='${BROWSER:-}', results: ${BROWSER_RESULTS:-})." >&2
+              exit 1
+            fi
+          fi
+          echo "Full run due: ${FULL_DUE:-}. Big jobs selected: ${FULL:-}. Browser tests selected: ${BROWSER:-}."
       - name: Checkout quarantine classifier and tracked manifest
         uses: actions/checkout@v7
       - name: Setup Python for required CI self-tests
@@ -4582,7 +4679,7 @@ jobs:
             printf '| Selected shards aggregate job result | %s |\n\n' "$E2E_RESULT"
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$skipped_count" -gt 0 ]; then
-            message='LLM e2e not run on this PR (add run-e2e before the next push or reopen)'
+            message='LLM e2e not run on this PR (the paid tests run after merging, with the push to the release branch)'
 
             nightly_status='The nightly full run is planned in #1127; it is not enabled by this change. Full release/main push coverage remains enabled.'
             printf '%s\nNightly status: %s\n' "$message" "$nightly_status"
