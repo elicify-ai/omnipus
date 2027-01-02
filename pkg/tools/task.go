@@ -862,9 +862,9 @@ func (t *TaskCreateTool) Description() string {
 		"status `next` (triaged and dispatchable), unless it carries a schedule. A task delivered to a DIFFERENT workspace " +
 		"(workspace_id) lands in `inbox` as not-started work for that workspace's team; it launches no run. " +
 		"Optional fields: description; tags (at most 16, each up to 64 characters, lower-cased and de-duplicated); " +
-		"run_isolated (true runs the task in its own isolated session); ask_before_approval_steps (true makes every " +
-		"run wait for a person before each step set to Ask; off by default; a task created from a run that has it on " +
-		"starts with it on, also if you send false; afterwards only a person can turn it off); max_attempts (the retry limit, at least 1 and " +
+		"run_isolated (true runs the task in its own isolated session); ask_before_approval_steps (true turns Auto off for " +
+		"this task: every run waits for a person before each step set to Ask; Auto is on by default; a task created from a " +
+		"run with Auto off starts with Auto off, also if you send false; afterwards only a person can turn Auto on); max_attempts (the retry limit, at least 1 and " +
 		"at most the global limit in Settings; omit it to use the global limit). Only the creating agent can later " +
 		"change prompt, criteria, dod or max_attempts. " +
 		"Schedule with trigger: {type: \"manual\", config: {}} is no schedule; {type: \"once\", config: {at_ms}} runs once; " +
@@ -1029,10 +1029,11 @@ func (t *TaskCreateTool) Parameters() map[string]any {
 			},
 			"ask_before_approval_steps": map[string]any{
 				"type": "boolean",
-				"description": "true: every run of the task, and the helpers it starts, waits for a person before " +
-					"each step set to Ask. false (the default): the task runs by itself and waits only before " +
-					"steps that ask under Auto-approve too. A task created from a run that has it on starts with " +
-					"it on, also if you send false. Only a person can turn it off later.",
+				"description": "The task's switch Auto, the other way round. true = Auto off: every run of the task, and " +
+					"the helpers it starts, waits for a person before each step set to Ask. false (the default) = " +
+					"Auto on: the task works by itself and waits only before it changes the setup or destroys " +
+					"something. A task created from a run with Auto off starts with Auto off, also if you send " +
+					"false. Only a person can turn Auto on later.",
 			},
 			"max_attempts": map[string]any{
 				"type":    "integer",
@@ -1854,9 +1855,9 @@ func (t *TaskUpdateTool) Category() ToolCategory { return CategoryTasks }
 
 func (t *TaskUpdateTool) Description() string {
 	return "Update a task assigned to you or that you created: status, title, description, prompt, tags, priority, due date, run_isolated, ask_before_approval_steps, agent_id, blocked_by, criteria, dod or retry limit.\n" +
-		"ask_before_approval_steps: true makes the task's runs wait for a person before each step set to Ask, from the " +
-		"next run on. You can turn it on, never off: only a person can turn it off, and a call that tries is refused as " +
-		"a whole. A new task created from a run that has it on starts with it on.\n" +
+		"ask_before_approval_steps: true turns Auto off for the task: its runs wait for a person before each step set to " +
+		"Ask, from the next run on. You can turn Auto off, never on: only a person can turn it on, and a call that tries " +
+		"is refused as a whole. A new task created from a run with Auto off starts with Auto off.\n" +
 		"Only the agent that created a task can change what it asks for (prompt, criteria, dod, max_attempts).\n" +
 		"Status: failed ends a task you are NOT currently running; done on a task with acceptance criteria " +
 		"is refused outside its own run (the judge decides completion there), and while a task's own run is " +
@@ -1921,10 +1922,10 @@ func (t *TaskUpdateTool) Parameters() map[string]any {
 			},
 			"ask_before_approval_steps": map[string]any{
 				"type": "boolean",
-				"description": "true: every run of the task, and the helpers it starts, waits for a person before " +
-					"each step set to Ask; counts from the next run. You can turn it on, but only a person can " +
-					"turn it off: false on a task that has it on is refused and nothing in the call is changed. " +
-					"A new task created from a run that has it on starts with it on.",
+				"description": "The task's switch Auto, the other way round. true = Auto off: every run of the task, and " +
+					"the helpers it starts, waits for a person before each step set to Ask; counts from the next run. " +
+					"Only a person can turn Auto on: false on a task with Auto off is refused and nothing in the " +
+					"call is changed. A new task created from a run with Auto off starts with Auto off.",
 			},
 			"clear_due": map[string]any{
 				"type":        "boolean",

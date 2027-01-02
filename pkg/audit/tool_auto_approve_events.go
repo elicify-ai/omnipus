@@ -29,8 +29,8 @@ import "context"
 // that the Auto-approve toggle ran WITHOUT prompting a human: no
 // tool.policy.ask.* row exists for that call, so this is the only audit
 // trail an operator has for what Auto let through. A call that Auto instead
-// routed to a prompt (a genuine ask-rule match, a tool that destroys
-// something for good, a destructive MCP tool, ...) keeps its existing
+// routed to a prompt (a genuine ask-rule match, a tool that changes
+// the setup or destroys something, a destructive MCP tool, ...) keeps its existing
 // tool.policy.ask.* event family and does NOT also emit this one.
 const EventToolAutoApproved = "tool.auto_approved"
 

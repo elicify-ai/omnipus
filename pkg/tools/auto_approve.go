@@ -38,7 +38,7 @@ const (
 	// AutoRuns: runs under Auto whatever the arguments.
 	AutoRuns
 	// AutoAsksInChats: asks in a chat, runs in the run of a task whose Auto
-	// is on (send_email, reply; the founder's table, #2305). Whether the call
+	// is on (send_email, reply). Whether the call
 	// is in a task run is known only at the call site, so the class alone
 	// asks and the chat-or-task decision is made where the session is known
 	// (pkg/agent's autoApproveFor).

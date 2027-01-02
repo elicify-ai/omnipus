@@ -13,10 +13,6 @@ package task
 // element, "{}" for a map value. A rule row names a top-level property; a
 // mapping or excluded row names a leaf.
 
-// AskBeforeApprovalStepsLabel is the name people see for
-// Task.AskBeforeApprovalSteps.
-const AskBeforeApprovalStepsLabel = "Ask me before steps that need approval"
-
 // FieldGroup is the §7.7 authority group a task property belongs to.
 type FieldGroup string
 

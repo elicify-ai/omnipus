@@ -426,8 +426,8 @@ func (t *PlanCorrectTool) inheritTailApproval(ctx context.Context, callerID stri
 		return inheritedApprovalNote, nil
 	}
 	if members[0].AskBeforeApprovalSteps {
-		return `"` + task.AskBeforeApprovalStepsLabel + `" is on for each replacement task, ` +
-			`because the task it replaces has it on. Only a person can turn it off.`, nil
+		return `Auto is off for each replacement task, because the task it replaces has Auto off. ` +
+			`Only a person can turn it on.`, nil
 	}
 	return "", nil
 }
